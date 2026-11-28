@@ -10,6 +10,7 @@ from functools import partial
 from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkProof
 from branespace.data_layer.common.agent_custody.turns.submission_facts import SubmissionAdapter
 from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
+from branespace.data_layer.common.transactions.phase.refusal import confirmed_writer_refusal
 from branespace.data_layer.oracle.agents.composition import session as _submission_native
 from branespace.data_layer.oracle.agents.composition.session import OracleConversationSession
 from branespace.data_layer.oracle.database.connection import (
@@ -24,6 +25,7 @@ from branespace.data_layer.oracle.extensions.preparation_changes import (
 from branespace.data_layer.oracle.runtime.provider_selection import (
     require_current_session_admission,
 )
+from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,
@@ -66,15 +68,18 @@ class OracleConversationProofProvider:
         proof = self._no_work_proof.lease(readonly=readonly)
         cleanup = OracleCleanupReceipt()
         try:
-            with open_connection(
-                self.destination,
-                cleanup_receipt=cleanup,
-                connection_owner=self.connection_owner,
-                expected_revision=self.expected_revision,
-                expected_history=self.expected_history,
-                readonly=readonly,
-                nonblocking=not wait_for_locks,
-            ) as connection:
+            with (
+                confirmed_writer_refusal(cleanup, OracleUnitOfWork) as refusal,
+                open_connection(
+                    self.destination,
+                    cleanup_receipt=cleanup,
+                    connection_owner=self.connection_owner,
+                    expected_revision=self.expected_revision,
+                    expected_history=self.expected_history,
+                    readonly=readonly,
+                    nonblocking=not wait_for_locks,
+                ) as connection,
+            ):
                 admitted = require_current_session_admission(
                     connection,
                     expected_store_id=self.expected_store_id,
@@ -93,7 +98,8 @@ class OracleConversationProofProvider:
                 session._fact_history = admitted
                 session._fact_cleanup_receipt = cleanup
                 try:
-                    yield session
+                    with refusal.guard(session):
+                        yield session
                 finally:
                     cleanup.transactions = session.transactions
             if cleanup.confirmed is not True:
@@ -129,15 +135,18 @@ class OracleConversationProofProvider:
         proof = self._no_work_proof.lease(readonly=readonly)
         cleanup = OracleCleanupReceipt()
         try:
-            with open_connection(
-                self.destination,
-                cleanup_receipt=cleanup,
-                connection_owner=self.connection_owner,
-                expected_revision=self.expected_revision,
-                expected_history=self.expected_history,
-                readonly=readonly,
-                nonblocking=not wait_for_locks,
-            ) as connection:
+            with (
+                confirmed_writer_refusal(cleanup, OracleUnitOfWork) as refusal,
+                open_connection(
+                    self.destination,
+                    cleanup_receipt=cleanup,
+                    connection_owner=self.connection_owner,
+                    expected_revision=self.expected_revision,
+                    expected_history=self.expected_history,
+                    readonly=readonly,
+                    nonblocking=not wait_for_locks,
+                ) as connection,
+            ):
                 session = OracleConversationSession(
                     connection,
                     self.expected_store_id,
@@ -162,7 +171,8 @@ class OracleConversationProofProvider:
                     confirmation_factory=self.preparation_reader,
                 )
                 try:
-                    yield owner
+                    with refusal.guard(session):
+                        yield owner
                 finally:
                     owner.close()
                     cleanup.transactions = session.transactions

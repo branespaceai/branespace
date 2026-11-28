@@ -11,6 +11,7 @@ from branespace.data_layer.mysql.database.change_tracking import (
     capture_mutation_profile,
 )
 from branespace.data_layer.mysql.database.connection import (
+    INNODB_LOCK_WAIT_SECONDS,
     SESSION_SQL_MODE,
     open_connection,
     resolve_runtime_binding,
@@ -39,7 +40,8 @@ def reset_runtime_connection(connection, destination):
     execute(
         connection,
         "SET SESSION sql_mode = %s, time_zone = '+00:00', "
-        "transaction_isolation = 'REPEATABLE-READ', innodb_lock_wait_timeout = 5, "
+        "transaction_isolation = 'REPEATABLE-READ', "
+        f"innodb_lock_wait_timeout = {INNODB_LOCK_WAIT_SECONDS}, "
         "lock_wait_timeout = 5, max_execution_time = 5000, @branespace_mutation_count = 0",
         (SESSION_SQL_MODE,),
     )
@@ -151,6 +153,7 @@ class MySQLRuntimeConnections:
     ):
         if cleanup_receipt is not None:
             cleanup_receipt.confirmed = False
+        cleaned = False
         with self._owner.lease(
             (readonly, confirmation),
             readonly=readonly,
@@ -206,8 +209,7 @@ class MySQLRuntimeConnections:
                         lease.mark_reusable()
                         if transactions._structural_profile_candidate is not None:
                             self._structural_profile = transactions._structural_profile_candidate
-                        if cleanup_receipt is not None:
-                            cleanup_receipt.confirmed = True
+                        cleaned = True
                     except BaseException:
                         # Acknowledged command results survive cleanup failure.
                         # Admission/shutdown reports the latched unsafe owner.
@@ -215,6 +217,10 @@ class MySQLRuntimeConnections:
                         self._structural_profile = None
                 else:
                     self._structural_profile = None
+        # A reset can still be followed by a failed physical close during
+        # lease return (e.g. shutdown or a changed structure generation).
+        if cleanup_receipt is not None and cleaned:
+            cleanup_receipt.confirmed = self._owner.state().cleanup_failures == 0
 
     def close(self):
         self._structural_profile = None
@@ -252,11 +258,17 @@ def runtime_session(
         ) as value:
             yield value
     else:
-        with open_connection(destination, cleanup_receipt=cleanup_receipt) as connection:
-            transactions = MySQLUnitOfWork(
-                connection, readonly=readonly, wait_for_locks=wait_for_locks
-            )
-            try:
-                yield connection, transactions
-            finally:
-                transactions._retire_observation()
+        retired = False
+        try:
+            with open_connection(destination, cleanup_receipt=cleanup_receipt) as connection:
+                transactions = MySQLUnitOfWork(
+                    connection, readonly=readonly, wait_for_locks=wait_for_locks
+                )
+                try:
+                    yield connection, transactions
+                finally:
+                    transactions._retire_observation()
+                    retired = True
+        finally:
+            if cleanup_receipt is not None and not retired:
+                cleanup_receipt.confirmed = False

@@ -492,13 +492,14 @@ class DeferredStorageSession:
             self._entered = False
 
     def writer_admission_refused(self, error: BaseException) -> bool:
-        """Identify this native manager's pre-body refusal before releasing its lease."""
+        """Identify a first-writer refusal from this manager before releasing its lease."""
         return (
             type(error) is TransactionAdmissionBusy
             and self._thread == get_ident()
             and self._used
             and not self._entered
             and not self._closed
+            and getattr(self._session.transactions, "_write_generation", None) == 0
             and getattr(self._session.transactions, "_unstarted_refusal", None) is error
         )
 

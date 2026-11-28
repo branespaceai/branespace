@@ -38,10 +38,15 @@ class PostgreSQLOutcomeLifetimeTests(unittest.TestCase):
         self.enterContext(patch.object(self.owner, "_verify_writer_exit"))
         self.enterContext(patch.object(self.owner, "_restore_writer_for_rollback"))
 
-    def execute(self, statement):
+    def execute(self, statement, *, prepare=None):
         self.statements.append(statement)
         if statement.startswith("BEGIN "):
             self.connection.info.transaction_status = self.status.INTRANS
+            return SimpleNamespace(
+                nextset=lambda: True,
+                fetchone=lambda: {"writer_statement_budget": "6s"},
+                close=lambda: None,
+            )
         elif statement.startswith("SELECT pg_try_advisory"):
             return SimpleNamespace(fetchone=lambda: {"admitted": True})
         elif statement.startswith("SELECT singleton"):

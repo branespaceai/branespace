@@ -30,6 +30,120 @@ class MySQLSelectedWriterProfileTests(native_fixture.MySQLRestoreFixture):
         self.assertEqual(scope.outcome, "committed")
         return profile
 
+    def test_external_writer_refusal_and_release_through_selected_and_raw_transactions(self):
+        from contextlib import contextmanager, suppress
+        from dataclasses import replace
+        from threading import Timer
+        from unittest.mock import patch
+
+        from branespace.data_layer.mysql.database.connection import open_connection
+        from branespace.data_layer.mysql.database.locks import session_lock
+        from branespace.data_layer.mysql.database.statements import execute, row
+        from branespace.data_layer.mysql.transactions import connections
+        from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionError,
+            TransactionOutcomeUnknownError,
+        )
+
+        resources = self.owner()
+        provider = replace(self.provider(resources._history), resources=resources)
+
+        @contextmanager
+        def writer(selected, wait, defer):
+            if selected:
+                with provider.phase_session(wait_for_locks=wait) as phase:
+                    yield (
+                        phase.admitted_transaction(defer_unstarted=defer),
+                        phase.writer_admission_refused,
+                    )
+                self.assertTrue(phase.closed_cleanup_confirmed)
+            else:
+                with open_connection(self.runtime) as native:
+                    manager = MySQLUnitOfWork(native, wait_for_locks=wait)
+                    yield (
+                        manager.transaction(defer_unstarted=defer),
+                        lambda error: manager._unstarted_refusal is error,
+                    )
+                    self.assertTrue(native.open)
+                    self.assertFalse(manager._uncertain)
+
+        with open_connection(self.operator) as holder:
+            self.assertEqual(
+                row(holder, "SELECT @@session.max_execution_time AS max_execution_time"),
+                {"max_execution_time": 5000},
+            )
+            for selected in (False, True):
+                # The waiting writer must enter the body exactly once if the holder releases.
+                with writer(selected, True, False) as (transaction, _):
+                    execute(holder, "START TRANSACTION")
+                    row(holder, "CALL core_acquire_writer(%s)", (False,))
+                    release = Timer(4, holder.rollback)
+                    release.start()
+                    try:
+                        with transaction:
+                            pass
+                    finally:
+                        release.join()
+
+                for wait, defer in ((True, False), (False, False), (True, True)):
+                    with (
+                        self.subTest(selected=selected, wait=wait, defer=defer),
+                        writer(selected, wait, defer) as (transaction, refused),
+                    ):
+                        execute(holder, "START TRANSACTION")
+                        row(holder, "CALL core_acquire_writer(%s)", (False,))
+                        try:
+                            with (
+                                self.assertRaises(TransactionAdmissionBusy) as failed,
+                                transaction,
+                            ):
+                                self.fail("The blocked native writer entered the transaction body")
+                            self.assertTrue(refused(failed.exception))
+                            self.assertFalse(refused(TransactionAdmissionBusy("foreign")))
+                        finally:
+                            holder.rollback()
+
+                with (
+                    writer(selected, True, True) as (transaction, refused),
+                    session_lock(holder, self.operator.database, "initialization"),
+                ):
+                    with self.assertRaises(TransactionAdmissionBusy) as failed, transaction:
+                        self.fail("The writer entered during maintenance")
+                    self.assertTrue(refused(failed.exception))
+
+                with writer(selected, True, False) as (transaction, refused):
+                    with self.assertRaises(TransactionError) as failed, transaction:
+                        raise TransactionAdmissionBusy("Application body error")
+                    self.assertNotIsInstance(failed.exception, TransactionAdmissionBusy)
+                    self.assertFalse(refused(failed.exception))
+
+            damaged = self.owner(cleanup=False)
+            try:
+                isolated = replace(provider, resources=damaged)
+                with (
+                    patch.object(connections, "reset_runtime_connection", side_effect=OSError),
+                    self.assertRaises(TransactionOutcomeUnknownError),
+                    isolated.phase_session() as phase,
+                ):
+                    execute(holder, "START TRANSACTION")
+                    row(holder, "CALL core_acquire_writer(%s)", (False,))
+                    try:
+                        with (
+                            self.assertRaises(TransactionAdmissionBusy) as failed,
+                            phase.admitted_transaction(defer_unstarted=True),
+                        ):
+                            self.fail("The blocked writer entered the body")
+                        self.assertTrue(phase.writer_admission_refused(failed.exception))
+                    finally:
+                        holder.rollback()
+                self.assertFalse(phase.closed_cleanup_confirmed)
+            finally:
+                with suppress(CoreStorageUnavailable):
+                    damaged.close()
+
     def test_revision_only_selected_owner_keeps_full_per_writer_auditing(self):
         from unittest.mock import patch
 

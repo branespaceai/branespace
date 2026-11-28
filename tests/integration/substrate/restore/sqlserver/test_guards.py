@@ -14,6 +14,93 @@ from tests.support.substrate.sqlserver import (
 
 
 class SQLServerAvailabilityGuardTests(SelectedSQLServerFixture):
+    def test_native_writer_contention_distinguishes_timeout_release_and_nowait(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from branespace.data_layer.sqlserver.database.connection import open_connection
+        from branespace.data_layer.sqlserver.database.locks import session_lock
+        from branespace.data_layer.sqlserver.database.statements import execute, row
+        from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionError,
+        )
+
+        def writer(owner):
+            if hasattr(owner, "admission_transaction"):
+                return owner.admission_transaction()
+            return owner.admitted_transaction(defer_unstarted=True)
+
+        def attempt(*, wait=True, defer=False):
+            entered = False
+            with self.storage.phase_session(wait_for_locks=wait) as owner:
+                try:
+                    with owner.admitted_transaction(defer_unstarted=defer):
+                        entered = True
+                except TransactionAdmissionBusy as error:
+                    self.assertTrue(owner.writer_admission_refused(error))
+                    self.assertFalse(owner.writer_admission_refused(TransactionAdmissionBusy()))
+            self.assertTrue(owner.closed_cleanup_confirmed)
+            return entered
+
+        at_row = Event()
+        original = SQLServerUnitOfWork._acquire_writer_gate
+
+        def observe_gate(manager, *, nonblocking):
+            at_row.set()
+            return original(manager, nonblocking=nonblocking)
+
+        with (
+            open_connection(self.native.owner) as holder,
+            ThreadPoolExecutor(max_workers=1) as workers,
+        ):
+            execute(holder, "BEGIN TRANSACTION")
+            try:
+                row(
+                    holder,
+                    "SELECT singleton FROM core_write_serialization WITH (TABLOCKX,HOLDLOCK)",
+                )
+                self.assertFalse(attempt(wait=False))
+                self.assertFalse(attempt(wait=False, defer=True))
+                for entry in (self.storage.session, self.storage.phase_session):
+                    with (
+                        self.assertRaises(TransactionAdmissionBusy),
+                        entry(wait_for_locks=False) as owner,
+                        writer(owner),
+                    ):
+                        self.fail("An independently locked writer entered")
+                self.assertFalse(attempt())
+                with patch.object(SQLServerUnitOfWork, "_acquire_writer_gate", observe_gate):
+                    waiting = workers.submit(attempt)
+                    self.assertTrue(at_row.wait(10))
+                    with self.assertRaises(TimeoutError):
+                        waiting.result(timeout=4)
+            finally:
+                execute(holder, "ROLLBACK TRANSACTION")
+            self.assertTrue(waiting.result(timeout=10))
+            with session_lock(holder, "dbo", "initialization"):
+                self.assertFalse(attempt())
+            self.assertTrue(attempt())
+            for entry in (self.storage.session, self.storage.phase_session):
+                with (
+                    self.assertRaises(TransactionError) as caught,
+                    entry(wait_for_locks=False) as owner,
+                ):
+                    with writer(owner):
+                        pass
+                    execute(holder, "BEGIN TRANSACTION")
+                    try:
+                        row(
+                            holder,
+                            "SELECT singleton FROM core_write_serialization WITH (TABLOCKX,HOLDLOCK)",
+                        )
+                        with writer(owner):
+                            self.fail("An independently locked writer entered")
+                    finally:
+                        execute(holder, "ROLLBACK TRANSACTION")
+                self.assertIs(type(caught.exception), TransactionError)
+
     def test_phase_getters_are_local_but_native_exit_still_rejects_mutation(self):
         from contextlib import nullcontext
 

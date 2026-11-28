@@ -13,6 +13,7 @@ from branespace.data_layer.sqlserver.database.connection import (
     SQLServerConnection,
     SQLServerDestination,
     allow_migration_statements,
+    writer_row_timeout,
 )
 from branespace.data_layer.sqlserver.transactions import ownership
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
@@ -73,6 +74,27 @@ class _Native:
 
 
 class SQLServerConnectionOwnershipTests(unittest.TestCase):
+    def test_writer_row_timeout_preserves_observation_and_restores_the_driver(self):
+        import pyodbc
+
+        with (
+            patch.object(pyodbc, "Connection", _Native),
+            patch.object(_Native, "timeout", 5, create=True),
+            self.owner.borrow(self.destination) as connection,
+        ):
+            transport = connection._lease.connection._transport
+            self.assertFalse(connection._observation_disabled)
+            with writer_row_timeout(connection, wait_for_locks=True):
+                self.assertGreater(transport.timeout, 5)
+            self.assertEqual(transport.timeout, 5)
+            with writer_row_timeout(connection, wait_for_locks=False):
+                self.assertEqual(transport.timeout, 5)
+            transport.timeout = 0
+            with writer_row_timeout(connection, wait_for_locks=True):
+                self.assertEqual(transport.timeout, 0)
+            self.assertFalse(connection._observation_disabled)
+            self.assertFalse(connection._lease._transport.observation_exposed)
+
     def setUp(self):
         from branespace.data_layer.common.transactions.schema_current import (
             maintenance as schema_maintenance,
@@ -122,41 +144,120 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
             allow_migration_statements(operator)
         self.assertEqual(native.timeout, 5)
 
-    def test_provider_factories_withhold_failed_native_cleanup_and_preserve_body(self):
+    @contextmanager
+    def proof_provider(self, *, retain):
         from contextlib import suppress
 
         from branespace.data_layer.sqlserver.agents.composition import provider as composition
         from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
-        from .fixture import assert_provider_cleanup_boundary
-
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
         history = CoreHistoryAdmission(identity, identity.history_id)
+        resources = ownership.SQLServerRuntimeConnections(self.destination, retain=retain)
+        provider = composition.SQLServerConversationProofProvider(
+            self.destination, identity.store_id, expected_history=history, connections=resources
+        )
+        try:
+            with patch.object(
+                composition, "require_current_session_admission", return_value=history
+            ):
+                yield provider
+        finally:
+            with suppress(CoreStorageUnavailable):
+                resources.close()
+
+    def test_provider_factories_withhold_failed_native_cleanup_and_preserve_body(self):
+        from .fixture import assert_provider_cleanup_boundary
 
         @contextmanager
         def open_session(entry, readonly):
-            resources = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
-            provider = composition.SQLServerConversationProofProvider(
-                self.destination, identity.store_id, expected_history=history, connections=resources
-            )
-            try:
-                with (
-                    patch.object(
-                        composition, "require_current_session_admission", return_value=history
-                    ),
-                    getattr(provider, entry)(readonly=readonly) as yielded,
-                ):
-                    session = getattr(yielded, "_session", yielded)
+            with (
+                self.proof_provider(retain=False) as provider,
+                getattr(provider, entry)(readonly=readonly) as yielded,
+            ):
+                session = getattr(yielded, "_session", yielded)
 
-                    def fail_close():
-                        self.native[-1].close = Mock(side_effect=OSError("native close failed"))
+                def fail_close():
+                    self.native[-1].close = Mock(side_effect=OSError("native close failed"))
 
-                    yield session, fail_close
-            finally:
-                with suppress(CoreStorageUnavailable):
-                    resources.close()
+                yield session, fail_close
 
         assert_provider_cleanup_boundary(self, open_session)
+
+    def test_direct_writer_refusal_requires_confirmed_provider_cleanup(self):
+        from branespace.data_layer.sqlserver.transactions import unit_of_work
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionError,
+            TransactionOutcomeUnknownError,
+        )
+
+        self.enterContext(patch.object(unit_of_work, "in_transaction", return_value=False))
+        self.enterContext(patch.object(unit_of_work, "execute"))
+        self.enterContext(
+            patch.object(
+                SQLServerUnitOfWork, "_acquire_writer_gate", return_value={"singleton": -1}
+            )
+        )
+        for entry in ("session", "phase_session"):
+            for retain in (True, False):
+                for fault, expected in (
+                    ("clean", TransactionAdmissionBusy),
+                    ("release", TransactionOutcomeUnknownError),
+                    ("retire", TransactionOutcomeUnknownError),
+                    ("forged", TransactionError),
+                    ("stale", TransactionError),
+                ):
+                    with (
+                        self.subTest(entry=entry, retain=retain, fault=fault),
+                        self.proof_provider(retain=retain) as provider,
+                        self.assertRaises(expected) as caught,
+                        getattr(provider, entry)(wait_for_locks=False) as yielded,
+                    ):
+                        session = getattr(yielded, "_session", yielded)
+                        manager = session.transactions
+                        if fault == "retire":
+                            manager.retire = Mock(return_value=False)
+                        if fault == "release":
+                            if retain:
+                                provider.connections._reset = Mock(
+                                    side_effect=OSError("reset failed")
+                                )
+                            else:
+                                self.native[-1].close = Mock(side_effect=OSError("close failed"))
+                        if fault == "forged":
+                            raise TransactionAdmissionBusy("Unrelated borrower exception")
+                        writer = (
+                            session.admission_transaction()
+                            if entry == "session"
+                            else yielded.admitted_transaction(defer_unstarted=True)
+                        )
+                        try:
+                            with writer:
+                                self.fail("A refused writer entered")
+                        except TransactionAdmissionBusy as refused:
+                            original = refused
+                            if fault == "stale":
+                                with (
+                                    patch.object(
+                                        manager, "_owns_read_admission", return_value=False
+                                    ),
+                                    patch.object(
+                                        unit_of_work,
+                                        "in_transaction",
+                                        side_effect=ValueError("next read"),
+                                    ),
+                                    self.assertRaises(ValueError),
+                                    manager.coherent_read(),
+                                ):
+                                    self.fail("Next native read was unavailable")
+                            raise
+                    self.assertIs(type(caught.exception), expected)
+                    if fault == "clean":
+                        self.assertIs(caught.exception, original)
+                        self.assertTrue(session._fact_cleanup_receipt.confirmed)
+                    else:
+                        self.assertFalse(session._fact_cleanup_receipt.confirmed)
 
     @contextmanager
     def open_connection(self, destination, *, strict_cleanup, cleanup_receipt=None):

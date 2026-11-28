@@ -4,12 +4,36 @@ from contextlib import contextmanager
 from hashlib import sha256
 from threading import get_ident
 
+from pymysql import DatabaseError
+from pymysql.constants import ER
+from pymysql.cursors import DictCursor
+
+from branespace.data_layer.mysql.database.connection import writer_row_timeout
 from branespace.data_layer.mysql.database.statements import row
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 
 class MySQLNamespaceBusy(CoreStorageUnavailable):
     """A different MySQL session holds the requested namespace lock."""
+
+
+def acquire_writer_row(connection, *, fail_if_busy):
+    """Return False only for a native lock refusal from the fixed, read-only lock procedure."""
+    with (
+        writer_row_timeout(connection, wait_for_locks=not fail_if_busy),
+        connection.cursor(DictCursor) as cursor,
+    ):
+        try:
+            cursor.execute("CALL core_acquire_writer(%s)", (fail_if_busy,))
+        except DatabaseError as error:
+            # 3572 is ER_LOCK_NOWAIT, not defined in PyMySQL's ER constants.
+            if error.args and error.args[0] in (ER.LOCK_WAIT_TIMEOUT, ER.LOCK_DEADLOCK, 3572):
+                return False
+            raise
+        if cursor.fetchone() != {"singleton": 1}:
+            raise TransactionError("Core write serialization is unavailable.")
+        return True
 
 
 class _SessionLock:

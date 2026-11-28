@@ -81,6 +81,7 @@ class SQLiteUnitOfWork(AtomicCommands):
         self._uncertain = False
         self._retired = False
         self._acknowledged_commit = False
+        self._write_generation = 0
         self._scope = self._read_token = None
         self._storage_phase = None
         self._phase_guard = None
@@ -225,6 +226,8 @@ class SQLiteUnitOfWork(AtomicCommands):
 
     def _execute_owned_transaction(self, statement):
         """Authorize one exact native boundary on an uncached owned transport."""
+        if statement == "BEGIN":
+            self._unstarted_refusal = None
         actions = {
             "BEGIN": "BEGIN",
             "BEGIN IMMEDIATE": "BEGIN",
@@ -251,6 +254,12 @@ class SQLiteUnitOfWork(AtomicCommands):
                 raise TransactionScopeError("The owner transaction boundary was not observed.")
             self._phase_transaction = object() if actions[statement] == "BEGIN" else None
             return result
+        except sqlite3.OperationalError as error:
+            # The authorizer consumed this specific BEGIN before SQLite raised.
+            # The outer writer also verifies its native error code and unchanged state.
+            if statement == "BEGIN IMMEDIATE" and self._transaction_permit is None:
+                self._unstarted_refusal = error
+            raise
         finally:
             self._transaction_permit = None
 
@@ -328,6 +337,7 @@ class SQLiteUnitOfWork(AtomicCommands):
     @publishes_storage_changes
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
+        self._unstarted_refusal = None
         if type(defer_unstarted) is not bool:
             raise TransactionScopeError("Invalid SQLite writer admission option.")
         if self._retired:
@@ -356,13 +366,16 @@ class SQLiteUnitOfWork(AtomicCommands):
                 except sqlite3.OperationalError as error:
                     if (
                         (
-                            defer_unstarted
+                            error is self._unstarted_refusal
                             or (not begin_attempted and type(error) is SQLiteWriterAdmissionTimeout)
+                            or (defer_unstarted and self._phase_guard is None and begin_attempted)
                         )
                         and initial_changes is not None
                         and unchanged_contention(native, error, initial_changes)
                     ):
                         self._unstarted_refusal = error
+                    else:
+                        self._unstarted_refusal = None
                     raise
                 yield from self._transaction(admission)
             except BaseException as primary_error:
@@ -397,6 +410,7 @@ class SQLiteUnitOfWork(AtomicCommands):
         return queued_writer(self._connection, defer_unstarted=defer_unstarted)
 
     def _transaction(self, admission: _WriterAdmission | None) -> Iterator[TransactionScope]:
+        self._write_generation += 1
         scope = _SQLiteTransactionScope(manager=self, connection=self._connection)
         self._scope = scope
         self.observations.clear()

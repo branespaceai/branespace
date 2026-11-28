@@ -246,9 +246,22 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
                 replace(query, limit=limit)
 
     def test_snapshot_and_exact_object_custody_are_required(self):
-        request, query, _, _ = self.ready()
+        _, query, _, _ = self.ready()
         with self.query_session(query) as session:
-            store = session.message_vectors
+            transactions, store = session.transactions, session.message_vectors
+            self.assertEqual(
+                transactions._vector_query_binding,
+                (query.generation, query.authorization_digest, query.vector_space),
+            )
+        self.assertIsNone(transactions._vector_query_binding)
+        with self.assertRaises(TransactionScopeError):
+            store.search_native(query)
+        interrupted = RuntimeError("Interrupted vector query")
+        with self.assertRaises(RuntimeError) as raised, self.query_session(query) as session:
+            transactions, store = session.transactions, session.message_vectors
+            raise interrupted
+        self.assertIs(raised.exception, interrupted)
+        self.assertIsNone(transactions._vector_query_binding)
         with self.assertRaises(TransactionScopeError):
             store.search_native(query)
         with (

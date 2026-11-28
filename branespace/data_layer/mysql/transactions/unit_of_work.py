@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from threading import get_ident
 
-from pymysql import Connection, DatabaseError
+from pymysql import Connection
 from pymysql.constants.SERVER_STATUS import SERVER_STATUS_IN_TRANS
 
 from branespace.data_layer.common.transactions import AtomicCommands
@@ -17,7 +17,11 @@ from branespace.data_layer.mysql.database.change_tracking import (
     capture_mutation_profile,
     writer_profile_dependencies,
 )
-from branespace.data_layer.mysql.database.locks import MySQLNamespaceBusy, session_lock
+from branespace.data_layer.mysql.database.locks import (
+    MySQLNamespaceBusy,
+    acquire_writer_row,
+    session_lock,
+)
 from branespace.data_layer.mysql.database.statements import execute, row
 from branespace.data_layer.mysql.transactions.observations import NativeCustodyObservations
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
@@ -31,6 +35,9 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 _WRITER_PROFILE_READERS = capture_mutation_profile, writer_profile_dependencies
+_WRITER_ROW = acquire_writer_row
+_MAINTENANCE_ROW = row
+_MAINTENANCE_LOCK = session_lock
 
 
 class _MySQLScope(TransactionScope):
@@ -39,6 +46,7 @@ class _MySQLScope(TransactionScope):
         self.connection = manager._connection
         self.thread_id = get_ident()
         self.outcome = "active"
+        self.admission_refusal = None
         self.native_observation = None
         self.native_transaction_replaced = False
         self.native_context_changed = False
@@ -62,6 +70,7 @@ class MySQLUnitOfWork(AtomicCommands):
         self._reading = False
         self._read_thread: int | None = None
         self._uncertain = False
+        self._unstarted_refusal = None
         self._next_savepoint = 0
         self._write_generation = 0
         self._admission_step = None
@@ -177,6 +186,7 @@ class MySQLUnitOfWork(AtomicCommands):
         )
 
     def _require_idle(self) -> None:
+        self._unstarted_refusal = None
         if self._observation_retired:
             raise TransactionScopeError("The MySQL observation participant has been retired.")
         if self._uncertain:
@@ -315,10 +325,14 @@ class MySQLUnitOfWork(AtomicCommands):
     def _begin_serialized_writer(self, fail_if_busy):
         execute(self._connection, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         execute(self._connection, "START TRANSACTION")
-        # This procedure takes one row lock. It writes no data.
-        record = row(self._connection, "CALL core_acquire_writer(%s)", (fail_if_busy,))
-        if record is None:
-            raise TransactionError("Core write serialization is unavailable.")
+        if not acquire_writer_row(self._connection, fail_if_busy=fail_if_busy):
+            self._refuse_writer("Core write admission is busy.", acquire_writer_row is _WRITER_ROW)
+
+    def _refuse_writer(self, message, proven):
+        if not proven:
+            raise TransactionError(message)
+        self._scope.admission_refusal = TransactionAdmissionBusy(message)
+        raise self._scope.admission_refusal
 
     def _admit_writer(self, defer_unstarted):
         fail_if_busy = defer_unstarted or not self._wait_for_locks
@@ -331,8 +345,7 @@ class MySQLUnitOfWork(AtomicCommands):
         if custody["owner"] is None or custody["owner"] == custody["current"]:
             return
         if fail_if_busy:
-            error = TransactionAdmissionBusy if defer_unstarted else TransactionError
-            raise error("Core schema maintenance excludes writes.")
+            self._refuse_writer("Core schema maintenance excludes writes.", row is _MAINTENANCE_ROW)
 
         # A cold runtime connection audits under the same lock as maintenance.
         # Drop the unentered writer before waiting so an actual restorer can
@@ -351,7 +364,10 @@ class MySQLUnitOfWork(AtomicCommands):
             ) as guard:
                 self._begin_serialized_writer(False)
         except MySQLNamespaceBusy:
-            raise TransactionError("Core schema maintenance excludes writes.") from None
+            self._refuse_writer(
+                "Core schema maintenance excludes writes.",
+                guard is None and session_lock is _MAINTENANCE_LOCK,
+            )
         except BaseException:
             if guard is None or guard.failed:
                 self._uncertain = True
@@ -397,14 +413,12 @@ class MySQLUnitOfWork(AtomicCommands):
                     "MySQL rollback could not be confirmed."
                 ) from None
             scope.outcome = "rolled_back"
-            if (
-                defer_unstarted
-                and not entered
-                and isinstance(primary, DatabaseError)
-                and primary.args[0] in (1205, 1213, 3572)
-            ):
-                self._unstarted_refusal = TransactionAdmissionBusy("Core write admission is busy.")
-                raise self._unstarted_refusal from None
+            if not entered and primary is scope.admission_refusal:
+                if self._uncertain:
+                    raise TransactionRollbackOutcomeUnknownError(
+                        "MySQL writer admission cleanup could not be confirmed."
+                    ) from None
+                self._unstarted_refusal = primary
             if entered and isinstance(primary, TransactionAdmissionBusy):
                 raise TransactionError("Transaction body failed after admission.") from None
             raise

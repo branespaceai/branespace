@@ -3,9 +3,11 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
@@ -31,6 +33,7 @@ from tests.integration.agents.function_tool_preparation.storage import (
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
     _NativeFactsFixture,
 )
+from tests.integration.agents.function_tools.storage.test_typed import ContendedTypedDispatchFixture
 from tests.integration.relevance.storage import fixture as selected_records
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.support.agents.inputs.routing import persist_synthetic_router
@@ -187,7 +190,32 @@ class OracleQueuedRoutingTests(QueuedRoutingContract, OracleRestoreFixture):
     reopen = _NativeFactsFixture.reopen
 
 
-class RefusedPromptWriterContract:
+class RefusedPromptWriterContract(ContendedTypedDispatchFixture):
+    def reopen(self):
+        return self.storage
+
+    def external_writer(self):
+        operator = self.provider(operator=True)
+
+        @contextmanager
+        def hold():
+            with operator.session() as session, session.transaction():
+                if self.record_engine == "postgresql":
+                    # This synthetic blocker must outlive two normal 5s waits.
+                    session._connection.execute(
+                        "SET LOCAL idle_in_transaction_session_timeout = '30s'"
+                    ).close()
+                yield
+
+        return hold
+
+    def test_approved_local_tool_dispatches_once_after_external_writer_refusal(self):
+        holder = self.external_writer()
+        with patch.object(self, "provider", self.storage, create=True):
+            for refusals in (1, 2):
+                with self.subTest(refusals=refusals):
+                    self.exercise_contended_marker(holder, refusals=refusals)
+
     def test_refused_queue_writer_preserves_inflight_history_and_publication_fence(self):
         changes = self.storage.local_changes
         before = changes.capture(())
@@ -242,6 +270,21 @@ class RefusedPromptWriterContract:
 
 
 class SQLiteRefusedWriterTests(RefusedPromptWriterContract, unittest.TestCase):
+    def external_writer(self):
+        import sqlite3
+
+        @contextmanager
+        def hold():
+            # A separate native connection bypasses the process-local writer queue.
+            with closing(sqlite3.connect(self.storage.path)) as connection:
+                connection.execute("BEGIN IMMEDIATE").close()
+                try:
+                    yield
+                finally:
+                    connection.rollback()
+
+        return hold
+
     def setUp(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(home)
@@ -253,6 +296,62 @@ class SQLiteRefusedWriterTests(RefusedPromptWriterContract, unittest.TestCase):
             owner.admitted_read() as (_, history),
         ):
             self.history = history
+
+    def test_external_writer_release_near_deadline_enters_once(self):
+        from threading import Event
+
+        waiting = Event()
+        bodies = []
+
+        def enter():
+            with self.storage.phase_session() as owner:
+                waiting.set()
+                with (
+                    owner.admitted_transaction() as (session, _, _),
+                    closing(session._connection.execute("PRAGMA busy_timeout")) as cursor,
+                ):
+                    bodies.append(cursor.fetchone()[0])
+            return owner.closed_cleanup_confirmed
+
+        hold = self.external_writer()
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            with hold():
+                waiter = workers.submit(enter)
+                self.assertTrue(waiting.wait(5))
+                with self.assertRaises(TimeoutError):
+                    waiter.result(timeout=4)
+            self.assertTrue(waiter.result(timeout=5))
+        self.assertEqual(bodies, [5000])
+
+    def test_busy_without_native_begin_observation_cannot_be_retried(self):
+        import sqlite3
+
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        original = SQLiteUnitOfWork._execute_owned_transaction
+        busy = sqlite3.OperationalError("failed before entering SQLite")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+
+        def interrupt(manager, statement):
+            if statement == "BEGIN IMMEDIATE":
+                raise busy
+            return original(manager, statement)
+
+        with patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", interrupt):
+            for defer in (True, False):
+                with (
+                    self.subTest(defer=defer),
+                    self.assertRaises(ConversationStorageError),
+                    self.storage.phase_session() as owner,
+                ):
+                    try:
+                        with owner.admitted_transaction(defer_unstarted=defer):
+                            self.fail("A writer entered its body after an unverified refusal")
+                    except sqlite3.OperationalError as error:
+                        self.assertIs(error, busy)
+                        self.assertFalse(owner.writer_admission_refused(error))
+                        raise
 
 
 class PostgreSQLRefusedWriterTests(
@@ -270,6 +369,59 @@ class MySQLRefusedWriterTests(
 class OracleRefusedWriterTests(
     RefusedPromptWriterContract, selected_records.SelectedOracleRecordFixture
 ):
+    def test_used_writer_cannot_release_a_new_or_replayed_refusal(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionError
+
+        @contextmanager
+        def writer(borrower, phased):
+            if phased:
+                with borrower.admitted_transaction(defer_unstarted=True) as (session, scope, _):
+                    yield session, scope
+            else:
+                with borrower.transaction() as scope:
+                    yield borrower, scope
+
+        hold = self.external_writer()
+        for provider in (self.storage, replace(self.storage, connection_owner=None)):
+            for phased in (False, True):
+                open_borrower = provider.phase_session if phased else provider.session
+                with self.subTest(pooled=provider is self.storage, phased=phased):
+                    with (
+                        hold(),
+                        self.assertRaises(TransactionAdmissionBusy),
+                        open_borrower(wait_for_locks=False) as fresh,
+                        writer(fresh, phased),
+                    ):
+                        self.fail("An occupied writer entered its body")
+                    for replay in (False, True):
+                        with (
+                            self.subTest(replay=replay),
+                            self.assertRaises(TransactionError) as rejected,
+                            open_borrower(wait_for_locks=False) as borrower,
+                        ):
+                            if replay:
+                                with (
+                                    hold(),
+                                    self.assertRaises(TransactionAdmissionBusy) as previous,
+                                    writer(borrower, phased),
+                                ):
+                                    self.fail("An occupied writer entered its body")
+                            with writer(borrower, phased) as (session, scope):
+                                event = session.events.append_in_current_transaction(
+                                    scope=scope,
+                                    event_type="fixture.writer.acknowledged",
+                                    actor_id=None,
+                                    source="fixture",
+                                    payload={},
+                                )
+                            if replay:
+                                raise previous.exception
+                            with hold(), writer(borrower, phased):
+                                self.fail("The second writer entered its body")
+                        self.assertIs(type(rejected.exception), TransactionError)
+                        with provider.session(readonly=True) as session, session.read_snapshot():
+                            self.assertEqual(session.events.get_event(event.id), event)
+
     def test_external_writer_row_refusal_preserves_proof_through_cleanup(self):
         from threading import Event
         from unittest.mock import patch

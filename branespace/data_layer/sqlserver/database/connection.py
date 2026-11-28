@@ -13,6 +13,7 @@ from branespace.kernel.ports.agents.conversation_storage import ConversationStor
 # Pooling can preserve native session locks and SET state across logical closes.
 # The adapter always owns and closes one physical session.
 pyodbc.pooling = False
+_QUERY_TIMEOUT_SECONDS = 5
 
 
 def native_driver_available():
@@ -420,6 +421,38 @@ def _configure_session(connection):
                 break
 
 
+@contextmanager
+def writer_row_timeout(connection, *, wait_for_locks):
+    """Let the server acknowledge its five-second lock timeout before ODBC cancels the query."""
+    from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
+
+    if not wait_for_locks:
+        yield
+        return
+    lease = connection._lease if type(connection) is LeaseConnection else None
+    if lease is not None:
+        connection._require_live()
+    native = connection if lease is None else lease.connection
+    if type(native) is SQLServerConnection:
+        native._require_borrower()
+        transport = native._transport
+    else:
+        transport = native
+    if type(transport) is not pyodbc.Connection or transport.timeout != _QUERY_TIMEOUT_SECONDS:
+        yield
+        return
+    try:
+        transport.timeout = _QUERY_TIMEOUT_SECONDS + 2
+        yield
+    finally:
+        try:
+            transport.timeout = _QUERY_TIMEOUT_SECONDS
+        except BaseException:
+            if lease is not None:
+                lease.cleanup_failed()
+            raise
+
+
 def allow_migration_statements(connection):
     """Permit long statements on a dedicated migration handle; lock deadlines remain in force."""
     if connection._runtime_owned:
@@ -482,7 +515,7 @@ def open_connection(
             autocommit=True,
             timeout=5,
         )
-        native.timeout = 5
+        native.timeout = _QUERY_TIMEOUT_SECONDS
         version = native.getinfo(pyodbc.SQL_DRIVER_VER)
         if tuple(int(part) for part in version.split(".")[:2]) < (18, 1):
             raise ConversationStorageError(

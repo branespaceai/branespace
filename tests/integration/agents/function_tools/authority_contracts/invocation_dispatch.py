@@ -13,6 +13,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
+    TransactionError,
     TransactionOutcomeUnknownError,
 )
 
@@ -184,10 +185,12 @@ class DispatchAdmissionChecks:
                 "admitted_transaction",
                 side_effect=TransactionAdmissionBusy(),
             ) as admission,
-            self.assertRaises(TransactionAdmissionBusy) as caught,
+            self.assertRaises(TransactionError) as caught,
         ):
             self.journal.mark_dispatch_started(seal, retry_storage_admission=True)
         admission.assert_called_once()
+        self.assertIs(type(caught.exception), TransactionError)
+        self.assertIs(caught.exception.__cause__, admission.side_effect)
         self.assertFalse(self.journal.dispatch_storage_refused(seal, caught.exception))
         self.assertEqual(self.records(), (reserved,))
 

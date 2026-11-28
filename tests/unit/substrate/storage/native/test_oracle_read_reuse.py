@@ -236,19 +236,15 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
         first.close.assert_called_once()
 
     def test_only_confirmed_native_prebody_busy_returns_the_physical_connection(self):
-        from types import SimpleNamespace
-
-        from oracledb import DatabaseError
-
         from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
         first = self.clean_call()
         first.rollback = Mock()
         first.cursor = MagicMock()
 
-        def native_execute(sql, *_args, **_options):
+        def native_execute(sql, *_args, **options):
             if "core_write_serialization" in sql:
-                raise DatabaseError(SimpleNamespace(code=54))
+                options["status"].getvalue.return_value = -3
 
         cursor = first.cursor.return_value
         cursor.__enter__.return_value = cursor
@@ -630,6 +626,7 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
 
         def session(connection, *_args, **_kwargs):
             return SimpleNamespace(
+                _connection=connection,
                 transactions=self.unit(connection),
                 _expected_revision=pins["expected_revision"],
                 _expected_history=pins["expected_history"],

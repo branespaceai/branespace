@@ -13,6 +13,133 @@ from tests.integration.substrate.restore.native.fixture import PostgreSQLRestore
     "requires explicitly supplied disposable PostgreSQL",
 )
 class PostgreSQLConnectionOwnerTests(PostgreSQLRestoreFixture):
+    def test_full_writer_wait_and_statement_budget_survive_external_row_contention(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from time import monotonic, sleep
+
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+
+        provider = self.provider(self.enroll())
+        budgets = (
+            "SELECT current_setting('lock_timeout') AS lock, "
+            "current_setting('statement_timeout') AS statement"
+        )
+
+        def enter():
+            with (
+                provider.phase_session() as owner,
+                owner.admitted_transaction() as (session, _scope, _facts),
+            ):
+                observed = session._connection.execute(budgets).fetchone()
+            return observed, owner.closed_cleanup_confirmed
+
+        with open_connection(self.operator) as holder, ThreadPoolExecutor(1) as threads:
+            holder.execute("BEGIN")
+            holder.execute("SELECT singleton FROM core_write_serialization FOR UPDATE")
+            result = threads.submit(enter)
+            try:
+                deadline = monotonic() + 3
+                while not holder.execute(
+                    "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted "
+                    "AND pg_backend_pid()=ANY(pg_blocking_pids(pid))) AS waiting"
+                ).fetchone()["waiting"]:
+                    if monotonic() > deadline:
+                        self.fail("PostgreSQL writer never reached the held singleton")
+                    sleep(0.01)
+                # Release after the invalid shortened deadline, within the normal five seconds.
+                sleep(4.7)
+            finally:
+                holder.execute("ROLLBACK")
+            self.assertEqual(result.result(timeout=4), ({"lock": "5s", "statement": "5s"}, True))
+            holder.execute("SET statement_timeout='870ms'; SET lock_timeout='250ms'")
+            manager = PostgreSQLUnitOfWork(holder)
+            with manager.transaction():
+                self.assertEqual(
+                    holder.execute(budgets).fetchone(), {"lock": "250ms", "statement": "870ms"}
+                )
+
+    def test_only_native_admission_refusals_with_confirmed_rollback_are_retryable(self):
+        from unittest.mock import patch
+
+        from psycopg import Connection
+        from psycopg.errors import LockNotAvailable, QueryCanceled
+
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionOutcomeUnknownError,
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        provider = self.provider(self.enroll())
+        execute = Connection.execute
+
+        def lose_rollback(connection, query, *args, **kwargs):
+            result = execute(connection, query, *args, **kwargs)
+            if query == "ROLLBACK":
+                raise OSError("lost native rollback acknowledgement")
+            return result
+
+        def fail_savepoint(connection, query, *args, **kwargs):
+            if isinstance(query, str) and query.startswith("SAVEPOINT brane_owner_"):
+                raise LockNotAvailable("failure after acquiring the singleton")
+            return execute(connection, query, *args, **kwargs)
+
+        with open_connection(self.operator) as holder:
+            for held in (
+                "SELECT singleton FROM core_write_serialization FOR UPDATE",
+                "SELECT pg_advisory_xact_lock(hashtextextended("
+                "'branespace.core-initialization:'||current_schema(),0))",
+            ):
+                with self.subTest(held=held):
+                    holder.execute("BEGIN")
+                    holder.execute(held)
+                    try:
+                        with provider.phase_session(wait_for_locks=False) as owner:
+                            with (
+                                self.assertRaises(TransactionAdmissionBusy) as refused,
+                                owner.admitted_transaction(),
+                            ):
+                                self.fail("external owner admitted a second writer")
+                            self.assertTrue(owner.writer_admission_refused(refused.exception))
+                            self.assertFalse(
+                                owner.writer_admission_refused(TransactionAdmissionBusy())
+                            )
+                        self.assertTrue(owner.closed_cleanup_confirmed)
+                        with (
+                            self.assertRaises(TransactionOutcomeUnknownError),
+                            provider.phase_session(wait_for_locks=False) as owner,
+                        ):
+                            with (
+                                patch.object(Connection, "execute", lose_rollback),
+                                self.assertRaises(
+                                    TransactionRollbackOutcomeUnknownError
+                                ) as unknown,
+                                owner.admitted_transaction(),
+                            ):
+                                self.fail("external owner admitted a second writer")
+                            self.assertFalse(owner.writer_admission_refused(unknown.exception))
+                    finally:
+                        holder.execute("ROLLBACK")
+
+        with provider.phase_session() as owner:
+            with (
+                patch.object(Connection, "execute", fail_savepoint),
+                self.assertRaises(LockNotAvailable) as failure,
+                owner.admitted_transaction(defer_unstarted=True),
+            ):
+                self.fail("savepoint failure reached writer")
+            self.assertFalse(owner.writer_admission_refused(failure.exception))
+        with provider.phase_session() as owner:
+            with (
+                self.assertRaises(QueryCanceled) as cancelled,
+                owner.admitted_transaction() as (session, _scope, _facts),
+            ):
+                session._connection.execute("SET LOCAL statement_timeout='10ms'")
+                session._connection.execute("SELECT pg_sleep(1)")
+            self.assertFalse(owner.writer_admission_refused(cancelled.exception))
+
     def test_closed_event_factory_denies_native_release_loss_without_replaying_commit(self):
         from unittest.mock import patch
 

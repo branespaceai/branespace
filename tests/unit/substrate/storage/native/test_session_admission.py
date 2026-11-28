@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.data_layer.common.transactions.phase.refusal import confirmed_writer_refusal
 from branespace.data_layer.sqlite.database.manager import connect_database
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryStore, read_current_admission
 from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
@@ -22,7 +23,13 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     CoreStoreIdentity,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionCommittedCleanupError,
+    TransactionError,
+    TransactionOutcomeUnknownError,
+    TransactionScopeError,
+)
 
 _ADAPTERS = (
     ("oracle", "Oracle"),
@@ -30,6 +37,112 @@ _ADAPTERS = (
     ("sqlserver", "SQLServer"),
     ("postgresql", "PostgreSQL"),
 )
+
+
+class WriterRefusalTests(unittest.TestCase):
+    def setUp(self):
+        self.busy = TransactionAdmissionBusy()
+        self.manager = SimpleNamespace(
+            _connection=object(),
+            _unstarted_refusal=self.busy,
+            _scope=None,
+            _uncertain=False,
+            _write_generation=0,
+        )
+        self.session = SimpleNamespace(
+            transactions=self.manager, _connection=self.manager._connection
+        )
+        self.cleanup = SimpleNamespace(confirmed=False)
+
+    def test_same_unused_manager_refusal_waits_for_positive_close(self):
+        with (
+            self.assertRaises(TransactionAdmissionBusy) as caught,
+            confirmed_writer_refusal(self.cleanup, SimpleNamespace) as borrower,
+        ):
+            with borrower.guard(self.session):
+                raise self.busy
+            self.assertIsNone(self.manager._unstarted_refusal)
+            self.cleanup.confirmed = True
+        self.assertIs(caught.exception, self.busy)
+        with (
+            self.assertRaises(TransactionError) as reused,
+            confirmed_writer_refusal(self.cleanup, SimpleNamespace) as borrower,
+            borrower.guard(self.session),
+        ):
+            raise self.busy
+        self.assertIs(type(reused.exception), TransactionError)
+
+    def test_unproven_borrower_refusals_are_ordinary_errors(self):
+        class DerivedBusy(TransactionAdmissionBusy):
+            pass
+
+        derived = DerivedBusy()
+        for reason, target, field, value, error in (
+            (
+                "foreign error",
+                self.manager,
+                "_unstarted_refusal",
+                TransactionAdmissionBusy(),
+                self.busy,
+            ),
+            ("subclass", self.manager, "_unstarted_refusal", derived, derived),
+            ("changed manager", self.session, "transactions", SimpleNamespace(), self.busy),
+            ("changed connection", self.session, "_connection", object(), self.busy),
+            ("retargeted manager", self.manager, "_connection", object(), self.busy),
+            ("active scope", self.manager, "_scope", object(), self.busy),
+            ("uncertain", self.manager, "_uncertain", True, self.busy),
+            ("previous writer", self.manager, "_write_generation", 1, self.busy),
+        ):
+            with self.subTest(reason=reason):
+                with (
+                    self.assertRaises(TransactionError) as caught,
+                    confirmed_writer_refusal(self.cleanup, SimpleNamespace) as borrower,
+                    ExitStack() as changes,
+                    borrower.guard(self.session),
+                ):
+                    # Keep the substitution in place until the guard checks its borrower.
+                    changes.enter_context(patch.object(target, field, value))
+                    raise error
+                self.assertIs(type(caught.exception), TransactionError)
+
+    def test_unconfirmed_close_preserves_uncertainty_and_control_exceptions(self):
+        for error in (
+            None,
+            OSError(),
+            TransactionOutcomeUnknownError(),
+            TransactionCommittedCleanupError(),
+            KeyboardInterrupt(),
+        ):
+            with self.subTest(error=type(error)):
+                self.manager._unstarted_refusal = self.busy
+                self.cleanup.confirmed = False
+                expected = (
+                    TransactionOutcomeUnknownError
+                    if error is None or type(error) is OSError
+                    else type(error)
+                )
+                with (
+                    self.assertRaises(expected) as caught,
+                    confirmed_writer_refusal(self.cleanup, SimpleNamespace) as borrower,
+                ):
+                    with borrower.guard(self.session):
+                        raise self.busy
+                    if error is not None:
+                        self.cleanup.confirmed = True
+                        raise error
+                self.assertFalse(self.cleanup.confirmed)
+                if expected is type(error):
+                    self.assertIs(caught.exception, error)
+                else:
+                    self.assertIs(caught.exception.__cause__, error or self.busy)
+
+    def test_unentered_guard_preserves_checkout_refusal(self):
+        with (
+            self.assertRaises(TransactionAdmissionBusy) as caught,
+            confirmed_writer_refusal(self.cleanup, SimpleNamespace),
+        ):
+            raise self.busy
+        self.assertIs(caught.exception, self.busy)
 
 
 class SessionParticipantBoundaryTests(unittest.TestCase):

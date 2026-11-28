@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from threading import get_ident
 
-from pyodbc import Connection, DatabaseError
+from pyodbc import Connection
 
 from branespace.data_layer.common.transactions import AtomicCommands
 from branespace.data_layer.common.transactions.connections import publishes_storage_changes
@@ -14,9 +14,16 @@ from branespace.data_layer.common.transactions.connections.leased_handles import
 from branespace.data_layer.common.transactions.observations import TransactionObservations
 from branespace.data_layer.common.transactions.phase import require_read_observation
 from branespace.data_layer.sqlserver.database.change_tracking import change_tracking_eligible
-from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
-from branespace.data_layer.sqlserver.database.locks import admit_core_write, session_lock
-from branespace.data_layer.sqlserver.database.statements import execute, native_error_number, row
+from branespace.data_layer.sqlserver.database.connection import (
+    SQLServerConnection,
+    writer_row_timeout,
+)
+from branespace.data_layer.sqlserver.database.locks import (
+    _MaintenanceAdmissionBusy,
+    admit_core_write,
+    session_lock,
+)
+from branespace.data_layer.sqlserver.database.statements import execute, row
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
@@ -30,6 +37,7 @@ _CONTEXT_SQL = (
     "DB_ID() AS database_id,USER_ID() AS user_id,SUSER_SID() AS login_sid,"
     "SCHEMA_NAME() AS namespace"
 )
+_MAINTENANCE_ADMISSION = admit_core_write
 _READ_STATE_SQL = (
     "CURRENT_TRANSACTION_ID() AS transaction_id,@@TRANCOUNT AS nesting,"
     "XACT_STATE() AS state,s.transaction_isolation_level AS isolation,"
@@ -92,6 +100,7 @@ class SQLServerUnitOfWork(AtomicCommands):
         self._uncertain = False
         self._next_savepoint = 0
         self._write_generation = 0
+        self._unstarted_refusal = None
         self._admission_step = None
         native = (
             connection.native_for_validation()
@@ -126,6 +135,7 @@ class SQLServerUnitOfWork(AtomicCommands):
             and getattr(self, "_closed_writer_lifetime", None) is None
         )
         self._retired = True
+        self._unstarted_refusal = None
         self._retire_read()
         return clean
 
@@ -206,6 +216,7 @@ class SQLServerUnitOfWork(AtomicCommands):
     def _require_idle_local(self) -> None:
         """Local owner checks; native admission remains the caller's obligation."""
         self._require_live()
+        self._unstarted_refusal = None
         if self._read_retired:
             raise TransactionScopeError("The SQLServer read participant has been retired.")
         if self._uncertain:
@@ -460,6 +471,7 @@ class SQLServerUnitOfWork(AtomicCommands):
         self._scope = scope
         self.observations.clear()
         entered = False
+        native_busy = False
         try:
             execute(self._connection, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             execute(self._connection, "BEGIN TRANSACTION")
@@ -470,7 +482,16 @@ class SQLServerUnitOfWork(AtomicCommands):
             )
             if record is None:
                 raise TransactionError("Core write serialization is unavailable.")
-            admit_core_write(self._connection, record["namespace"], defer_unstarted=defer_unstarted)
+            if record.get("singleton") == -1:
+                native_busy = True
+                raise TransactionError("The SQL Server writer row is busy.")
+            try:
+                admit_core_write(
+                    self._connection, record["namespace"], defer_unstarted=defer_unstarted
+                )
+            except _MaintenanceAdmissionBusy:
+                native_busy = admit_core_write is _MAINTENANCE_ADMISSION
+                raise
             identity = tuple(
                 record[key] for key in ("transaction_id", "nesting", "state", "isolation")
             )
@@ -500,16 +521,15 @@ class SQLServerUnitOfWork(AtomicCommands):
                     "SQLServer rollback could not be confirmed."
                 ) from None
             scope.outcome = "rolled_back"
-            if (
-                defer_unstarted
-                and not entered
-                and isinstance(primary, DatabaseError)
-                and native_error_number(primary) in (1205, 1222)
-            ):
+            if not entered and native_busy:
                 self._unstarted_refusal = TransactionAdmissionBusy("Core write admission is busy.")
                 raise self._unstarted_refusal from None
-            if entered and isinstance(primary, TransactionAdmissionBusy):
-                raise TransactionError("Transaction body failed after admission.") from None
+            if isinstance(primary, TransactionAdmissionBusy):
+                if entered:
+                    raise TransactionError("Transaction body failed after admission.") from None
+                raise TransactionError(
+                    "SQL Server writer refusal has no admission proof."
+                ) from None
             raise
         else:
             try:
@@ -562,14 +582,18 @@ class SQLServerUnitOfWork(AtomicCommands):
             # The singleton is a heap with a nonclustered key. Lock the whole
             # one-row table so allocation cannot need an X conversion behind
             # another waiter's intent lock.
-            return row(
-                self._connection,
-                "SELECT singleton," + _CONTEXT_SQL + ","
-                "CURRENT_TRANSACTION_ID() AS transaction_id,@@TRANCOUNT AS nesting,"
-                "XACT_STATE() AS state,s.transaction_isolation_level AS isolation "
-                "FROM core_write_serialization WITH (TABLOCKX,HOLDLOCK) "
-                "CROSS JOIN sys.dm_exec_sessions s WHERE singleton=1 AND s.session_id=@@SPID",
-            )
+            with writer_row_timeout(self._connection, wait_for_locks=not nonblocking):
+                return row(
+                    self._connection,
+                    "DECLARE @gate int; BEGIN TRY SELECT @gate=singleton "
+                    "FROM core_write_serialization WITH (TABLOCKX,HOLDLOCK) WHERE singleton=1; "
+                    "END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN (1205,1222) THROW; "
+                    "SET @gate=-1; END CATCH; "
+                    "SELECT @gate AS singleton," + _CONTEXT_SQL + ","
+                    "CURRENT_TRANSACTION_ID() AS transaction_id,@@TRANCOUNT AS nesting,"
+                    "XACT_STATE() AS state,s.transaction_isolation_level AS isolation "
+                    "FROM sys.dm_exec_sessions s WHERE s.session_id=@@SPID AND @gate IS NOT NULL",
+                )
         finally:
             if type(previous_timeout) is int and previous_timeout >= -1:
                 try:

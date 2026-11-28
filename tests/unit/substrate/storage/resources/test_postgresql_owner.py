@@ -8,6 +8,7 @@ import importlib.util
 import tempfile
 import unittest
 from contextlib import nullcontext, suppress
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -154,6 +155,125 @@ class PostgreSQLConnectionOwnerTests(unittest.TestCase):
         self.natives.append(native)
         self.options.append(options)
         return native
+
+    def test_session_reports_only_current_writer_refusal_after_confirmed_release(self):
+        from uuid import uuid4
+
+        from psycopg.errors import LockNotAvailable
+
+        from branespace.data_layer.postgresql.agents.composition import provider as composition
+        from branespace.data_layer.postgresql.agents.composition import session as session_module
+        from branespace.kernel.domain.substrate.storage import (
+            CoreHistoryAdmission,
+            CoreStoreIdentity,
+        )
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionError,
+            TransactionOutcomeUnknownError,
+        )
+
+        def configure(native):
+            execute = native.execute
+            native.row_locked = True
+
+            def query(statement, parameters=None, *, prepare=None):
+                if str(statement).startswith("SELECT singleton") and native.row_locked:
+                    native.info.transaction_status = self.status.INERROR
+                    raise LockNotAvailable("synthetic native writer contention")
+                reply = execute(statement, parameters)
+                sql = reply.statement
+                if sql.startswith("BEGIN ISOLATION LEVEL READ COMMITTED"):
+                    reply.nextset = lambda: True
+                    reply.fetchone = lambda: {"writer_statement_budget": None}
+                elif sql.startswith("SELECT pg_try_advisory"):
+                    reply.fetchone = lambda: {"admitted": True}
+                elif sql.startswith("SELECT singleton"):
+                    reply.fetchone = lambda: {"singleton": 1, "transaction_id": "7"}
+                elif sql.startswith("SHOW transaction_read_only"):
+                    reply.fetchone = lambda: {"transaction_read_only": "on"}
+                elif "pg_current_xact_id()" in sql:
+                    reply.fetchone = lambda: {
+                        "transaction_id": "7",
+                        "writes": 0,
+                        "tracking": True,
+                        "isolation": "repeatable read",
+                        "readonly": "on",
+                        "dml_only": True,
+                        "snapshot": "fixture",
+                    }
+                elif sql == "COMMIT":
+                    reply.statusmessage = "COMMIT"
+                return reply
+
+            native.execute = query
+
+        self.configure = configure
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+        history = CoreHistoryAdmission(identity, identity.history_id)
+        for module in (composition, session_module):
+            self.enterContext(
+                patch.object(module, "require_current_session_admission", return_value=history)
+            )
+        for pooled, phase, outcome in product(
+            (False, True),
+            (False, True),
+            ("clean", "retirement", "close", "later_read", "later_write", "prior_write"),
+        ):
+            with self.subTest(pooled=pooled, phase=phase, outcome=outcome):
+                resources = self.owner()
+                provider = composition.PostgreSQLConversationProofProvider(
+                    resources.destination,
+                    identity.store_id,
+                    expected_history=history,
+                    connection_owner=resources if pooled else None,
+                )
+                entry = provider.phase_session if phase else provider.session
+                refused = None
+                with self.assertRaises(TransactionError) as raised, entry() as owner:
+                    session = owner._session if phase else owner
+                    boundary = owner.admitted_transaction if phase else owner.transaction
+                    native = self.natives[-1]
+                    if outcome == "prior_write":
+                        native.row_locked = False
+                        with session.transaction():
+                            pass
+                        native.row_locked = True
+                    try:
+                        with boundary():
+                            self.fail("The refused writer entered its body")
+                    except TransactionAdmissionBusy as error:
+                        refused = error
+                        if phase and outcome != "prior_write":
+                            self.assertTrue(owner.writer_admission_refused(error))
+                            self.assertFalse(
+                                owner.writer_admission_refused(TransactionAdmissionBusy())
+                            )
+                        if outcome == "retirement":
+                            session.transactions._retire_observation()
+                        elif outcome == "close":
+                            native.close_error = OSError("native close failure")
+                            if pooled:
+                                session._connection.add_notice_handler(lambda _: None)
+                        elif outcome in ("later_read", "later_write"):
+                            native.row_locked = False
+                            with (
+                                session.read_snapshot()
+                                if outcome == "later_read"
+                                else session.transaction()
+                            ):
+                                pass
+                        raise
+                self.assertIsNotNone(refused)
+                if outcome == "clean":
+                    self.assertIs(raised.exception, refused)
+                elif outcome in ("retirement", "close"):
+                    self.assertIsInstance(raised.exception, TransactionOutcomeUnknownError)
+                else:
+                    self.assertIs(type(raised.exception), TransactionError)
+                self.assertEqual(session._fact_cleanup_receipt.confirmed, outcome == "clean")
+                if phase:
+                    self.assertEqual(owner.closed_cleanup_confirmed, outcome == "clean")
 
     def test_private_closed_read_profile_reuses_without_generic_reset_and_revokes_old_handles(self):
         def context(native):

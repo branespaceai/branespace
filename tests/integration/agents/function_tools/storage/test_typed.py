@@ -3,6 +3,7 @@
 import json
 import os
 import unittest
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import datetime
 from unittest.mock import patch
@@ -24,8 +25,14 @@ from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperati
 from branespace.kernel.domain.tools.agent.authority.read_authority import (
     TypedToolReadAuthorityScope,
 )
-from branespace.kernel.domain.tools.agent.execution.operations import RunToolLimits
+from branespace.kernel.domain.tools.agent.execution.operations import (
+    TOOL_INVOCATION_DISPATCH_EVENT,
+    TOOL_INVOCATION_RESERVED_EVENT,
+    TOOL_INVOCATION_SETTLED_EVENT,
+    RunToolLimits,
+)
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
     TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
@@ -234,6 +241,81 @@ class SelectedTypedFixture(journal_fixture.SelectedJournalFixture):
             deadline=authority.DEADLINE,
             now=authority.NOW,
         )
+
+
+class ContendedTypedDispatchFixture(SelectedTypedFixture):
+    def exercise_contended_marker(self, hold_writer, *, refusals):
+        self.arrange()
+        self.parents.update(approval_id=str(uuid4()), challenge_id=str(uuid4()))
+        self.prepare_execution()
+        writer = self.journal._selected_writer
+        attempts, refused = [], []
+
+        @contextmanager
+        def contended_writer(operation, approval, *, settlement=False):
+            if operation != "tool_dispatch_marker":
+                with writer(operation, approval, settlement=settlement) as phase:
+                    yield phase
+                return
+            if not attempts:
+                holder.enter_context(hold_writer())
+            attempts.append(approval)
+            try:
+                with writer(operation, approval, settlement=settlement) as phase:
+                    yield phase
+            except ToolDispatchStorageBusy as error:
+                self.assertIsInstance(error.__cause__, TransactionAdmissionBusy)
+                refused.append(error)
+                if len(refused) == refusals:
+                    # The production journal can only retry after the native
+                    # writer refused entry and confirmed its cleanup.
+                    holder.close()
+                raise
+
+        with (
+            ExitStack() as holder,
+            patch.object(self.journal, "_selected_writer", contended_writer),
+        ):
+            result = self.invoke()
+        self.assertEqual(len(refused), refusals)
+        self.assertEqual(attempts, [self.approved, self.approved])
+        succeeded = refusals == 1
+        if succeeded:
+            self.assertEqual(result.observation.payload["settlement"], "succeeded")
+            self.assertEqual(self.release()[-1]["kind"], "success")
+        else:
+            self.assertEqual(
+                result.observation.payload["diagnostic_code"], "local_storage_busy_before_dispatch"
+            )
+            self.assertEqual(result.observation.payload["effect_certainty"], "no_effect")
+            self.assertEqual(self.release()[-1]["diagnostic_code"], "dispatch_not_started")
+        with self.assertRaises(execution.ToolCustodyError):
+            self.invoke()
+        self.assertEqual(len(self.provider_calls), int(succeeded))
+        with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+            (record,) = reader.tool_invocations.list_for_run(self.parents["run_id"])
+            self.assertEqual(record.dispatch is not None, succeeded)
+            self.assertEqual(
+                record.settlement["settlement"], result.observation.payload["settlement"]
+            )
+            expected_events = [TOOL_INVOCATION_RESERVED_EVENT, TOOL_INVOCATION_SETTLED_EVENT]
+            if succeeded:
+                expected_events.insert(1, TOOL_INVOCATION_DISPATCH_EVENT)
+            invocation_id = record.reservation.payload["invocation_id"]
+            self.assertEqual(
+                [
+                    event.event_type
+                    for event in reader.events.list_events()
+                    if event.event_type
+                    in {
+                        TOOL_INVOCATION_RESERVED_EVENT,
+                        TOOL_INVOCATION_DISPATCH_EVENT,
+                        TOOL_INVOCATION_SETTLED_EVENT,
+                    }
+                    and event.payload["invocation_id"] == invocation_id
+                ],
+                expected_events,
+            )
 
 
 class SelectedTypedContract(SelectedTypedFixture):

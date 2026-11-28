@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
     TransactionError,
     TransactionRollbackOutcomeUnknownError,
@@ -18,6 +19,41 @@ from branespace.kernel.ports.substrate.transactions import (
 
 @unittest.skipUnless(importlib.util.find_spec("pyodbc"), "requires the optional SQL Server driver")
 class SQLServerOutcomeLifetimeTests(unittest.TestCase):
+    def test_only_lock_statement_refusal_confirms_a_clean_prebody_result(self):
+        from pyodbc import ProgrammingError
+
+        driver_error = ProgrammingError("42000", "synthetic unrelated timeout (1222)")
+        with (
+            patch.object(self.module, "admit_core_write", side_effect=driver_error),
+            self.assertRaises(ProgrammingError) as raised,
+            self.owner.transaction(defer_unstarted=True),
+        ):
+            self.fail("Unacknowledged admission entered the body")
+        self.assertIs(raised.exception, driver_error)
+        self.assertIsNone(self.owner._unstarted_refusal)
+        with (
+            patch.object(self.module, "admit_core_write", side_effect=TransactionAdmissionBusy),
+            self.assertRaises(TransactionError) as raised,
+            self.owner.transaction(defer_unstarted=True),
+        ):
+            self.fail("An unverified refusal entered the body")
+        self.assertIs(type(raised.exception), TransactionError)
+        with self.assertRaises(TransactionError) as raised, self.owner.transaction():
+            raise TransactionAdmissionBusy("synthetic body refusal")
+        self.assertIs(type(raised.exception), TransactionError)
+        self.assertIsNone(self.owner._unstarted_refusal)
+
+    def test_lost_rollback_after_gate_refusal_stays_unknown(self):
+        self.failure = "IF @@TRANCOUNT>0 ROLLBACK TRANSACTION"
+        with (
+            patch.object(self.owner, "_acquire_writer_gate", return_value={"singleton": -1}),
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            self.owner.transaction(),
+        ):
+            self.fail("An unconfirmed rollback entered the body")
+        self.assertIsNone(self.owner._unstarted_refusal)
+        self.assert_uncertain_cannot_be_caught_to_reuse()
+
     def setUp(self):
         from branespace.data_layer.sqlserver.transactions import unit_of_work
 

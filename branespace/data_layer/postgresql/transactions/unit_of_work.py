@@ -7,8 +7,7 @@ from contextlib import contextmanager, suppress
 from threading import get_ident
 from uuid import uuid4
 
-from psycopg import Connection, sql
-from psycopg.errors import LockNotAvailable
+from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.common.transactions import AtomicCommands
@@ -22,6 +21,8 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScope,
     TransactionScopeError,
 )
+
+from .writer_admission import WriterLockRefused, acquire_writer, begin_writer
 
 
 class _PostgreSQLTransactionScope(TransactionScope):
@@ -51,6 +52,7 @@ class PostgreSQLUnitOfWork(AtomicCommands):
         self.observations = TransactionObservations(self._observation_witness)
         self._scope: _PostgreSQLTransactionScope | None = None
         self._next_savepoint = 0
+        self._write_generation = 0
 
     def _require_structure_revision(self, revision):
         from branespace.data_layer.common.transactions.connections.leased_handles import (
@@ -192,41 +194,21 @@ class PostgreSQLUnitOfWork(AtomicCommands):
             )
         if self._connection.info.transaction_status != TransactionStatus.IDLE:
             raise TransactionError("Cannot start a nested PostgreSQL transaction.")
-        self._connection.execute("BEGIN ISOLATION LEVEL READ COMMITTED")
         scope = _PostgreSQLTransactionScope(self)
         self._scope = scope
         self.observations.clear()
         body_started = False
+        admission_refusal = None
+        self._unstarted_refusal = None
         try:
-            # A session-level exclusive owner retains this gate across native
-            # table replacement. The ordinary writer row cannot survive DROP.
-            # Transaction ownership releases this shared lock on every outcome.
-            if self._namespace_pin is None:
-                admitted = self._connection.execute(
-                    "SELECT pg_try_advisory_xact_lock_shared(hashtextextended("
-                    "'branespace.core-initialization:' || current_schema(), 0)) AS admitted"
-                ).fetchone()
-                if admitted is None or not admitted["admitted"]:
-                    error = TransactionAdmissionBusy if defer_unstarted else TransactionError
-                    raise error("Core schema maintenance excludes writes.")
-                row = self._connection.execute(
-                    "SELECT singleton,pg_catalog.pg_current_xact_id()::text AS transaction_id "
-                    "FROM core_write_serialization WHERE singleton = 1 FOR UPDATE"
-                    + (" NOWAIT" if defer_unstarted else "")
-                ).fetchone()
-            else:
-                # The closed refresh owner has an immutable admitted namespace.
-                # The server routine obtains the same two locks, in order,
-                # before returning the writer identity in one round trip.
-                row = self._connection.execute(
-                    sql.SQL("SELECT admitted,singleton,transaction_id FROM {}(%s)").format(
-                        sql.Identifier(self._namespace_pin.namespace, "core_admit_refresh_writer")
-                    ),
-                    (self._namespace_pin.namespace,),
-                ).fetchone()
-                if row is not None and row["admitted"] is not True:
-                    error = TransactionAdmissionBusy if defer_unstarted else TransactionError
-                    raise error("Core schema maintenance excludes writes.")
+            restore_statement_budget = begin_writer(self._connection)
+            try:
+                row = acquire_writer(
+                    self._connection, self._namespace_pin, defer_unstarted=defer_unstarted
+                )
+            except WriterLockRefused as exc:
+                admission_refusal = exc
+                raise
             if row is None:
                 raise TransactionError("Core write serialization is unavailable.")
             if type(row["singleton"]) is not int or row["singleton"] != 1:
@@ -235,8 +217,12 @@ class PostgreSQLUnitOfWork(AtomicCommands):
                 raise TransactionError("Core writer transaction identity is unavailable.")
             scope.native_transaction_id = row["transaction_id"]
             scope.rollback_savepoint = "brane_owner_" + uuid4().hex
-            self._connection.execute(f"SAVEPOINT {scope.rollback_savepoint}")
+            savepoint = f"SAVEPOINT {scope.rollback_savepoint}"
+            if restore_statement_budget:
+                savepoint += "; SET LOCAL statement_timeout = '5s'"
+            self._connection.execute(savepoint)
             body_started = True
+            self._write_generation += 1
             yield scope
             self.require_command_success(scope)
             if not self._uncertain:
@@ -272,9 +258,9 @@ class PostgreSQLUnitOfWork(AtomicCommands):
                     "PostgreSQL rollback could not be confirmed."
                 ) from exc
             scope.outcome = "rolled_back"
-            if defer_unstarted and not body_started and type(primary) is LockNotAvailable:
-                self._unstarted_refusal = TransactionAdmissionBusy("Core write admission is busy.")
-                raise self._unstarted_refusal from primary
+            if primary is admission_refusal:
+                self._unstarted_refusal = TransactionAdmissionBusy(str(primary))
+                raise self._unstarted_refusal from primary.__cause__
             if defer_unstarted and body_started and isinstance(primary, TransactionAdmissionBusy):
                 raise TransactionError("Transaction body failed after admission.") from primary
             raise primary
@@ -494,6 +480,8 @@ def postgresql_read_snapshot(
             )
     if connection.info.transaction_status != TransactionStatus.IDLE:
         raise TransactionError("Cannot start a nested PostgreSQL read snapshot.")
+    if transactions is not None:
+        transactions._unstarted_refusal = None
     connection.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
     try:
         yield

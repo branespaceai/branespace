@@ -816,26 +816,27 @@ class PostgreSQLConversationStorageTests(ConversationStorageContract, unittest.T
         import shutil
 
         from branespace.data_layer.postgresql.database import migrations
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.data_layer.postgresql.runtime import provider_selection
 
-        with self.provider.session(readonly=True) as reader, reader.read_snapshot():
-            history = reader.history.current()
-        directory = self.home / "migrations"
-        package = "branespace.data_layer.postgresql.migrations"
-        resources = migrations.resources.files
-        shutil.copytree(resources(package), directory, ignore=shutil.ignore_patterns("__pycache__"))
-        script = next((directory / "conversations").glob("0001_*.sql"))
-        source = script.read_bytes()
+        package = migrations.resources.files("branespace.data_layer.postgresql.migrations")
+        directory = shutil.copytree(package, self.home / "migrations")
+        script = next(directory.glob("*/0001_*.sql"))
+        content = script.read_bytes()
+        with open_connection(self.destination, readonly=True) as connection:
+            # Explicit audits reload package bytes. Sessions pin the loaded adapter until restart.
+            def audit():
+                return provider_selection.require_session_admission(
+                    connection, expected_store_id=self.store_id
+                )
 
-        def selected(name):
-            return directory if name == package else resources(name)
-
-        with patch.object(migrations.resources, "files", selected):
-            script.write_bytes(source + b"\n-- changed packaged content\n")
-            with self.assertRaises(ConversationStorageError), self.reopen().session():
-                pass
-            script.write_bytes(source)
-            with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-                self.assertEqual(reader.history.current(), history)
+            history = audit()
+            with patch.object(migrations.resources, "files", return_value=directory):
+                script.write_bytes(content + b"\n-- changed packaged content\n")
+                with self.assertRaises(ConversationStorageError):
+                    audit()
+                script.write_bytes(content)
+                self.assertEqual(audit(), history)
 
     def test_append_only_is_enforced_by_database(self):
         import psycopg

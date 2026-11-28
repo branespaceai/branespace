@@ -32,6 +32,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommittedCleanupError,
+    TransactionError,
     TransactionOutcomeUnknownError,
 )
 from tests.integration.agents.function_tool_preparation.submissions import (
@@ -453,6 +454,7 @@ class FunctionToolContextFailureClassificationTests(unittest.TestCase):
 
     def test_exact_host_writer_timeout_survives_wrapper_without_exception_prose(self):
         timeout = TransactionAdmissionBusy("private database path")
+        timeout.__context__ = TransactionError("native lock refusal")
         wrapper = RuntimeError("private context")
         wrapper.__context__ = timeout
         for error in (timeout, wrapper):
@@ -467,6 +469,10 @@ class FunctionToolContextFailureClassificationTests(unittest.TestCase):
         wrapper = RuntimeError("private context")
         wrapper.__context__ = unknown
         self.assertIs(type(self.classify(wrapper)), context.FunctionToolTurnContextOutcomeUnknown)
+
+        rejected = TransactionError("writer could not prove a refusal")
+        rejected.__cause__ = unknown
+        self.assertIs(type(self.classify(rejected)), context.FunctionToolTurnContextOutcomeUnknown)
 
     def test_committed_cleanup_failure_cannot_be_reported_as_safe_to_retry(self):
         cleanup = TransactionCommittedCleanupError("private cleanup detail")
@@ -485,10 +491,16 @@ class FunctionToolContextFailureClassificationTests(unittest.TestCase):
         lookalike = type("SQLiteWriterAdmissionTimeout", (RuntimeError,), {})
         cyclic = RuntimeError("private context")
         cyclic.__context__ = cyclic
+        rejected = TransactionError("borrower already did work")
+        rejected.__cause__ = TransactionAdmissionBusy("private queue")
+        wrapped = RuntimeError("private context")
+        wrapped.__cause__ = rejected
         for error in (
             lookalike("private provider"),
             ForeignTimeout("private provider"),
             RuntimeError("SQLite writer admission timed out."),
+            rejected,
+            wrapped,
             cyclic,
         ):
             with self.subTest(error_type=type(error)):

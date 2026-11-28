@@ -18,6 +18,10 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 
+class _MaintenanceAdmissionBusy(TransactionAdmissionBusy):
+    """The native maintenance lock returned an explicit pre-body refusal."""
+
+
 def _lock_key(namespace, purpose):
     return sha256(("branespace:" + namespace + ":" + purpose).encode()).hexdigest()
 
@@ -56,9 +60,7 @@ def admit_core_write(connection, namespace, *, defer_unstarted):
     )["result"]
     if acquired in (0, 1):
         return
-    error = (
-        TransactionAdmissionBusy if acquired in (-1, -3) and defer_unstarted else TransactionError
-    )
+    error = _MaintenanceAdmissionBusy if acquired in (-1, -3) else TransactionError
     raise error("Core schema maintenance excludes writes.")
 
 

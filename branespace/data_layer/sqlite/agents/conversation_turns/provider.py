@@ -12,6 +12,7 @@ from pathlib import Path
 from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkProof
 from branespace.data_layer.common.agent_custody.turns.submission_facts import SubmissionAdapter
 from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
+from branespace.data_layer.common.transactions.phase.refusal import confirmed_writer_refusal
 from branespace.data_layer.sqlite.agents.conversation_turns import composition as _submission_native
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
@@ -24,7 +25,10 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
 from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
     SQLiteProfilePreparationChangeReader,
 )
-from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
+from branespace.data_layer.sqlite.transactions.resources import (
+    SQLiteCleanupReceipt,
+    ordinary_connection,
+)
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
@@ -61,6 +65,7 @@ class SQLiteConversationStorageProvider:
     ) -> Iterator[SQLiteConversationSession]:
         proof = self._no_work_proof.lease(readonly=readonly)
         retirement = []
+        cleanup = SQLiteCleanupReceipt()
         try:
             opener = ordinary_connection(
                 self.path,
@@ -69,11 +74,15 @@ class SQLiteConversationStorageProvider:
                 wait_for_locks=wait_for_locks,
                 statement_cache=False,
                 retirement=retirement,
+                cleanup_receipt=cleanup,
                 expected_identity=self.expected_identity,
                 expected_revision=self.expected_revision,
                 expected_history=self.expected_history,
             )
-            with opener as connection:
+            with (
+                confirmed_writer_refusal(cleanup, SQLiteUnitOfWork) as refusal,
+                opener as connection,
+            ):
                 transactions = SQLiteUnitOfWork(connection)
                 transactions._install_phase_guard()
                 retirement.append(transactions)
@@ -95,7 +104,9 @@ class SQLiteConversationStorageProvider:
                         )
                         session._require_read_participants()
                     session._fact_history = admitted
-                    yield session
+                    session._fact_cleanup_receipt = cleanup
+                    with refusal.guard(session):
+                        yield session
                 finally:
                     transactions._close_phase_guard()
         except DatabaseSessionError, CoreStorageUnavailable, sqlite3.Error:
@@ -105,7 +116,7 @@ class SQLiteConversationStorageProvider:
             proof.fail()
             raise
         else:
-            proof.finish_session(clean=True)
+            proof.finish_session(clean=cleanup.confirmed)
 
     def runtime_catalog_facts(self, *, expected_history=None):
         from branespace.data_layer.common.authorization_journal.catalog.read import read_catalog
@@ -164,7 +175,6 @@ class SQLiteConversationStorageProvider:
         """Open an opaque transport; the first phase owns fresh current admission."""
         from branespace.data_layer.common.transactions.admission import read_history_pin
         from branespace.data_layer.common.transactions.phase import DeferredStorageSession
-        from branespace.data_layer.sqlite.transactions.resources import SQLiteCleanupReceipt
 
         history = read_history_pin(self.expected_history, expected_history)
         identity = self.expected_identity
@@ -192,7 +202,10 @@ class SQLiteConversationStorageProvider:
                 expected_revision=self.expected_revision,
                 expected_history=history,
             )
-            with opener as connection:
+            with (
+                confirmed_writer_refusal(cleanup, SQLiteUnitOfWork) as refusal,
+                opener as connection,
+            ):
                 transactions = SQLiteUnitOfWork(connection)
                 transactions._install_phase_guard()
                 session = SQLiteConversationSession(
@@ -217,7 +230,8 @@ class SQLiteConversationStorageProvider:
                     confirmation_factory=lambda: self.preparation_reader(confirmation=True),
                 )
                 try:
-                    yield owner
+                    with refusal.guard(session):
+                        yield owner
                 finally:
                     owner.close()
                     transactions._close_phase_guard()
@@ -228,7 +242,7 @@ class SQLiteConversationStorageProvider:
             proof.fail(error if cleanup.confirmed is True else None)
             raise
         else:
-            proof.finish_session(clean=True)
+            proof.finish_session(clean=cleanup.confirmed)
 
     def managed_conversation_entry(self, request, *, namespace):
         from branespace.data_layer.common.agent_custody.managed.entry import (

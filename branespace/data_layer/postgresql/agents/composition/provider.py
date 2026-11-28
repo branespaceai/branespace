@@ -8,6 +8,7 @@ from functools import partial
 from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkProof
 from branespace.data_layer.common.agent_custody.turns.submission_facts import SubmissionAdapter
 from branespace.data_layer.common.transactions.fact_retention import retain_session_facts
+from branespace.data_layer.common.transactions.phase.refusal import confirmed_writer_refusal
 from branespace.data_layer.postgresql.agents.composition import session as _submission_native
 from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLCleanupReceipt,
@@ -20,6 +21,7 @@ from branespace.data_layer.postgresql.extensions.preparation_changes import (
 from branespace.data_layer.postgresql.runtime.provider_selection import (
     require_current_session_admission,
 )
+from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageRevision,
@@ -58,15 +60,18 @@ class PostgreSQLConversationProofProvider:
         proof = self._no_work_proof.lease(readonly=readonly)
         cleanup = PostgreSQLCleanupReceipt()
         try:
-            with runtime_connection(
-                self.destination,
-                connection_owner=self.connection_owner,
-                expected_revision=self.expected_revision,
-                expected_history=self.expected_history,
-                readonly=readonly,
-                wait_for_locks=wait_for_locks,
-                cleanup_receipt=cleanup,
-            ) as connection:
+            with (
+                confirmed_writer_refusal(cleanup, PostgreSQLUnitOfWork) as refusal,
+                runtime_connection(
+                    self.destination,
+                    connection_owner=self.connection_owner,
+                    expected_revision=self.expected_revision,
+                    expected_history=self.expected_history,
+                    readonly=readonly,
+                    wait_for_locks=wait_for_locks,
+                    cleanup_receipt=cleanup,
+                ) as connection,
+            ):
                 admitted = require_current_session_admission(
                     connection,
                     expected_store_id=self.expected_store_id,
@@ -83,7 +88,8 @@ class PostgreSQLConversationProofProvider:
                 session._fact_history = admitted
                 session._fact_cleanup_receipt = cleanup
                 cleanup.retirement = session.transactions.retire
-                yield session
+                with refusal.guard(session):
+                    yield session
             if cleanup.confirmed is not True:
                 error = TransactionScopeError if readonly else TransactionOutcomeUnknownError
                 raise error("PostgreSQL storage cleanup is unconfirmed.")
@@ -117,15 +123,18 @@ class PostgreSQLConversationProofProvider:
         proof = self._no_work_proof.lease(readonly=readonly)
         cleanup = PostgreSQLCleanupReceipt()
         try:
-            with runtime_connection(
-                self.destination,
-                connection_owner=self.connection_owner,
-                expected_revision=self.expected_revision,
-                expected_history=self.expected_history,
-                readonly=readonly,
-                wait_for_locks=wait_for_locks,
-                cleanup_receipt=cleanup,
-            ) as connection:
+            with (
+                confirmed_writer_refusal(cleanup, PostgreSQLUnitOfWork) as refusal,
+                runtime_connection(
+                    self.destination,
+                    connection_owner=self.connection_owner,
+                    expected_revision=self.expected_revision,
+                    expected_history=self.expected_history,
+                    readonly=readonly,
+                    wait_for_locks=wait_for_locks,
+                    cleanup_receipt=cleanup,
+                ) as connection,
+            ):
                 session = PostgreSQLConversationSession(
                     connection,
                     self.expected_store_id,
@@ -148,7 +157,8 @@ class PostgreSQLConversationProofProvider:
                     confirmation_factory=self.preparation_reader,
                 )
                 try:
-                    yield owner
+                    with refusal.guard(session):
+                        yield owner
                 finally:
                     owner.close()
             if cleanup.confirmed is not True:

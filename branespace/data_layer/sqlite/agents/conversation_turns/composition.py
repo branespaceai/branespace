@@ -223,11 +223,7 @@ from branespace.data_layer.sqlite.substrate.settings.response_construction_selec
 )
 from branespace.data_layer.sqlite.substrate.settings.store import SQLiteSettingsStore
 from branespace.data_layer.sqlite.substrate.work.queries import SQLiteBackgroundWorkReader
-from branespace.data_layer.sqlite.transactions.admission import (
-    SQLiteWriteAdmissionBusy,
-    defer_unstarted_write,
-    translate_writer_refusal,
-)
+from branespace.data_layer.sqlite.transactions.admission import translate_writer_refusal
 from branespace.data_layer.sqlite.transactions.snapshots import (
     sqlite_observation_phase,
     sqlite_read_snapshot,
@@ -577,18 +573,14 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
 
     @contextmanager
     def _transaction(self, *, defer_unstarted=False):
-        from branespace.data_layer.sqlite.transactions.write_queue import (
-            SQLiteWriterAdmissionTimeout,
-        )
-
         try:
             with ExitStack() as lifetime:
                 try:
                     scope = lifetime.enter_context(
                         self.transactions.transaction(defer_unstarted=defer_unstarted)
                     )
-                except SQLiteWriterAdmissionTimeout as error:
-                    if type(error) is not SQLiteWriterAdmissionTimeout:
+                except sqlite3.OperationalError as error:
+                    if getattr(self.transactions, "_unstarted_refusal", None) is not error:
                         raise
                     raise translate_writer_refusal(self.transactions, error) from error
                 with participant_admission(self, scope):
@@ -600,12 +592,7 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
 
     @contextmanager
     def admission_transaction(self):
-        with ExitStack() as lifetime:
-            try:
-                with defer_unstarted_write(self._connection):
-                    scope = lifetime.enter_context(self._transaction(defer_unstarted=True))
-            except SQLiteWriteAdmissionBusy as error:
-                raise translate_writer_refusal(self.transactions, error.__cause__) from error
+        with self._transaction(defer_unstarted=True) as scope:
             try:
                 yield scope
             except TransactionAdmissionBusy as error:

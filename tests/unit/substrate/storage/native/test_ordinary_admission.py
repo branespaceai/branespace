@@ -1,10 +1,12 @@
 """Actual ordinary boundaries acquire fresh bounded evidence; audits remain explicit."""
 
 import importlib.util
+import sqlite3
 import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -23,6 +25,7 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
     require_current_session_admission,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.storage import (
     CORE_PROVIDER_ADMITTED_EVENT,
@@ -34,7 +37,167 @@ from branespace.kernel.domain.substrate.storage import (
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from tests.unit.substrate.storage.schema import test_current_maintenance as maintenance
+
+
+class SQLiteWriterReleaseTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(directory) / "refusal.sqlite3"
+        self.identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
+        SQLiteCoreStorageBootstrap(self.path).initialize(self.identity)
+        self.holder = self.enterContext(closing(sqlite3.connect(self.path, isolation_level=None)))
+
+    def provider(self, pooled):
+        pool = SQLiteConnectionOwner(self.path) if pooled else None
+        if pool is not None:
+
+            def close_pool():
+                if pool.state().cleanup_failures:
+                    with self.assertRaises(CoreStorageUnavailable):
+                        pool.close()
+                else:
+                    pool.close()
+
+            self.addCleanup(close_pool)
+        return conversation.SQLiteConversationStorageProvider(
+            self.path, expected_identity=self.identity, connection_owner=pool
+        )
+
+    def break_transport_exit(self, stack, pool):
+        from branespace.data_layer.sqlite.database import manager
+
+        target, name = (pool._owner, "_opener") if pool else (manager, "closing")
+        open_transport = getattr(target, name)
+
+        @contextmanager
+        def lost_acknowledgement(*args):
+            try:
+                with open_transport(*args) as connection:
+                    yield connection
+            finally:
+                raise OSError("SQLite transport close was unconfirmed")
+
+        stack.enter_context(patch.object(target, name, lost_acknowledgement))
+
+    @staticmethod
+    def writer(owner, *, phase, defer):
+        if phase:
+            return owner.admitted_transaction(defer_unstarted=defer)
+        return owner.admission_transaction() if defer else owner.transaction()
+
+    def test_refusal_is_retryable_only_after_native_retirement_and_transport_release(self):
+        for pooled, phase, defer, fault in product(
+            (False, True), (False, True), (False, True), (None, "retirement", "transport")
+        ):
+            with (
+                self.subTest(pooled=pooled, phase=phase, defer=defer, fault=fault),
+                ExitStack() as stack,
+            ):
+                provider = self.provider(pooled)
+                pool = provider.connection_owner
+                if fault == "transport":
+                    self.break_transport_exit(stack, pool)
+                entry = provider.phase_session if phase else provider.session
+                expected = TransactionOutcomeUnknownError if fault else TransactionAdmissionBusy
+                refused = None
+                with (
+                    self.assertRaises(expected) as caught,
+                    entry(wait_for_locks=False) as owner,
+                ):
+                    session = owner._session if phase else owner
+                    self.holder.execute("BEGIN IMMEDIATE").close()
+                    stack.callback(self.holder.rollback)
+                    boundary = self.writer(owner, phase=phase, defer=defer)
+                    try:
+                        with boundary:
+                            self.fail("Refused writer entered its body")
+                    except TransactionAdmissionBusy as error:
+                        refused = error
+                        if phase:
+                            self.assertTrue(owner.writer_admission_refused(error))
+                            self.assertFalse(
+                                owner.writer_admission_refused(
+                                    TransactionAdmissionBusy("another writer")
+                                )
+                            )
+                        if fault == "retirement":
+                            stack.enter_context(
+                                patch.object(session.transactions, "retire", return_value=False)
+                            )
+                        if fault == "transport" and pooled:
+                            session._connection._lease.discard()
+                        raise
+                self.assertIsNotNone(refused)
+                self.assertEqual(session._fact_cleanup_receipt.confirmed, fault is None)
+                if phase:
+                    self.assertEqual(owner.closed_cleanup_confirmed, fault is None)
+                if fault is None:
+                    self.assertIs(caught.exception, refused)
+                if pooled and fault == "transport":
+                    self.assertEqual(pool.state().cleanup_failures, 1)
+
+    def test_later_read_or_write_cannot_release_a_replayed_refusal(self):
+        for pooled in (False, True):
+            for phase in (False, True):
+                for writer in (False, True):
+                    with self.subTest(pooled=pooled, phase=phase, writer=writer):
+                        provider = self.provider(pooled)
+                        entry = provider.phase_session if phase else provider.session
+                        with (
+                            self.assertRaises(TransactionError) as caught,
+                            entry(wait_for_locks=False) as owner,
+                        ):
+                            session = owner._session if phase else owner
+                            self.holder.execute("BEGIN IMMEDIATE").close()
+                            try:
+                                boundary = self.writer(owner, phase=phase, defer=True)
+                                with (
+                                    self.assertRaises(TransactionAdmissionBusy) as refused,
+                                    boundary,
+                                ):
+                                    self.fail("Refused writer entered its body")
+                            finally:
+                                self.holder.rollback()
+                            if phase:
+                                next_boundary = (
+                                    owner.admitted_transaction if writer else owner.admitted_read
+                                )
+                            else:
+                                next_boundary = (
+                                    session.transaction if writer else session.read_snapshot
+                                )
+                            with next_boundary():
+                                pass
+                            raise refused.exception
+                        self.assertIs(type(caught.exception), TransactionError)
+                        self.assertFalse(session._fact_cleanup_receipt.confirmed)
+                        if phase:
+                            self.assertFalse(owner.closed_cleanup_confirmed)
+
+    def test_refused_second_writer_cannot_make_previous_work_retryable(self):
+        with (
+            self.assertRaises(TransactionError) as caught,
+            self.provider(True).phase_session(wait_for_locks=False) as owner,
+        ):
+            with owner.admitted_transaction():
+                pass
+            self.holder.execute("BEGIN IMMEDIATE").close()
+            try:
+                with owner.admitted_transaction():
+                    self.fail("An externally blocked second writer entered its body")
+            except TransactionAdmissionBusy as error:
+                self.assertFalse(owner.writer_admission_refused(error))
+                raise
+            finally:
+                self.holder.rollback()
+        self.assertIs(type(caught.exception), TransactionError)
+        self.assertFalse(owner.closed_cleanup_confirmed)
 
 
 class OrdinaryAdmissionTests(unittest.TestCase):

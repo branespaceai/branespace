@@ -21,6 +21,10 @@ from branespace.data_layer.common.transport.security import certificate_bytes
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
+INNODB_LOCK_WAIT_SECONDS = 5
+_READ_TIMEOUT_SECONDS = 5
+_WRITER_REPLY_MARGIN_SECONDS = 2
+
 _RECORD_FIELD_TABLES = frozenset(
     {
         "plugin_record_field_layouts",
@@ -391,6 +395,33 @@ def allow_migration_statements(connection):
 
 
 @contextmanager
+def writer_row_timeout(connection, *, wait_for_locks):
+    """Receive the server's row-lock refusal before PyMySQL closes the socket."""
+    from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
+
+    if type(connection) is LeaseConnection:
+        connection._require_live()
+        native = connection._lease.connection
+    else:
+        native = connection
+    if (
+        not wait_for_locks
+        or type(native) is not pymysql.Connection
+        or native._read_timeout != _READ_TIMEOUT_SECONDS
+    ):
+        yield
+        return
+    # PyMySQL applies its read deadline per packet. Only the waiting lock
+    # statement needs room for the server's deadline check and reply.
+    previous = native._read_timeout
+    native._read_timeout = max(previous, INNODB_LOCK_WAIT_SECONDS + _WRITER_REPLY_MARGIN_SECONDS)
+    try:
+        yield
+    finally:
+        native._read_timeout = previous
+
+
+@contextmanager
 def open_connection(
     destination: MySQLDestination,
     *,
@@ -437,7 +468,7 @@ def open_connection(
             local_infile=False,
             client_flag=CLIENT.FOUND_ROWS,
             connect_timeout=5,
-            read_timeout=5,
+            read_timeout=_READ_TIMEOUT_SECONDS,
             write_timeout=5,
             ssl=context,
             ssl_disabled=destination.local_tcp,
@@ -447,7 +478,7 @@ def open_connection(
         # idempotent readback. INSERT/upsert callers must not equate it to changed rows.
         execute(connection, "SET SESSION time_zone = '+00:00'")
         execute(connection, "SET SESSION transaction_isolation = 'REPEATABLE-READ'")
-        execute(connection, "SET SESSION innodb_lock_wait_timeout = 5")
+        execute(connection, f"SET SESSION innodb_lock_wait_timeout = {INNODB_LOCK_WAIT_SECONDS}")
         execute(connection, "SET SESSION lock_wait_timeout = 5")
         execute(connection, "SET SESSION max_execution_time = 5000")
         facts = row(

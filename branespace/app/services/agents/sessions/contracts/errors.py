@@ -5,22 +5,26 @@ from __future__ import annotations
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommittedCleanupError,
+    TransactionError,
     TransactionOutcomeUnknownError,
 )
 
 
 def preparation_storage_failure(error):
     """Classify a bounded host exception chain without trusting error text."""
-    current, seen, busy = error, set(), False
+    current, seen, outer_transaction_error = error, set(), None
     for _ in range(8):
         if current is None:
-            return "busy" if busy else None
+            return "busy" if outer_transaction_error is TransactionAdmissionBusy else None
         if id(current) in seen:
             break
         seen.add(id(current))
         if isinstance(current, (TransactionOutcomeUnknownError, TransactionCommittedCleanupError)):
             return "outcome_unknown"
-        busy |= type(current) is TransactionAdmissionBusy
+        if outer_transaction_error is None and isinstance(current, TransactionError):
+            # The transaction owner's verdict can retain native diagnostics
+            # or a rejected refusal as its cause. Uncertainty still wins below.
+            outer_transaction_error = type(current)
         current = current.__cause__ or current.__context__
     # A cycle or truncated chain cannot establish a definite capacity failure.
     return None

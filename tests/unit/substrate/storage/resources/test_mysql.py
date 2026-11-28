@@ -1,10 +1,10 @@
 """MySQL runtime ownership with local driver stubs, not native-engine qualification."""
 
 import unittest
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
 import pymysql
@@ -44,6 +44,109 @@ class FakeCursor:
 
     def fetchone(self):
         return next(self._rows)
+
+
+class MySQLWriterAdmissionTests(unittest.TestCase):
+    def test_only_native_writer_lock_refusal_with_acknowledged_rollback_gets_a_receipt(self):
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        for failure, expected in (
+            ("setup", pymysql.DatabaseError),
+            ("lock", TransactionAdmissionBusy),
+            ("receive", pymysql.DatabaseError),
+            ("fetch", pymysql.DatabaseError),
+            ("close", pymysql.DatabaseError),
+            ("maintenance", pymysql.DatabaseError),
+            ("rollback", TransactionRollbackOutcomeUnknownError),
+        ):
+            with self.subTest(failure=failure):
+                self.check_writer_refusal(failure, expected)
+
+    def check_writer_refusal(self, failure, expected):
+        from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+
+        connection = MySQLTestConnection()
+
+        def rollback():
+            if failure == "rollback":
+                raise OSError("Rollback acknowledgement lost")
+            connection.server_status = 2
+
+        @contextmanager
+        def cursor(*_):
+            result = Mock(description=None)
+            writer_row = False
+
+            def execute(statement, *args):
+                nonlocal writer_row
+                writer_row = statement.startswith("CALL core_acquire_writer")
+                if statement == "START TRANSACTION":
+                    connection.server_status = 3
+                if (
+                    failure == "setup"
+                    and statement.startswith("SET TRANSACTION")
+                    or failure == "maintenance"
+                    and "IS_USED_LOCK" in statement
+                    or writer_row
+                    and failure in ("lock", "rollback")
+                ):
+                    raise pymysql.OperationalError(1205, "Lock wait ended")
+                if writer_row and failure == "receive":
+                    raise pymysql.OperationalError(2013, "Connection lost")
+
+            def fetchone():
+                if writer_row and failure == "fetch":
+                    raise pymysql.OperationalError(1205, "Read failed")
+                return {"singleton": 1}
+
+            result.execute.side_effect = execute
+            result.fetchone.side_effect = fetchone
+            try:
+                yield result
+            finally:
+                if writer_row and failure == "close":
+                    raise pymysql.OperationalError(1205, "Cursor cleanup failed")
+
+        connection.cursor_calls.side_effect = cursor
+        connection.rollback = Mock(side_effect=rollback)
+        manager = MySQLUnitOfWork(connection)
+        with (
+            self.assertRaises(expected) as caught,
+            manager.transaction(defer_unstarted=True),
+        ):
+            self.fail("A failed entry reached the writer body")
+        connection.rollback.assert_called_once()
+        if failure == "lock":
+            self.assertIs(manager._unstarted_refusal, caught.exception)
+            with (
+                patch.object(manager, "_begin_serialized_writer", side_effect=ValueError),
+                self.assertRaises(ValueError),
+                manager.transaction(),
+            ):
+                self.fail("An unrelated setup failure entered the body")
+        self.assertIsNone(manager._unstarted_refusal)
+        self.assertEqual(manager._uncertain, failure == "rollback")
+
+    def test_row_wait_read_timeout_changes_only_for_the_adapter_default_and_is_restored(self):
+        connection = pymysql.Connection(defer_connect=True)
+        for initial, wait, during in (
+            (5, True, 7),
+            (5, False, 5),
+            (2, True, 2),
+            (None, True, None),
+        ):
+            with self.subTest(initial=initial, wait=wait):
+                connection._read_timeout = initial
+                with (
+                    self.assertRaises(OSError),
+                    native.writer_row_timeout(connection, wait_for_locks=wait),
+                ):
+                    self.assertEqual(connection._read_timeout, during)
+                    raise OSError("Lost reply")
+                self.assertEqual(connection._read_timeout, initial)
 
 
 class MySQLResourceTests(unittest.TestCase):
@@ -144,6 +247,120 @@ class MySQLResourceTests(unittest.TestCase):
                     resources.close()
 
         assert_provider_cleanup_boundary(self, open_session)
+
+    def test_escaped_writer_refusal_requires_complete_physical_cleanup(self):
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionError,
+            TransactionOutcomeUnknownError,
+        )
+
+        for phase in (False, True):
+            for pooled in (False, True):
+                cases = (
+                    ("clean", TransactionAdmissionBusy),
+                    ("retire", TransactionOutcomeUnknownError),
+                    ("close", TransactionOutcomeUnknownError),
+                    ("later_read", TransactionError),
+                    ("later_write", TransactionError),
+                )
+                if pooled:
+                    cases += (
+                        ("close_clean", TransactionAdmissionBusy),
+                        ("reset", TransactionOutcomeUnknownError),
+                    )
+                for fault, expected in cases:
+                    with self.subTest(phase=phase, pooled=pooled, fault=fault):
+                        self.check_escaped_refusal(phase, pooled, fault, expected)
+
+    def check_escaped_refusal(self, phase, pooled, fault, expected):
+        from branespace.data_layer.mysql.agents.composition import provider as composition
+        from branespace.kernel.domain.substrate.storage import (
+            CoreHistoryAdmission,
+            CoreStoreIdentity,
+        )
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+        history = CoreHistoryAdmission(identity, identity.history_id)
+        resources = connections.MySQLRuntimeConnections(self.destination) if pooled else None
+        provider = MySQLConversationProofProvider(
+            self.destination, identity.store_id, expected_history=history, resources=resources
+        )
+        entry = provider.phase_session if phase else provider.session
+        try:
+            with (
+                patch.object(
+                    composition, "require_current_session_admission", return_value=history
+                ),
+                ExitStack() as stack,
+                self.assertRaises(expected) as outer,
+                entry() as owner,
+            ):
+                session = owner._session if phase else owner
+                manager = session.transactions
+                raw = self.opened[-1]
+                cursor = MagicMock(description=None)
+                cursor.__enter__.return_value = cursor
+
+                def execute(statement, *parameters):
+                    if statement.startswith("START TRANSACTION"):
+                        raw.server_status = 3
+                    if statement.startswith("CALL core_acquire_writer"):
+                        raise pymysql.OperationalError(3572, "NOWAIT")
+
+                cursor.execute.side_effect = execute
+                raw.cursor_calls.side_effect = None
+                raw.cursor_calls.return_value = cursor
+                raw.rollback = lambda: setattr(raw, "server_status", 2)
+                boundary = (
+                    owner.admitted_transaction(defer_unstarted=True)
+                    if phase
+                    else owner.admission_transaction()
+                )
+                with (
+                    self.assertRaises(TransactionAdmissionBusy) as inner,
+                    boundary,
+                ):
+                    self.fail("The held native writer entered the body")
+                self.assertIs(manager._unstarted_refusal, inner.exception)
+                if fault == "reset":
+                    stack.enter_context(
+                        patch.object(connections, "reset_runtime_connection", side_effect=OSError)
+                    )
+                elif fault in ("close", "close_clean"):
+                    if pooled:
+                        resources.changes.invalidate_structure()
+                    if fault == "close":
+                        raw.close_calls.side_effect = OSError("Unconfirmed physical close")
+                elif fault == "retire":
+                    stack.enter_context(
+                        patch.object(manager, "_retire_observation", side_effect=OSError)
+                    )
+                elif fault == "later_read":
+                    read = SimpleNamespace(readonly=True, isolation="REPEATABLE-READ")
+                    with (
+                        patch.object(manager._native_observations, "begin", return_value=read),
+                        patch.object(manager._native_observations, "observe", return_value=read),
+                        manager.read_snapshot(),
+                    ):
+                        pass
+                elif fault == "later_write":
+                    with self.assertRaises(TransactionAdmissionBusy), manager.transaction():
+                        self.fail("The second blocked writer entered the body")
+                raise inner.exception
+            self.assertIs(type(outer.exception), expected)
+            if fault in ("clean", "close_clean"):
+                self.assertIs(outer.exception, inner.exception)
+                self.assertTrue(session._fact_cleanup_receipt.confirmed)
+            if fault == "close_clean":
+                raw.close_calls.assert_called_once()
+            if fault in ("reset", "close", "retire"):
+                self.assertFalse(session._fact_cleanup_receipt.confirmed)
+        finally:
+            if resources is not None:
+                with suppress(CoreStorageUnavailable):
+                    resources.close()
 
     def test_fact_retention_is_owned_by_the_shared_connection_owner(self):
         self.assertIs(self.resources.fact_retention, self.resources._owner.fact_retention)

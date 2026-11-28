@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 
 from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.kernel.ports.substrate.transactions import (
@@ -13,9 +13,8 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionRollbackOutcomeUnknownError,
 )
 
-from .admission import SQLiteWriteAdmissionBusy, defer_unstarted_write, translate_writer_refusal
+from .admission import translate_writer_refusal
 from .unit_of_work import rollback_active_transaction
-from .write_queue import SQLiteWriterAdmissionTimeout
 
 
 @contextmanager
@@ -81,25 +80,17 @@ def sqlite_transaction_utc_timestamp(connection: sqlite3.Connection) -> str:
 def _admitted_writer(transactions, *, defer_unstarted, entry_clock=None):
     """Defer only contention proven to have occurred before writer admission."""
     with ExitStack() as lifetime:
+        transactions._pending_entry_clock = entry_clock
         try:
-            with (
-                defer_unstarted_write(transactions._connection)
-                if defer_unstarted
-                else nullcontext()
-            ):
-                transactions._pending_entry_clock = entry_clock
-                try:
-                    scope = lifetime.enter_context(
-                        transactions.transaction(defer_unstarted=defer_unstarted)
-                    )
-                finally:
-                    transactions._pending_entry_clock = None
-        except SQLiteWriteAdmissionBusy as error:
-            raise translate_writer_refusal(transactions, error.__cause__) from error
-        except SQLiteWriterAdmissionTimeout as error:
+            scope = lifetime.enter_context(
+                transactions.transaction(defer_unstarted=defer_unstarted)
+            )
+        except sqlite3.OperationalError as error:
             if getattr(transactions, "_unstarted_refusal", None) is not error:
                 raise
             raise translate_writer_refusal(transactions, error) from error
+        finally:
+            transactions._pending_entry_clock = None
         try:
             yield scope
         except TransactionAdmissionBusy as error:
