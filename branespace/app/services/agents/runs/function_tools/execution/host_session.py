@@ -602,7 +602,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             with self._lock:
                 self._poisoned = self._frozen = True
                 self._outcome_unknown |= isinstance(
-                    exc, TransactionOutcomeUnknownError
+                    exc, (TransactionOutcomeUnknownError, TransactionCommittedCleanupError)
                 ) or self._callbacks.failure_kind in {
                     "tool_outcome_unknown",
                     "model_outcome_unknown",
