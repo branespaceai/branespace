@@ -718,19 +718,12 @@ results, secrets or context selection cross it.
   camera high above the pivot, looking down over the grid at the home
   distance and keeping the current bearing: the war-table framing, with the
   globe rising from the console.
-- **The instrument bay.** Interactive views from plugins rest in the full
-  scene as instrument tiles seated in round wells along the bottom edge
-  beside the Related dock,
-  each showing its title and attribution behind the glyph of an interactive
-  brane. Clicking a tile projects the view above the bay, capped at about
-  two fifths of the viewport, one at a time; clicking its title or pressing
-  Escape folds it back, and the host's own Expand still opens it
-  full-screen. The scene only tags and dresses the host's articles, so the
-  sandboxed frame never moves in the DOM and stays crisp and untinted. A
-  projected record view is an instrument in hand: a tether runs from the
-  pane's facing edge to the corner of the particle it stands for, the
-  bracket reticle rests on that particle, rack focus keeps it and its
-  relations sharp, and the idle orbit waits until the view folds.
+- **Interactive previews.** Selecting a message or record opens its available
+  plugin card in the lower-right inspector. The card stays mounted in its
+  original host, preserving chart filters and the camera position in 3D scenes.
+  Expand opens the card full-screen. Escape returns from expansion to the
+  inspector, then to the selected source. A native record preview keeps a
+  visual tether to its record particle while it is open.
 - **Lines build themselves.** The HUD leader, the related stack's rail and
   the instrument tether draw in from their origin over the same beat as the
   plate or view they belong to, segment by segment, and a stack tether grows

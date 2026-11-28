@@ -54,8 +54,9 @@ describe("interactive semantic preview", () => {
     cleanup.push(() => { native.dispose(); owner.remove(); });
     const recordViewFor = vi.fn((_record: typeof record): { article?: HTMLElement } | undefined => ({}));
     const openInteractiveRecord = vi.fn((_id: string, _trigger: HTMLElement, _stillSelected: () => boolean) => {});
+    const onInstrumentChange = vi.fn();
     const inspector = new SpatialInspector(root, mode, () => document.createElement("div"), abort.signal, {},
-      { recordViewFor, openInteractiveRecord });
+      { recordViewFor, openInteractiveRecord, onInstrumentChange });
     mode.focus();
     inspector.render(snapshot, { hoveredSatelliteId: record.id }, true);
     expect(recordViewFor).not.toHaveBeenCalled();
@@ -70,14 +71,18 @@ describe("interactive semantic preview", () => {
     expect(openInteractiveRecord).toHaveBeenCalledExactlyOnceWith(record.id, open, expect.any(Function));
     const stillSelected = openInteractiveRecord.mock.calls[0]![2];
     expect(stillSelected()).toBe(true);
+    expect(onInstrumentChange).not.toHaveBeenCalled();
     recordViewFor.mockReturnValue({ article: native.element });
     inspector.render(snapshot, selected, true);
+    inspector.render(snapshot, selected, true);
+    expect(onInstrumentChange).toHaveBeenCalledExactlyOnceWith({ satelliteId: record.id, element: native.element });
     expect(root.parentElement).toBe(native.element);
     expect(frame.parentElement).toBe(native.body);
     expect(native.element.parentElement).toBe(owner);
     expect(open.hidden).toBe(true);
     expect(document.activeElement).toBe(mode);
     inspector.render({ ...snapshot, domainRecordFreshness: "refreshing" }, selected, true);
+    expect(onInstrumentChange).toHaveBeenLastCalledWith(undefined);
     expect(stillSelected()).toBe(false);
     expect(root.parentElement).not.toBe(native.element);
     expect(frame.parentElement).toBe(native.body);
@@ -245,14 +250,14 @@ describe("spatial inspector artifact previews", () => {
     chooser.dispatchEvent(new Event("change"));
     pin();
     expect(file.element.dataset.spatialInstrument).toBe("inspected");
-    expect(cube.element.dataset.spatialInstrument).toBe("tile");
+    expect(cube.element.dataset.spatialInstrument).toBeUndefined();
     expect(document.activeElement).toBe(chooser);
     expect(frame.contentWindow).toBe(frameWindow);
     const expand = file.element.querySelector<HTMLButtonElement>('[aria-label="Expand Document"]')!;
     expand.focus();
     expand.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(onDismiss).toHaveBeenCalledOnce();
-    expect(file.element.dataset.spatialInstrument).toBe("tile");
+    expect(file.element.dataset.spatialInstrument).toBeUndefined();
     expect(root.nextElementSibling).toBe(mode);
     expect(document.activeElement).toBe(mode);
     inspector.render(projection, {}, true);
@@ -263,7 +268,7 @@ describe("spatial inspector artifact previews", () => {
     expect(root.parentElement).toBe(host);
     expect(root.hidden).toBe(false);
     expect(chooser.hidden).toBe(true);
-    expect(file.element.dataset.spatialInstrument).toBe("tile");
+    expect(file.element.dataset.spatialInstrument).toBeUndefined();
   });
 
   test("a pinned user message offers only attachments already described by the media lane", () => {

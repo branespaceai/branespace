@@ -60,7 +60,7 @@ interface CardInteractions {
   readonly previewArtifact: (query: SpatialSemanticArtifactPreviewQuery) => Promise<boolean>;
   readonly previewAcquiredFile?: (query: SpatialAcquiredFilePreviewQuery) => Promise<boolean>;
   readonly interactiveCardsFor?: SpatialInspectorActions["interactiveCardsFor"];
-  readonly beforeInspectCard?: () => void;
+  readonly onInstrumentChange?: SpatialInspectorActions["onInstrumentChange"];
   readonly selectDomainRecord: (identity: string, trigger?: HTMLElement) => Promise<void>;
   readonly supportsInteractiveRecord: (identity: string) => boolean;
   readonly recordViewFor?: (record: DomainRecordSpatialTarget) => { article?: HTMLElement } | undefined;
@@ -108,7 +108,7 @@ export class SpatialCards {
       previewArtifact: (query) => void callbacks.previewArtifact(query),
       previewAcquiredFile: callbacks.previewAcquiredFile,
       interactiveCardsFor: callbacks.interactiveCardsFor,
-      beforeInspectCard: callbacks.beforeInspectCard,
+      onInstrumentChange: callbacks.onInstrumentChange,
     });
   }
 

@@ -22,7 +22,6 @@ import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaTarget } from "../media/types";
 import { feedbackControls } from "../records/feedbackControls";
 import { FeedbackVisibility } from "../filtering/feedbackVisibility";
-import { SpatialInstrumentBay } from "../instruments/instrumentBay";
 import type { SpatialRendererInteraction } from "../scene/renderer/host/contracts";
 import { SpatialCards } from "../presentation/cards";
 import { SpatialChrome } from "../presentation/chrome";
@@ -98,7 +97,6 @@ class SpatialFallbackController implements Disposable {
   readonly #surfaceSubscription: Disposable;
   readonly chrome: SpatialChrome;
   readonly #cards: SpatialCards;
-  #bay?: SpatialInstrumentBay;
   readonly #reader: SpatialReaderLayout;
   readonly #perspective: SpatialPerspective;
   readonly #records: SpatialRecordNeighborhood;
@@ -194,7 +192,7 @@ class SpatialFallbackController implements Disposable {
       restoreSourceFocus: () => this.#perspective.focusSourceMemberControl(),
       previewArtifact: (query) => this.previewArtifact(query),
       interactiveCardsFor: (item, files) => this.#records.interactiveCardsFor(item, files),
-      beforeInspectCard: () => this.#bay?.fold(),
+      onInstrumentChange: (instrument) => this.#perspective.setInstrument(instrument),
       ...(surface.previewAcquiredFile && { previewAcquiredFile: query => this.previewArtifact(query) }),
       selectDomainRecord: (id, trigger) => this.selectDomainRecord(id, trigger),
       supportsInteractiveRecord: (id) => this.#records.supportsInteractive(id),
@@ -252,18 +250,6 @@ class SpatialFallbackController implements Disposable {
       return;
     }
     this.chrome.mount();
-    // Interactive views rest as instrument tiles while the full scene is up;
-    // the abort signal owns the bay's lifetime. A view in hand attaches the
-    // scene to the record particle it stands for.
-    this.#bay = new SpatialInstrumentBay(this.chrome.root, this.chrome.readerContextualLayer, this.#abort.signal, {
-      onProjectedChange: (article) => {
-        if (article && this.chrome.inspector.closest('[data-spatial-instrument="inspected"]')) this.clearSelection();
-        const satelliteId = article === undefined ? undefined : SpatialInstrumentBay.identityOf(article);
-        this.#perspective.setInstrument(
-          article === undefined || satelliteId === undefined ? undefined : { satelliteId, element: article },
-        );
-      },
-    });
     this.#records.mount(this.chrome.toolbar, this.chrome.root,
       this.chrome.readerContextualLayer, () => this.scheduleLayout(), () => {
         if (!this.#disposed) this.renderInspector();

@@ -409,6 +409,10 @@ describe("spatial reader CSS contract", () => {
 });
 
 describe("spatial scene CSS contract", () => {
+  test("hides idle plugin cards only in the full scene and leaves inspected and expanded cards accessible", () => {
+    expect(ruleBody('.spatial-enhancement--full .contextual-view-cards > .contextual-view:not([data-spatial-instrument="inspected"]):not(.contextual-view--expanded)'))
+      .toContain("display: none");
+  });
   test("self-hosts the instrument face with its licence beside it", () => {
     const fonts = readFileSync(resolve(__dirname, "spatial-fonts.css"), "utf8");
     expect(fonts).toContain('font-family: "B612"');

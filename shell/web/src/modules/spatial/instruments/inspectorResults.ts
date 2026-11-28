@@ -6,8 +6,7 @@ export class InspectorResults {
   #article?: HTMLElement;
   #home?: { parent: HTMLElement; next: ChildNode | null };
 
-  constructor(private readonly inspector: HTMLElement, private readonly dismiss: () => void,
-    private readonly beforeInspect?: () => void) {
+  constructor(private readonly inspector: HTMLElement, private readonly dismiss: () => void) {
     this.chooser.className = "spatial-inspector__results";
     this.chooser.setAttribute("aria-label", "Preview from this turn");
     this.chooser.hidden = true;
@@ -84,12 +83,10 @@ export class InspectorResults {
           ":scope > .contextual-view__header > .contextual-view__legacy-action[aria-expanded='true']",
         )?.click();
       }
-      if (previous.closest(".spatial-enhancement--full")) previous.dataset.spatialInstrument = "tile";
-      else delete previous.dataset.spatialInstrument;
+      delete previous.dataset.spatialInstrument;
     }
     this.#article = article;
     if (article) {
-      this.beforeInspect?.();
       article.dataset.spatialInstrument = "inspected";
       article.prepend(this.inspector);
       article.addEventListener("keydown", this.onKey);

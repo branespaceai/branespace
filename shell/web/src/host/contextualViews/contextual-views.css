@@ -4,7 +4,7 @@
   align-self: start;
 }
 /* Outside the full scene the layer docks in the corner; inside it the
-   scene's instrument bay owns placement and size. */
+   spatial inspector owns placement and size. */
 .spatial-enhancement:not(.spatial-enhancement--full) .spatial-reader-contextual-layer {
   position: absolute;
   inset: auto 12px 12px auto;
