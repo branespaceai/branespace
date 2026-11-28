@@ -301,6 +301,7 @@ def _read_generation_in_session(
     for position in range(count):
         entries = grouped[position]
         first = entries[0][0]
+        content_digest = first.get("content_digest")
         if (
             type(first["handle"]) is not str
             or not first["handle"]
@@ -310,6 +311,13 @@ def _read_generation_in_session(
             or (
                 first["splittable"]
                 and (not first["compactable"] or first["role"] == "tool_exchange")
+            )
+            or type(content_digest) is not str
+            or len(content_digest) != 64
+            or any(c not in "0123456789abcdef" for c in content_digest)
+            or (
+                first["summary_id"] is not None
+                and (type(first["summary_id"]) is not str or not first["summary_id"])
             )
         ):
             raise ContextBudgetError("invalid context unit")
