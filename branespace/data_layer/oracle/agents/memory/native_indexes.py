@@ -46,7 +46,9 @@ def require_readable_index(connection, table, dimensions):
 
     from branespace.data_layer.oracle.database.statements import rows
     from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+    from branespace.kernel.ports.memory.native_vector_layouts import (
+        MemoryNativeVectorReadinessUnavailable,
+    )
 
     deadline = time.monotonic() + 5
     previous_timeout = connection.call_timeout
@@ -61,15 +63,24 @@ def require_readable_index(connection, table, dimensions):
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise CoreStorageUnavailable("Memory native index read readiness timed out.")
+                raise MemoryNativeVectorReadinessUnavailable(
+                    "Memory native index read readiness timed out."
+                )
             connection.call_timeout = max(1, int(remaining * 1000))
             try:
                 with transactions.read_snapshot():
                     rows(connection, statement, {"query": array("f", [1] + [0] * (dimensions - 1))})
                 return
             except DatabaseError as error:
-                if error.args[0].code != 1466 or time.monotonic() >= deadline:
-                    raise
+                code = getattr(error.args[0], "code", None) if error.args else None
+                if code != 1466 or time.monotonic() >= deadline:
+                    raise MemoryNativeVectorReadinessUnavailable(
+                        "Memory native index read readiness failed."
+                    ) from error
                 time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+            except Exception as error:
+                raise MemoryNativeVectorReadinessUnavailable(
+                    "Memory native index read readiness failed."
+                ) from error
     finally:
         connection.call_timeout = previous_timeout

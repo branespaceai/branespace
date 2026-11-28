@@ -350,6 +350,7 @@ def _step(
     statement,
     *,
     entered_here=False,
+    verify_ready=None,
 ):
     with transactions.transaction():
         require_current()
@@ -384,12 +385,24 @@ def _step(
                     "Native vector DDL cannot commit a content writer."
                 )
             execute_ddl(connection, statement)
+        if verify_ready is not None:
+            with transactions.transaction():
+                require_current()
+                if not inspect():
+                    raise NativeVectorLayoutUnavailable("Native vector DDL has not been confirmed.")
+            verify_ready()
         with transactions.transaction():
             require_current()
             if not inspect():
                 raise NativeVectorLayoutUnavailable("Native vector DDL has not been confirmed.")
             return journal.settle(step)
     except Exception as error:
+        from branespace.kernel.ports.memory.native_vector_layouts import (
+            MemoryNativeVectorReadinessUnavailable,
+        )
+
+        if isinstance(error, MemoryNativeVectorReadinessUnavailable):
+            raise
         # Intent is durable before dispatch. Only the exact catalog and a
         # committed completion receipt can settle it, never a driver's error.
         raise NativeVectorLayoutOutcomeUnknown(

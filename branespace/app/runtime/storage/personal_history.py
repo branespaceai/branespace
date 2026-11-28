@@ -176,6 +176,12 @@ class HistoryBoundMemoryVectors(_HistoryCalls):
     def build_rebuild_index(self, request):
         return self._call("build_rebuild_index", request)
 
+    def inspect_rebuild_journal(self, request):
+        return self._call("inspect_rebuild_journal", request)
+
+    def reconcile_rebuild_step(self, request, *, step):
+        return self._call("reconcile_rebuild_step", request, step=step)
+
 
 def bind_personal_history(
     services: CoreStorageServices, binding: CoreHistoryBinding | None

@@ -497,6 +497,106 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
             with self.assertRaises(CoreStorageUnavailable):
                 inspect_index(connection, layout_name(request.job_id), empty_at_build=False)
 
+    def test_oracle_readiness_runs_before_index_settlement_and_reconciles_new_and_legacy_records(
+        self,
+    ):
+        from branespace.data_layer.oracle.agents.memory import (
+            native_provisioning as oracle_provisioning,
+        )
+        from branespace.kernel.ports.memory.native_vector_layouts import (
+            MemoryNativeVectorOutcomeUnknown,
+            MemoryNativeVectorPreconditionUnavailable,
+            MemoryNativeVectorReadinessUnavailable,
+        )
+
+        # 1) New record: readiness failure keeps index step unsettled (completion_event_id IS NULL).
+        request, owner, ready = self.ready_index_request()
+        with (
+            patch.object(
+                oracle_provisioning,
+                "require_readable_index",
+                side_effect=MemoryNativeVectorReadinessUnavailable("synthetic readiness timeout"),
+            ),
+            self.assertRaises(MemoryNativeVectorReadinessUnavailable),
+        ):
+            self.provisioner.build_rebuild_index(request)
+
+        journal_steps = {item.step: item for item in self.provisioner.inspect_rebuild_journal(request)}
+        self.assertIn("index", journal_steps)
+        self.assertIsNone(journal_steps["index"].completion_event_id)
+
+        # Reconciling settles once with zero DDL when readability succeeds.
+        with patch.object(steps, "execute", side_effect=AssertionError("DDL repeated")):
+            reconciled = self.provisioner.reconcile_rebuild_step(request, step="index")
+        self.assertEqual(reconciled.step, "index")
+        self.assertIsNotNone(reconciled.completion_event_id)
+        journal_after = {item.step: item for item in self.provisioner.inspect_rebuild_journal(request)}
+        self.assertEqual(journal_after["index"].completion_event_id, reconciled.completion_event_id)
+
+        # 2) Older already-settled record: rechecks readability under custody, reuses receipt
+        # without duplicating settled.v1 events and with zero DDL.
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            settled_before = [
+                e
+                for e in session.events.list_events_by_type(
+                    event_types=("kernel.storage.native_vector_layout.settled.v1",)
+                )
+                if e.payload.get("job_id") == request.job_id and e.payload.get("step") == "index"
+            ]
+        self.assertEqual(len(settled_before), 1)
+        with (
+            patch.object(steps, "execute", side_effect=AssertionError("DDL repeated")),
+            patch.object(
+                oracle_provisioning,
+                "require_readable_index",
+                side_effect=MemoryNativeVectorReadinessUnavailable("still unreadable"),
+            ),
+            self.assertRaises(MemoryNativeVectorReadinessUnavailable),
+        ):
+            self.provisioner.reconcile_rebuild_step(request, step="index")
+
+        with patch.object(steps, "execute", side_effect=AssertionError("DDL repeated")):
+            reused = self.provisioner.reconcile_rebuild_step(request, step="index")
+            reused_build = self.provisioner.build_rebuild_index(request)
+        self.assertEqual(reused.completion_event_id, reconciled.completion_event_id)
+        self.assertEqual(reused_build.completion_event_id, reconciled.completion_event_id)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            settled_after = [
+                e
+                for e in session.events.list_events_by_type(
+                    event_types=("kernel.storage.native_vector_layout.settled.v1",)
+                )
+                if e.payload.get("job_id") == request.job_id and e.payload.get("step") == "index"
+            ]
+        self.assertEqual(len(settled_after), 1)
+
+        # 3) Missing intent refuses as PreconditionUnavailable; wrong definition after intent is OutcomeUnknown.
+        req_pre, _, _ = self.ready_index_request()
+        with (
+            patch.object(steps, "execute", side_effect=AssertionError("DDL entered")),
+            self.assertRaises(MemoryNativeVectorPreconditionUnavailable),
+        ):
+            self.provisioner.reconcile_rebuild_step(req_pre, step="index")
+
+        req_bad, _, _ = self.ready_index_request()
+        with (
+            patch.object(steps, "execute", side_effect=TimeoutError("synthetic lost reply")),
+            self.assertRaises((TimeoutError, ConversationStorageError, MemoryNativeVectorOutcomeUnknown)),
+        ):
+            self.provisioner.build_rebuild_index(req_bad)
+        with open_connection(self.owner) as connection:
+            execute(
+                connection,
+                f'CREATE INDEX "{layout_name(req_bad.job_id)}_A" '
+                f'ON "{layout_name(req_bad.job_id)}" (memory_id)',
+            )
+        with (
+            patch.object(steps, "execute", side_effect=AssertionError("DDL repeated")),
+            self.assertRaises(MemoryNativeVectorOutcomeUnknown) as ctx,
+        ):
+            self.provisioner.reconcile_rebuild_step(req_bad, step="index")
+        self.assertEqual(ctx.exception.reason, "mismatched")
+
 
 class MemoryNativeVectorRequestTests(unittest.TestCase):
     def test_request_is_closed_and_rejects_missing_job_authority(self):
