@@ -17,10 +17,6 @@ from branespace.app.services.extensions.views.live_document import (
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.tools.agent.execution.worker_values import TOOL_OBSERVATION_SCHEMA_ID
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionCommittedCleanupError,
-    TransactionOutcomeUnknownError,
-)
 
 
 class AppDocumentRun:
@@ -156,8 +152,6 @@ class AppDocumentRun:
             raise
         try:
             record(result["status"])
-        except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
-            raise
         except Exception as error:
             if result["status"] == "previewed":
                 raise ToolInvocationOutcomeUnknown("app_preview_outcome_unknown") from error

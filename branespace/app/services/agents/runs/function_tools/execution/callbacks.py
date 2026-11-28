@@ -75,10 +75,7 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
     parse_bounded_json,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import MAX_RESULT_BYTES
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionCommittedCleanupError,
-    TransactionOutcomeUnknownError,
-)
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.ports.tools.invocations import ToolInvocationPersistenceError
 
 _UNCERTAIN = (
@@ -86,7 +83,6 @@ _UNCERTAIN = (
     SequentialMoveOutcomeUnknown,
     FunctionToolOperationApprovalOutcomeUnknown,
     TransactionOutcomeUnknownError,
-    TransactionCommittedCleanupError,
 )
 
 

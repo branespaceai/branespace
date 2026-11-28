@@ -200,8 +200,12 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         observed = self._exercise_failure(mode="cleanup_after_preview")
         self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
+        self.assertEqual(
+            observed["restarted_turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN.value
+        )
         self.assertIs(observed["job"].state, JobState.RUNNING)
         self.assertIs(observed["run"].state, RunState.RUNNING)
+        self.assertEqual(observed["app_calls"], ["describe", "propose"])
         self.assertEqual(
             observed["app_events"], ["dispatched", "described", "dispatched", "previewed"]
         )
@@ -213,8 +217,12 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         observed = self._exercise_failure(mode="journal_error_after_preview")
         self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
+        self.assertEqual(
+            observed["restarted_turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN.value
+        )
         self.assertIs(observed["job"].state, JobState.RUNNING)
         self.assertIs(observed["run"].state, RunState.RUNNING)
+        self.assertEqual(observed["app_calls"], ["describe", "propose"])
         self.assertEqual(observed["app_events"], ["dispatched", "described", "dispatched"])
         self.assertEqual(observed["grant_preview"], observed["preview_id"])
         self.assertFalse(observed["grant_closed"])
@@ -224,8 +232,12 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         observed = self._exercise_failure(mode="unknown_preview_journal_error")
         self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
+        self.assertEqual(
+            observed["restarted_turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN.value
+        )
         self.assertIs(observed["job"].state, JobState.RUNNING)
         self.assertIs(observed["run"].state, RunState.RUNNING)
+        self.assertEqual(observed["app_calls"], ["describe", "propose"])
         self.assertEqual(observed["app_events"], ["dispatched", "described", "dispatched"])
         self.assertIsNone(observed["grant_preview"])
         self.assertTrue(observed["grant_closed"])
@@ -234,11 +246,41 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         observed = self._exercise_failure(mode="pre_dispatch_never_ran")
         self.assertIs(observed["turn"].state, AgentSessionTurnState.FAILED)
         self.assertEqual(observed["turn"].reason_code, "function_tool_run_failed")
+        self.assertEqual(observed["restarted_turn"].state, AgentSessionTurnState.FAILED.value)
         self.assertIs(observed["job"].state, JobState.FAILED)
         self.assertIs(observed["run"].state, RunState.FAILED)
+        self.assertEqual(observed["app_calls"], ["describe"])
         self.assertEqual(observed["app_events"], ["dispatched", "described"])
         self.assertIsNone(observed["grant_preview"])
         self.assertFalse(observed["grant_closed"])
+
+    def test_cleanup_failure_after_readonly_describe_reports_definite_failure(self):
+        observed = self._exercise_failure(mode="cleanup_after_describe")
+        self.assertIs(observed["turn"].state, AgentSessionTurnState.FAILED)
+        self.assertEqual(observed["turn"].reason_code, "function_tool_run_failed")
+        self.assertEqual(observed["restarted_turn"].state, AgentSessionTurnState.FAILED.value)
+        self.assertIs(observed["job"].state, JobState.FAILED)
+        self.assertIs(observed["run"].state, RunState.FAILED)
+        self.assertEqual(observed["app_calls"], ["describe"])
+        self.assertEqual(observed["app_events"], ["dispatched", "described"])
+        self.assertIsNone(observed["preview_id"])
+        self.assertIsNone(observed["grant_preview"])
+        self.assertFalse(observed["grant_closed"])
+        self.assertIsNone(observed["grant_run"])
+
+    def test_cleanup_failure_after_proposal_dispatch_before_app_call_reports_definite_failure(self):
+        observed = self._exercise_failure(mode="cleanup_after_propose_dispatched")
+        self.assertIs(observed["turn"].state, AgentSessionTurnState.FAILED)
+        self.assertEqual(observed["turn"].reason_code, "function_tool_run_failed")
+        self.assertEqual(observed["restarted_turn"].state, AgentSessionTurnState.FAILED.value)
+        self.assertIs(observed["job"].state, JobState.FAILED)
+        self.assertIs(observed["run"].state, RunState.FAILED)
+        self.assertEqual(observed["app_calls"], ["describe"])
+        self.assertEqual(observed["app_events"], ["dispatched", "described", "dispatched"])
+        self.assertIsNone(observed["preview_id"])
+        self.assertIsNone(observed["grant_preview"])
+        self.assertFalse(observed["grant_closed"])
+        self.assertIsNone(observed["grant_run"])
 
     def _exercise_failure(self, *, mode):
         fixture = coordinator.FunctionToolWebCoordinatorTests()
@@ -331,8 +373,16 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
             if operation == "app_document_operation":
                 op_write_count["n"] += 1
                 # 1=describe dispatched, 2=describe described, 3=propose dispatched, 4=propose final
+                if mode == "cleanup_after_describe" and op_write_count["n"] == 2:
+                    with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
+                        yield phase
+                    raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
                 if mode == "pre_dispatch_never_ran" and op_write_count["n"] == 3:
                     raise CoreStorageUnavailable("Simulated pre-dispatch journal outage.")
+                if mode == "cleanup_after_propose_dispatched" and op_write_count["n"] == 3:
+                    with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
+                        yield phase
+                    raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
                 if mode == "cleanup_after_preview" and op_write_count["n"] == 4:
                     with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
                         yield phase
@@ -345,7 +395,7 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
             with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
                 yield phase
 
-        preview_ids, stopped = [], Event()
+        app_calls, preview_ids, stopped = [], [], Event()
 
         def pump():
             try:
@@ -353,6 +403,7 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
                     call = action("poll", grant=grant.id)["call"]
                     if call is None:
                         continue
+                    app_calls.append(call["operation"])
                     if call["operation"] == "describe":
                         response = dict(
                             status="described",
@@ -387,22 +438,35 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
             grant.close()
             browser.join(10)
 
-        with (
-            select_core_storage(fixture.h.home) as st,
-            st.conversation_storage().session(readonly=True) as db,
-            db.read_snapshot(),
-        ):
-            job = db.runtime.get_job(turn.job_id)
-            run = db.runtime.get_run(turn.run_id)
-            app_events = [
-                event.payload["state"]
-                for event in db.events.list_events()
-                if event.event_type == APP_DOCUMENT_OPERATION_EVENT
-            ]
+        from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+
+        with select_core_storage(fixture.h.home) as st:
+            reopened_provider = st.conversation_storage()
+            sessions = AgentSessionService(
+                app_home=fixture.h.home,
+                plugin_source_roots=(fixture.h.root,),
+                storage_provider=reopened_provider,
+            )
+            try:
+                restarted_turn = sessions.get_turn(
+                    session_id=turn.conversation_id, turn_id=turn.turn_id
+                )
+            finally:
+                sessions.close()
+            with reopened_provider.session(readonly=True) as db, db.read_snapshot():
+                job = db.runtime.get_job(turn.job_id)
+                run = db.runtime.get_run(turn.run_id)
+                app_events = [
+                    event.payload["state"]
+                    for event in db.events.list_events()
+                    if event.event_type == APP_DOCUMENT_OPERATION_EVENT
+                ]
         return {
             "turn": turn,
+            "restarted_turn": restarted_turn,
             "job": job,
             "run": run,
+            "app_calls": app_calls,
             "app_events": app_events,
             "preview_id": preview_ids[0] if preview_ids else None,
             "grant_preview": grant_preview,
