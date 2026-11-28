@@ -5,13 +5,10 @@ from __future__ import annotations
 from contextlib import suppress
 from pathlib import Path
 
-from branespace.kernel.domain.extensions.runtime import Job, JobState
+from branespace.kernel.domain.extensions.runtime import Job
 from branespace.kernel.domain.memory.revectorization_jobs import (
-    MemoryRevectorizeJobAuthorization,
     MemoryRevectorizeJobAuthorizationState,
-    MemoryRevectorizeJobMetadata,
 )
-from branespace.kernel.domain.memory.revectorization_primitives import MEMORY_REVECTORIZE_JOB_TYPE
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.operational_failures import (
@@ -45,42 +42,12 @@ def _terminal_evidence(
         or record.state is not MemoryRevectorizeJobAuthorizationState.INVALIDATED
     ):
         return None
-    try:
-        metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
-        authorization = MemoryRevectorizeJobAuthorization.from_payload(record.authorization.payload)
-    except Exception:
+    from branespace.app.services.memory.revectorizations.execution.driver import (
+        _terminal_records_match,
+    )
+
+    if not _terminal_records_match(job=job, record=record):
         return None
-    if (
-        job.job_type != MEMORY_REVECTORIZE_JOB_TYPE
-        or job.state not in (JobState.COMPLETED, JobState.CANCELLED)
-        or record.job_id != job.id
-        or record.authorization_digest != authorization.digest
-        or authorization.job_id != job.id
-        or metadata.payload != job.payload
-        or metadata.digest != authorization.payload["job_metadata_digest"]
-        or record.acquisition_generation < 1
-        or record.last_acquired_at is None
-        or (
-            job.state is JobState.CANCELLED
-            and (record.cancel_requested_at is None or record.cutover_reserved_at is not None)
-        )
-        or (
-            job.state is JobState.COMPLETED
-            and (record.cutover_reserved_at is None or record.cancel_requested_at is not None)
-        )
-    ):
-        return None
-    for field_name in (
-        "job_type",
-        "provider",
-        "memory_scope",
-        "target_embedding",
-        "desired_settings_revision",
-        "binding",
-        "authority_scope",
-    ):
-        if authorization.payload[field_name] != metadata.payload[field_name]:
-            return None
     return (
         FailureEvidence(
             RelationTargetType.JOB,
@@ -196,6 +163,45 @@ def publish_memory_revectorization_unresolved_observation(
         return None
 
 
+def _has_active_failure_readonly(
+    *,
+    storage_provider: ConversationStorageProvider,
+    problem_key: str,
+    expected_history=None,
+) -> bool:
+    with storage_provider.session(readonly=True) as session, session.read_snapshot():
+        session.history.require_current(
+            session.admitted_history if expected_history is None else expected_history
+        )
+        session.operational_failures.require_ready()
+        return session.operational_failures.get_active(problem_key) is not None
+
+
+def _has_any_revectorization_active_failure_readonly(
+    *,
+    storage_provider: ConversationStorageProvider,
+    expected_history=None,
+) -> bool:
+    with storage_provider.session(readonly=True) as session, session.read_snapshot():
+        session.history.require_current(
+            session.admitted_history if expected_history is None else expected_history
+        )
+        store = session.operational_failures
+        store.require_ready()
+        after = ""
+        while True:
+            page = store.list_active(limit=_RECONCILIATION_PAGE_SIZE, after=after)
+            for failure in page:
+                if (
+                    failure.operation == MEMORY_REVECTORIZATION_OPERATION
+                    and failure.problem_key == memory_revectorization_problem_key(failure.scope_id)
+                ):
+                    return True
+            if len(page) < _RECONCILIATION_PAGE_SIZE:
+                return False
+            after = page[-1].failure_id
+
+
 def resolve_memory_revectorization_failure_if_terminal(
     *,
     app_home: Path,
@@ -206,6 +212,12 @@ def resolve_memory_revectorization_failure_if_terminal(
     """Resolve one active rebuild failure only from confirmed terminal owner evidence."""
     problem_key = memory_revectorization_problem_key(job_id)
     try:
+        if not _has_active_failure_readonly(
+            storage_provider=storage_provider,
+            problem_key=problem_key,
+            expected_history=expected_history,
+        ):
+            return None
         with storage_provider.session() as session:
             service, transactions, store = service_for_session(
                 session, expected_history=expected_history
@@ -239,6 +251,11 @@ def reconcile_existing_memory_revectorization_failures(
     expected_history=None,
 ) -> None:
     """Resolve stale active Memory rebuild failures whose durable Job is already terminal."""
+    if not _has_any_revectorization_active_failure_readonly(
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+    ):
+        return
     with storage_provider.session() as session:
         service, transactions, store = service_for_session(
             session, expected_history=expected_history

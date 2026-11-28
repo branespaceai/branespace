@@ -830,6 +830,29 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
             self.assertFalse(fence.has_pending)
             settle.assert_called_once()
 
+    def test_clean_reconciliation_takes_no_write_session_when_no_active_failure(self) -> None:
+        from branespace.app.services.operational_failures.memory_revectorization import (
+            reconcile_existing_memory_revectorization_failures,
+            resolve_memory_revectorization_failure_if_terminal,
+        )
+
+        job_id = self.queue_http()
+        provider = self.reopen()
+        session_modes: list[bool] = []
+        original_session = type(provider).session
+
+        def tracking_session(self_provider, *args, readonly: bool = False, **kwargs):
+            if self_provider is provider:
+                session_modes.append(readonly)
+            return original_session(self_provider, *args, readonly=readonly, **kwargs)
+
+        with patch.object(type(provider), "session", tracking_session):
+            reconcile_existing_memory_revectorization_failures(storage_provider=provider)
+            resolve_memory_revectorization_failure_if_terminal(
+                app_home=self.home, storage_provider=provider, job_id=job_id
+            )
+        self.assertEqual(session_modes, [True, True])
+
 
 class SelectedNarrowCommitRebuildTests(unittest.TestCase):
     """Compatible Memory plugin variant that embeds 8 records and commits only 4."""
