@@ -111,7 +111,7 @@ def _reconcile_memory_revectorization_terminal(
     """Invalidate one exact authorization before terminalizing its Job."""
 
     try:
-        _require_app_home(app_home)
+        exact_home = _require_app_home(app_home)
         exact_acquisition = _require_acquisition(acquisition)
         exact_kind = _require_terminal_kind(terminal_kind)
         transition = _TERMINAL_TRANSITIONS[exact_kind]
@@ -173,7 +173,52 @@ def _reconcile_memory_revectorization_terminal(
     except Exception:
         return _result(_MemoryRevectorizationTerminalReconciliationState.UNAVAILABLE)
 
+    _resolve_revectorization_operational_failure(
+        app_home=exact_home,
+        storage_provider=storage_provider,
+        job_id=exact_acquisition.job.id,
+        terminal_state=transition.job_state.value,
+        acquisition_generation=exact_acquisition.acquisition_generation,
+    )
     return _result(outcome)
+
+
+def _resolve_revectorization_operational_failure(
+    *,
+    app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    job_id: str,
+    terminal_state: str,
+    acquisition_generation: int,
+) -> None:
+    from contextlib import suppress
+
+    from branespace.app.services.operational_failures.commands import (
+        read_active_failure,
+        resolve_observation,
+    )
+    from branespace.kernel.domain.substrate.branes import RelationTargetType
+    from branespace.kernel.domain.substrate.operational_failures import FailureEvidence
+
+    with suppress(Exception):
+        active = read_active_failure(
+            f"memory_revectorization:{job_id}",
+            storage_provider=storage_provider,
+        )
+        if active is not None:
+            resolve_observation(
+                app_home,
+                active.failure_id,
+                active.revision,
+                (
+                    FailureEvidence(
+                        RelationTargetType.JOB,
+                        job_id,
+                        f"{terminal_state}:{acquisition_generation}",
+                    ),
+                ),
+                storage_provider=storage_provider,
+            )
 
 
 def _revalidate_exact_acquisition(

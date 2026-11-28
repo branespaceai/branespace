@@ -735,10 +735,18 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
 class MemoryRevectorizationEmbeddingReplayTests(unittest.TestCase):
     def setUp(self) -> None:
         from tests.support.memory.revectorization import start as source
+        from tests.support.substrate.home import initialized_home
 
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
-        self.fixture = source._build_fixture(Path(temporary_directory.name))
+        root = Path(temporary_directory.name)
+        app_home = initialized_home(root)
+        storage = self.enterContext(select_core_storage(app_home))
+        self.fixture = source._build_fixture(
+            root,
+            app_home=app_home,
+            storage_provider=storage.conversation_storage(),
+        )
         self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
         source._insert_active_generation(self.fixture)
         with source._patched_target(self.fixture):

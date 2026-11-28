@@ -15,7 +15,6 @@ from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseContext,
 )
 from branespace.app.services.models.embedding.bound_invocations import (
-    _BoundModelEmbeddingInvocationResult,
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
@@ -50,8 +49,8 @@ from .contracts import (
     _close_escaped_callable_result,
     _context_outcome_unknown,
     _context_unavailable,
-    _embedding_dispatch_settlement,
     _expected_state_for_phase,
+    _finalize_embedding_dispatch,
     _is_escaped_async_or_generator,
     _MemoryRevectorizationActiveGenerationRole,
     _MemoryRevectorizationContextCheckpoint,
@@ -64,6 +63,7 @@ from .contracts import (
     _MemoryRevectorizationTargetVectorSpace,
     _MemoryRevectorizationVectorSpaceIdentity,
     _rejects_async_or_generator_callable,
+    _rejects_embedding_dispatch_fence,
     _require_identifier,
     _require_sha256_digest,
     _require_source_roots,
@@ -98,8 +98,7 @@ class _MemoryRevectorizationProviderContextController:
         "_host_checkpoint",
         "_host_prepare_generation",
         "_host_build_index",
-        "_host_record_embedding_dispatch",
-        "_host_settle_embedding_dispatch",
+        "_host_embedding_dispatch",
         "_index_prepared",
         "_preparation_in_flight",
         "_generation_prepared",
@@ -151,8 +150,7 @@ class _MemoryRevectorizationProviderContextController:
         host_reserve_cutover: (Callable[[], _MemoryRevectorizationContextCheckpoint] | None),
         host_prepare_generation: Callable[[], None] | None = None,
         host_build_index: Callable[[], None] | None = None,
-        host_record_embedding_dispatch: Callable[[str], str | None] | None = None,
-        host_settle_embedding_dispatch: Callable[[str, str], None] | None = None,
+        host_embedding_dispatch: Any = None,
     ) -> None:
         try:
             if not isinstance(app_home, Path):
@@ -195,17 +193,10 @@ class _MemoryRevectorizationProviderContextController:
             )
             if (host_prepare_generation is None) != (host_build_index is None):
                 raise ValueError
-            if (host_record_embedding_dispatch is None) != (host_settle_embedding_dispatch is None):
-                raise ValueError
             if any(
                 callback is not None and _rejects_async_or_generator_callable(callback)
-                for callback in (
-                    host_prepare_generation,
-                    host_build_index,
-                    host_record_embedding_dispatch,
-                    host_settle_embedding_dispatch,
-                )
-            ):
+                for callback in (host_prepare_generation, host_build_index)
+            ) or _rejects_embedding_dispatch_fence(host_embedding_dispatch):
                 raise ValueError
             _validate_embedding_child(
                 phase=phase,
@@ -234,8 +225,7 @@ class _MemoryRevectorizationProviderContextController:
         self._host_checkpoint = host_checkpoint
         self._host_prepare_generation = host_prepare_generation
         self._host_build_index = host_build_index
-        self._host_record_embedding_dispatch = host_record_embedding_dispatch
-        self._host_settle_embedding_dispatch = host_settle_embedding_dispatch
+        self._host_embedding_dispatch = host_embedding_dispatch
         self._index_prepared = host_build_index is None
         self._preparation_in_flight = False
         self._generation_prepared = host_prepare_generation is None
@@ -287,6 +277,12 @@ class _MemoryRevectorizationProviderContextController:
             if get_ident() != self._owner_thread_id:
                 self._mark_failure_locked("provider_failed")
             if self._activity_in_flight_locked():
+                self._mark_outcome_unknown_locked(None)
+            if (
+                self._host_embedding_dispatch is not None
+                and self._host_embedding_dispatch.has_pending
+                and self._known_private_outcome is None
+            ):
                 self._mark_outcome_unknown_locked(None)
             if self._embedding_requires_private_commit and self._known_private_outcome is None:
                 self._mark_failure_locked("provider_failed")
@@ -408,17 +404,27 @@ class _MemoryRevectorizationProviderContextController:
     ) -> Any:
         work = self._require_work_call(args=args, kwargs=kwargs, terminal=False)
         expected_state = _expected_state_for_phase(self._phase)
-        result = self._run_private_transaction(
-            work=work,
-            expected_state=expected_state,
-            terminal=False,
-        )
+        dispatch = self._host_embedding_dispatch
+        if dispatch is not None:
+            dispatch.clear_in_tx()
+        try:
+            result = self._run_private_transaction(
+                work=work,
+                expected_state=expected_state,
+                terminal=False,
+            )
+        except BaseException:
+            if dispatch is not None:
+                dispatch.clear_in_tx()
+            raise
+        page_committed = True if dispatch is None else dispatch.confirm_committed()
         with self._lock:
             if self._active_generation_role_value is (
                 _MemoryRevectorizationActiveGenerationRole.SOURCE_ACTIVE
             ):
                 self._source_confirmation_committed = True
-                self._embedding_requires_private_commit = False
+                if page_committed:
+                    self._embedding_requires_private_commit = False
         return result
 
     def _prepare_generation(self, *, args: tuple[object, ...], kwargs: dict[str, object]) -> None:
@@ -503,14 +509,14 @@ class _MemoryRevectorizationProviderContextController:
             self._embedding_in_flight = True
 
         attempt_id, dispatch_recorded, dispatch_uncertain = str(uuid4()), False, False
+        dispatch = self._host_embedding_dispatch
         before_dispatch: Callable[[], str | None] | None = None
-        if self._host_record_embedding_dispatch is not None:
-            record_dispatch = self._host_record_embedding_dispatch
+        if dispatch is not None:
 
             def before_dispatch() -> str | None:
                 nonlocal dispatch_recorded, dispatch_uncertain
                 try:
-                    state = record_dispatch(attempt_id)
+                    state = dispatch.start(attempt_id)
                 except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
                     dispatch_uncertain = True
                     return "unavailable"
@@ -540,44 +546,26 @@ class _MemoryRevectorizationProviderContextController:
             with self._lock:
                 self._embedding_in_flight = False
 
-        if dispatch_uncertain:
+        outcome, value = _finalize_embedding_dispatch(
+            dispatch=dispatch,
+            attempt_id=attempt_id,
+            dispatch_recorded=dispatch_recorded,
+            dispatch_uncertain=dispatch_uncertain,
+            result=result,
+        )
+        if outcome == "succeeded":
             with self._lock:
-                self._mark_outcome_unknown_locked(None)
+                self._embedding_requires_private_commit = True
+            return value
+        if outcome == "outcome_unknown":
+            with self._lock:
+                self._mark_outcome_unknown_locked(value)
+            if value is not None and not isinstance(value, Exception):
+                raise value
             raise _context_outcome_unknown() from None
-        try:
-            if type(result) is not _BoundModelEmbeddingInvocationResult:
-                raise ValueError
-            result.__post_init__()
-        except Exception:
-            with self._lock:
-                if dispatch_recorded:
-                    self._mark_outcome_unknown_locked(None)
-                    raise _context_outcome_unknown() from None
-                self._mark_failure_locked("unavailable")
-            raise _context_unavailable() from None
-        if result.invocation_state == "outcome_unknown":
-            with self._lock:
-                self._mark_outcome_unknown_locked(None)
-            raise _context_outcome_unknown() from None
-        if dispatch_recorded and self._host_settle_embedding_dispatch is not None:
-            try:
-                self._host_settle_embedding_dispatch(
-                    attempt_id, _embedding_dispatch_settlement(result.invocation_state)
-                )
-            except BaseException as exc:
-                with self._lock:
-                    self._mark_outcome_unknown_locked(exc)
-                if not isinstance(exc, Exception):
-                    raise
-                raise _context_outcome_unknown() from None
         with self._lock:
-            if result.invocation_state != "succeeded" or type(result.response) is not (
-                ModelEmbeddingResponse
-            ):
-                self._mark_failure_locked("unavailable")
-                raise _context_unavailable() from None
-            self._embedding_requires_private_commit = True
-            return result.response
+            self._mark_failure_locked("unavailable")
+        raise _context_unavailable() from None
 
     def _promote(
         self,

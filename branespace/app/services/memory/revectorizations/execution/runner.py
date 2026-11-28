@@ -188,8 +188,19 @@ def _run_memory_revectorization_job_once(
             acquisition=acquisition,
         )
         request = MemoryRevectorizeRequest.from_payload({"schema_version": 1})
+        dispatch_fence = _embedding_dispatch_fence(
+            app_home=exact_home,
+            mounted_runtime=mounted_runtime,
+            attempt=attempt,
+        )
         operation = _open_memory_provider_database(
-            attempt.prepared_database, corpus_binding=MemoryRebuildOperationBinding(attempt)
+            attempt.prepared_database,
+            corpus_binding=MemoryRebuildOperationBinding(
+                attempt,
+                on_commit_page=(
+                    None if dispatch_fence is None else dispatch_fence.settle_in_commit_transaction
+                ),
+            ),
         )
         operation.__enter__()
         controller = _provider_context_controller(
@@ -199,6 +210,7 @@ def _run_memory_revectorization_job_once(
             mounted_runtime=mounted_runtime,
             attempt=attempt,
             operation=operation,
+            dispatch_fence=dispatch_fence,
         )
         context = controller.claim_provider_context()
         try:
@@ -290,6 +302,22 @@ def _run_memory_revectorization_job_once(
                 generation_fence.release()
 
 
+def _embedding_dispatch_fence(
+    *,
+    app_home: Path,
+    mounted_runtime: MountedPluginRuntime,
+    attempt: _MemoryRevectorizationReacquiredProviderAttempt,
+):
+    if attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD:
+        return None
+    from .dispatch_fence import _MemoryRevectorizationEmbeddingDispatchFence
+
+    return _MemoryRevectorizationEmbeddingDispatchFence(
+        storage_provider=runtime_storage_provider(app_home, mounted_runtime.loading_result),
+        attempt=attempt,
+    )
+
+
 def _provider_context_controller(
     *,
     app_home: Path,
@@ -298,6 +326,7 @@ def _provider_context_controller(
     attempt: _MemoryRevectorizationReacquiredProviderAttempt,
     operation: MemoryProviderDatabaseOperation,
     native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
+    dispatch_fence=None,
 ) -> _MemoryRevectorizationProviderContextController:
     acquisition = attempt.acquisition
     reserve_cutover = None
@@ -314,13 +343,8 @@ def _provider_context_controller(
                 attempt=attempt,
             )
 
-    from .dispatch_fence import (
-        record_embedding_dispatch_settled,
-        record_embedding_dispatch_started,
-    )
     from .native_layouts import prepare_rebuild_generation
 
-    storage_provider = runtime_storage_provider(app_home, mounted_runtime.loading_result)
     build_phase = attempt.phase is _MemoryRevectorizationProviderContextPhase.BUILD
     return _MemoryRevectorizationProviderContextController(
         host_prepare_generation=(
@@ -335,25 +359,7 @@ def _provider_context_controller(
                 attempt, native_vector_layouts, build_index=True
             )
         ),
-        host_record_embedding_dispatch=(
-            None
-            if not build_phase
-            else lambda attempt_id: record_embedding_dispatch_started(
-                storage_provider=storage_provider,
-                attempt=attempt,
-                attempt_id=attempt_id,
-            )
-        ),
-        host_settle_embedding_dispatch=(
-            None
-            if not build_phase
-            else lambda attempt_id, outcome: record_embedding_dispatch_settled(
-                storage_provider=storage_provider,
-                attempt=attempt,
-                attempt_id=attempt_id,
-                outcome=outcome,
-            )
-        ),
+        host_embedding_dispatch=dispatch_fence,
         app_home=app_home,
         plugin_source_roots=source_roots,
         job_id=acquisition.job.id,

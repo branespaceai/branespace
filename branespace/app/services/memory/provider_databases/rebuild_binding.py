@@ -65,6 +65,7 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
             binding.attempt.target_vector_space.payload
         )
         self._read_batch = None
+        self._on_commit_page = binding.on_commit_page
         super().__init__(
             storage_provider=storage_provider,
             mode=Mode.WRITE,
@@ -151,6 +152,8 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
             if self._read_batch != (expected, kwargs["page"]):
                 raise unavailable()
             result = store.commit_rebuild_page(**arguments, **kwargs)
+            if self._on_commit_page is not None:
+                self._on_commit_page(session, scope)
             self._read_batch = None
             return result
         if action == "ready":
@@ -171,6 +174,7 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
 @dataclass(frozen=True, slots=True, repr=False)
 class MemoryRebuildOperationBinding:
     attempt: object
+    on_commit_page: object = None
 
     def open(self, prepared, *, require_authority, require_session_authority=None):
         from ..revectorizations.execution.reacquisition import (

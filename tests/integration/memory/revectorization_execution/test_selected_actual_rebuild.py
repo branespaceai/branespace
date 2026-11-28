@@ -119,10 +119,24 @@ class SelectedActualRebuildTests(unittest.TestCase):
             facts[2], vector_space=ModelEmbeddingVectorSpace.from_payload(payload)
         )
         self.publish((facts[0], facts[1], self.generation, facts[3]))
+        second = self.facts(owner=self.owner, generation=self.generation, count=2)
+        second_items = tuple(
+            replace(item, proposition=f"Synthetic memory {8 + index}")
+            for index, item in enumerate(second[3])
+        )
         self.publish(
-            self.facts(owner=self.owner, generation=self.generation, count=2),
+            (second[0], second[1], second[2], second_items),
             expected_pin=self.generation.generation_pin,
         )
+        self.expected_first_batch = tuple(
+            sorted((item.memory_id, item.revision) for item in facts[3])
+        )
+        self.expected_second_batch = tuple(
+            sorted((item.memory_id, item.revision) for item in second_items)
+        )
+        self.record_by_proposition = {
+            item.proposition: (item.memory_id, item.revision) for item in (*facts[3], *second_items)
+        }
         self.private_database = (
             self.home / "data" / "plugins" / source.MEMORY_PLUGIN_ID / "plugin.sqlite3"
         )
@@ -294,6 +308,342 @@ class SelectedActualRebuildTests(unittest.TestCase):
         if not self.fixture.model_handler_log.exists():
             return 0
         return len(self.fixture.model_handler_log.read_text().splitlines())
+
+    def _install_counting_embedding_provider(self, batches, *, on_call=None):
+        from collections.abc import Mapping
+
+        from branespace.app.services.extensions.runtime import ProviderHandlerReference
+
+        runtime = self.fixture.mounted_runtime.loading_result
+        handlers = []
+        for reference in runtime.provider_handlers:
+            if reference.provider_id == source.EMBEDDING_PROVIDER_ID:
+                original = reference.handler
+
+                def counting(request_envelope, ctx, _orig=original):
+                    submitted = tuple(
+                        self.record_by_proposition[
+                            item["text"] if isinstance(item, Mapping) else item
+                        ]
+                        for item in request_envelope.payload.get(
+                            "text_inputs", request_envelope.payload.get("input", ())
+                        )
+                    )
+                    batches.append(submitted)
+                    if on_call is not None:
+                        on_call(submitted)
+                    return _orig(request_envelope, ctx)
+
+                handlers.append(
+                    ProviderHandlerReference(
+                        provider_id=reference.provider_id,
+                        provider_plugin_id=reference.provider_plugin_id,
+                        capability_name=reference.capability_name,
+                        handler=counting,
+                        accepts_context=reference.accepts_context,
+                    )
+                )
+            else:
+                handlers.append(reference)
+        self.fixture.mounted_runtime._loading_result = replace(
+            runtime, provider_handlers=tuple(handlers)
+        )
+
+    def _run_fresh_worker(self, *, batches, job_id=None, extra_wakes=0, on_embed=None):
+        self.remount()
+        self._install_counting_embedding_provider(batches, on_call=on_embed)
+
+        async def exercise():
+            mounted = self.fixture.mounted_runtime
+            await mounted.start()
+            worker = MemoryRevectorizationWakeWorker(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=mounted,
+            )
+            try:
+                await worker.start()
+                for _ in range(extra_wakes):
+                    if job_id is not None:
+                        worker.submit_wake(job_id=job_id)
+                await asyncio.wait_for(worker._queue.join(), 15)
+            finally:
+                await worker.stop()
+                await mounted.stop()
+
+        asyncio.run(exercise())
+
+    def test_interrupt_before_commit_page_never_reembeds_first_batch(self):
+        from branespace.app.services.operational_failures.commands import read_active_failure
+        from branespace.kernel.domain.substrate.branes import RelationTargetType
+
+        job_id = self.queue_http()
+        batches = []
+        original_dispatch = SelectedMemoryRebuildController._dispatch
+        interrupted = False
+
+        def interrupt_before_commit(controller, session, scope, action, **kwargs):
+            nonlocal interrupted
+            if action == "commit_page" and not interrupted:
+                interrupted = True
+                raise RuntimeError("synthetic interrupt before commit_page")
+            return original_dispatch(controller, session, scope, action, **kwargs)
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
+        ):
+            self._run_fresh_worker(batches=batches)
+
+        self.assertTrue(interrupted)
+        self.assertEqual(batches, [self.expected_first_batch])
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "building")
+        self.assertEqual(state.checkpoint_sequence, 0)
+        self.assertEqual(snapshot.generation, self.generation)
+
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=job_id, extra_wakes=1)
+
+        self.assertEqual(batches, [self.expected_first_batch])
+        self.assertEqual(self.model_calls(), 1)
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "building")
+        self.assertEqual(state.checkpoint_sequence, 0)
+        self.assertEqual(snapshot.generation, self.generation)
+
+        failure = read_active_failure(
+            f"memory_revectorization:{job_id}", storage_provider=self.reopen()
+        )
+        self.assertIsNotNone(failure)
+        self.assertEqual(failure.outcome, "outcome_unknown")
+        self.assertEqual(failure.observation.diagnostic_code, "outcome_unconfirmed")
+        self.assertEqual(failure.observation.operation, "memory.revectorize.v1")
+        self.assertEqual(failure.observation.plugin_id, source.MEMORY_PLUGIN_ID)
+        self.assertIn(
+            RelationTargetType.JOB,
+            tuple(item.target_type for item in failure.evidence),
+        )
+        self.assertIn(job_id, tuple(item.target_id for item in failure.evidence))
+
+        with self._client(self.endpoint()) as client:
+            response = client.post(
+                http.PATH + "/" + job_id + "/cancel",
+                headers=http.AUTHORIZATION | {"Idempotency-Key": "cancel-unresolved"},
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(response.json()["result_state"], "cancel_requested")
+
+        with self.target():
+            self._run_fresh_worker(batches=batches)
+
+        self.assert_terminal(job_id, "cancelled")
+        self.assertEqual(batches, [self.expected_first_batch])
+        self.assertEqual(self.model_calls(), 1)
+        self.assertIsNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "abandoned")
+        self.assertEqual(snapshot.generation, self.generation)
+        self.publish(
+            self.facts(owner=self.owner, generation=self.generation, count=1),
+            expected_pin=self.generation.generation_pin,
+        )
+
+    def test_dispatch_intent_cleanup_failure_before_provider_recovers(self):
+        from branespace.app.services.memory.revectorizations.execution import dispatch_fence
+        from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
+
+        job_id = self.queue_http()
+        batches = []
+        original_record = dispatch_fence.record_embedding_dispatch_started
+        injected = False
+
+        def commit_then_cleanup_error(**kwargs):
+            nonlocal injected
+            result = original_record(**kwargs)
+            if result is None and not injected:
+                injected = True
+                raise TransactionCommittedCleanupError("simulated post-commit cleanup error")
+            return result
+
+        with (
+            self.target(),
+            patch.object(
+                dispatch_fence,
+                "record_embedding_dispatch_started",
+                side_effect=commit_then_cleanup_error,
+            ),
+        ):
+            self._run_fresh_worker(batches=batches)
+
+        self.assertTrue(injected)
+        self.assertEqual(batches, [])
+        self.assertEqual(self.model_calls(), 0)
+
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=job_id, extra_wakes=1)
+
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(batches, [self.expected_first_batch, self.expected_second_batch])
+        self.assertEqual(self.model_calls(), 2)
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "promoted")
+        self.assertEqual(snapshot.generation, state.target)
+
+    def test_lone_dispatch_intent_after_crash_fails_closed(self):
+        from uuid import uuid4
+
+        from branespace.app.services.memory.revectorizations.execution.dispatch_fence import (
+            MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
+            MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+        )
+        from branespace.app.services.memory.revectorizations.execution.driver import (
+            _MemoryRevectorizationJobDriveState,
+        )
+        from branespace.app.services.operational_failures.commands import read_active_failure
+
+        job_id = self.queue_http()
+        with self.reopen().session() as session, session.transaction() as scope:
+            record = session.memory_authorizations.get(job_id)
+            assert record is not None
+            session.events.append_in_current_transaction(
+                scope=scope,
+                event_type=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+                actor_id=None,
+                source=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
+                payload={
+                    "schema_version": 1,
+                    "job_id": job_id,
+                    "parent_operation_id": job_id,
+                    "job_authorization_digest": record.authorization_digest,
+                    "acquisition_generation": max(record.acquisition_generation, 1),
+                    "attempt_id": str(uuid4()),
+                },
+            )
+
+        batches = []
+        with self.target():
+            self._run_fresh_worker(batches=batches)
+
+        self.assertEqual(batches, [])
+        self.assertEqual(self.model_calls(), 0)
+        driver = self.remount()
+        self._install_counting_embedding_provider(batches)
+        with self.target():
+            drive = driver.wake_job(job_id=job_id)
+        self.assertIs(drive.state, _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN)
+        self.assertEqual(drive.runner_attempt_count, 0)
+        self.assertEqual(batches, [])
+        failure = read_active_failure(
+            f"memory_revectorization:{job_id}", storage_provider=self.reopen()
+        )
+        self.assertIsNotNone(failure)
+        self.assertEqual(failure.outcome, "outcome_unknown")
+
+    def test_overlapping_wakes_never_double_dispatch_embedding_batch(self):
+        job_id = self.queue_http()
+        batches = []
+        entered, release = threading.Event(), threading.Event()
+        concurrent_result = []
+
+        def pause_first_embed(submitted):
+            if not entered.is_set():
+                entered.set()
+                release.wait(10)
+
+        self.remount()
+        self._install_counting_embedding_provider(batches, on_call=pause_first_embed)
+
+        def compete():
+            entered.wait(10)
+            competitor = _MemoryRevectorizationDriver(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=self.fixture.mounted_runtime,
+            )
+            concurrent_result.append(competitor.wake_job(job_id=job_id))
+            release.set()
+
+        async def exercise():
+            mounted = self.fixture.mounted_runtime
+            await mounted.start()
+            worker = MemoryRevectorizationWakeWorker(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=mounted,
+            )
+            thread = threading.Thread(target=compete)
+            try:
+                await worker.start()
+                thread.start()
+                await asyncio.to_thread(entered.wait, 10)
+                worker.submit_wake(job_id=job_id)
+                await asyncio.wait_for(worker._queue.join(), 15)
+            finally:
+                release.set()
+                thread.join(timeout=10)
+                await worker.stop()
+                await mounted.stop()
+
+        with self.target():
+            asyncio.run(exercise())
+
+        self.assertEqual(len(concurrent_result), 1)
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(batches, [self.expected_first_batch, self.expected_second_batch])
+        self.assertEqual(self.model_calls(), 2)
+
+    def test_dispatch_fence_reads_only_bounded_tail(self):
+        from uuid import uuid4
+
+        from branespace.app.services.memory.revectorizations.execution import dispatch_fence
+
+        job_id = self.queue_http()
+        with self.reopen().session() as session, session.transaction() as scope:
+            record = session.memory_authorizations.get(job_id)
+            assert record is not None
+            for _ in range(50):
+                base = {
+                    "schema_version": 1,
+                    "job_id": job_id,
+                    "parent_operation_id": job_id,
+                    "job_authorization_digest": record.authorization_digest,
+                    "acquisition_generation": 1,
+                    "attempt_id": str(uuid4()),
+                }
+                session.events.append_in_current_transaction(
+                    scope=scope,
+                    event_type=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+                    actor_id=None,
+                    source=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
+                    payload=base,
+                )
+                session.events.append_in_current_transaction(
+                    scope=scope,
+                    event_type=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
+                    actor_id=None,
+                    source=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
+                    payload=base | {"outcome": "succeeded"},
+                )
+        rows_read = 0
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            original = session.events.read_latest_correlated_events
+
+            def counting(**kwargs):
+                nonlocal rows_read
+                rows = original(**kwargs)
+                rows_read += len(rows)
+                return rows
+
+            session.events.read_latest_correlated_events = counting
+            self.assertFalse(
+                dispatch_fence.has_unresolved_embedding_dispatch(
+                    session, job_id=job_id, authorization_digest=record.authorization_digest
+                )
+            )
+        self.assertEqual(rows_read, 4)
 
     def test_restart_after_committed_batch_uses_checkpoint_without_reembedding_it(self):
         job_id = self.queue_http()

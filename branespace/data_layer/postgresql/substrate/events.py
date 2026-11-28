@@ -77,6 +77,20 @@ class PostgreSQLEventStore(ObservedEventCommands):
             decode=_event,
         )
 
+    def read_latest_correlated_events(self, *, parent_operation_id, event_type, limit):
+        from branespace.data_layer.common.transactions.fact_readers.correlated_events import (
+            read_latest_correlated_events,
+        )
+
+        return read_latest_correlated_events(
+            self._connection,
+            parent_operation_id=parent_operation_id,
+            event_type=event_type,
+            limit=limit,
+            dialect="postgresql",
+            decode=_event,
+        )
+
     def head_sequence(self) -> int:
         row = self._connection.execute(
             "SELECT COALESCE(MAX(sequence), 0) AS sequence FROM events"

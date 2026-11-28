@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
+from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageProvider,
     ConversationStorageSession,
@@ -14,6 +16,7 @@ from branespace.kernel.ports.agents.conversation_storage import (
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
+    TransactionScope,
 )
 
 from ..provider.checkpoints import _require_exact_current_job_authorization
@@ -33,6 +36,7 @@ _STARTED_FIELDS = frozenset(
     {
         "schema_version",
         "job_id",
+        "parent_operation_id",
         "job_authorization_digest",
         "acquisition_generation",
         "attempt_id",
@@ -54,6 +58,133 @@ def _require_canonical_uuid(value: object) -> str | None:
     return value if str(parsed) == value else None
 
 
+def _parse_dispatch_event(
+    event: Event,
+    *,
+    job_id: str,
+    authorization_digest: str,
+    is_started: bool,
+) -> tuple[int, str] | None:
+    if event.source != MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE:
+        return None
+    payload = event.payload
+    if isinstance(payload, dict):
+        keys = frozenset(payload)
+    else:
+        try:
+            keys = frozenset(payload)
+        except Exception:
+            return None
+    expected_fields = _STARTED_FIELDS if is_started else _SETTLED_FIELDS
+    if keys != expected_fields:
+        return None
+    generation = payload["acquisition_generation"]
+    attempt_id = _require_canonical_uuid(payload["attempt_id"])
+    if (
+        type(payload["schema_version"]) is not int
+        or payload["schema_version"] != 1
+        or payload["job_id"] != job_id
+        or payload["parent_operation_id"] != job_id
+        or payload["job_authorization_digest"] != authorization_digest
+        or type(generation) is not int
+        or generation < 1
+        or attempt_id is None
+    ):
+        return None
+    if not is_started and payload["outcome"] not in _SETTLED_OUTCOMES:
+        return None
+    return (generation, attempt_id)
+
+
+def _read_tail_events(
+    session: ConversationStorageSession,
+    *,
+    job_id: str,
+    event_type: str,
+    limit: int = 2,
+) -> tuple[Event, ...]:
+    read_tail = getattr(session.events, "read_latest_correlated_events", None)
+    if callable(read_tail):
+        return read_tail(
+            parent_operation_id=job_id,
+            event_type=event_type,
+            limit=limit,
+        )
+    events = session.events.list_events_by_type(
+        event_types=(event_type,),
+        job_id=job_id,
+    )
+    return tuple(reversed(events[-limit:]))
+
+
+def find_unresolved_embedding_dispatch(
+    session: ConversationStorageSession,
+    *,
+    job_id: str,
+    authorization_digest: str,
+) -> tuple[bool, Event | None]:
+    """Check only the bounded tail (<= 4 rows) for an unsettled or corrupt dispatch."""
+    starts = _read_tail_events(
+        session,
+        job_id=job_id,
+        event_type=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+        limit=2,
+    )
+    settles = _read_tail_events(
+        session,
+        job_id=job_id,
+        event_type=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
+        limit=2,
+    )
+    if not starts and not settles:
+        return False, None
+    start_keys: list[tuple[int, str]] = []
+    for event in starts:
+        parsed = _parse_dispatch_event(
+            event,
+            job_id=job_id,
+            authorization_digest=authorization_digest,
+            is_started=True,
+        )
+        if parsed is None:
+            return True, event
+        start_keys.append(parsed)
+    settle_keys: list[tuple[int, str]] = []
+    for event in settles:
+        parsed = _parse_dispatch_event(
+            event,
+            job_id=job_id,
+            authorization_digest=authorization_digest,
+            is_started=False,
+        )
+        if parsed is None:
+            return True, event
+        settle_keys.append(parsed)
+    if not starts:
+        return True, settles[0]
+    if not settles:
+        return True, starts[0]
+    latest_start, latest_settle = starts[0], settles[0]
+    if latest_settle.sequence <= latest_start.sequence or settle_keys[0] != start_keys[0]:
+        return True, latest_start
+    if len(settles) == 2:
+        prev_settle = settles[1]
+        if prev_settle.sequence > latest_start.sequence:
+            return True, latest_settle
+        if len(starts) < 2:
+            return True, prev_settle
+        prev_start = starts[1]
+        if (
+            prev_settle.sequence <= prev_start.sequence
+            or settle_keys[1] != start_keys[1]
+            or start_keys[0] == start_keys[1]
+        ):
+            return True, prev_start
+    elif len(starts) == 2:
+        return True, starts[1]
+    return False, None
+
+
 def has_unresolved_embedding_dispatch(
     session: ConversationStorageSession,
     *,
@@ -61,54 +192,31 @@ def has_unresolved_embedding_dispatch(
     authorization_digest: str,
 ) -> bool:
     """Return True if any rebuild embedding dispatch is unsettled or unreadable."""
-    events = session.events.list_events_by_type(
-        event_types=(
-            MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
-            MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
-        ),
+    unresolved, _ = find_unresolved_embedding_dispatch(
+        session,
         job_id=job_id,
+        authorization_digest=authorization_digest,
     )
-    started: set[tuple[int, str]] = set()
-    settled: set[tuple[int, str]] = set()
-    for event in events:
-        if event.source != MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE:
-            return True
-        payload = event.payload
-        if not isinstance(payload, dict):
-            try:
-                keys = frozenset(payload)
-            except Exception:
-                return True
-        else:
-            keys = frozenset(payload)
-        is_started = event.event_type == (
-            MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE
-        )
-        expected_fields = _STARTED_FIELDS if is_started else _SETTLED_FIELDS
-        if keys != expected_fields:
-            return True
-        generation = payload["acquisition_generation"]
-        attempt_id = _require_canonical_uuid(payload["attempt_id"])
-        if (
-            type(payload["schema_version"]) is not int
-            or payload["schema_version"] != 1
-            or payload["job_id"] != job_id
-            or payload["job_authorization_digest"] != authorization_digest
-            or type(generation) is not int
-            or generation < 1
-            or attempt_id is None
-        ):
-            return True
-        key = (generation, attempt_id)
-        if is_started:
-            if key in started:
-                return True
-            started.add(key)
-        else:
-            if payload["outcome"] not in _SETTLED_OUTCOMES or key not in started or key in settled:
-                return True
-            settled.add(key)
-    return bool(started - settled)
+    return unresolved
+
+
+def _settled_payload(
+    *,
+    attempt: _MemoryRevectorizationReacquiredProviderAttempt,
+    exact_attempt_id: str,
+    outcome: str,
+) -> dict[str, Any]:
+    acquisition = attempt.acquisition
+    job_id = acquisition.job.id
+    return {
+        "schema_version": 1,
+        "job_id": job_id,
+        "parent_operation_id": job_id,
+        "job_authorization_digest": acquisition.authorization_record.authorization_digest,
+        "acquisition_generation": acquisition.acquisition_generation,
+        "attempt_id": exact_attempt_id,
+        "outcome": outcome,
+    }
 
 
 def record_embedding_dispatch_started(
@@ -148,6 +256,7 @@ def record_embedding_dispatch_started(
                 payload={
                     "schema_version": 1,
                     "job_id": job_id,
+                    "parent_operation_id": job_id,
                     "job_authorization_digest": auth_digest,
                     "acquisition_generation": acquisition.acquisition_generation,
                     "attempt_id": exact_attempt_id,
@@ -158,6 +267,31 @@ def record_embedding_dispatch_started(
     except Exception:
         return "unavailable"
     return None
+
+
+def record_embedding_dispatch_settled_in_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    attempt: _MemoryRevectorizationReacquiredProviderAttempt,
+    attempt_id: str,
+    outcome: str,
+) -> None:
+    """Append settlement inside the caller's atomic transaction."""
+    exact_attempt_id = _require_canonical_uuid(attempt_id)
+    if exact_attempt_id is None or outcome not in _SETTLED_OUTCOMES:
+        raise ValueError("Memory revectorization embedding settlement is invalid.")
+    session.events.append_in_current_transaction(
+        scope=scope,
+        event_type=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
+        actor_id=None,
+        source=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
+        payload=_settled_payload(
+            attempt=attempt,
+            exact_attempt_id=exact_attempt_id,
+            outcome=outcome,
+        ),
+    )
 
 
 def record_embedding_dispatch_settled(
@@ -171,19 +305,155 @@ def record_embedding_dispatch_settled(
     exact_attempt_id = _require_canonical_uuid(attempt_id)
     if exact_attempt_id is None or outcome not in _SETTLED_OUTCOMES:
         raise ValueError("Memory revectorization embedding settlement is invalid.")
-    acquisition = attempt.acquisition
     with storage_provider.session() as session, session.transaction() as scope:
-        session.events.append_in_current_transaction(
+        record_embedding_dispatch_settled_in_transaction(
+            session=session,
             scope=scope,
-            event_type=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
-            actor_id=None,
-            source=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
-            payload={
-                "schema_version": 1,
-                "job_id": acquisition.job.id,
-                "job_authorization_digest": acquisition.authorization_record.authorization_digest,
-                "acquisition_generation": acquisition.acquisition_generation,
-                "attempt_id": exact_attempt_id,
-                "outcome": outcome,
-            },
+            attempt=attempt,
+            attempt_id=exact_attempt_id,
+            outcome=outcome,
         )
+
+
+def record_embedding_dispatch_not_dispatched_if_started(
+    *,
+    storage_provider: ConversationStorageProvider,
+    attempt: _MemoryRevectorizationReacquiredProviderAttempt,
+    attempt_id: str,
+) -> bool:
+    """Settle only this exact attempt as not_dispatched if its intent committed.
+
+    Returns True only when the fence is proven clean after reconciliation.
+    """
+    exact_attempt_id = _require_canonical_uuid(attempt_id)
+    if exact_attempt_id is None:
+        return False
+    acquisition = attempt.acquisition
+    job_id = acquisition.job.id
+    auth_digest = acquisition.authorization_record.authorization_digest
+    target_key = (acquisition.acquisition_generation, exact_attempt_id)
+    with storage_provider.session() as session, session.transaction() as scope:
+        starts = _read_tail_events(
+            session,
+            job_id=job_id,
+            event_type=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+            limit=2,
+        )
+        settles = _read_tail_events(
+            session,
+            job_id=job_id,
+            event_type=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
+            limit=2,
+        )
+        latest_start = starts[0] if starts else None
+        latest_start_key = (
+            None
+            if latest_start is None
+            else _parse_dispatch_event(
+                latest_start,
+                job_id=job_id,
+                authorization_digest=auth_digest,
+                is_started=True,
+            )
+        )
+        already_settled = bool(
+            latest_start is not None
+            and settles
+            and settles[0].sequence > latest_start.sequence
+            and _parse_dispatch_event(
+                settles[0],
+                job_id=job_id,
+                authorization_digest=auth_digest,
+                is_started=False,
+            )
+            == target_key
+        )
+        if latest_start_key == target_key and not already_settled:
+            record_embedding_dispatch_settled_in_transaction(
+                session=session,
+                scope=scope,
+                attempt=attempt,
+                attempt_id=exact_attempt_id,
+                outcome="not_dispatched",
+            )
+        return not has_unresolved_embedding_dispatch(
+            session,
+            job_id=job_id,
+            authorization_digest=auth_digest,
+        )
+
+
+class _MemoryRevectorizationEmbeddingDispatchFence:
+    """Host-only coordinator coupling embedding dispatch fences with commit_page."""
+
+    __slots__ = ("_storage_provider", "_attempt", "_pending", "_settled_in_tx")
+
+    def __init__(
+        self,
+        *,
+        storage_provider: ConversationStorageProvider,
+        attempt: _MemoryRevectorizationReacquiredProviderAttempt,
+    ) -> None:
+        self._storage_provider = storage_provider
+        self._attempt = attempt
+        self._pending: str | None = None
+        self._settled_in_tx: str | None = None
+
+    @property
+    def has_pending(self) -> bool:
+        return self._pending is not None
+
+    def start(self, attempt_id: str) -> str | None:
+        return record_embedding_dispatch_started(
+            storage_provider=self._storage_provider,
+            attempt=self._attempt,
+            attempt_id=attempt_id,
+        )
+
+    def settle(self, attempt_id: str, outcome: str) -> None:
+        record_embedding_dispatch_settled(
+            storage_provider=self._storage_provider,
+            attempt=self._attempt,
+            attempt_id=attempt_id,
+            outcome=outcome,
+        )
+
+    def settle_non_dispatched_if_started(self, attempt_id: str) -> bool:
+        return record_embedding_dispatch_not_dispatched_if_started(
+            storage_provider=self._storage_provider,
+            attempt=self._attempt,
+            attempt_id=attempt_id,
+        )
+
+    def hold_for_commit(self, attempt_id: str) -> None:
+        self._pending = attempt_id
+        self._settled_in_tx = None
+
+    def settle_in_commit_transaction(
+        self,
+        session: ConversationStorageSession,
+        scope: TransactionScope,
+    ) -> None:
+        pending = self._pending
+        if pending is None:
+            return
+        record_embedding_dispatch_settled_in_transaction(
+            session=session,
+            scope=scope,
+            attempt=self._attempt,
+            attempt_id=pending,
+            outcome="succeeded",
+        )
+        self._settled_in_tx = pending
+
+    def clear_in_tx(self) -> None:
+        self._settled_in_tx = None
+
+    def confirm_committed(self) -> bool:
+        if self._pending is None:
+            return True
+        if self._settled_in_tx == self._pending:
+            self._pending = None
+            self._settled_in_tx = None
+            return True
+        return False
