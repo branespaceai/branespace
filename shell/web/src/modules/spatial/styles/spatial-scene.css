@@ -296,21 +296,23 @@
 }
 
 .spatial-enhancement--full .spatial-source-card:hover .spatial-source-card__face,
-.spatial-enhancement--full .spatial-source-card:focus-visible .spatial-source-card__face {
-  border-color: color-mix(in srgb, var(--spatial-hologram) 84%, transparent);
+.spatial-enhancement--full .spatial-source-card:focus-visible .spatial-source-card__face,
+.spatial-enhancement--full .spatial-source-card[data-spatial-route="hover"] .spatial-source-card__face {
+  border-color: var(--spatial-route-hover);
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 22%, transparent),
-    0 0 42px color-mix(in srgb, var(--spatial-hologram) 42%, transparent),
-    inset 0 0 30px color-mix(in srgb, var(--spatial-hologram) 12%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--spatial-route-hover) 22%, transparent),
+    0 0 35px color-mix(in srgb, var(--spatial-route-hover) 32%, transparent),
+    inset 0 0 30px color-mix(in srgb, var(--spatial-route-hover) 12%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--br-text) 18%, transparent);
 }
 
-.spatial-enhancement--full .spatial-source-card--selected .spatial-source-card__face {
-  border-color: var(--spatial-hologram);
+.spatial-enhancement--full .spatial-source-card--selected .spatial-source-card__face,
+.spatial-enhancement--full .spatial-source-card[data-spatial-route="selected"] .spatial-source-card__face {
+  border-color: var(--spatial-route-selected);
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--spatial-hologram) 40%, transparent),
-    0 0 54px color-mix(in srgb, var(--spatial-hologram) 56%, transparent),
-    inset 0 0 34px color-mix(in srgb, var(--spatial-hologram) 16%, transparent),
+    0 0 0 1px var(--spatial-route-selected),
+    0 0 38px color-mix(in srgb, var(--spatial-route-selected) 36%, transparent),
+    inset 0 0 28px color-mix(in srgb, var(--spatial-route-selected) 12%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--br-text) 20%, transparent);
 }
 

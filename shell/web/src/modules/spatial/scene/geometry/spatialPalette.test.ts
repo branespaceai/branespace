@@ -14,6 +14,8 @@ const CUSTOM_PROPERTIES = {
   "--spatial-card-emphasis": "rgba(80, 220, 205, 0.92)",
   "--spatial-card-edge-muted": "rgb(70 98 108 / 60%)",
   "--spatial-hologram": "#5ad1ff",
+  "--spatial-route-selected": "#ffe3a8",
+  "--spatial-route-hover": "#02daf0",
 } as const;
 
 afterEach(() => {
@@ -48,6 +50,8 @@ describe("resolveSpatialPalette", () => {
       emphasis: CUSTOM_PROPERTIES["--spatial-card-emphasis"],
       edgeMuted: CUSTOM_PROPERTIES["--spatial-card-edge-muted"],
       hologram: CUSTOM_PROPERTIES["--spatial-hologram"],
+      selected: CUSTOM_PROPERTIES["--spatial-route-selected"],
+      hover: CUSTOM_PROPERTIES["--spatial-route-hover"],
     });
   });
 
@@ -84,7 +88,7 @@ describe("resolveSpatialPalette", () => {
     const secondPalette = resolveSpatialPalette(second);
     expect(secondPalette.key).toBe(firstPalette.key);
 
-    second.style.setProperty("--spatial-card-surface", "#203040");
+    second.style.setProperty("--spatial-route-selected", "#ffddaa");
     expect(resolveSpatialPalette(second).key).not.toBe(firstPalette.key);
   });
 });

@@ -27,18 +27,17 @@ describe("semanticRelations", () => {
     });
 
     expect(focus.active).toBe(true);
-    expect(focus.source).toBe("hovered-satellite");
     expect([...focus.primaryIds]).toEqual(["message-a", "message-b"]);
     expect([...focus.satelliteIds]).toEqual(["shared"]);
-    expect([...focus.relationKeys]).toEqual([
-      semanticRelationKey(relations[0]!),
-      semanticRelationKey(relations[1]!),
+    expect([...focus.edges].map(([key, edge]) => [key, edge.source])).toEqual([
+      [semanticRelationKey(relations[0]!), "hovered-satellite"],
+      [semanticRelationKey(relations[1]!), "hovered-satellite"],
     ]);
     expect(focus.satelliteIds.has("other")).toBe(false);
   });
 
 
-  test("gives primary hover precedence over selection and stops after one hop", () => {
+  test("holds selected links beside a primary hover and prioritizes their shared edge", () => {
     const relations = [
       { anchorId: "message-a", satelliteId: "shared", similarity: 0.96 },
       { anchorId: "message-b", satelliteId: "shared", similarity: 0.92 },
@@ -50,18 +49,13 @@ describe("semanticRelations", () => {
       selectedSatelliteId: "shared",
     });
 
-    expect(focus.source).toBe("hovered-primary");
-    expect([...focus.primaryIds]).toEqual(["message-b"]);
+    expect([...focus.primaryIds]).toEqual(["message-a", "message-b"]);
     expect([...focus.satelliteIds]).toEqual(["shared", "other"]);
-    expect(focus.relationKeys.has(semanticRelationKey(relations[0]!))).toBe(
-      false,
-    );
-    expect(focus.relationKeys.has(semanticRelationKey(relations[1]!))).toBe(
-      true,
-    );
-    expect(focus.relationKeys.has(semanticRelationKey(relations[2]!))).toBe(
-      true,
-    );
+    expect([...focus.edges].map(([key, edge]) => [key, edge.source])).toEqual([
+      [semanticRelationKey(relations[0]!), "selected-satellite"],
+      [semanticRelationKey(relations[1]!), "selected-satellite"],
+      [semanticRelationKey(relations[2]!), "hovered-primary"],
+    ]);
   });
 
 
@@ -74,7 +68,7 @@ describe("semanticRelations", () => {
     expect(focus.active).toBe(false);
     expect(focus.primaryIds.size).toBe(0);
     expect(focus.satelliteIds.size).toBe(0);
-    expect(focus.relationKeys.size).toBe(0);
+    expect(focus.edges.size).toBe(0);
   });
 
 

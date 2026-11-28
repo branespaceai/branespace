@@ -19,6 +19,7 @@ export interface FrameSchedulerHost {
   readonly canvas: HTMLCanvasElement;
   readonly reducedMotion: MediaQueryList | undefined;
   readonly signal: AbortSignal;
+  isReader(): boolean;
   /** Whether the full scene is live: mounted, accelerated, not the reader. */
   ambientAllowed(): boolean;
   draw(time: number, immediate: boolean): void;
@@ -65,13 +66,15 @@ export class FrameScheduler {
     return this.#resting;
   }
 
-  /** Asks for a frame: at once under reduced motion, else on the next tick. */
+  /** A scene update paints once, after all its layers have received the change.
+   * Three's post passes share one render target per animation frame. A partial
+   * synchronous paint would cache stale textures for the rest of that frame. */
   invalidate(): void {
     if (this.#disposed || this.#drawing) return;
-    if (this.host.reducedMotion?.matches === true) {
-      this.host.draw(performance.now(), true);
+    if (this.host.isReader() && this.host.reducedMotion?.matches === true) {
+      this.drawNow();
     } else if (this.#frame === undefined) {
-      this.#frame = requestAnimationFrame((time) => this.host.draw(time, false));
+      this.#frame = requestAnimationFrame(time => this.host.draw(time, this.host.reducedMotion?.matches === true));
     }
   }
 

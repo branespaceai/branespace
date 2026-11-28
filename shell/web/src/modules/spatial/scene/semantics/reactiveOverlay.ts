@@ -4,7 +4,6 @@ import { HOT_LIGHT } from "../renderer/layers/sceneGeometry";
 /** Scan pulse: edge lengths per second, and its length as a fraction of the edge. */
 const PULSE_SPEED = 0.6;
 const PULSE_LENGTH = 0.16;
-const PULSE_TAIL_DIM = 0.25;
 /** The reticle lands on its particle from slightly outside, then holds. */
 const RETICLE_SNAP_SECONDS = 0.18;
 const RETICLE_START_SCALE = 1.45;
@@ -37,7 +36,6 @@ export class SemanticReactiveOverlay {
     opacity: 0.95,
     transparent: true,
     vertexColors: true,
-    blending: THREE.AdditiveBlending,
   });
   readonly #pulses = new THREE.LineSegments(this.#pulseGeometry, this.#pulseMaterial);
   #pulsePositions = new Float32Array(0);
@@ -50,7 +48,6 @@ export class SemanticReactiveOverlay {
     depthWrite: false,
     opacity: 0.9,
     transparent: true,
-    blending: THREE.AdditiveBlending,
   });
   readonly #reticle = new THREE.LineSegments(createBracketGeometry(RETICLE_ARM), this.#reticleMaterial);
   #reticleTargetId: string | undefined;
@@ -75,14 +72,14 @@ export class SemanticReactiveOverlay {
   /** Sizes the pulse buffers alongside the field's edge buffers. */
   allocate(edgeCount: number): void {
     this.#pulsePositions = new Float32Array(edgeCount * 6);
-    this.#pulseColors = new Float32Array(edgeCount * 6);
+    this.#pulseColors = new Float32Array(edgeCount * 8);
     this.#pulseGeometry.setAttribute(
       "position",
       new THREE.BufferAttribute(this.#pulsePositions, 3),
     );
     this.#pulseGeometry.setAttribute(
       "color",
-      new THREE.BufferAttribute(this.#pulseColors, 3),
+      new THREE.BufferAttribute(this.#pulseColors, 4),
     );
     this.#pulseGeometry.setDrawRange(0, 0);
   }
@@ -125,17 +122,13 @@ export class SemanticReactiveOverlay {
       ],
       offset,
     );
-    this.#pulseColors.set(
-      [
-        color.r * HOT_LIGHT * PULSE_TAIL_DIM,
-        color.g * HOT_LIGHT * PULSE_TAIL_DIM,
-        color.b * HOT_LIGHT * PULSE_TAIL_DIM,
-        color.r * HOT_LIGHT,
-        color.g * HOT_LIGHT,
-        color.b * HOT_LIGHT,
-      ],
-      offset,
-    );
+    const colorOffset = index * 8;
+    this.#pulseColors[colorOffset] = color.r * HOT_LIGHT;
+    this.#pulseColors[colorOffset + 1] = color.g * HOT_LIGHT;
+    this.#pulseColors[colorOffset + 2] = color.b * HOT_LIGHT;
+    this.#pulseColors[colorOffset + 3] = 0;
+    this.#pulseColors.copyWithin(colorOffset + 4, colorOffset, colorOffset + 3);
+    this.#pulseColors[colorOffset + 7] = 1;
   }
 
   /** Still frames (reduced motion) show the lit edges without a scan pulse. */
@@ -182,12 +175,14 @@ export class SemanticReactiveOverlay {
       mesh.scale.y * this.plane.height * RETICLE_MARGIN * spread,
       1,
     );
-    this.#reticleMaterial.color.copy(color).multiplyScalar(HOT_LIGHT);
+    this.#reticleMaterial.color.copy(color);
     this.#reticle.visible = true;
     return this.#reticleSnapRemaining > 0;
   }
 
   dispose(): void {
+    this.#pulses.removeFromParent();
+    this.#reticle.removeFromParent();
     this.#pulseGeometry.dispose();
     this.#pulseMaterial.dispose();
     this.#reticle.geometry.dispose();

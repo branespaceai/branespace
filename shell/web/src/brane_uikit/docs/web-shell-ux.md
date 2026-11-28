@@ -584,15 +584,18 @@ translucent surfaces. Glass-off keeps the ordinary non-blurred treatment. Keep
 scrim dimming distinct from panel translucency, and maintain legibility in every
 skin. Diagnose ownership and clipping before introducing a skin-specific patch.
 
-The full spatial scene is a hologram lit by one token, `--spatial-hologram`,
+The base light of the full spatial scene comes from `--spatial-hologram`,
 which each skin sets through `--br-spatial-hologram` and which falls back to
 the accent. Role tints still tell user from assistant branes, but each skin
 sets them through `--br-spatial-user` and `--br-spatial-assistant` as soft
-members of the hologram's family, so the scene stays one colour with rare
-amber: `--spatial-attention` alone marks approval waits, tool beads, the live
-hand and cancellation. The hologram color owns the globe, rings, glows, links,
-brackets and ordinals, and every link thins with depth beyond the end the eye
-is on, so distant relations read as hairlines. Decorative
+members of the hologram's family. `--spatial-attention` marks approval waits,
+tool beads, the live hand and cancellation. The globe, idle rings, glows
+and ordinals use the hologram color. Selecting a satellite lights its path
+and both ends in warm ivory. A separate cyan path follows hover. The light
+skin uses darker tones for both so the routes remain visible. The active
+paths stay sharp from end to end as the surrounding scene goes out of focus.
+Semantic links thin with depth beyond the end the eye is on, so distant
+relations read as hairlines. Decorative
 scene furniture (the globe shell, rings, glows and link pulses) is named
 `spatial-atmosphere:*`, is never pickable, never depends on semantic results,
 and must never be mistaken for a semantic particle. The full scene is never
@@ -768,7 +771,8 @@ results, secrets or context selection cross it.
   disappears when the turn settles.
 - **Rack focus and lens texture** are the scene's optics, WebGPU only. Rack
   focus follows what the HUD frames (the hovered particle or card, else the
-  selected card) and keeps its relations in focus with it: the focus and
+  selected card). A pinned satellite keeps its own focus region while the
+  pointer moves to another target. The focus and
   every brane related to it (relations by similarity, plus the pairing
   prompt or reply) each project a soft screen-space island from their live
   footprints, and only what lies outside every island dissolves into a
@@ -783,10 +787,12 @@ results, secrets or context selection cross it.
   fringe toward the edges, horizontal streaks drawn out of hot light, and
   static scanlines three device pixels apart; light skins keep a clean
   image, as with fog. WebGL renders without any of it.
-- **Reactive particles** answer the pointer. Hovering a related particle (or
-  a message) lights its relation edges from the hovered end, and a hot scan
-  pulse leaves that end and travels each edge to the other. Every edge, and
-  every provenance thread, leaves as a lifted arc, perpendicular to its
+- **Reactive particles** answer the pointer. Selecting a related particle
+  holds its direct links and marks both ends. Hovering a different particle
+  or message lights its own direct links while the selection stays visible.
+  Where routes share an endpoint or an edge, the selected color wins.
+  A scan pulse travels along hovered links when motion is enabled. Every
+  semantic edge and provenance thread leaves as a lifted arc, perpendicular to its
   chord in the screen plane and bulging toward the camera's up, so links read
   as trajectories and crossings separate in height; an edge carries its
   similarity as light, the strongest full and the weakest under half. A

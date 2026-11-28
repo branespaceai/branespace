@@ -34,6 +34,7 @@ import { SpatialPointerInput } from "../input/pointerInput";
 import { instrumentFontReady } from "../callouts/telemetryTexture";
 import { FrameScheduler } from "../loop/frameScheduler";
 import { retainedSourceId, spatialLayoutMaps } from "../topology/spatialLayout";
+import { emphasizedSourceMembers, sourceForMember } from "../topology/sourceMembership";
 import { calloutViewport } from "./viewport";
 import { normalizeRendererProjection } from "./projection";
 import { readerExclusions } from "./readerExclusions";
@@ -105,6 +106,11 @@ export async function mountThreeSpatialRenderer(
   // The optics are an enhancement: if the pipeline ever fails, the scene
   // keeps rendering directly rather than freezing on a dead frame.
   let activePost = post;
+  // Active routes are navigation cues. Keep their whole length as sharp as
+  // their endpoints, including when a failed optics pipeline falls back to the world pass.
+  const routeLayer = new THREE.Group();
+  routeLayer.name = "spatial-active-routes";
+  (activePost ? overlay : scene).add(routeLayer);
 
   const cssHost = document.createElement("div");
   cssHost.className = "spatial-css3d-host";
@@ -152,7 +158,7 @@ export async function mountThreeSpatialRenderer(
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const abort = new AbortController();
   const rejectPointerClick = trackSpatialPointerGesture(container, () => mode !== "reader", abort.signal);
-  const layers = new SceneLayers(scene, overlay);
+  const layers = new SceneLayers(scene, overlay, routeLayer);
   const focusTracker = new SceneFocusTracker();
   // Live card positions and measured footprints for the data-bearing layers.
   const positionSources = {
@@ -198,6 +204,7 @@ export async function mountThreeSpatialRenderer(
     canvas,
     reducedMotion,
     signal: abort.signal,
+    isReader: () => mode === "reader",
     ambientAllowed: () => !disposed && !accelerationLost && mode !== "reader",
     draw: (time, immediate) => draw(time, immediate),
     onRest: (next) => {
@@ -243,6 +250,7 @@ export async function mountThreeSpatialRenderer(
     camera,
     canvas,
     coordinates,
+    routeLayer,
   );
   // The accessible DOM semantic layer is the canonical ordinary-reader
   // projection. GPU semantic meshes remain available in full spatial mode.
@@ -416,21 +424,20 @@ export async function mountThreeSpatialRenderer(
     }
   }
 
+  function hoverRoute(next: SpatialRendererInteraction): string | undefined {
+    if (hoveredSourceId !== undefined) return hoveredSourceId;
+    const key = next.hoveredSatelliteId !== undefined ? `satellite:${next.hoveredSatelliteId}`
+      : next.hoveredPrimaryId !== undefined ? `primary:${next.hoveredPrimaryId}` : undefined;
+    return sourceForMember(topologyPlan.sources, key) ?? focusedSourceId;
+  }
+
   function updateSourcePresentation(): void {
     syncIdleOrbit();
-    sourceCards.updateSelection(selectedSourceId);
-    layers.topologyGuides.updateLayout(
-      topologyPlan, mode, hoveredSourceId, focusedSourceId,
-    );
-    layers.topologyGuides.updateConnector(
-      topologyPlan,
-      mode,
-      hoveredSourceId,
-      focusedSourceId,
-      sourceCards,
-      conversation,
-      particles,
-    );
+    const pinnedRouteId = sourceForMember(topologyPlan.sources, navigation.memberKey) ?? selectedSourceId;
+    const hoverRouteId = hoverRoute(interaction);
+    sourceCards.updateSelection(selectedSourceId, pinnedRouteId, hoverRouteId);
+    layers.topologyGuides.setRoutes(topologyPlan.sources, hoverRouteId, pinnedRouteId);
+    layers.topologyGuides.updateConnector(topologyPlan, sourceCards, conversation, particles);
   }
 
   function clearSourceFocus(): boolean {
@@ -507,6 +514,7 @@ export async function mountThreeSpatialRenderer(
     // home frame: egress distance and the console below the globe must be
     // visible on entry, not only after dollying out.
     layers.updateLayout(plan, mode);
+    layers.topologyGuides.updateLayout(plan, mode);
     conversation.setSpatialLayout(
       maps.conversationPositions,
       [...plan.fitPoints, ...layers.fitPoints(), ...(maps.readSource?.focusPoints ?? [])],
@@ -551,15 +559,9 @@ export async function mountThreeSpatialRenderer(
     );
     layers.callouts.setFocus(activeSource === undefined ? hovered : undefined);
     if (activeSource !== undefined) {
-      const emphasizedPrimaryIds = new Set<string>();
-      const emphasizedSatelliteIds = new Set<string>();
-      for (const key of activeSource.memberKeys) {
-        if (key.startsWith("primary:")) {
-          emphasizedPrimaryIds.add(key.slice("primary:".length));
-        } else if (key.startsWith("satellite:")) {
-          emphasizedSatelliteIds.add(key.slice("satellite:".length));
-        }
-      }
+      const { emphasizedPrimaryIds, emphasizedSatelliteIds } = emphasizedSourceMembers(
+        topologyPlan.sources, [activeSource.sourceId, selectedSourceId, hoverRoute(interaction)],
+      );
       conversation.setInteraction({
         hoveredPrimaryId: interaction.hoveredPrimaryId,
         focusActive: true,
@@ -639,6 +641,7 @@ export async function mountThreeSpatialRenderer(
       focusSources,
       dt,
       immediate,
+      mode === "reader" ? undefined : interaction.selectedSatelliteId,
     );
     activePost?.setFocus(focus.regions, focus.strength);
     conversation.applyFocusBlur(focus.regions, focus.strength);
@@ -684,15 +687,7 @@ export async function mountThreeSpatialRenderer(
         ? calloutViewport(container) : undefined,
     );
     const focusMoving = updateRackFocus(dt, immediate);
-    layers.topologyGuides.updateConnector(
-      topologyPlan,
-      mode,
-      hoveredSourceId,
-      focusedSourceId,
-      sourceCards,
-      conversation,
-      particles,
-    );
+    layers.topologyGuides.updateConnector(topologyPlan, sourceCards, conversation, particles);
     let renderedDirectly = activePost === undefined || mode === "reader";
     if (!renderedDirectly) {
       try {
@@ -700,6 +695,7 @@ export async function mountThreeSpatialRenderer(
       } catch (error) {
         console.warn("Spatial scene optics failed; rendering the scene directly.", error);
         activePost = undefined;
+        scene.add(routeLayer);
         (renderer as { setRenderTarget?: (target: null) => void }).setRenderTarget?.(null);
         renderedDirectly = true;
       }
@@ -831,7 +827,11 @@ export async function mountThreeSpatialRenderer(
 
   function setInteraction(next: SpatialRendererInteraction): void {
     if (disposed) return;
+    const hoverChanged = next.hoveredPrimaryId !== interaction.hoveredPrimaryId ||
+      next.hoveredSatelliteId !== interaction.hoveredSatelliteId;
+    const moveRoute = mode !== "reader" && hoverChanged && hoverRoute(next) !== hoverRoute(interaction);
     interaction = { ...next };
+    if (moveRoute) updateSourcePresentation();
     applyInteraction();
     invalidate();
   }
@@ -925,6 +925,7 @@ export async function mountThreeSpatialRenderer(
       () => particles.dispose(),
       () => conversation.dispose(),
       ...layers.cleanups(),
+      () => routeLayer.removeFromParent(),
       () => post?.dispose(),
       () => renderer.dispose(),
     ]) {

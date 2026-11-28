@@ -187,6 +187,8 @@ export function palette(
     emphasis: "#9cf2e7",
     edgeMuted: "#52717b",
     hologram: "#7fe0f2",
+    selected: "#ffebcb",
+    hover: "#70ddec",
     attention: "#f0c674",
     ...overrides,
   };

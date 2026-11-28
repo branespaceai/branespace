@@ -10,6 +10,9 @@ export interface ResolvedSpatialPalette {
   readonly edgeMuted: string;
   /** Light of the full spatial scene: globe, rings, glows, links, brackets. */
   readonly hologram: string;
+  /** Highlight a pinned route independently of the pointer's preview. */
+  readonly selected: string;
+  readonly hover: string;
   /** Approval waits, cancellation and tool beads: the scene's amber. */
   readonly attention: string;
 }
@@ -26,6 +29,8 @@ const DARK_SPATIAL_PALETTE_VALUES: SpatialPaletteValues = {
   emphasis: "#d5ccec",
   edgeMuted: "#3b3d46",
   hologram: "#7fd6ea",
+  selected: "#ffebcb",
+  hover: "#70ddec",
   attention: "#ddc29c",
 };
 
@@ -39,6 +44,8 @@ const CSS_PROPERTIES: Readonly<Record<keyof SpatialPaletteValues, string>> = {
   emphasis: "--spatial-card-emphasis",
   edgeMuted: "--spatial-card-edge-muted",
   hologram: "--spatial-hologram",
+  selected: "--spatial-route-selected",
+  hover: "--spatial-route-hover",
   attention: "--spatial-attention",
 };
 
@@ -88,6 +95,8 @@ function makeResolvedPalette(
     values.emphasis,
     values.edgeMuted,
     values.hologram,
+    values.selected,
+    values.hover,
     values.attention,
   ] as const;
   return Object.freeze({

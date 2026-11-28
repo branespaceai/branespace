@@ -126,18 +126,13 @@ export class SemanticParticleField {
   readonly #records = new Map<string, SatelliteRecord>();
   readonly #raycaster = new THREE.Raycaster();
   readonly #pointer = new THREE.Vector2();
+  readonly #reticleColor = new THREE.Color();
   readonly #cardGeometry = new THREE.PlaneGeometry(
     BASE_CARD_WIDTH_WORLD,
     BASE_CARD_WIDTH_WORLD / BASE_CARD_ASPECT,
   );
-  // Scan pulses and the bracket reticle answer the pointer; they only ever
-  // ride an existing edge or particle.
-  readonly #overlay = new SemanticReactiveOverlay(this.#group, {
-    width: BASE_CARD_WIDTH_WORLD,
-    height: BASE_CARD_WIDTH_WORLD / BASE_CARD_ASPECT,
-  });
-  // Relation wiring lights the hovered brane's links; the pulses ride them.
-  readonly #edges = new SemanticRelationEdges(this.#group, this.#overlay);
+  readonly #overlay: SemanticReactiveOverlay;
+  readonly #edges: SemanticRelationEdges;
   readonly #edgeEnds: RelationEdgeEnds = {
     anchorPosition: (anchorId) => this.#anchors.get(anchorId)?.world,
     satellitePosition: (satelliteId) => {
@@ -146,6 +141,7 @@ export class SemanticParticleField {
     },
   };
   #relations: readonly SemanticRelationInput[] = [];
+  #relationFocus = resolveSemanticRelationFocus([], {});
   #anchors: ReadonlyMap<string, SpatialMessageAnchor> = new Map();
   #spatialLayout: ReadonlyMap<string, THREE.Vector3> = new Map();
   readonly #readerEntrySeedById = new Map<string, SpatialPrimarySeed>();
@@ -163,9 +159,16 @@ export class SemanticParticleField {
     readonly camera: THREE.PerspectiveCamera,
     readonly canvas: HTMLCanvasElement,
     readonly coordinates: DomAnchorProvider,
+    routeLayer?: THREE.Group,
   ) {
     this.#group.name = "semantic-particle-field";
     this.scene.add(this.#group);
+    const routes = routeLayer ?? this.#group;
+    this.#overlay = new SemanticReactiveOverlay(routes, {
+      width: BASE_CARD_WIDTH_WORLD,
+      height: BASE_CARD_WIDTH_WORLD / BASE_CARD_ASPECT,
+    });
+    this.#edges = new SemanticRelationEdges(routes, this.#overlay);
   }
 
   sync(
@@ -309,6 +312,7 @@ export class SemanticParticleField {
     this.#relations = validRelations.filter((relation) =>
       renderableIds.has(relation.satelliteId)
     );
+    this.#relationFocus = resolveSemanticRelationFocus(this.#relations, this.#interaction);
     this.#edges.allocate(this.#relations.length);
     this.#resolveTargets();
     this.#dirty = true;
@@ -406,6 +410,7 @@ export class SemanticParticleField {
 
   setInteraction(interaction: SemanticFieldInteraction): void {
     this.#interaction = interaction;
+    this.#relationFocus = resolveSemanticRelationFocus(this.#relations, interaction);
     this.#resolveTargets();
     this.#dirty = true;
   }
@@ -473,10 +478,12 @@ export class SemanticParticleField {
     }
     this.#edges.update({
       reader: this.#mode === "reader",
-      relations: this.#relations,
       interaction: this.#interaction,
-      hologram: this.#palette.hologram,
+      focus: this.#relationFocus,
+      selectedColor: this.#palette.selected,
+      hoverColor: this.#palette.hover,
       camera: this.camera,
+      canvas: this.canvas,
       ends: this.#edgeEnds,
     }, dt, immediate);
     moving = this.#updateReticle(dt, immediate) || moving;
@@ -559,10 +566,7 @@ export class SemanticParticleField {
   }
 
   #resolveTargets(): void {
-    const relationFocus = resolveSemanticRelationFocus(
-      this.#relations,
-      this.#interaction,
-    );
+    const relationFocus = this.#relationFocus;
     const bestRelationBySatellite = new Map<string, SemanticRelationInput>();
     for (const relation of this.#relations) {
       const hasAnchor = this.#anchors.has(relation.anchorId);
@@ -828,20 +832,27 @@ export class SemanticParticleField {
 
   /** The bracket follows the hovered, else selected, visible particle. */
   #updateReticle(dt: number, immediate: boolean): boolean {
-    const targetId = this.#mode === "reader"
-      ? undefined
-      : this.#interaction.hoveredSatelliteId ??
-        this.#interaction.instrumentSatelliteId ??
-        this.#interaction.selectedSatelliteId;
-    const record = targetId === undefined ? undefined : this.#records.get(targetId);
+    const record = this.#mode === "reader" ? undefined :
+      this.#visibleParticle(this.#interaction.hoveredSatelliteId) ??
+      this.#visibleParticle(this.#interaction.instrumentSatelliteId) ??
+      this.#visibleParticle(this.#interaction.selectedSatelliteId);
+    const targetId = record?.data.id;
+    let color = this.#palette.hologram;
+    if (record && targetId === this.#interaction.selectedSatelliteId) color = this.#palette.selected;
+    else if (record && targetId === this.#interaction.hoveredSatelliteId) color = this.#palette.hover;
     return this.#overlay.updateReticle(
       targetId,
-      record !== undefined && record.mesh.visible ? record.mesh : undefined,
-      colorFromCss(this.#palette.hologram),
+      record?.mesh,
+      this.#reticleColor.setStyle(color),
       dt,
       immediate,
       record?.data.sourceKind === "module",
     );
+  }
+
+  #visibleParticle(id: string | undefined): SatelliteRecord | undefined {
+    const record = id === undefined ? undefined : this.#records.get(id);
+    return record?.mesh.visible ? record : undefined;
   }
 
   #disposeRecord(record: SatelliteRecord): void {
@@ -849,10 +860,6 @@ export class SemanticParticleField {
     record.texture?.dispose();
     record.material.dispose();
   }
-}
-
-function colorFromCss(value: string): THREE.Color {
-  return new THREE.Color().setStyle(value);
 }
 
 function stableSignedUnit(value: string): number {

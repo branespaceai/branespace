@@ -17,7 +17,7 @@ function drain(): number {
   return pending.length;
 }
 
-function mount() {
+function mount(options: { reduced?: boolean; isReader?: () => boolean } = {}) {
   const container = document.createElement("div");
   const canvas = document.createElement("canvas");
   vi.spyOn(canvas, "getClientRects").mockImplementation(
@@ -27,8 +27,9 @@ function mount() {
   const scheduler = new FrameScheduler({
     container,
     canvas,
-    reducedMotion: undefined,
+    reducedMotion: options.reduced ? ({ matches: true } as MediaQueryList) : undefined,
     signal: new AbortController().signal,
+    isReader: options.isReader ?? (() => false),
     ambientAllowed: () => true,
     draw: (_time, immediate) => {
       scheduler.beginFrame();
@@ -58,6 +59,24 @@ afterEach(() => {
 });
 
 describe("frame scheduler", () => {
+  test("reduced-motion scene changes share a single settled frame without starting animation", () => {
+    let reader = false;
+    const { scheduler, calls } = mount({ reduced: true, isReader: () => reader });
+    scheduler.invalidate(); // conversation's cards have changed
+    scheduler.invalidate(); // their related particles have now changed too
+    expect(calls).toEqual([]);
+    expect(drain()).toBe(1);
+    expect(calls).toEqual(["draw:now"]);
+    vi.advanceTimersByTime(HEARTBEAT_FRAME_MS * 4);
+    expect(drain()).toBe(0);
+    scheduler.invalidate();
+    reader = true;
+    scheduler.invalidate(); // reader geometry and hover still settle synchronously
+    expect(calls).toEqual(["draw:now", "draw:now"]);
+    expect(drain()).toBe(0);
+    scheduler.dispose();
+  });
+
   test("heartbeats after a still frame, rests after long silence, and wakes on input", () => {
     const { scheduler, container, calls } = mount();
     scheduler.invalidate();

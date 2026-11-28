@@ -1,9 +1,29 @@
 import type { SpatialRendererPrimary, SpatialRendererProjection, SpatialRendererSatellite } from "../host/contracts";
 import { compareOpaqueSpatialIds } from "../../geometry/spatialIdentityOrder";
-import type { SpatialSourceKind } from "../../geometry/spatialClusterLayout";
+import type { SpatialSourceKind, SpatialSourcePlacement } from "../../geometry/spatialClusterLayout";
 import { plainSpatialText, spatialHeadline } from "../../../text/spatialText";
 
 export const SOURCE_PAGE_SIZE = 8;
+
+export function sourceForMember(sources: readonly SpatialSourcePlacement[], key: string | undefined) {
+  return key === undefined ? undefined : sources.find(source => source.memberKeys.includes(key))?.sourceId;
+}
+
+export function emphasizedSourceMembers(
+  sources: readonly SpatialSourcePlacement[],
+  sourceIds: readonly (string | undefined)[],
+) {
+  const emphasizedPrimaryIds = new Set<string>();
+  const emphasizedSatelliteIds = new Set<string>();
+  for (const source of sources) {
+    if (!sourceIds.includes(source.sourceId)) continue;
+    for (const key of source.memberKeys) {
+      if (key.startsWith("primary:")) emphasizedPrimaryIds.add(key.slice("primary:".length));
+      else if (key.startsWith("satellite:")) emphasizedSatelliteIds.add(key.slice("satellite:".length));
+    }
+  }
+  return { emphasizedPrimaryIds, emphasizedSatelliteIds };
+}
 
 export interface SourceMember {
   readonly key: string;

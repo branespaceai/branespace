@@ -17,6 +17,11 @@ export type SemanticRelationFocusSource =
   | "selected-primary"
   | "selected-satellite";
 
+interface FocusedSemanticEdge {
+  readonly relation: SemanticRelationInput;
+  readonly source: SemanticRelationFocusSource;
+}
+
 /**
  * One-hop graph focus derived only from supplied semantic relations.
  *
@@ -25,10 +30,9 @@ export type SemanticRelationFocusSource =
  */
 export interface SemanticRelationFocus {
   readonly active: boolean;
-  readonly source?: SemanticRelationFocusSource;
   readonly primaryIds: ReadonlySet<string>;
   readonly satelliteIds: ReadonlySet<string>;
-  readonly relationKeys: ReadonlySet<string>;
+  readonly edges: ReadonlyMap<string, FocusedSemanticEdge>;
 }
 
 export interface SemanticFieldInteraction {
@@ -50,64 +54,32 @@ export function semanticRelationKey(
 }
 
 /**
- * Resolves the exact incident subgraph for the active interaction target.
- * Hover always wins over persisted selection. A satellite may be shared by
- * several primaries, so every supplied incident edge and endpoint is retained.
- * The resolver deliberately stops after one hop and never infers an edge.
+ * A selected satellite keeps its direct links while hover previews another
+ * target. If both refer to the same edge, it keeps its selected styling.
+ * Ordinary primary selection emphasizes its neighbors when the pointer is idle.
  */
 export function resolveSemanticRelationFocus(
   relations: readonly SemanticRelationInput[],
   interaction: SemanticFieldInteraction,
 ): SemanticRelationFocus {
-  const target = interaction.hoveredSatelliteId !== undefined
-    ? {
-      kind: "satellite" as const,
-      id: interaction.hoveredSatelliteId,
-      source: "hovered-satellite" as const,
-    }
-    : interaction.hoveredPrimaryId !== undefined
-      ? {
-        kind: "primary" as const,
-        id: interaction.hoveredPrimaryId,
-        source: "hovered-primary" as const,
-      }
-      : interaction.selectedSatelliteId !== undefined
-        ? {
-          kind: "satellite" as const,
-          id: interaction.selectedSatelliteId,
-          source: "selected-satellite" as const,
-        }
-        : interaction.selectedPrimaryId !== undefined
-          ? {
-            kind: "primary" as const,
-            id: interaction.selectedPrimaryId,
-            source: "selected-primary" as const,
-          }
-          : undefined;
-
   const primaryIds = new Set<string>();
   const satelliteIds = new Set<string>();
-  const relationKeys = new Set<string>();
-  if (target === undefined) {
-    return { active: false, primaryIds, satelliteIds, relationKeys };
-  }
-
+  const edges = new Map<string, FocusedSemanticEdge>();
+  const { selectedPrimaryId, selectedSatelliteId, hoveredPrimaryId, hoveredSatelliteId } = interaction;
+  const primaryOnly = selectedSatelliteId === undefined && hoveredSatelliteId === undefined && hoveredPrimaryId === undefined;
+  if (primaryOnly && selectedPrimaryId === undefined) return { active: false, primaryIds, satelliteIds, edges };
   for (const relation of relations) {
-    const incident = target.kind === "satellite"
-      ? relation.satelliteId === target.id
-      : relation.anchorId === target.id;
-    if (!incident) continue;
+    let source: SemanticRelationFocusSource;
+    if (relation.satelliteId === selectedSatelliteId) source = "selected-satellite";
+    else if (relation.satelliteId === hoveredSatelliteId) source = "hovered-satellite";
+    else if (hoveredSatelliteId === undefined && relation.anchorId === hoveredPrimaryId) source = "hovered-primary";
+    else if (primaryOnly && relation.anchorId === selectedPrimaryId) source = "selected-primary";
+    else continue;
     primaryIds.add(relation.anchorId);
     satelliteIds.add(relation.satelliteId);
-    relationKeys.add(semanticRelationKey(relation));
+    edges.set(semanticRelationKey(relation), { relation, source });
   }
-  return {
-    active: relationKeys.size > 0,
-    source: target.source,
-    primaryIds,
-    satelliteIds,
-    relationKeys,
-  };
+  return { active: edges.size > 0, primaryIds, satelliteIds, edges };
 }
 
 export interface ReaderSemanticRelationCandidate {

@@ -81,10 +81,17 @@ export class SpatialSourceCards {
     this.#cards.get(sourceId)?.focus({ preventScroll: true });
   }
 
-  updateSelection(selectedSourceId: string | undefined): void {
+  updateSelection(
+    selectedSourceId: string | undefined,
+    pinnedRouteId: string | undefined,
+    hoverRouteId: string | undefined,
+  ): void {
     for (const [sourceId, card] of this.#cards) {
-      card.classList.toggle("spatial-source-card--selected", sourceId === selectedSourceId);
+      card.classList.toggle("spatial-source-card--selected", sourceId === pinnedRouteId && sourceId === selectedSourceId);
       card.setAttribute("aria-pressed", String(sourceId === selectedSourceId));
+      if (sourceId === pinnedRouteId) card.dataset.spatialRoute = "selected";
+      else if (sourceId === hoverRouteId) card.dataset.spatialRoute = "hover";
+      else delete card.dataset.spatialRoute;
     }
   }
 

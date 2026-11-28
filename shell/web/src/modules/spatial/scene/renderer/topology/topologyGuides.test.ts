@@ -21,6 +21,28 @@ function singleSourceLayout() {
 }
 
 describe("Spatial topology resource custody", () => {
+  test("only active source lines and lights render in the sharp layer, and release only their own objects", () => {
+    const scene = new THREE.Scene();
+    const sharp = new THREE.Group();
+    const otherLayerObject = new THREE.Object3D();
+    sharp.add(otherLayerObject);
+    const guides = createSpatialTopologyGuides(scene, sharp);
+    const layout = singleSourceLayout();
+    guides.updateLayout(layout, "sphere");
+    guides.setRoutes(layout.sources, undefined, "conversation:one");
+    const selected = sharp.children.filter(object => object !== otherLayerObject && object.visible);
+    expect(selected.map(object => object.name).sort()).toEqual([
+      "spatial-atmosphere:connector-glow-cluster-selected",
+      "spatial-atmosphere:connector-glow-source-selected",
+      "spatial-source-connector-selected",
+    ]);
+    expect(scene.getObjectByName("spatial-source-connector-selected")).toBeUndefined();
+    expect(scene.getObjectByName("spatial-cluster-guide:conversation:one")).toBeDefined();
+    guides.dispose();
+    expect(sharp.children).toEqual([otherLayerObject]);
+    expect(scene.children).toEqual([]);
+  });
+
   test("releases every guide resource and preserves the first cleanup failure", () => {
     const scene = new THREE.Scene();
     const guides = createSpatialTopologyGuides(scene);
@@ -40,9 +62,11 @@ describe("Spatial topology resource custody", () => {
         }
       });
     };
-    guides.updateLayout(layout, "sphere", undefined, undefined);
+    guides.updateLayout(layout, "sphere");
     rememberResources();
-    guides.updateLayout(layout, "sphere", "conversation:one", undefined);
+    guides.setRoutes(layout.sources, "conversation:one", undefined);
+    rememberResources();
+    guides.setRoutes(layout.sources, undefined, "conversation:one");
     rememberResources();
     const failures = [new Error("first cleanup failed"), new Error("later cleanup failed")];
     const disposals = [...resources].map((resource, index) =>
@@ -53,7 +77,7 @@ describe("Spatial topology resource custody", () => {
 
     expect(() => guides.dispose()).toThrow(failures[0]);
     expect(scene.children).toEqual([]);
-    expect(resources.size).toBe(20);
+    expect(resources.size).toBe(25);
     for (const dispose of disposals) expect(dispose).toHaveBeenCalledOnce();
   });
 });
@@ -74,7 +98,7 @@ describe("Spatial topology atmosphere", () => {
       return found;
     };
 
-    guides.updateLayout(layout, "sphere", undefined, undefined);
+    guides.updateLayout(layout, "sphere");
     const shell = scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}globe-shell`);
     expect(shell).toBeInstanceOf(THREE.InstancedMesh);
     expect(shell?.visible).toBe(true);
@@ -90,12 +114,12 @@ describe("Spatial topology atmosphere", () => {
     expect(cluster.visible).toBe(true);
     expect(cluster.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}cluster-disc:conversation:one`)).toBeInstanceOf(THREE.Mesh);
 
-    guides.updateLayout(layout, "helix", undefined, undefined);
+    guides.updateLayout(layout, "helix");
     expect(shell?.visible).toBe(false);
     expect(scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}core-glow`)?.visible).toBe(false);
     expect(cluster.visible).toBe(true);
 
-    guides.updateLayout(layout, "reader", undefined, undefined);
+    guides.updateLayout(layout, "reader");
     expect(cluster.visible).toBe(false);
     guides.dispose();
   });
@@ -111,7 +135,7 @@ describe("Spatial topology atmosphere", () => {
     const orbit = scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}orbit-ring-0`) as THREE.Line<THREE.BufferGeometry, THREE.LineDashedMaterial>;
     expect(ring.geometry.getAttribute("lineDistance")).toBeDefined();
 
-    guides.updateLayout(singleSourceLayout(), "sphere", undefined, undefined);
+    guides.updateLayout(singleSourceLayout(), "sphere");
     expect(shell.material.opacity).toBe(0);
     expect(ring.material.dashSize).toBe(0);
     guides.update(0.35, camera, true);
@@ -128,12 +152,12 @@ describe("Spatial topology atmosphere", () => {
     expect(orbit.material.gapSize).toBe(0);
 
     // Re-laying out an already shown sphere does not restart the switch-on.
-    guides.updateLayout(singleSourceLayout(), "sphere", undefined, undefined);
+    guides.updateLayout(singleSourceLayout(), "sphere");
     expect(shell.material.opacity).toBeCloseTo(0.9, 6);
 
     // Hidden then shown again restarts it; without animation it snaps.
-    guides.updateLayout(singleSourceLayout(), "reader", undefined, undefined);
-    guides.updateLayout(singleSourceLayout(), "sphere", undefined, undefined);
+    guides.updateLayout(singleSourceLayout(), "reader");
+    guides.updateLayout(singleSourceLayout(), "sphere");
     expect(shell.material.opacity).toBe(0);
     guides.update(1 / 60, camera, false);
     expect(shell.material.opacity).toBeCloseTo(0.9, 6);
@@ -148,7 +172,7 @@ describe("Spatial topology atmosphere", () => {
     camera.lookAt(0, 0, -9);
     camera.updateMatrixWorld();
     const guides = createSpatialTopologyGuides(scene);
-    guides.updateLayout(singleSourceLayout(), "sphere", undefined, undefined);
+    guides.updateLayout(singleSourceLayout(), "sphere");
     const ring = scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}globe-ring-0`)!;
     const glow = scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}core-glow`)!;
     const shell = scene.getObjectByName(`${SPATIAL_ATMOSPHERE_NAME_PREFIX}globe-shell`) as THREE.InstancedMesh;

@@ -437,7 +437,7 @@ describe("semanticParticleField", () => {
   });
 
 
-  test("shows only hovered full-spatial relations and hides wiring at rest", () => {
+  test("keeps the selected satellite's wires through hover and hides wiring at rest", () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
     camera.position.set(0, 0, 4);
@@ -509,8 +509,8 @@ describe("semanticParticleField", () => {
 
     field.setInteraction({ selectedSatelliteId: "shared" });
     field.update(1 / 60, true);
-    expect(edges.visible).toBe(false);
-    expect(edges.geometry.drawRange.count).toBe(0);
+    expect(edges.visible).toBe(true);
+    expect(edges.geometry.drawRange.count).toBe(2 * EDGE_ARC_SEGMENTS * 2);
 
     field.setInteraction({ hoveredSatelliteId: "shared" });
     field.update(1 / 60, true);
@@ -538,9 +538,11 @@ describe("semanticParticleField", () => {
     field.update(1 / 60, true);
     expect(shared.material.opacity).toBeGreaterThan(0.9);
     expect(other.material.opacity).toBeGreaterThan(0.9);
-    expect(edges.geometry.drawRange.count).toBe(2 * EDGE_ARC_SEGMENTS * 2);
-    expect(edgeColorPeak(colors, 0)).toBeGreaterThan(0.5);
-    expect(edgeColorPeak(colors, 1)).toBeGreaterThan(0.5);
+    expect(edges.geometry.drawRange.count).toBe(3 * EDGE_ARC_SEGMENTS * 2);
+    field.setInteraction({ selectedPrimaryId: "message-b" });
+    field.update(1 / 60, true);
+    expect(edges.visible).toBe(false);
+    expect(edges.geometry.drawRange.count).toBe(0);
     field.dispose();
   });
 

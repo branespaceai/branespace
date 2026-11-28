@@ -24,6 +24,8 @@
   /* The full scene's own light. Skins may set --br-spatial-hologram; the GPU
      palette reads this token, so it must resolve to one concrete color. */
   --spatial-hologram: var(--br-spatial-hologram, var(--br-accent));
+  --spatial-route-selected: var(--br-spatial-route-selected, #ffebcb);
+  --spatial-route-hover: var(--br-spatial-route-hover, #70ddec);
   /* The instrument voice: readout, lamps, eyebrows and tiles. A skin may set
      a cockpit face through --br-spatial-instrument-font. */
   --spatial-instrument-font: var(

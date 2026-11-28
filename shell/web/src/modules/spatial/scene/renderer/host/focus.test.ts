@@ -35,6 +35,7 @@ afterEach(() => {
 });
 
 test("focuses a satellite through its particle position when no primary card exists", async () => {
+  const paint = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
   vi.stubGlobal("WebGLRenderingContext", class {});
   vi.stubGlobal("matchMedia", vi.fn(() => ({
     matches: true,
@@ -78,12 +79,14 @@ test("focuses a satellite through its particle position when no primary card exi
     };
     renderer!.syncProjection(projection);
     renderer!.setMode("helix");
+    await paint();
     const camera = rendered.camera!;
     const before = camera.position.clone();
     const satellite = rendered.scene!.getObjectByName("semantic-satellite:neighbor")!;
     expect(satellite).toBeDefined();
 
     expect(renderer!.focus("neighbor")).toBe(true);
+    await paint();
     expect(camera.position.distanceTo(before)).toBeGreaterThan(0.1);
     const projected = satellite.position.clone().project(camera);
     expect(Math.abs(projected.x)).toBeLessThan(1);
@@ -94,12 +97,15 @@ test("focuses a satellite through its particle position when no primary card exi
     const localPose = camera.position.clone().sub(satellite.position);
     renderer!.syncProjection({ ...projection, satellites: [], relations: [], refreshingSourceKinds: ["conversation"] });
     renderer!.setInteraction({});
+    await paint();
     expect(camera.position.distanceTo(detail)).toBeLessThan(0.002);
     renderer!.syncProjection(projection);
+    await paint();
     const restored = rendered.scene!.getObjectByName("semantic-satellite:neighbor")!;
     expect(camera.position.clone().sub(restored.position).distanceTo(localPose)).toBeLessThan(0.002);
     expect(camera.position.distanceTo(detail)).toBeLessThan(0.002);
     expect(renderer!.clearFocus()).toBe(true);
+    await paint();
     expect(camera.position.distanceTo(before)).toBeLessThan(0.002);
     expect(renderer!.focus("neighbor")).toBe(true);
     renderer!.syncProjection({ ...projection, satellites: [], relations: [] });

@@ -185,8 +185,9 @@ export function relatedFocusTargets(
 
 /**
  * Follows the focus frame by frame. The first candidate with a live
- * position becomes the focus; it and its related targets are projected into
- * sharp islands that ride along with the camera. While the focus racks out
+ * position becomes the focus. A pinned satellite keeps its own island while
+ * another target is hovered. Both keep their strongest links sharp as space permits.
+ * While the focus racks out
  * the last islands are kept, so the scene fades in place rather than
  * flashing fully soft.
  */
@@ -203,22 +204,38 @@ export class SceneFocusTracker {
     sources: SceneFocusSources,
     dt: number,
     immediate: boolean,
+    selectedSatelliteId?: string,
   ): SceneFocusState {
     const regions: SceneFocusRegion[] = [];
-    let focus: SceneFocusTarget | undefined;
+    const roots: SceneFocusTarget[] = [];
     for (const target of candidates) {
-      if (!sources.position(target, this.#position)) continue;
-      if (this.#project(camera, target, sources, regions)) focus = target;
-      break;
+      if (this.#project(camera, target, sources, regions)) {
+        roots.push(target);
+        break;
+      }
     }
-    if (focus !== undefined) {
-      for (const target of related(focus)) {
-        if (regions.length >= MAX_FOCUS_REGIONS) break;
-        if (sources.position(target, this.#position)) this.#project(camera, target, sources, regions);
+    if (selectedSatelliteId !== undefined &&
+      !(roots[0]?.kind === "satellite" && roots[0].id === selectedSatelliteId)) {
+      const selected = { kind: "satellite", id: selectedSatelliteId } as const;
+      if (this.#project(camera, selected, sources, regions)) roots.unshift(selected);
+    }
+    if (roots.length) {
+      const seen = new Set(roots.map(target => `${target.kind}:${target.id}`));
+      const neighbors = roots.map(related);
+      const longest = Math.max(...neighbors.map(list => list.length));
+      for (let i = 0; i < longest && regions.length < MAX_FOCUS_REGIONS; i++) {
+        for (const list of neighbors) {
+          const target = list[i];
+          if (!target || regions.length >= MAX_FOCUS_REGIONS) continue;
+          const key = `${target.kind}:${target.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          this.#project(camera, target, sources, regions);
+        }
       }
       this.#regions = regions;
     }
-    this.#rack.setActive(focus !== undefined);
+    this.#rack.setActive(roots.length > 0);
     const moving = this.#rack.update(dt, immediate);
     return {
       regions: this.#rack.strength > 0 ? this.#regions : [],
@@ -233,6 +250,7 @@ export class SceneFocusTracker {
     sources: SceneFocusSources,
     regions: SceneFocusRegion[],
   ): boolean {
+    if (!sources.position(target, this.#position)) return false;
     const region = this.#pool[regions.length]!;
     if (
       !projectFocusRegion(

@@ -10,6 +10,7 @@ export class SpatialNavigationFrames {
   constructor(private readonly conversation: SpatialConversation) {}
 
   get inspecting(): boolean { return this.#member !== undefined; }
+  get memberKey(): string | undefined { return this.#member?.key; }
 
   enterSource(): void {
     this.#overview ??= this.conversation.captureCameraFrame();

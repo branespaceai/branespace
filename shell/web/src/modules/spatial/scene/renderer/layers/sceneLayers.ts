@@ -40,8 +40,8 @@ export class SceneLayers {
    * `overlay` is drawn after the optics pass: whatever lives there is never
    * blurred, fogged or bloomed, which is what a conditional HUD needs.
    */
-  constructor(scene: THREE.Scene, overlay: THREE.Scene) {
-    this.topologyGuides = createSpatialTopologyGuides(scene);
+  constructor(scene: THREE.Scene, overlay: THREE.Scene, routeLayer?: THREE.Group) {
+    this.topologyGuides = createSpatialTopologyGuides(scene, routeLayer);
     this.orbitTicks = createSpatialOrbitTicks(scene);
     this.providerBodies = createSpatialProviderBodies(scene);
     this.provenance = createSpatialProvenanceThreads(scene);

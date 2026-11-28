@@ -7,11 +7,10 @@ import {
   relationWeight,
 } from "../renderer/layers/sceneGeometry";
 import type { SemanticReactiveOverlay } from "./reactiveOverlay";
+import { SemanticRelationEndpoints } from "./semanticRelationEndpoints";
 import {
   type SemanticFieldInteraction,
-  type SemanticRelationInput,
-  resolveSemanticRelationFocus,
-  semanticRelationKey,
+  type SemanticRelationFocus,
 } from "./semanticRelations";
 
 /** The far end of a lit link keeps this much of the hovered end's light. */
@@ -28,18 +27,18 @@ export interface RelationEdgeEnds {
 
 export interface RelationEdgeFrame {
   readonly reader: boolean;
-  readonly relations: readonly SemanticRelationInput[];
   readonly interaction: SemanticFieldInteraction;
-  readonly hologram: string;
+  readonly focus: SemanticRelationFocus;
+  readonly selectedColor: string;
+  readonly hoverColor: string;
   readonly camera: THREE.Camera;
+  readonly canvas: HTMLCanvasElement;
   readonly ends: RelationEdgeEnds;
 }
 
 /**
- * Relation wiring for the full scene: the links of the hovered brane, lit
- * from the hovered end, fading toward the other and thinning with depth,
- * with the overlay's scan pulses riding them. Wiring is a transient hover
- * highlight, drawn above card depth so a connection never looks severed.
+ * Each admitted edge occupies one arc, even when both targets claim it.
+ * The selected path stays lit; the transient hover preview adds a scan pulse.
  */
 export class SemanticRelationEdges {
   readonly #geometry = new THREE.BufferGeometry();
@@ -47,11 +46,11 @@ export class SemanticRelationEdges {
     color: 0xffffff,
     depthTest: false,
     depthWrite: false,
-    opacity: 0.72,
+    opacity: 0.9,
     transparent: true,
     vertexColors: true,
-    blending: THREE.AdditiveBlending,
   });
+  readonly #endpoints: SemanticRelationEndpoints;
   readonly #lines = new THREE.LineSegments(this.#geometry, this.#material);
   #positions = new Float32Array(0);
   #colors = new Float32Array(0);
@@ -60,8 +59,11 @@ export class SemanticRelationEdges {
   readonly #tail = new THREE.Vector3();
   readonly #head = new THREE.Vector3();
   readonly #cameraPosition = new THREE.Vector3();
+  readonly #selectedColor = new THREE.Color();
+  readonly #hoverColor = new THREE.Color();
 
   constructor(group: THREE.Group, private readonly overlay: SemanticReactiveOverlay) {
+    this.#endpoints = new SemanticRelationEndpoints(group);
     this.#lines.name = "semantic-relation-edges";
     // Positions are rewritten for each hovered relation subset. Do not let a
     // cached bound from an earlier hover cull the next connection.
@@ -76,76 +78,87 @@ export class SemanticRelationEdges {
     this.#geometry.setAttribute("position", new THREE.BufferAttribute(this.#positions, 3));
     this.#geometry.setAttribute("color", new THREE.BufferAttribute(this.#colors, 3));
     this.#geometry.setDrawRange(0, 0);
+    this.#endpoints.allocate(edgeCount);
     this.overlay.allocate(edgeCount);
   }
 
   hide(): void {
     this.#geometry.setDrawRange(0, 0);
     this.#lines.visible = false;
+    this.#endpoints.hide();
     this.overlay.hidePulses();
   }
 
   update(frame: RelationEdgeFrame, dt: number, immediate: boolean): void {
-    if (frame.reader) {
+    const { interaction, focus } = frame;
+    if (frame.reader || interaction.sourceFocusActive || !focus.active ||
+      (interaction.selectedSatelliteId === undefined && interaction.hoveredSatelliteId === undefined &&
+        interaction.hoveredPrimaryId === undefined)) {
       this.hide();
       return;
     }
-    const relationFocus = resolveSemanticRelationFocus(frame.relations, frame.interaction);
-    const hoverFocus = relationFocus.source === "hovered-primary" ||
-      relationFocus.source === "hovered-satellite";
-    if (frame.interaction.sourceFocusActive === true || !hoverFocus) {
-      this.hide();
-      return;
-    }
-    const fromSatellite = relationFocus.source === "hovered-satellite";
-    const focusKey = `${relationFocus.source}:${fromSatellite
-      ? frame.interaction.hoveredSatelliteId
-      : frame.interaction.hoveredPrimaryId}`;
-    const pulse = this.overlay.beginPulses(focusKey, dt, immediate);
-    const color = new THREE.Color().setStyle(frame.hologram);
+    const hoverKey = interaction.hoveredSatelliteId !== undefined ? `satellite:${interaction.hoveredSatelliteId}` :
+      interaction.hoveredPrimaryId !== undefined ? `primary:${interaction.hoveredPrimaryId}` : undefined;
+    const pulse = hoverKey === undefined || immediate ? undefined : this.overlay.beginPulses(hoverKey, dt, immediate);
+    this.#selectedColor.setStyle(frame.selectedColor);
+    this.#hoverColor.setStyle(frame.hoverColor);
     frame.camera.getWorldPosition(this.#cameraPosition);
+    this.#endpoints.begin(frame.camera, frame.canvas.clientHeight || frame.canvas.height);
     let edgeIndex = 0;
-    for (const relation of frame.relations) {
-      if (!relationFocus.relationKeys.has(semanticRelationKey(relation))) continue;
+    let pulseCount = 0;
+    for (const { relation, source } of focus.edges.values()) {
+      if (source === "selected-primary") continue;
       const anchor = frame.ends.anchorPosition(relation.anchorId);
       const satellite = frame.ends.satellitePosition(relation.satelliteId);
       if (anchor === undefined || satellite === undefined) continue;
+      const selected = source === "selected-satellite";
+      const fromSatellite = source !== "hovered-primary";
+      const color = selected ? this.#selectedColor : this.#hoverColor;
+      this.#endpoints.mark("primary", relation.anchorId, anchor, color, selected);
+      this.#endpoints.mark("satellite", relation.satelliteId, satellite, color, selected);
       // Every link leaves as an arc, lit from the hovered end and fading
       // toward the other; a point far deeper than the hovered end thins
       // further, and the whole link carries its similarity as weight.
       arcControl(anchor, satellite, frame.camera, this.#control);
-      const hoveredDepth = (fromSatellite ? satellite : anchor).distanceTo(this.#cameraPosition);
+      const originDepth = (fromSatellite ? satellite : anchor).distanceTo(this.#cameraPosition);
       const weight = relationWeight(relation.similarity);
       const base = edgeIndex * VERTICES_PER_EDGE;
       for (let segment = 0; segment < EDGE_ARC_SEGMENTS; segment += 1) {
-        for (const side of [0, 1]) {
+        for (let side = 0; side < 2; ++side) {
           const t = (segment + side) / EDGE_ARC_SEGMENTS;
           bezierPoint(anchor, this.#control, satellite, t, this.#point);
-          const vertex = base + segment * 2 + side;
-          this.#positions.set([this.#point.x, this.#point.y, this.#point.z], vertex * 3);
+          const offset = (base + segment * 2 + side) * 3;
+          this.#point.toArray(this.#positions, offset);
           const endDim = fromSatellite
             ? THREE.MathUtils.lerp(EDGE_END_DIM, 1, t)
             : THREE.MathUtils.lerp(1, EDGE_END_DIM, t);
           const light = weight * endDim *
-            depthFade(this.#point.distanceTo(this.#cameraPosition), hoveredDepth);
-          this.#colors.set([color.r * light, color.g * light, color.b * light], vertex * 3);
+            depthFade(this.#point.distanceTo(this.#cameraPosition), originDepth);
+          this.#colors[offset] = color.r * light;
+          this.#colors[offset + 1] = color.g * light;
+          this.#colors[offset + 2] = color.b * light;
         }
       }
       // The pulse leaves the hovered end and follows the curve.
-      const along = (phase: number): number => (fromSatellite ? 1 - phase : phase);
-      bezierPoint(anchor, this.#control, satellite, along(pulse.tail), this.#tail);
-      bezierPoint(anchor, this.#control, satellite, along(pulse.head), this.#head);
-      this.overlay.setPulse(edgeIndex, this.#tail, this.#head, color, { tail: 0, head: 1 });
+      if (pulse && !selected) {
+        bezierPoint(anchor, this.#control, satellite, fromSatellite ? 1 - pulse.tail : pulse.tail, this.#tail);
+        bezierPoint(anchor, this.#control, satellite, fromSatellite ? 1 - pulse.head : pulse.head, this.#head);
+        this.overlay.setPulse(pulseCount++, this.#tail, this.#head, color, { tail: 0, head: 1 });
+      }
       edgeIndex += 1;
     }
     this.#geometry.getAttribute("position").needsUpdate = true;
     this.#geometry.getAttribute("color").needsUpdate = true;
     this.#geometry.setDrawRange(0, edgeIndex * VERTICES_PER_EDGE);
     this.#lines.visible = edgeIndex > 0;
-    this.overlay.commitPulses(edgeIndex, immediate);
+    this.#endpoints.finish();
+    if (pulseCount) this.overlay.commitPulses(pulseCount, immediate);
+    else this.overlay.hidePulses();
   }
 
   dispose(): void {
+    this.#lines.removeFromParent();
+    this.#endpoints.dispose();
     this.#geometry.dispose();
     this.#material.dispose();
   }

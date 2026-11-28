@@ -152,4 +152,32 @@ describe("scene focus tracker", () => {
     expect(fading.regions).toHaveLength(3);
     expect(tracker.track(camera, [], related, sources, 1 / 60, true).regions).toEqual([]);
   });
+
+  test("reserves focus for the pinned satellite and hovered target even with many shared anchors", () => {
+    const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 100);
+    camera.position.z = 5;
+    camera.updateMatrixWorld();
+    const visited: string[] = [];
+    const sources: SceneFocusSources = {
+      position: (target, out) => { visited.push(target.id); out.set(0, 0, 0); return true; },
+      footprint: () => undefined,
+    };
+    const hover = { kind: "satellite", id: "hovered" } as const;
+    const related = (target: SceneFocusTarget): SceneFocusTarget[] => [
+      { kind: "primary", id: "shared" },
+      ...Array.from({ length: MAX_FOCUS_REGIONS }, (_, index) =>
+        ({ kind: "primary", id: `${target.id}-${index}` }) as const),
+    ];
+    const tracker = new SceneFocusTracker();
+    const state = tracker.track(camera, [hover], related, sources, 0, true, "pinned");
+    expect(state.regions).toHaveLength(MAX_FOCUS_REGIONS);
+    expect(visited.slice(0, 5)).toEqual(["hovered", "pinned", "shared", "pinned-0", "hovered-0"]);
+    expect(new Set(visited).size).toBe(visited.length);
+    visited.length = 0;
+    tracker.track(camera, [], () => [], sources, 0, true, "pinned");
+    expect(visited).toEqual(["pinned"]);
+    visited.length = 0;
+    tracker.track(camera, [hover], () => [], sources, 0, true, hover.id);
+    expect(visited).toEqual(["hovered"]);
+  });
 });

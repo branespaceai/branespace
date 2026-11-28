@@ -8,6 +8,7 @@ import {
   fakeCanvasContext,
   messageAnchor,
   mockRect,
+  palette,
   rect,
 } from "./fixtures.test.fixture";
 
@@ -19,7 +20,7 @@ function brightness(colors: THREE.BufferAttribute | THREE.InterleavedBufferAttri
 const anchorEnd = (edge: number) => edge * SEG * 2;
 const satelliteEnd = (edge: number) => edge * SEG * 2 + SEG * 2 - 1;
 
-function mountField() {
+function mountField(routeLayer?: THREE.Group) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
   camera.position.set(0, 0, 4);
@@ -29,7 +30,7 @@ function mountField() {
   const canvas = document.createElement("canvas");
   mockRect(canvas, rect(0, 0, 1000, 500));
   const coordinates = new DomAnchorProvider(camera, canvas);
-  const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+  const field = new SemanticParticleField(scene, camera, canvas, coordinates, routeLayer);
   const anchorA = { ...messageAnchor(), id: "message-a" };
   const shift = new THREE.Vector3(4, 0, -1);
   const anchorB = {
@@ -66,6 +67,22 @@ describe("semanticParticleField reactive particles", () => {
   });
 
   afterEach(() => vi.restoreAllMocks());
+
+  test("draws active routes on the supplied overlay and removes only its own objects on disposal", () => {
+    const layer = new THREE.Group();
+    const sibling = new THREE.Group();
+    layer.add(sibling);
+    const { scene, field } = mountField(layer);
+    field.setInteraction({ hoveredSatelliteId: "shared" });
+    field.update(1 / 60, false);
+    for (const name of ["semantic-relation-edges", "semantic-relation-endpoints", "semantic-relation-pulses", "semantic-satellite-reticle"]) {
+      expect(scene.getObjectByName(name)).toBeUndefined();
+      expect(layer.getObjectByName(name)?.visible).toBe(true);
+    }
+    expect(scene.getObjectByName("semantic-satellite:shared")?.visible).toBe(true);
+    field.dispose();
+    expect(layer.children).toEqual([sibling]);
+  });
 
   test("flickers a particle once when its content is rebuilt, never on a still frame", () => {
     const { scene, field } = mountField();
@@ -143,8 +160,15 @@ describe("semanticParticleField reactive particles", () => {
     const later = new THREE.Vector3(positions.getX(1), positions.getY(1), positions.getZ(1));
     expect(later.distanceTo(shared.position)).toBeGreaterThan(first);
     expect(later.distanceTo(anchorA.world)).toBeLessThan(head.distanceTo(anchorA.world));
-    // The pulse is hot so the bloom pass reads it as light.
+    // Use alpha for the tail so its darkening never paints over a light canvas.
     const pulseColors = pulses.geometry.getAttribute("color");
+    expect((pulses.material as THREE.LineBasicMaterial).blending).toBe(THREE.NormalBlending);
+    expect(pulseColors.itemSize).toBe(4);
+    for (const vertex of [0, 2]) {
+      expect(pulseColors.getW(vertex)).toBe(0);
+      expect(pulseColors.getW(vertex + 1)).toBe(1);
+      expect(brightness(pulseColors, vertex)).toBeCloseTo(brightness(pulseColors, vertex + 1));
+    }
     expect(brightness(pulseColors, 1)).toBeGreaterThan(brightness(colors, satelliteEnd(0)) * 2);
 
     // A still frame keeps the lit edge but shows no moving pulse.
@@ -208,9 +232,61 @@ describe("semanticParticleField reactive particles", () => {
     expect(reticle.position.distanceTo(shared.position)).toBeLessThan(1e-6);
     expect(reticle.geometry.drawRange.count).toBe(16);
 
+    field.setInteraction({ selectedSatelliteId: "other", hoveredSatelliteId: "removed" });
+    field.update(1 / 60, true);
+    expect(reticle.visible).toBe(true);
+    expect(reticle.position.distanceTo(other.position)).toBeLessThan(1e-6);
+    expect(reticle.geometry.drawRange.count).toBe(18);
+
     field.setMode("reader");
     field.update(1 / 60, true);
     expect(reticle.visible).toBe(false);
+    field.dispose();
+  });
+
+  test("draws each exact selected and hovered link once and retires its marks with its endpoints", () => {
+    const { scene, field, anchorA, anchorB } = mountField();
+    field.setPalette(palette({ selected: "#ff8844", hover: "#3399ff" }));
+    const edges = scene.getObjectByName("semantic-relation-edges") as THREE.LineSegments;
+    const points = scene.getObjectByName("semantic-relation-endpoints") as THREE.Mesh;
+    const pulses = scene.getObjectByName("semantic-relation-pulses") as THREE.LineSegments;
+    const pairs = () => edges.geometry.drawRange.count / (2 * SEG);
+    const swatch = (edge: number) => new THREE.Vector3().fromBufferAttribute(
+      edges.geometry.getAttribute("color"), anchorEnd(edge)).normalize();
+    const direction = (color: string) => new THREE.Vector3(...new THREE.Color(color).toArray()).normalize();
+    field.setInteraction({ selectedSatelliteId: "shared", hoveredSatelliteId: "other" });
+    field.update(1 / 60, false);
+    expect(pairs()).toBe(3);
+    expect(swatch(0).distanceTo(direction("#ff8844"))).toBeLessThan(1e-6);
+    expect(swatch(1).distanceTo(direction("#ff8844"))).toBeLessThan(1e-6);
+    expect(swatch(2).distanceTo(direction("#3399ff"))).toBeLessThan(1e-6);
+    expect(points.visible).toBe(true);
+    expect(pulses.geometry.drawRange.count).toBe(2);
+
+    field.setInteraction({ selectedSatelliteId: "shared", hoveredPrimaryId: anchorB.id });
+    field.update(1 / 60, true);
+    expect(pairs()).toBe(3);
+    expect(swatch(1).distanceTo(direction("#ff8844"))).toBeLessThan(1e-6);
+    expect(pulses.visible).toBe(false);
+    field.setInteraction({ selectedSatelliteId: "shared", sourceFocusActive: true });
+    field.update(1 / 60, true);
+    expect([edges.visible, points.visible]).toEqual([false, false]);
+    field.setInteraction({ selectedSatelliteId: "shared" });
+    field.setAnchors(new Map([[anchorA.id, anchorA]]));
+    field.update(1 / 60, true);
+    expect(pairs()).toBe(1);
+    for (let i = 0; i < 10; i++) field.update(1 / 60, false);
+    expect(pulses.visible).toBe(false);
+    field.setMode("reader");
+    field.setInteraction({ selectedSatelliteId: "shared", hoveredSatelliteId: "other" });
+    field.update(1 / 60, false);
+    expect([pairs(), edges.visible, points.visible, pulses.visible]).toEqual([0, false, false, false]);
+    field.setMode("sphere");
+    field.update(1 / 60, true);
+    expect(pairs()).toBe(1);
+    field.sync([], []);
+    field.update(1 / 60, false);
+    expect([pairs(), edges.visible, points.visible, pulses.visible]).toEqual([0, false, false, false]);
     field.dispose();
   });
 });

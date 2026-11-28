@@ -9,6 +9,7 @@ import type {
   SemanticParticleField,
 } from "../../semantics/semanticParticleField";
 import type { SpatialSourceCards } from "./sourceCards";
+import { createSourceRoute } from "./sourceRoute";
 import {
   HOT_LIGHT,
   Z_AXIS,
@@ -48,10 +49,6 @@ const ORBIT_RING_SPIN_RADIANS_PER_SECOND = [0.012, -0.009] as const;
 const CORE_GLOW_SCALE = 2.7;
 const CORE_LIGHT_SCALE = 1.1;
 export const CLUSTER_OUTER_RING_SCALE = 1.08;
-const CONNECTOR_GLOW_SIZE = 0.44;
-const CONNECTOR_PULSE_SIZE = 0.26;
-const CONNECTOR_PULSE_PERIOD_SECONDS = 1.9;
-const CONNECTOR_END_DIM = 0.55;
 const MAX_AMBIENT_STEP_SECONDS = 0.05;
 // Switching the hologram on: the shell brightens, the core swells and the
 // rings trace themselves in over this long, orbit rings a beat later.
@@ -65,7 +62,7 @@ const DOT_TEXTURE_SIZE = 32;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 /** Owns the guide GPU resources and their ordered, failure-isolated release. */
-export function createSpatialTopologyGuides(scene: THREE.Scene) {
+export function createSpatialTopologyGuides(scene: THREE.Scene, routeLayer?: THREE.Group) {
   const glowTexture = createRadialFalloffTexture(GLOW_TEXTURE_SIZE, 2.4);
   const dotTexture = createRadialFalloffTexture(DOT_TEXTURE_SIZE, 1.6);
   const circleGeometry = createUnitCircleGeometry(96);
@@ -84,69 +81,8 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
   let reveal = 1;
   let sphereShown = false;
 
-  // Source-to-cluster link: a transient hover/focus affordance drawn above
-  // card depth so the highlighted connection never looks cut in half.
-  const sourceConnectorGeometry = new THREE.BufferGeometry();
-  const sourceConnectorPositions = new THREE.Float32BufferAttribute(
-    [0, 0, 0, 0, 0, 0],
-    3,
-  );
-  const sourceConnectorColors = new THREE.Float32BufferAttribute(
-    [1, 1, 1, 1, 1, 1],
-    3,
-  );
-  sourceConnectorGeometry.setAttribute("position", sourceConnectorPositions);
-  sourceConnectorGeometry.setAttribute("color", sourceConnectorColors);
-  const sourceConnectorMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    depthTest: false,
-    depthWrite: false,
-    opacity: 0.94,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-  });
-  const sourceConnector = new THREE.Line(
-    sourceConnectorGeometry,
-    sourceConnectorMaterial,
-  );
-  sourceConnector.name = "spatial-source-connector";
-  sourceConnector.renderOrder = 60;
-  sourceConnector.frustumCulled = false;
-  sourceConnector.visible = false;
-  const connectorGlowMaterial = glowMaterial(glowTexture, 0.85, false);
-  const connectorGlowSource = billboard(
-    `${SPATIAL_ATMOSPHERE_NAME_PREFIX}connector-glow-source`,
-    glowGeometry,
-    connectorGlowMaterial,
-    CONNECTOR_GLOW_SIZE,
-    61,
-  );
-  const connectorGlowCluster = billboard(
-    `${SPATIAL_ATMOSPHERE_NAME_PREFIX}connector-glow-cluster`,
-    glowGeometry,
-    connectorGlowMaterial,
-    CONNECTOR_GLOW_SIZE,
-    61,
-  );
-  const connectorPulse = billboard(
-    `${SPATIAL_ATMOSPHERE_NAME_PREFIX}connector-pulse`,
-    glowGeometry,
-    connectorGlowMaterial,
-    CONNECTOR_PULSE_SIZE,
-    62,
-  );
-  scene.add(
-    sourceConnector,
-    connectorGlowSource,
-    connectorGlowCluster,
-    connectorPulse,
-  );
-  const sourceConnectorStart = new THREE.Vector3();
-  const sourceConnectorEnd = new THREE.Vector3();
-  const sourceConnectorMember = new THREE.Vector3();
-  const sourceConnectorMemberDelta = new THREE.Vector3();
-  const sourceConnectorClusterDelta = new THREE.Vector3();
+  const hoverRoute = createSourceRoute(routeLayer ?? scene, glowGeometry, glowTexture, "hover");
+  const selectedRoute = createSourceRoute(routeLayer ?? scene, glowGeometry, glowTexture, "selected");
 
   // Central source globe: a layered hologram rather than a single wire.
   const topologyGuideGroup = new THREE.Group();
@@ -258,11 +194,14 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
     depthWrite: false,
     opacity: 0.7,
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
   });
+  const clusterGuideSelectedMaterial = clusterGuideActiveMaterial.clone();
+  clusterGuideSelectedMaterial.opacity = 1;
   const clusterOuterRingMaterial = ringMaterial(0.14);
   const clusterDiscMaterial = discMaterial(0.045);
   const clusterDiscActiveMaterial = discMaterial(0.09);
+  const clusterDiscSelectedMaterial = clusterDiscActiveMaterial.clone();
   const clusterGroupBySourceId = new Map<string, {
     readonly group: THREE.Group;
     readonly guide: THREE.Line;
@@ -271,25 +210,21 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
   scene.add(topologyGuideGroup);
 
   const billboards: readonly THREE.Object3D[] = [
-    connectorGlowSource,
-    connectorGlowCluster,
-    connectorPulse,
+    ...hoverRoute.billboards,
+    ...selectedRoute.billboards,
     coreGlow,
     coreLight,
   ];
 
   function setPalette(palette: ResolvedSpatialPalette): void {
     const hologram = new THREE.Color().setStyle(palette.hologram);
-    sourceConnectorColors.setXYZ(0, hologram.r, hologram.g, hologram.b);
-    sourceConnectorColors.setXYZ(
-      1,
-      hologram.r * CONNECTOR_END_DIM,
-      hologram.g * CONNECTOR_END_DIM,
-      hologram.b * CONNECTOR_END_DIM,
-    );
-    sourceConnectorColors.needsUpdate = true;
+    hoverRoute.setColor(palette.hover);
+    selectedRoute.setColor(palette.selected);
+    clusterGuideActiveMaterial.color.setStyle(palette.hover);
+    clusterDiscActiveMaterial.color.copy(clusterGuideActiveMaterial.color);
+    clusterGuideSelectedMaterial.color.setStyle(palette.selected);
+    clusterDiscSelectedMaterial.color.copy(clusterGuideSelectedMaterial.color);
     for (const material of [
-      connectorGlowMaterial,
       sourceGlobeSurfaceMaterial,
       sourceGlobeWireMaterial,
       sourceGlobeShellMaterial,
@@ -297,10 +232,8 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
       orbitRingMaterial,
       coreGlowMaterial,
       clusterGuideMaterial,
-      clusterGuideActiveMaterial,
       clusterOuterRingMaterial,
       clusterDiscMaterial,
-      clusterDiscActiveMaterial,
     ]) {
       material.color.copy(hologram);
     }
@@ -311,8 +244,6 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
   function updateLayout(
     topologyPlan: SpatialClusterLayoutPlan,
     mode: SpatialRendererMode,
-    hoveredSourceId: string | undefined,
-    focusedSourceId: string | undefined,
   ): void {
     const showSphere = mode === "sphere" && topologyPlan.sourceShell.radius > 0;
     const radius = Math.max(0.001, topologyPlan.sourceShell.radius);
@@ -347,7 +278,6 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
       cluster.group.removeFromParent();
       clusterGroupBySourceId.delete(sourceId);
     }
-    const activeSourceId = hoveredSourceId ?? focusedSourceId;
     for (const source of topologyPlan.sources) {
       let cluster = clusterGroupBySourceId.get(source.sourceId);
       if (cluster === undefined) {
@@ -375,92 +305,43 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
       cluster.group.position.copy(source.clusterCenter);
       cluster.group.quaternion.setFromUnitVectors(Z_AXIS, source.normal);
       cluster.group.scale.setScalar(clusterFrameScale(source));
-      const active = source.sourceId === activeSourceId;
-      cluster.guide.material = active
-        ? clusterGuideActiveMaterial
-        : clusterGuideMaterial;
-      cluster.disc.material = active
-        ? clusterDiscActiveMaterial
-        : clusterDiscMaterial;
+    }
+  }
+
+  /** Updating a pointer or selection only changes existing marks, never the layout. */
+  function setRoutes(
+    sources: SpatialClusterLayoutPlan["sources"],
+    transientSourceId: string | undefined,
+    selectedSourceId: string | undefined,
+  ): void {
+    hoverRoute.setSource(undefined);
+    selectedRoute.setSource(undefined);
+    for (const source of sources) {
+      const cluster = clusterGroupBySourceId.get(source.sourceId);
+      if (cluster === undefined) continue;
+      if (cluster.group.visible && source.sourceId === selectedSourceId) {
+        selectedRoute.setSource(source);
+        cluster.guide.material = clusterGuideSelectedMaterial;
+        cluster.disc.material = clusterDiscSelectedMaterial;
+      } else if (cluster.group.visible && source.sourceId === transientSourceId) {
+        hoverRoute.setSource(source);
+        cluster.guide.material = clusterGuideActiveMaterial;
+        cluster.disc.material = clusterDiscActiveMaterial;
+      } else {
+        cluster.guide.material = clusterGuideMaterial;
+        cluster.disc.material = clusterDiscMaterial;
+      }
     }
   }
 
   function updateConnector(
     topologyPlan: SpatialClusterLayoutPlan,
-    mode: SpatialRendererMode,
-    hoveredSourceId: string | undefined,
-    focusedSourceId: string | undefined,
     sourceCards: SpatialSourceCards,
     conversation: Pick<SpatialConversation, "copyLivePosition">,
     particles: Pick<SemanticParticleField, "copyLivePosition">,
   ): void {
-    // Selection persists camera focus, not visual wiring. Pointer hover and
-    // keyboard focus are the only transient connector affordances.
-    const activeSourceId = hoveredSourceId ?? focusedSourceId;
-    const source = topologyPlan.sources.find(
-      (candidate) => candidate.sourceId === activeSourceId,
-    );
-    if (mode === "reader" || source === undefined) {
-      sourceConnector.visible = false;
-      connectorGlowSource.visible = false;
-      connectorGlowCluster.visible = false;
-      connectorPulse.visible = false;
-      return;
-    }
-    sourceConnectorStart.copy(source.position);
-    const sourceInternalKey = sourceCards.internalKeyFor(source.sourceId);
-    if (sourceInternalKey !== undefined) {
-      conversation.copyLivePosition(sourceInternalKey, sourceConnectorStart);
-    }
-    sourceConnectorClusterDelta.set(0, 0, 0);
-    let liveMemberCount = 0;
-    for (const memberKey of source.memberKeys) {
-      const target = topologyPlan.positions.get(memberKey);
-      if (target === undefined) continue;
-      const copied = memberKey.startsWith("primary:")
-        ? conversation.copyLivePosition(
-          memberKey.slice("primary:".length),
-          sourceConnectorMember,
-        )
-        : memberKey.startsWith("satellite:") && particles.copyLivePosition(
-          memberKey.slice("satellite:".length),
-          sourceConnectorMember,
-        );
-      if (!copied) continue;
-      sourceConnectorMemberDelta.copy(sourceConnectorMember).sub(target);
-      sourceConnectorClusterDelta.add(sourceConnectorMemberDelta);
-      liveMemberCount += 1;
-    }
-    sourceConnectorEnd.copy(source.clusterCenter);
-    if (liveMemberCount > 0) {
-      sourceConnectorEnd.addScaledVector(
-        sourceConnectorClusterDelta,
-        1 / liveMemberCount,
-      );
-    }
-    sourceConnectorPositions.setXYZ(
-      0,
-      sourceConnectorStart.x,
-      sourceConnectorStart.y,
-      sourceConnectorStart.z,
-    );
-    sourceConnectorPositions.setXYZ(
-      1,
-      sourceConnectorEnd.x,
-      sourceConnectorEnd.y,
-      sourceConnectorEnd.z,
-    );
-    sourceConnectorPositions.needsUpdate = true;
-    sourceConnectorMaterial.opacity = hoveredSourceId === source.sourceId
-      ? 1
-      : 0.9;
-    sourceConnector.visible = true;
-    connectorGlowSource.position.copy(sourceConnectorStart);
-    connectorGlowCluster.position.copy(sourceConnectorEnd);
-    connectorGlowSource.visible = true;
-    connectorGlowCluster.visible = true;
-    positionConnectorPulse();
-    connectorPulse.visible = true;
+    hoverRoute.updateEndpoints(topologyPlan, sourceCards, conversation, particles, clockSeconds);
+    selectedRoute.updateEndpoints(topologyPlan, sourceCards, conversation, particles, clockSeconds);
   }
 
   /**
@@ -503,7 +384,6 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
         clockSeconds * ORBIT_RING_SPIN_RADIANS_PER_SECOND[index]!,
       );
     });
-    if (sourceConnector.visible) positionConnectorPulse();
   }
 
   /** The switch-on: brightness, core and traced rings follow one eased clock. */
@@ -545,16 +425,6 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
     sourceGlobeShell.instanceMatrix.needsUpdate = true;
   }
 
-  function positionConnectorPulse(): void {
-    const phase = (clockSeconds % CONNECTOR_PULSE_PERIOD_SECONDS) /
-      CONNECTOR_PULSE_PERIOD_SECONDS;
-    connectorPulse.position.lerpVectors(
-      sourceConnectorStart,
-      sourceConnectorEnd,
-      phase,
-    );
-  }
-
   function orientSpinningRing(
     ring: THREE.Object3D,
     tilt: THREE.Euler,
@@ -569,14 +439,9 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
     let cleanupFailed = false;
     let cleanupError: unknown;
     for (const cleanup of [
-      () => sourceConnector.removeFromParent(),
-      () => connectorGlowSource.removeFromParent(),
-      () => connectorGlowCluster.removeFromParent(),
-      () => connectorPulse.removeFromParent(),
+      ...hoverRoute.cleanup,
+      ...selectedRoute.cleanup,
       () => topologyGuideGroup.removeFromParent(),
-      () => sourceConnectorGeometry.dispose(),
-      () => sourceConnectorMaterial.dispose(),
-      () => connectorGlowMaterial.dispose(),
       () => glowGeometry.dispose(),
       () => circleGeometry.dispose(),
       () => sourceGlobeGeometry.dispose(),
@@ -592,9 +457,11 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
       () => clusterDiscGeometry.dispose(),
       () => clusterGuideMaterial.dispose(),
       () => clusterGuideActiveMaterial.dispose(),
+      () => clusterGuideSelectedMaterial.dispose(),
       () => clusterOuterRingMaterial.dispose(),
       () => clusterDiscMaterial.dispose(),
       () => clusterDiscActiveMaterial.dispose(),
+      () => clusterDiscSelectedMaterial.dispose(),
       () => glowTexture.dispose(),
       () => dotTexture.dispose(),
     ]) {
@@ -610,7 +477,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene) {
     if (cleanupFailed) throw cleanupError;
   }
 
-  return { setPalette, updateLayout, updateConnector, update, dispose };
+  return { setPalette, updateLayout, setRoutes, updateConnector, update, dispose };
 }
 
 /** The uniform scale of a cluster's frame: its disc, guide, ring and marks. */
