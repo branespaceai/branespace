@@ -49,7 +49,10 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 from tests.support.models import embedding_provider as fixture_module
 from tests.support.models.embedding_invocations import (
     _child,
@@ -817,39 +820,45 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertIsNone(terminal.payload["provider_error_reason"])
 
     def test_started_or_terminal_fact_uncertainty_suppresses_provider_or_response(self) -> None:
-        cases = ("started", "terminal")
-        for uncertain_fact in cases:
-            with (
-                self.subTest(uncertain_fact=uncertain_fact),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = build_model_embedding_fixture(Path(tmpdir))
-                grant_embedding_authority(fixture)
-                target = (
-                    "record_model_embedding_started_event"
-                    if uncertain_fact == "started"
-                    else "record_model_embedding_terminal_event"
-                )
-                with patch.object(
-                    bound_invocations.embedding_invocation_events,
-                    target,
-                    side_effect=TransactionOutcomeUnknownError("injected uncertainty"),
+        for uncertain_fact in ("started", "terminal"):
+            for error_cls in (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
+                with (
+                    self.subTest(uncertain_fact=uncertain_fact, error=error_cls.__name__),
+                    tempfile.TemporaryDirectory() as tmpdir,
                 ):
-                    result = _invoke(
-                        fixture,
-                        child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
-                        text_inputs=("private",),
+                    fixture = build_model_embedding_fixture(Path(tmpdir))
+                    grant_embedding_authority(fixture)
+                    target = (
+                        "record_model_embedding_started_event"
+                        if uncertain_fact == "started"
+                        else "record_model_embedding_terminal_event"
+                    )
+                    with patch.object(
+                        bound_invocations.embedding_invocation_events,
+                        target,
+                        side_effect=error_cls("injected uncertainty"),
+                    ):
+                        result = _invoke(
+                            fixture,
+                            child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
+                            text_inputs=("private",),
+                        )
+
+                    self.assertEqual(result.invocation_state, "outcome_unknown")
+                    self.assertIsNone(result.response)
+                    self.assertEqual(
+                        fixture.provider_call_count,
+                        0 if uncertain_fact == "started" else 1,
                     )
 
-                self.assertEqual(result.invocation_state, "outcome_unknown")
-                self.assertIsNone(result.response)
-                self.assertEqual(
-                    fixture.provider_call_count,
-                    0 if uncertain_fact == "started" else 1,
-                )
-
-    def test_known_fact_write_failure_is_unavailable_without_response(self) -> None:
-        for failed_fact in ("started", "terminal"):
+    def test_fact_write_failure_distinguishes_pre_dispatch_started_from_post_dispatch_terminal(
+        self,
+    ) -> None:
+        cases = (
+            ("started", "unavailable", 0),
+            ("terminal", "outcome_unknown", 1),
+        )
+        for failed_fact, expected_state, expected_calls in cases:
             with self.subTest(failed_fact=failed_fact), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = build_model_embedding_fixture(Path(tmpdir))
                 grant_embedding_authority(fixture)
@@ -869,12 +878,42 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                         text_inputs=("private",),
                     )
 
-                self.assertEqual(result.invocation_state, "unavailable")
+                self.assertEqual(result.invocation_state, expected_state)
                 self.assertIsNone(result.response)
-                self.assertEqual(
-                    fixture.provider_call_count,
-                    0 if failed_fact == "started" else 1,
+                self.assertEqual(fixture.provider_call_count, expected_calls)
+
+    def test_provider_outcome_unknown_preserves_failure_code(self) -> None:
+        from dataclasses import replace
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_model_embedding_fixture(Path(tmpdir))
+            grant_embedding_authority(fixture)
+            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+            real_invoke = bound_invocations._invoke_typed_model_embedding_provider
+
+            def timeout_unknown(prepared, **kwargs):
+                res = real_invoke(prepared, **kwargs)
+                return replace(
+                    res,
+                    invocation_state="outcome_unknown",
+                    response_envelope=None,
+                    provider_error_type="provider_error",
+                    provider_error_reason="timeout",
                 )
+
+            with patch.object(
+                bound_invocations,
+                "_invoke_typed_model_embedding_provider",
+                side_effect=timeout_unknown,
+            ):
+                result = _invoke(fixture, child=child, text_inputs=("private",))
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            trace = [
+                e
+                for e in all_events(fixture)
+                if e.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+            ][-1]
+            self.assertEqual(trace.payload["provider_error_reason"], "timeout")
 
     def test_provider_base_exception_propagates_after_started_prefix(self) -> None:
         class _InjectedCancellation(BaseException):
