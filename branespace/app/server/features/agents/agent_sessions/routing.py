@@ -66,6 +66,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointStorageBusy,
     FunctionToolWebEndpointToolsChanged,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
@@ -667,7 +668,7 @@ class AppRoutingSessionEndpoint:
             except FunctionToolWebEndpointOutcomeUnknown:
                 self._observe_target_receipt(record, surface, cancellation, deadline)
             except FunctionToolWebEndpointToolsChanged:
-                raise  # The same proven refusal can also arrive during receipt readback.
+                raise  # Its Conflict base is caught below; preserve the specific refusal.
             except AgentSessionEndpointRejected, FunctionToolWebEndpointConflict:
                 self._finish(record.attempt_id, "failed", "routing_target_rejected")
                 return
@@ -681,6 +682,8 @@ class AppRoutingSessionEndpoint:
             # The target proves this key was never accepted. This can arrive
             # in the first response or when observing that same owner's receipt.
             self._finish(record.attempt_id, "failed", "routing_catalog_tools_changed")
+        except FunctionToolWebEndpointStorageBusy:
+            self._finish(record.attempt_id, "failed", "routing_target_storage_busy")
         except Exception as error:
             with suppress(BaseException):
                 sites, database_errors = capture_host_failure(error)

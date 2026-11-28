@@ -23,6 +23,10 @@ class FunctionToolWebEndpointUnavailable(RuntimeError):
         super().__init__("function_tool_web_control_unavailable")
 
 
+class FunctionToolWebEndpointStorageBusy(FunctionToolWebEndpointUnavailable):
+    """The destination's preparation timed out before it accepted this key."""
+
+
 class FunctionToolWebEndpointOutcomeUnknown(RuntimeError):
     def __init__(self):
         super().__init__("function_tool_web_control_outcome_unknown")

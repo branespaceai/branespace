@@ -3,6 +3,9 @@ import type { FunctionToolGrantOperations } from "./functionToolGrants";
 import type { FunctionToolProfileOperations } from "./functionTools";
 import type { FunctionToolReceiptOperations } from "./functionToolReceipts";
 
+/** Core proved the submission key was unused after a pre-acceptance database wait. */
+export class FunctionToolPreparationStorageBusyError extends Error {}
+
 export interface FunctionToolRunSelection {
   readonly presetId: string;
   readonly presetRevision: string;

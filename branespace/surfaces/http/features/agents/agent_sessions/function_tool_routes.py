@@ -43,6 +43,7 @@ from .function_tool_contracts import (
     AppHistoryReviewNeeded,
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointStorageBusy,
     FunctionToolWebEndpointToolsChanged,
     FunctionToolWebEndpointUnavailable,
     WorkspaceConversationUnavailable,
@@ -579,6 +580,8 @@ async def _call(operation, **inputs):
         raise_http_error(
             503, "The function-tool outcome is unknown. Inspect the turn before another command."
         )
+    except FunctionToolWebEndpointStorageBusy:
+        raise_http_error(503, "profile_preparation_storage_busy")
     except FunctionToolWebEndpointUnavailable:
         raise_http_error(503, "Function-tool Web controls are unavailable for this request.")
     except Exception:

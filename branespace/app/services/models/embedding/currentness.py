@@ -1,7 +1,7 @@
 """Keep the embedding route's host facts within the model read's own phase."""
 
 from collections.abc import Iterable
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -241,6 +241,7 @@ def _unchanged_memory_option_inputs(current):
     from branespace.app.runtime.storage.managed_history import has_native_phase_reader
     from branespace.app.services.extensions.runtime.mounted.observations import (
         RuntimePublicationObservation,
+        _publication_locks,
     )
     from branespace.app.services.memory.operation_coordination.active_generation.binding_resolution import (
         _MemoryProfileCallbackCurrentness,
@@ -273,37 +274,39 @@ def _unchanged_memory_option_inputs(current):
     acquire = getattr(type(provider), "host_preparation_frontiers", None)
     if acquire is None:
         return False
-    with ExitStack() as locks:
-        for state in sorted({p._state for p in participants}, key=id):
-            locks.enter_context(state.lock)
-        for p in participants:
-            p._require_local_identity(
-                runtime_snapshot=runtime, home=p._home, plugin_source_roots=p._roots
-            )
+    for p in participants:
+        p._require_local_identity(
+            runtime_snapshot=runtime, home=p._home, plugin_source_roots=p._roots
+        )
+    with _publication_locks(participants):
         cursors = tuple(p._state.cursor for p in participants)
-        frontiers = tuple(
-            dict.fromkeys((*((cursor, True) for cursor in cursors), (metadata.cursor, False)))
+        metadata_cursor = metadata.cursor
+    frontiers = tuple(
+        dict.fromkeys((*((cursor, True) for cursor in cursors), (metadata_cursor, False)))
+    )
+    # A reader that already owns storage can need these same participants.
+    # Capture the frontiers, release the locks, then validate the returned cut.
+    result = acquire(provider, publication.history, frontiers)
+    if result is NotImplemented:
+        return False
+    changes, _ = result
+    observed = RuntimePublicationObservation(participants, cursors, (changes,) * len(participants))
+    try:
+        host.require_observed(observed)
+        _revalidate_profile_scoped_model_embedding_route_currentness(
+            plugin_source_roots=route._source_roots,
+            runtime_snapshot=runtime,
+            route=route,
+            runtime_observation=observed,
         )
-        result = acquire(provider, publication.history, frontiers)
-        if result is NotImplemented:
-            return False
-        changes, _ = result
-        observed = RuntimePublicationObservation(
-            participants, cursors, (changes,) * len(participants)
-        )
-        try:
-            host.require_observed(observed)
-            _revalidate_profile_scoped_model_embedding_route_currentness(
-                plugin_source_roots=route._source_roots,
-                runtime_snapshot=runtime,
-                route=route,
-                runtime_observation=observed,
-            )
-            metadata.require_observed_current(changes, route)
+        with _publication_locks(participants):
             observed.finish(publish=False)
+            if metadata.cursor != metadata_cursor:
+                return False
+            metadata.require_observed_current(changes, route)
             metadata.cursor = changes.cursor
-        finally:
-            observed.close()
+    finally:
+        observed.close()
     return True
 
 

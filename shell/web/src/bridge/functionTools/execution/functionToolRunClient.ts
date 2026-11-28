@@ -5,6 +5,7 @@ import type { AgenticViewAttribution } from "../../../contracts/agents/agentic";
 import type { RoutingConversationOperations } from "../../../contracts/routing/routingRuns";
 import { createRoutingConversationOperations } from "../../routing/routingRunClient";
 import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
+import { FunctionToolPreparationStorageBusyError } from "../../../contracts/functionTools/functionToolRuns";
 import type {
   FunctionToolConversationOperations,
   FunctionToolDecisionState,
@@ -104,6 +105,12 @@ interface PendingSubmission {
 }
 
 const MAX_TURNS = 16;
+function submissionRefusal(error: unknown) {
+  if (isProfileToolsChangedHttp(error)) return new FunctionToolProfileToolsChangedError();
+  if (error instanceof ApiClientError && error.kind === "http" && error.status === 503 &&
+    error.detailCode === "profile_preparation_storage_busy") return new FunctionToolPreparationStorageBusyError();
+}
+
 const DEFINITE_REQUEST_REJECTIONS = [400, 401, 403, 404, 409, 413, 422];
 const INITIAL_DECISION_STATES = [
   "pending", "rejected", "initialized", "denied", "expired",
@@ -403,7 +410,7 @@ export function createFunctionToolConversationHost(
                 signal: options.signal,
                 headers: requestHeaders,
                 maxResponseBytes: 2_097_152,
-                errorDetails: {409:["profile_tools_changed","app_history_review_required"]},
+                errorDetails: {409:["profile_tools_changed","app_history_review_required"], 503:["profile_preparation_storage_busy"]},
                 body: grant ? {...request.body, app_document_grant:grant} : request.body,
               },
             ), options.signal);
@@ -427,7 +434,12 @@ export function createFunctionToolConversationHost(
               );
             }
           } catch (error) {
-            if (isProfileToolsChangedHttp(error)) currentSubmission(pending);
+            const refusal = submissionRefusal(error);
+            if (refusal) {
+              currentSubmission(pending);
+              pendingSubmissions.delete(owner);
+              throw refusal;
+            }
             if (pendingSubmissions.get(owner) === pending) {
               if (error instanceof ApiClientError && (
                 error.kind === "invalid_request" || error.kind === "http" &&
@@ -438,7 +450,6 @@ export function createFunctionToolConversationHost(
             // A proxy timeout/cancellation is not a proven request rejection.
             // Preserve uncertainty for callers that otherwise classify all 4xx
             // responses as safe to submit again.
-            if (isProfileToolsChangedHttp(error)) throw new FunctionToolProfileToolsChangedError();
             if (error instanceof ApiClientError && error.kind === "http" &&
               error.status !== undefined && error.status >= 400 && error.status < 500 &&
               !DEFINITE_REQUEST_REJECTIONS.includes(error.status)) {
@@ -464,7 +475,7 @@ export function createFunctionToolConversationHost(
                 signal: options.signal,
                 headers: { ...headers(), "Idempotency-Key": pending.nonce },
                 maxResponseBytes: 2_097_152,
-                errorDetails: PROFILE_TOOLS_CHANGED_HTTP,
+                errorDetails: { ...PROFILE_TOOLS_CHANGED_HTTP, 503: ["profile_preparation_storage_busy"] },
               },
             ), options.signal);
             currentSubmission(pending);
@@ -479,9 +490,10 @@ export function createFunctionToolConversationHost(
             }
           } catch (error) {
             currentSubmission(pending);
-            if (!options.signal?.aborted && isProfileToolsChangedHttp(error)) {
+            const refusal = submissionRefusal(error);
+            if (!options.signal?.aborted && refusal) {
               pendingSubmissions.delete(owner);
-              throw new FunctionToolProfileToolsChangedError();
+              throw refusal;
             }
             throw error;
           } finally {

@@ -712,6 +712,8 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
 
     def test_immediate_failure_and_unknown_receipts_keep_distinct_hold_reasons(self):
         for state, reason, expected in (
+            ("failed", "routing_target_storage_busy", "routing_target_storage_busy"),
+            ("outcome_unknown", "routing_target_storage_busy", "routing_outcome_unknown"),
             ("failed", "routing_storage_busy", "routing_storage_busy"),
             ("outcome_unknown", "routing_storage_busy", "routing_outcome_unknown"),
             (

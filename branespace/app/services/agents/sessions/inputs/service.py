@@ -55,6 +55,7 @@ ROUTING_HOLD_DETAILS = frozenset(
         "routing_target_file_required",
         "routing_classifier_max_output_tokens",
         "routing_storage_busy",
+        "routing_target_storage_busy",
         "routing_unavailable",
     }
 )

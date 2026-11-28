@@ -1,3 +1,4 @@
+import { FunctionToolPreparationStorageBusyError } from "../../../contracts/functionTools/functionToolRuns";
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE, toolReview } from "../../../../test-support/functionToolConversation";
@@ -38,6 +39,31 @@ describe("Agentic workspace interaction boundary", () => {
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
   });
 
+
+  test.each(["submit", "receipt"])("a proven pre-acceptance storage refusal at %s preserves the draft", async phase => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(phase === "submit" ? new FunctionToolPreparationStorageBusyError()
+      : new ApiClientError("Lost response", "network"));
+    tools.recoverSubmission.mockRejectedValue(new FunctionToolPreparationStorageBusyError());
+    vi.useFakeTimers();
+    const rendering = renderAgentic({ functionTools: tools,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await rendering;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Preserve this unsent draft.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain("Your draft is ready to send again.");
+    expect(goal.value).toBe("Preserve this unsent draft.");
+    expect(goal.disabled).toBe(false);
+    expect(queryButton(host, "Review profile tools")).toBeUndefined();
+    const reads = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(reads);
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
 
   test.each(["submit", "receipt"] as const)("known tool change from %s preserves the draft, opens exact tools edit and stops reconciliation polling", async phase => {
     const tools = functionToolOperations();

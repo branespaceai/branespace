@@ -561,6 +561,7 @@ describe("routing in the existing Composer", () => {
   });
 
   test.each([
+    ["routing_target_storage_busy", "It did not start a turn"],
     ["routing_storage_busy", "waiting for database access"],
     ["routing_unavailable", "before choosing a destination"],
   ])("explains %s while keeping the routed draft available to send", async (reasonCode, message) => {

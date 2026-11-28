@@ -133,6 +133,8 @@ describe("Core-owned prompt queue", () => {
   });
   it.each([
     ["routing_unavailable", "Router unavailable", "before choosing a destination"],
+    ["profile_preparation_storage_busy", "Storage busy", "before starting this turn"],
+    ["routing_target_storage_busy", "Storage busy", "It did not start a turn"],
     ["routing_storage_busy", "Storage busy", "waiting for database access"],
   ])("shows the routing hold %s with a way to reuse the prompt", async (reason, label, explanation) => {
     const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,

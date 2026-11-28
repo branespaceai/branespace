@@ -9,6 +9,8 @@ export function heldFeedback(item: PendingInput): { label: string; explanation: 
   const routing = routerFailureFeedback(item.reason);
   if (routing) return routing;
   switch (item.reason) {
+    case "profile_preparation_storage_busy": return { label: "Storage busy",
+      explanation: "The profile timed out waiting for database access before starting this turn. You can submit the prompt again." };
     case "routing_target_files_unsupported": return { label: "Text-only profile",
       explanation: "This prompt includes files. The selected profile accepts text only. You can use the prompt as text or choose a profile that accepts files." };
     case "routing_target_file_required": return { label: "File required",

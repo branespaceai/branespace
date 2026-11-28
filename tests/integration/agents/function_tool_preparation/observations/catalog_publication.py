@@ -48,6 +48,7 @@ class CatalogPublicationChecks:
         replacement = load_plugin_runtime_providers(
             home=harness.home, plugin_source_roots=(harness.root,)
         )
+        self.addCleanup(replacement.close)
         self.assertEqual(replacement.source_conflict_count, 1)
         self.assertEqual(
             runtime_admission_unavailable_reason(replacement, caller_plugin_id=None),
@@ -103,6 +104,7 @@ class CatalogPublicationChecks:
                     replacement_runtime = load_plugin_runtime_providers(
                         home=harness.home, plugin_source_roots=(harness.root,)
                     )
+                    self.addCleanup(replacement_runtime.close)
                     selected_plugin = (
                         "ai.branespace.core.tools" if kind == "package" else "ai.fixture.native"
                     )
@@ -153,6 +155,7 @@ class CatalogPublicationChecks:
         replacement = load_plugin_runtime_providers(
             home=harness.home, plugin_source_roots=(harness.root,)
         )
+        self.addCleanup(replacement.close)
         self.assertEqual(replacement.source_error_count, 1)
         self.assertEqual(
             runtime_admission_unavailable_reason(replacement, caller_plugin_id=None),

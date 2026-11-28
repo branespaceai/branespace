@@ -1,3 +1,4 @@
+import { FunctionToolPreparationStorageBusyError } from "../../../contracts/functionTools/functionToolRuns";
 import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
 import type { RunRequestControls, RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { AgenticViewOperations, AgentSessionTurn, AgentSessionTurnSubmissionOutcome, AgentSessionView } from "../../../contracts/agents/agentic";
@@ -115,13 +116,13 @@ export class TurnSubmissionController {
         }
       } catch (error) {
         if (!current()) return;
-        if (pending.functionTools && !signal.aborted && error instanceof FunctionToolProfileToolsChangedError) {
+        if (pending.functionTools && !signal.aborted && (error instanceof FunctionToolProfileToolsChangedError || error instanceof FunctionToolPreparationStorageBusyError)) {
           this.#pendingSubmission = undefined;
           this.#uncertainLock = false;
           this.#submissionAcceptanceConfirmed = false;
           this.options.session.clearSessionPoll();
           setRunActionLabel(this.options.getElements()!.run, "Send");
-          this.showProfileToolsChanged(pending.profile, pending.sessionId);
+          this.showSubmissionRefusal(error, pending.profile, pending.sessionId);
           return;
         }
         pending.knownPending = false;
@@ -267,8 +268,15 @@ export class TurnSubmissionController {
     elements.result.append(open);
   }
 
-  private showProfileToolsChanged(profile: SelectableSequentialProfile, sessionId: string): void {
-    if (!this.options.getElements()) return;
+  private showSubmissionRefusal(error: FunctionToolPreparationStorageBusyError | FunctionToolProfileToolsChangedError,
+    profile: SelectableSequentialProfile, sessionId: string): void {
+    const elements = this.options.getElements();
+    if (!elements) return;
+    if (error instanceof FunctionToolPreparationStorageBusyError) {
+      renderNotice(elements.result, "The profile timed out waiting for database access. Your draft is ready to send again.", "warning");
+      this.options.onChange();
+      return;
+    }
     if (this.options.profiles.selectedProfileMatches(profile) && this.options.sessionId === sessionId &&
       this.options.session.selected?.summary.sessionId === sessionId)
       this.options.profiles.toolProfiles?.profileToolsChanged();
@@ -410,8 +418,8 @@ export class TurnSubmissionController {
       this.options.session.startSessionStream();
     } catch (error) {
       if (!this.options.isDisposed()) {
-        if (error instanceof FunctionToolProfileToolsChangedError) {
-          this.showProfileToolsChanged(profile, session.summary.sessionId);
+        if (error instanceof FunctionToolProfileToolsChangedError || error instanceof FunctionToolPreparationStorageBusyError) {
+          this.showSubmissionRefusal(error, profile, session.summary.sessionId);
         } else if (
           request !== undefined && (mutationAcceptanceWasConfirmed(error) ||
             mutationOutcomeMayBeUnknown(error))

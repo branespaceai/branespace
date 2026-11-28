@@ -28,6 +28,105 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
     setUp = test_profile.SQLiteProfileTests.setUp
     reopen = test_profile.SQLiteProfileTests.reopen
 
+    def test_hosted_prompt_retries_only_one_unentered_storage_read(self):
+        from threading import Event
+        from uuid import uuid4
+
+        from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PendingInputCancellation,
+        )
+        from branespace.data_layer.common.transactions.connections import ConnectionOwner
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+        from tools.repository.repository_paths import REPOSITORY_ROOT
+
+        service = AgentSessionService(
+            app_home=self.home,
+            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
+            storage_provider=self.provider,
+        )
+        self.addCleanup(service.close)
+        created = service.create_session(
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+            idempotency_key=str(uuid4()),
+        )
+        stop = Event()
+        check = PendingInputCancellation(created.session.session_id, None, str(uuid4()), stop)
+        history = self.generation._publication_metadata.history
+
+        def observations(cancellation=check):
+            return PreparationObservations(
+                provider=self.provider,
+                history=history,
+                require_local=lambda: None,
+                read_cancellation=cancellation,
+            )
+
+        reserve = ConnectionOwner._reserve
+        attempts = []
+
+        def transient(pool, **options):
+            if not options["confirmation"]:
+                attempts.append(True)
+                if len(attempts) == 1:
+                    raise TransactionAdmissionBusy("before entry")
+            return reserve(pool, **options)
+
+        with observations() as owner:
+            with (
+                patch.object(ConnectionOwner, "_reserve", transient),
+                owner.stage(host_only=True) as stage,
+            ):
+                self.assertIsNotNone(stage.session)
+            self.assertEqual(len(attempts), 2)
+            with patch.object(
+                ConnectionOwner, "_reserve", side_effect=TransactionAdmissionBusy
+            ) as busy:
+                with self.assertRaises(TransactionAdmissionBusy), owner.stage(host_only=True):
+                    self.fail("entered another refused read")
+                self.assertEqual(busy.call_count, 1)
+
+        for mode, expected_attempts in (
+            ("sustained", 2),
+            ("cancelled", 1),
+            ("ordinary", 1),
+            ("unhosted", 1),
+        ):
+            with (
+                self.subTest(mode=mode),
+                observations(None if mode == "unhosted" else check) as owner,
+            ):
+                stop.clear()
+
+                def refused(*args, cancel=mode == "cancelled", **kwargs):
+                    if cancel:
+                        stop.set()
+                    raise TransactionAdmissionBusy("before entry")
+
+                with patch.object(ConnectionOwner, "_reserve", side_effect=refused) as busy:
+                    expected = ValueError if mode == "cancelled" else TransactionAdmissionBusy
+                    with (
+                        self.assertRaises(expected) as failure,
+                        owner.stage(host_only=mode != "ordinary"),
+                    ):
+                        self.fail("entered refused read")
+                    self.assertEqual(busy.call_count, expected_attempts)
+                    if mode == "cancelled":
+                        self.assertIsNone(failure.exception.__context__)
+
+        stop.clear()
+        entries = []
+        with (
+            observations() as owner,
+            self.assertRaises(TransactionAdmissionBusy),
+            owner.stage(host_only=True),
+        ):
+            entries.append(True)
+            raise TransactionAdmissionBusy("after entry")
+        self.assertEqual(entries, [True])
+        self.assertFalse(owner._retried_host_read)
+
     def test_invocation_owner_discards_facts_after_failed_phase_or_cleanup(self):
         history = self.generation._publication_metadata.history
         observed = self.enterContext(

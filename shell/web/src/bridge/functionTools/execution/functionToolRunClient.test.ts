@@ -1,3 +1,4 @@
+import { FunctionToolPreparationStorageBusyError } from "../../../contracts/functionTools/functionToolRuns";
 import { createHmac, webcrypto } from "node:crypto";
 import {
   afterEach,
@@ -66,6 +67,23 @@ describe("conversation-bound function-tool bridge", () => {
       await f.ops.submit({ ...submitOptions(), computerAllowance: 42, delegationLifetimeSeconds: 7200 });
       const request = f.requests.find((item) => item.url.pathname.endsWith("/function-tool-turns"));
       expect(request?.body).toMatchObject({ computer_allowance: 42, delegation_lifetime_seconds: 7200 });
+    } finally { f.session.invalidate(); }
+  });
+  test.each(["submit", "receipt"])("releases an unused key on the owner's storage refusal at %s", async phase => {
+    const f = await fixture();
+    const busy = async () => new Response('{"detail":"profile_preparation_storage_busy"}', { status: 503 });
+    try {
+      if (phase === "receipt") {
+        f.setSubmitResponse(async () => new Response("unconfirmed", { status: 503 }));
+        await expect(f.submit()).rejects.toMatchObject({ status: 503 });
+        f.setReceiptResponse(busy);
+        await expect(f.ops.recoverSubmission({ sessionId: SESSION })).rejects.toBeInstanceOf(FunctionToolPreparationStorageBusyError);
+      } else {
+        f.setSubmitResponse(busy);
+        await expect(f.submit()).rejects.toBeInstanceOf(FunctionToolPreparationStorageBusyError);
+      }
+      expect(await f.ops.recoverSubmission({ sessionId: SESSION })).toBeNull();
+      expect(f.requests.filter(item => item.method === "POST")).toHaveLength(1);
     } finally { f.session.invalidate(); }
   });
   test("known tool change is a proven rejection before submission and after retained receipt recovery", async () => {

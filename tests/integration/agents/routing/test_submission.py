@@ -33,6 +33,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointStorageBusy,
     FunctionToolWebEndpointToolsChanged,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
@@ -612,6 +613,23 @@ class RoutingSubmissionTests(unittest.TestCase):
             (final["state"], final["reason_code"]), ("failed", "routing_catalog_tools_changed")
         )
         self.assertIsNone(final["submission"])
+        dispatch.assert_called_once()
+        self.tools.read_submission.assert_called_once()
+
+    def test_storage_refusal_on_receipt_readback_preserves_reason_without_replaying(self):
+        self.tools.read_submission = Mock(side_effect=FunctionToolWebEndpointStorageBusy())
+        with patch.object(
+            self.owner, "_dispatch", side_effect=FunctionToolWebEndpointOutcomeUnknown()
+        ) as dispatch:
+            self.owner.submit(**self.command)
+            self.assertTrue(self.started.wait(5))
+            final = self.wait()
+            self.assertEqual(self.owner.submit(**self.command)["attempt_id"], final["attempt_id"])
+        self.assertEqual(
+            (final["state"], final["reason_code"]), ("failed", "routing_target_storage_busy")
+        )
+        self.assertIsNone(final["submission"])
+        self.assertEqual(len(self.calls), 1)
         dispatch.assert_called_once()
         self.tools.read_submission.assert_called_once()
 

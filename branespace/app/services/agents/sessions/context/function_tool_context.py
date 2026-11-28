@@ -39,6 +39,7 @@ from branespace.app.services.agents.sessions.context.turn_context import (
     operation_workspace,
     turn_binding,
 )
+from branespace.app.services.agents.sessions.contracts.errors import preparation_storage_failure
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
     require_private_turn_in_session,
@@ -65,11 +66,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnState,
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionAdmissionBusy,
-    TransactionCommittedCleanupError,
-    TransactionOutcomeUnknownError,
-)
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 _SELECTION_TRANSACTION = runtime_currentness_transaction
 
@@ -229,23 +226,11 @@ def _prepare_function_tool_turn(
 
 
 def _context_failure(error):
-    """Retain only host exception identities; text never supplies a diagnosis."""
-    current, seen, storage_busy = error, set(), False
-    for _ in range(8):
-        if current is None:
-            return (
-                FunctionToolTurnContextStorageBusy()
-                if storage_busy
-                else FunctionToolTurnContextUnavailable()
-            )
-        if id(current) in seen:
-            break
-        seen.add(id(current))
-        if isinstance(current, (TransactionOutcomeUnknownError, TransactionCommittedCleanupError)):
-            return FunctionToolTurnContextOutcomeUnknown()
-        storage_busy |= type(current) is TransactionAdmissionBusy
-        current = current.__cause__ or current.__context__
-    # A cycle or truncated chain cannot prove a classified pre-Run failure.
+    failure = preparation_storage_failure(error)
+    if failure == "outcome_unknown":
+        return FunctionToolTurnContextOutcomeUnknown()
+    if failure == "busy":
+        return FunctionToolTurnContextStorageBusy()
     return FunctionToolTurnContextUnavailable()
 
 

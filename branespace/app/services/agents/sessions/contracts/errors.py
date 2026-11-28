@@ -2,6 +2,30 @@
 
 from __future__ import annotations
 
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
+
+
+def preparation_storage_failure(error):
+    """Classify a bounded host exception chain without trusting error text."""
+    current, seen, busy = error, set(), False
+    for _ in range(8):
+        if current is None:
+            return "busy" if busy else None
+        if id(current) in seen:
+            break
+        seen.add(id(current))
+        if isinstance(current, (TransactionOutcomeUnknownError, TransactionCommittedCleanupError)):
+            return "outcome_unknown"
+        busy |= type(current) is TransactionAdmissionBusy
+        current = current.__cause__ or current.__context__
+    # A cycle or truncated chain cannot establish a definite capacity failure.
+    return None
+
+
 COMPUTER_OPERATION_STOP_REASONS = {
     "computer_operation_approval_expired": (
         "The approval request expired before this computer operation started, so that "

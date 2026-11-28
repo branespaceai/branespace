@@ -29,6 +29,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.surface 
     _surface_authority_scope,
     _web_presenter_context,
 )
+from branespace.app.services.agents.sessions.contracts.errors import preparation_storage_failure
 from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
@@ -72,6 +73,10 @@ class FunctionToolRunRolesUnavailable(RuntimeError):
 
 class FunctionToolRunRolesToolsChanged(FunctionToolRunRolesUnavailable):
     """Profile preparation stopped because its saved catalog lineage changed."""
+
+
+class FunctionToolRunRolesStorageBusy(FunctionToolRunRolesUnavailable):
+    """Database admission expired before the destination was ready to accept a turn."""
 
 
 class FunctionToolRunRolesCatalogExpired(FunctionToolRunRolesUnavailable):
@@ -477,6 +482,8 @@ def _prepare_roles(
             raise FunctionToolRunRolesToolsChanged("profile_tools_changed") from None
         except FunctionToolProfileToolsExpired:
             raise FunctionToolRunRolesCatalogExpired("profile_catalog_expired") from None
-        except Exception:
+        except Exception as error:
+            if preparation_storage_failure(error) == "busy":
+                raise FunctionToolRunRolesStorageBusy(_UNAVAILABLE) from None
             raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
         yield roles

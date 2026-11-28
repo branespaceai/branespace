@@ -20,6 +20,7 @@ from branespace.data_layer.common.transactions.canonical_commands.event_commands
 from branespace.data_layer.common.transactions.connections import PROMPT_DEPENDENCIES
 from branespace.kernel.ports.substrate.transactions import (
     CorePromptReadObservation,
+    TransactionAdmissionBusy,
     TransactionScopeError,
 )
 
@@ -153,6 +154,7 @@ class PreparationObservations:
         self._runtime_observation = None
         self._runtime_enroll = None
         self._read_cancellation = read_cancellation
+        self._retried_host_read = False
 
     def require_open(self):
         if self._closed or self._thread != get_ident():
@@ -587,112 +589,136 @@ class PreparationObservations:
                 yield observed
             return
         publications = tuple(dict.fromkeys(publications))
-        with ExitStack() as locks:
-            states = {value._state for value in publications}
-            for state in sorted(states, key=id):
-                locks.enter_context(state.lock)
-                if (
-                    state.publication.storage_provider is not self.provider
-                    or state.publication.history != self.history
-                ):
+        publication = publications[0]._state.publication
+        if publication.storage_provider is not self.provider or publication.history != self.history:
+            raise ValueError("host_preparation_runtime_owner_changed")
+
+        def participant_cursor(item):
+            # A validator holding a storage root may need this lock to finish.
+            # Capture each cursor separately before waiting for storage.
+            with item._state.lock:
+                if item._state.publication is not publication:
                     raise ValueError("host_preparation_runtime_owner_changed")
-            cursors = tuple(value._state.cursor for value in publications)
-            publication = publications[0]._state.publication
-            if any(state.publication is not publication for state in states):
-                raise ValueError("host_preparation_runtime_owner_changed")
-            # One current database proof per host stage. Nested pure validators
-            # share this cut; the next callback/effect owner opens its own cut.
-            # A change while reading must also invalidate the next use of this value.
-            prompt_lifetime = self._last_explicit_discard
-            version = None if self._changes is None else self._changes.capture(None)
-            value = self._host_runtime_changes(publication, cursors[0])
+                return item._state.cursor
 
-            def refresh():
-                nonlocal value, version
-                self.require_open()
-                if self._last_explicit_discard != prompt_lifetime:
-                    raise ValueError("host_preparation_observation_discarded")
-                if self._changes is None or not self._changes.current(version, publishing=True):
-                    version = None if self._changes is None else self._changes.capture(None)
-                    value = self._host_runtime_changes(publication, publication.cursor)
-                    return (value,) * len(observed._entries)
-                return None
+        cursors = tuple(participant_cursor(item) for item in publications)
+        # One current database proof per host stage. Nested pure validators
+        # share this cut; the next callback/effect owner opens its own cut.
+        # A change while reading must also invalidate the next use of this value.
+        prompt_lifetime = self._last_explicit_discard
+        version = None if self._changes is None else self._changes.capture(None)
+        value = self._host_runtime_changes(publication, cursors[0])
 
-            observed = RuntimePublicationObservation(
-                publications, cursors, (value,) * len(publications), refresh_host_changes=refresh
+        def refresh():
+            nonlocal value, version
+            self.require_open()
+            if self._last_explicit_discard != prompt_lifetime:
+                raise ValueError("host_preparation_observation_discarded")
+            if self._changes is None or not self._changes.current(version, publishing=True):
+                version = None if self._changes is None else self._changes.capture(None)
+                value = self._host_runtime_changes(publication, publication.cursor)
+                return (value,) * len(observed._entries)
+            return None
+
+        observed = RuntimePublicationObservation(
+            publications, cursors, (value,) * len(publications), refresh_host_changes=refresh
+        )
+
+        def enroll(participants):
+            # A Memory lane discovers its exact provider participant after
+            # the outer owner acquired this whole-publication namespace.
+            # Join that participant to the same cut, not another DB visit.
+            from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+                _PublishedRuntimeParticipant,
+            )
+            from branespace.app.services.extensions.runtime.mounted.observations import (
+                _require_publication_changes,
             )
 
-            def enroll(participants):
-                # A Memory lane discovers its exact provider participant after
-                # the outer owner acquired this whole-publication namespace.
-                # Join that participant to the same cut, not another DB visit.
-                from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-                    _PublishedRuntimeParticipant,
+            observed._require_open()
+            if (
+                publication.storage_provider is not self.provider
+                or publication.history != self.history
+            ):
+                raise ValueError("host_preparation_runtime_owner_changed")
+            additions = tuple(
+                item
+                for item in dict.fromkeys(participants)
+                if not any(item is entry[0] for entry in observed._entries)
+            )
+            if any(
+                type(item) is not _PublishedRuntimeParticipant
+                or item._state.publication is not publication
+                for item in additions
+            ):
+                raise ValueError("host_preparation_runtime_owner_changed")
+            entries = []
+            for item in additions:
+                item._require_local_identity(
+                    runtime_snapshot=publications[0]._state.runtime,
+                    home=publications[0]._home,
+                    plugin_source_roots=publications[0]._roots,
                 )
-                from branespace.app.services.extensions.runtime.mounted.observations import (
-                    _require_publication_changes,
+                before = participant_cursor(item)
+                if (before.store_id, before.history_id) == (
+                    value.cursor.store_id,
+                    value.cursor.history_id,
+                ) and before.sequence > value.cursor.sequence:
+                    # An independently advanced participant needs a new cut.
+                    return False
+                _require_publication_changes(before, value)
+                entries.append((item, before, value))
+            observed._entries += tuple(entries)
+            for item in additions:
+                observed.require_current(
+                    item,
+                    runtime_snapshot=item._state.runtime,
+                    home=item._home,
+                    plugin_source_roots=item._roots,
                 )
+            return True
 
-                observed._require_open()
-                if (
-                    publication.storage_provider is not self.provider
-                    or publication.history != self.history
-                ):
-                    raise ValueError("host_preparation_runtime_owner_changed")
-                additions = tuple(
-                    item
-                    for item in dict.fromkeys(participants)
-                    if not any(item is entry[0] for entry in observed._entries)
-                )
-                if any(
-                    type(item) is not _PublishedRuntimeParticipant
-                    or item._state.publication is not publication
-                    for item in additions
-                ):
-                    raise ValueError("host_preparation_runtime_owner_changed")
-                for state in sorted({item._state for item in additions} - states, key=id):
-                    locks.enter_context(state.lock)
-                    states.add(state)
-                entries = []
-                for item in additions:
-                    item._require_local_identity(
-                        runtime_snapshot=publications[0]._state.runtime,
-                        home=publications[0]._home,
-                        plugin_source_roots=publications[0]._roots,
-                    )
-                    before = item._state.cursor
-                    if (before.store_id, before.history_id) == (
-                        value.cursor.store_id,
-                        value.cursor.history_id,
-                    ) and before.sequence > value.cursor.sequence:
-                        # An independently advanced participant needs a new cut.
-                        return False
-                    _require_publication_changes(before, value)
-                    entries.append((item, before, value))
-                observed._entries += tuple(entries)
-                for item in additions:
-                    observed.require_current(
-                        item,
-                        runtime_snapshot=item._state.runtime,
-                        home=item._home,
-                        plugin_source_roots=item._roots,
-                    )
-                return True
+        self._runtime_depth += 1
+        previous, self._runtime_observation = self._runtime_observation, observed
+        previous_enroll, self._runtime_enroll = self._runtime_enroll, enroll
+        try:
+            yield observed
+            observed.finish(publish=False)
+        except BaseException:
+            self.close()
+            raise
+        finally:
+            self._runtime_depth -= 1
+            self._runtime_observation = previous
+            self._runtime_enroll = previous_enroll
+            observed.close()
 
-            self._runtime_depth += 1
-            previous, self._runtime_observation = self._runtime_observation, observed
-            previous_enroll, self._runtime_enroll = self._runtime_enroll, enroll
-            try:
-                yield observed
-                observed.finish(publish=False)
-            except BaseException:
-                self.close()
-                raise
-            finally:
-                self._runtime_depth -= 1
-                self._runtime_observation = previous
-                self._runtime_enroll = previous_enroll
-                observed.close()
+    @contextmanager
+    def _stage_read(self, *, pending_input=None):
+        lifetime = self._last_explicit_discard
+        with ExitStack() as stack:
+            while True:
+                try:
+                    owner = stack.enter_context(
+                        self.provider.phase_session(readonly=True, expected_history=self.history)
+                    )
+                except TransactionAdmissionBusy as error:
+                    # Only a refused entry has proven that no read body ran.
+                    # A hosted prompt may rejoin the admission queue once.
+                    if (
+                        type(error) is not TransactionAdmissionBusy
+                        or pending_input is None
+                        or self._retried_host_read
+                    ):
+                        raise
+                else:
+                    break
+                self._retried_host_read = True
+                self.require_open()
+                pending_input.require_running()
+                if self._last_explicit_discard != lifetime:
+                    raise ValueError("host_preparation_observation_discarded")
+            yield owner
 
     @contextmanager
     def stage(self, *, read_cancellation=None, runtime_cursor=None, host_only=False):
@@ -711,7 +737,9 @@ class PreparationObservations:
         try:
             with (
                 self.decode_events(),
-                self.provider.phase_session(readonly=True, expected_history=self.history) as owner,
+                self._stage_read(
+                    pending_input=check if host_only and fixed_input else None
+                ) as owner,
                 self.admission(owner, runtime_cursor=runtime_cursor) as (session, history),
                 self.bind_session(session),
             ):

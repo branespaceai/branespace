@@ -25,6 +25,10 @@ class FunctionToolWebTurnToolsChanged(FunctionToolWebTurnUnavailable):
     """Definite refusal during role preparation, before turn submission begins."""
 
 
+class FunctionToolWebTurnStorageBusy(FunctionToolWebTurnUnavailable):
+    """The owner's pre-acceptance database wait expired and the key is unreserved."""
+
+
 class _FunctionToolInitialApprovalExpired(FunctionToolWebTurnUnavailable):
     """A fixed preparation deadline elapsed while waiting without a decision."""
 

@@ -19,6 +19,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebTurn,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnOutcomeUnknown,
+    FunctionToolWebTurnStorageBusy,
     FunctionToolWebTurnToolsChanged,
     FunctionToolWebTurnUnavailable,
 )
@@ -60,6 +61,7 @@ from branespace.kernel.domain.tools.agent.values.primitives import require_corre
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointStorageBusy,
     FunctionToolWebEndpointToolsChanged,
     FunctionToolWebEndpointUnavailable,
     WorkspaceConversationUnavailable,
@@ -697,6 +699,8 @@ def _errors():
         raise WorkspaceConversationUnavailable() from None
     except FunctionToolWebTurnToolsChanged:
         raise FunctionToolWebEndpointToolsChanged() from None
+    except FunctionToolWebTurnStorageBusy:
+        raise FunctionToolWebEndpointStorageBusy() from None
     except FunctionToolWebTurnDecisionConflict:
         raise FunctionToolWebEndpointConflict() from None
     except (

@@ -37,9 +37,7 @@ from tests.support.http.fakes import FakeAuthorityVerifier
 
 
 class QueuedFunctionToolHttpTests(unittest.TestCase):
-    def test_slow_preparation_keeps_the_claim_until_one_turn_is_accepted(self):
-        from branespace.app.services.agents.sessions.runtime import function_tool_web as web
-
+    def claimed_tool_request(self):
         f = worker.FunctionToolHostedWebEndpointTests()
         self.addCleanup(f.doCleanups)
         f.setUp()
@@ -65,7 +63,31 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
                 delegation_lifetime_seconds=600,
             ),
         )
-        claim = queue.service.claim(sid)
+        return f, queue, sid, queue.service.claim(sid)
+
+    def test_database_capacity_refusal_holds_the_prompt_without_dispatching_it_again(self):
+        from branespace.app.services.agents.sessions.runtime import function_tool_preparation
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        f, queue, sid, claim = self.claimed_tool_request()
+        with patch.object(
+            function_tool_preparation,
+            "prepare_function_tool_profile",
+            side_effect=TransactionAdmissionBusy(),
+        ) as prepare:
+            queue._dispatch(claim)
+            after = queue.snapshot(session_id=sid)
+            self.assertEqual(after["items"][0]["reason"], "profile_preparation_storage_busy")
+            self.assertEqual(after["items"][0]["state"], "held")
+            self.assertTrue(after["control"]["paused"])
+            self.assertIsNone(queue.service.claim(sid))
+            self.assertEqual(prepare.call_count, 1)
+        self.assertEqual(f.f.f.sessions.get_session(session_id=sid).turns, ())
+
+    def test_slow_preparation_keeps_the_claim_until_one_turn_is_accepted(self):
+        from branespace.app.services.agents.sessions.runtime import function_tool_web as web
+
+        f, queue, sid, claim = self.claimed_tool_request()
         entered, release = Event(), Event()
         prepare = web.prepare_function_tool_web_roles
 

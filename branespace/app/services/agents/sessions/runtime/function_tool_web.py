@@ -54,6 +54,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
     fail_unpublished_function_tool_turn,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    FunctionToolRunRolesStorageBusy,
     FunctionToolRunRolesToolsChanged,
     prepare_function_tool_web_roles,
 )
@@ -106,6 +107,7 @@ from .function_tool_review import (
     FunctionToolWebInitialSnapshot,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnOutcomeUnknown,
+    FunctionToolWebTurnStorageBusy,
     FunctionToolWebTurnToolsChanged,
     FunctionToolWebTurnUnavailable,
     _FunctionToolInitialApprovalExpired,
@@ -636,27 +638,24 @@ class FunctionToolWebTurn:
                     ),
                 )
             )
-            tools_changed = False
+            refusal = None
             if not self._submitted.done():
-                # Role preparation precedes this owner's submission, but an
-                # earlier owner may already have accepted the same logical key.
-                # Only a proven absence permits an actionable refusal.
-                tools_changed = (
-                    not acceptance_started
-                    and not unknown
-                    and isinstance(error, FunctionToolRunRolesToolsChanged)
-                )
-                if tools_changed and not self._submission_key_is_unreserved():
-                    tools_changed = False
+                # This owner's preparation precedes submission. Check prior owners
+                # of the same logical key before publishing a definite refusal.
+                if not acceptance_started and not unknown:
+                    if isinstance(error, FunctionToolRunRolesToolsChanged):
+                        refusal = FunctionToolWebTurnToolsChanged()
+                    elif isinstance(error, FunctionToolRunRolesStorageBusy):
+                        refusal = FunctionToolWebTurnStorageBusy()
+                if refusal is not None and not self._submission_key_is_unreserved():
+                    refusal = None
                     unknown = True
                 self._submitted.set_exception(
                     FunctionToolWebTurnOutcomeUnknown()
                     if unknown
-                    else FunctionToolWebTurnToolsChanged()
-                    if tools_changed
-                    else FunctionToolWebTurnUnavailable()
+                    else refusal or FunctionToolWebTurnUnavailable()
                 )
-            if not tools_changed:
+            if not isinstance(refusal, FunctionToolWebTurnToolsChanged):
                 report_run_failure(
                     turn_id=None if self._turn is None else self._turn.turn_id,
                     stage=stage,

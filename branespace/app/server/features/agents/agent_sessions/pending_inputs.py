@@ -21,6 +21,9 @@ from branespace.kernel.ports.substrate.transactions import TransactionAdmissionB
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
 )
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpointStorageBusy,
+)
 
 from .composition import acknowledge_submission
 from .function_tools import submit_claimed_tool_turn
@@ -747,9 +750,13 @@ class AppPendingInputEndpoint:
                         ),
                     )
             elif command["family"] == "function_tools":
-                result = submit_claimed_tool_turn(
-                    self.tools, self._submission_shutdown, **common, **surface, **body
-                )
+                try:
+                    result = submit_claimed_tool_turn(
+                        self.tools, self._submission_shutdown, **common, **surface, **body
+                    )
+                except FunctionToolWebEndpointStorageBusy:
+                    self.service.hold(item, "profile_preparation_storage_busy")
+                    return
                 return self._acknowledge(item, result)
             else:
                 body.setdefault("model_id", None)

@@ -18,7 +18,10 @@ from branespace.app.server.features.agents.sequential_agent_run_composition_pres
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityToolsChanged,
 )
-from branespace.app.services.agents.sessions.runtime import function_tool_web
+from branespace.app.services.agents.sessions.runtime import (
+    function_tool_preparation,
+    function_tool_web,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesToolsChanged,
 )
@@ -30,6 +33,10 @@ from branespace.data_layer.sqlite.agents.sequential_presets.store import (
 )
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionCommitOutcomeUnknownError,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -200,6 +207,44 @@ class FunctionToolCatalogChangeResponseTests(unittest.TestCase):
         )
         self.assertEqual(selected.selection.payload["revision"], previous.payload["revision"] + 1)
         self._assert_controls_reject_without_effects(self.f.key)
+
+    def test_role_capacity_refusal_requires_positive_evidence_and_an_unused_key(self):
+        busy = TransactionAdmissionBusy()
+        wrapped = RuntimeError("preparation unavailable")
+        wrapped.__context__ = busy
+        uncertain = TransactionCommitOutcomeUnknownError()
+        uncertain.__context__ = busy
+        before = self._durable_and_effect_state()
+        key_is_unreserved = function_tool_web.FunctionToolWebTurn._submission_key_is_unreserved
+        for error, key_absent, expected in (
+            (wrapped, True, "profile_preparation_storage_busy"),
+            (wrapped, False, "outcome is unknown"),
+            (uncertain, True, "Web controls are unavailable"),
+            (ValueError("storage_admission_busy"), True, "Web controls are unavailable"),
+        ):
+            headers = self.f.headers | {"Idempotency-Key": str(uuid4())}
+            with (
+                self.subTest(error=type(error).__name__, key_absent=key_absent),
+                patch.object(
+                    function_tool_preparation, "prepare_function_tool_profile", side_effect=error
+                ) as prepare,
+                patch.object(
+                    function_tool_web.FunctionToolWebTurn,
+                    "_submission_key_is_unreserved",
+                    autospec=True,
+                    side_effect=key_is_unreserved if key_absent else lambda owner: False,
+                ) as check,
+            ):
+                for response in (
+                    self.client.post(self.f.path, headers=headers, json=self.f.body),
+                    self.client.get(f"{self.f.path}/submission", headers=headers),
+                    self.client.post(self.f.path, headers=headers, json=self.f.body),
+                ):
+                    self.assertEqual(response.status_code, 503, response.text)
+                    self.assertIn(expected, response.json()["detail"])
+                self.assertEqual(prepare.call_count, 1)
+                self.assertEqual(check.call_count, int(error is wrapped))
+        self.assertEqual(self._durable_and_effect_state(), before)
 
     def test_missing_gateway_selection_does_not_claim_a_known_profile_change(self):
         before = self._durable_and_effect_state()
