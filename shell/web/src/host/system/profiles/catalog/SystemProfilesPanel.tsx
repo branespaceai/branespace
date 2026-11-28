@@ -5,6 +5,7 @@ import { createRoutingProfiles } from "../routing/RoutingProfiles";
 import { Tabs } from "@brane-uikit";
 import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
 import type { MemoryCollectionNavigationTarget, MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
+import type { OperationalFailureOperations } from "../../../../bridge/operational/types";
 import type { PluginSettingsOperations } from "../../../../contracts/plugins/pluginSettings";
 import type { ActivatedSettingsCatalog, PluginInventory } from "../../../../contracts/plugins/pluginSystem";
 import { localPluginUpdates } from "../../composition/pluginUpdateBatch";
@@ -45,6 +46,7 @@ export function SystemProfilesPanel(
     readonly onOpenModuleSettings?: (pluginId: string) => void;
     readonly agentDebugger?: AgentDebuggerOperations;
     readonly memoryRebuilds?: MemoryRebuildOperations;
+    readonly operationalFailures?: OperationalFailureOperations;
     readonly pluginSettings?: PluginSettingsOperations;
     readonly settingsCatalog?: ActivatedSettingsCatalog;
     readonly profileDetailsRequest?: FunctionToolProfileDetailsNavigationRequest;
@@ -295,6 +297,7 @@ export function SystemProfilesPanel(
            collections={collections()}
            collectionRequest={props.memoryCollectionRequest}
            operations={props.memoryRebuilds}
+           operationalFailures={props.operationalFailures}
            settings={props.pluginSettings}
            settingsCatalog={props.settingsCatalog}
            embeddingProfiles={embeddingPresets()?.presets ?? []}

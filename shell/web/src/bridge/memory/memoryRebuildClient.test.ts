@@ -112,7 +112,49 @@ test("status reads paused_reason and rejects unknown pause codes", async () => {
     job_id: jobId,
     job_state: "running",
     authorization_state: "active",
+    paused_reason: "memory_index_unconfirmed",
+    verification_state: "waiting",
+    operational_failure_id: "failure-1",
+    operational_failure_revision: 3,
+    operational_recovery_action_id: "check_memory_native_step",
+    operational_pending_recovery: {
+      request_id: "req-1",
+      action_id: "check_memory_native_step",
+      expected_revision: 2,
+    },
+    operational_last_check_status: "inconclusive",
+  });
+  expect(await client.memoryRebuildStatus(jobId)).toEqual({
+    jobId,
+    jobState: "running",
+    authorizationState: "active",
+    pausedReason: "memory_index_unconfirmed",
+    verificationState: "waiting",
+    operationalFailureId: "failure-1",
+    operationalFailureRevision: 3,
+    operationalRecoveryActionId: "check_memory_native_step",
+    operationalPendingRecovery: {
+      requestId: "req-1",
+      actionId: "check_memory_native_step",
+      expectedRevision: 2,
+    },
+    operationalLastCheckStatus: "inconclusive",
+  });
+  get.mockResolvedValue({
+    result_state: "found",
+    job_id: jobId,
+    job_state: "running",
+    authorization_state: "active",
     paused_reason: "raw_private_reason",
+  });
+  await expect(client.memoryRebuildStatus(jobId)).rejects.toThrow("unavailable");
+  get.mockResolvedValue({
+    result_state: "found",
+    job_id: jobId,
+    job_state: "running",
+    authorization_state: "active",
+    paused_reason: "memory_index_unconfirmed",
+    verification_state: "unexpected_state",
   });
   await expect(client.memoryRebuildStatus(jobId)).rejects.toThrow("unavailable");
 });

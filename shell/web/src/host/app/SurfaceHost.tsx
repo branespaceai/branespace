@@ -816,6 +816,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           onWorkspaceSelectorMount={setWorkspaceSelectorMount}
           pluginSettings={props.pluginSettings}
           memoryRebuilds={props.memoryRebuilds}
+          operationalFailures={props.operationalFailures}
           pluginRegistries={props.pluginRegistries}
           pluginPreviews={props.pluginPreviews}
           connections={props.connections}

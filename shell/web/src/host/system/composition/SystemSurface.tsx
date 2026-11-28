@@ -9,6 +9,7 @@ import type { NativeStatsOperations } from "../../../contracts/statistics/tokenU
 import type { AgentDebuggerOperations } from "../../../contracts/agents/agentDebugger";
 import { Button, Tabs } from "@brane-uikit";
 import type { MemoryCollectionNavigationTarget, MemoryRebuildOperations } from "../../../contracts/memory/memoryRebuild";
+import type { OperationalFailureOperations } from "../../../bridge/operational/types";
 import {
   For,
   Show,
@@ -128,6 +129,7 @@ interface SystemSurfaceProps {
   reconcileManagedRuntime?: ManagedRuntimeReconciler;
   pluginSettings: PluginSettingsOperations | undefined;
   memoryRebuilds?: MemoryRebuildOperations;
+  operationalFailures?: OperationalFailureOperations;
   compositionPresets?: OnboardingOperations;
   agenticHost?: AgenticHostOperations;
   runControls?: RunRequestControlsSource;
@@ -936,6 +938,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           routingDetailsRequest={props.visible !== false && section() === "profiles" && props.sectionRequest?.id !== consumedProfileDetailsRequest() && props.sectionRequest?.routingDetails
             ? { id: String(props.sectionRequest.id), target: props.sectionRequest.routingDetails } : undefined}
           memoryRebuilds={props.memoryRebuilds}
+          operationalFailures={props.operationalFailures}
           pluginSettings={props.pluginSettings}
           settingsCatalog={settingsCatalog()}
           profiles={profiles()}

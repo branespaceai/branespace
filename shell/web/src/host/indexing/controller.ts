@@ -293,7 +293,7 @@ async function memoryProgress(memory: MemoryRebuildOperations | undefined, previ
     try {
       const status = await memory.memoryRebuildStatus(item.jobId, { signal });
       const live = ["queued", "running"].includes(status.jobState);
-      const paused = live && status.pausedReason === "outcome_unconfirmed" && status.authorizationState === "active";
+      const paused = live && Boolean(status.pausedReason) && status.authorizationState === "active";
       return { ...item, state: paused ? "outcome_unknown" : live ? "indexing" : status.jobState,
         canStart: false, inspectionUnavailable: false };
     } catch {
@@ -332,7 +332,7 @@ async function memoryEntries(options: Parameters<typeof createIndexingController
       const jobId = preview.jobId ?? preview.latestJobId;
       const status = jobId ? await memory.memoryRebuildStatus(jobId, { signal }) : undefined;
       const live = Boolean(status && ["queued", "running"].includes(status.jobState));
-      const paused = Boolean(live && status?.pausedReason === "outcome_unconfirmed" && status?.authorizationState === "active");
+      const paused = Boolean(live && status?.pausedReason && status?.authorizationState === "active");
       const needed = preview.resultState === "ready";
       return { id, ownerPluginId: pluginId, source: `Memory · ${request.memoryScopeId}`,
         embeddingPluginId: providers.find(provider => provider.capabilityName === "model.embed" && provider.providerId === preview.targetProviderId)?.providerPluginId,
