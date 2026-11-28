@@ -104,6 +104,27 @@ class DispatchAdmissionChecks:
         self.assertFalse(self.journal.dispatch_storage_refused(seal, caught.exception))
         self.assertEqual(self.records(), (reserved,))
 
+    def test_storage_wait_that_exhausts_the_seal_budget_keeps_its_proven_reason(self):
+        self.arrange()
+        seal = self.reserve()
+        reserved = self.journal.inspect(seal)
+
+        def guard(approval, callback):
+            try:
+                return callback()
+            finally:
+                self.monotonic_now += 3600
+
+        self.journal._operation_approvals = SimpleNamespace(_guard_admission=guard)
+        with (
+            self.marker_writers(refuse=1) as writers,
+            self.assertRaises(ToolDispatchStorageBusy) as caught,
+        ):
+            self.journal.mark_dispatch_started(seal, retry_storage_admission=True)
+        self.assertEqual(len(writers), 1)
+        self.assertTrue(self.journal.dispatch_storage_refused(seal, caught.exception))
+        self.assertEqual(self.records(), (reserved,))
+
     def test_busy_inside_marker_currentness_does_not_readmit(self):
         self.arrange()
         seal = self.reserve()

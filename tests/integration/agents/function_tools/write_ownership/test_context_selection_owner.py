@@ -1,6 +1,7 @@
 """Public initial Context preparation owns fresh selection facts, not later consent."""
 
 import sys
+import threading
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -56,13 +57,17 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
         before = self.events()
         acquire, transaction = ConnectionOwner.lease, owners._ContextSelectionOwner.transaction
         read_turn = turn_binding.require_unbound_function_tool_turn
-        acquisitions, writers, active, final_reads = [], [], [], []
+        lease_gate_states, writers, active, final_reads = [], [], [], []
+        callback_gate = threading.RLock()
 
         @contextmanager
         def counted(owner, *args, **values):
-            acquisitions.append(owner)
-            with acquire(owner, *args, **values) as connection:
-                yield connection
+            held_at_checkout = callback_gate.locked()
+            try:
+                with acquire(owner, *args, **values) as connection:
+                    yield connection
+            finally:
+                lease_gate_states.append((held_at_checkout, callback_gate.locked()))
 
         @contextmanager
         def written(owner):
@@ -79,12 +84,13 @@ class ContextSelectionOwnerTests(fixture.RemoteExecutionFixture, unittest.TestCa
             return read_turn(**values)
 
         with (
+            patch.object(owners, "plugin_runtime_callback_gate", lambda: callback_gate),
             patch.object(owners._ContextSelectionOwner, "transaction", written),
             patch.object(turn_binding, "require_unbound_function_tool_turn", final_check),
         ):
             prepared = self.prepare_context()
         self.assertEqual(len(writers), 1)
-        self.assertEqual(len(acquisitions), 1)
+        self.assertEqual(lease_gate_states, [(True, True)], "One lease under the callback gate")
         self.assertEqual(final_reads, [False])
         self.assertEqual(
             tuple(event.event_type for event in self.events()[len(before) :]),

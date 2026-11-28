@@ -7,6 +7,7 @@ path, issues SQL, or changes a source message.
 
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
+from inspect import getattr_static
 
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
@@ -34,11 +35,12 @@ from branespace.kernel.ports.models.context_journal import (
     ContextPublicationUnit,
 )
 from branespace.kernel.ports.substrate.events import EventReadWindow
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 
 _TERMINAL = CONTEXT_TERMINAL_PHASES
+_NO_CLEANUP_WITNESS = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,14 +65,21 @@ def _journal_transaction(provider, *, admitted=False, expected_history=None):
                 session, scope = entry[:2]
                 yield session, scope
             committed = True
-        receipt = getattr(session, "_fact_cleanup_receipt", None)
-        if receipt is not None and receipt.confirmed is not True:
-            raise TransactionOutcomeUnknownError("Context writer cleanup is unconfirmed.")
-    except TransactionOutcomeUnknownError:
+        confirmed = getattr(owner, "closed_cleanup_confirmed", _NO_CLEANUP_WITNESS)
+        if confirmed is _NO_CLEANUP_WITNESS:
+            if (
+                getattr_static(session, "_fact_cleanup_receipt", _NO_CLEANUP_WITNESS)
+                is _NO_CLEANUP_WITNESS
+            ):
+                return  # An opaque provider attests cleanup by returning from its phase.
+            confirmed = getattr(session._fact_cleanup_receipt, "confirmed", False)
+        if confirmed is not True:
+            raise TransactionCommittedCleanupError("Context writer cleanup is unconfirmed.")
+    except TransactionCommittedCleanupError:
         raise
     except BaseException as error:
         if committed:
-            raise TransactionOutcomeUnknownError(
+            raise TransactionCommittedCleanupError(
                 "Committed Context writer cleanup is unconfirmed."
             ) from error
         raise

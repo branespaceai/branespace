@@ -1,5 +1,6 @@
 """Portable publication checks across real selected storage implementations."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 from importlib import import_module
 from unittest.mock import patch
@@ -23,6 +24,77 @@ from tests.integration.agents.function_tools.storage.test_currentness_facts impo
 from tests.integration.extensions.authorization.costs.portable_driver_calls import (
     PortableDriverCalls,
 )
+
+
+@contextmanager
+def lose_commit_acknowledgement(provider):
+    from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+
+    with provider.session(readonly=True) as session:
+        manager = type(session.transactions)
+    transaction = manager.transaction
+    commits = []
+
+    @contextmanager
+    def lose_ack(owner, *args, **kwargs):
+        with transaction(owner, *args, **kwargs) as scope:
+            yield scope
+        commits.append("COMMIT")
+        raise TransactionCommitOutcomeUnknownError(
+            "Fixture lost the native commit acknowledgement."
+        )
+
+    with patch.object(manager, "transaction", lose_ack):
+        yield commits
+
+
+def check_opaque_writer_cleanup(case):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from branespace.app.services.models.context.journal import _journal_transaction
+    from branespace.kernel.ports.substrate.transactions import (
+        TransactionCommitOutcomeUnknownError,
+        TransactionCommittedCleanupError,
+    )
+
+    def opaque_provider(mode, session, scope):
+        @contextmanager
+        def transaction():
+            yield session, scope
+            if mode == "commit unknown":
+                raise TransactionCommitOutcomeUnknownError("Fixture lost commit acknowledgement.")
+
+        @contextmanager
+        def phase_session(**options):
+            yield SimpleNamespace(admitted_transaction=transaction)
+            if mode == "exit raised":
+                raise RuntimeError("Fixture lost cleanup acknowledgement.")
+            if mode.startswith("legacy"):
+                session._fact_cleanup_receipt = SimpleNamespace(
+                    confirmed={"legacy confirmed": True, "legacy unconfirmed": False}.get(mode)
+                )
+
+        return SimpleNamespace(phase_session=phase_session)
+
+    for mode, failure in (
+        ("opaque", None),
+        ("exit raised", TransactionCommittedCleanupError),
+        ("commit unknown", TransactionCommitOutcomeUnknownError),
+        ("legacy confirmed", None),
+        ("legacy unconfirmed", TransactionCommittedCleanupError),
+        ("legacy unknown", TransactionCommittedCleanupError),
+    ):
+        with case.subTest(mode=mode):
+            session, scope = SimpleNamespace(), object()
+            provider = opaque_provider(mode, session, scope)
+            calls = []
+            with (
+                nullcontext() if failure is None else case.assertRaises(failure),
+                _journal_transaction(provider, admitted=True) as entry,
+            ):
+                calls.append(entry)
+            case.assertEqual(calls, [(session, scope)])
 
 
 def _command(case, journal):

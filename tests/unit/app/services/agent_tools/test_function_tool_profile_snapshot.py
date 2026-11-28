@@ -4,24 +4,21 @@ from __future__ import annotations
 
 import unittest
 from contextlib import contextmanager
-from dataclasses import fields, is_dataclass, replace
-from enum import Enum
+from dataclasses import dataclass, fields, replace
+from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from typing import get_args, get_type_hints
 from unittest.mock import patch
 
 from branespace.app.services.agents.tools.preparation import snapshot as subject
+from branespace.app.services.governance.connections.lifecycle.storage import connection_read_session
+from branespace.kernel.domain.extensions import plugins
 from branespace.kernel.domain.model_context.budgets import ModelContextFacts
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 
 class CurrentMetadataReadTests(unittest.TestCase):
     def test_selected_phase_failure_never_falls_back_to_unpinned_session(self):
-        from branespace.app.services.governance.connections.lifecycle.storage import (
-            connection_read_session,
-        )
-
         calls = []
 
         @contextmanager
@@ -47,10 +44,6 @@ class CurrentMetadataReadTests(unittest.TestCase):
         self.assertTrue(all(call["readonly"] for call in calls))
 
     def test_previously_captured_history_is_passed_to_selected_owner(self):
-        from branespace.app.services.governance.connections.lifecycle.storage import (
-            connection_read_session,
-        )
-
         history, storage, calls = object(), object(), []
 
         @contextmanager
@@ -262,26 +255,67 @@ def _fixture():
     return (record, agent, settings, "computer.reference", None, None, (), (activated,))
 
 
-class ProfileMetadataSnapshotTests(unittest.TestCase):
-    def test_all_declared_manifest_value_types_have_an_explicit_snapshot_shape(self):
-        from branespace.kernel.domain.extensions.plugins import PluginManifest
+class _LayoutMode(StrEnum):
+    GRID = "grid"
+    LIST = "list"
 
-        pending = [PluginManifest]
-        visited = set()
-        schema = subject._schema_index()
-        while pending:
-            annotation = pending.pop()
-            if annotation in visited:
-                continue
-            visited.add(annotation)
-            pending.extend(get_args(annotation))
-            if isinstance(annotation, type) and (
-                is_dataclass(annotation) or issubclass(annotation, Enum)
-            ):
-                with self.subTest(annotation=annotation):
-                    self.assertIn(id(annotation), schema, annotation.__qualname__)
-                if is_dataclass(annotation):
-                    pending.extend(get_type_hints(annotation).values())
+
+@dataclass(frozen=True)
+class _Layout:
+    mode: _LayoutMode
+    children: tuple[_Layout, ...] = ()
+
+
+type _Layouts = tuple[_Layout | None, ...]
+
+
+@dataclass(frozen=True)
+class _ExtendedManifest(plugins.PluginManifest):
+    layouts: _Layouts = ()
+
+
+class ProfileMetadataSnapshotTests(unittest.TestCase):
+    def test_manifest_schema_change_alone_supports_new_nested_declarations(self):
+        original = _fixture()
+        activation = original[7][0]
+        leaf = _Layout(_LayoutMode.GRID)
+        manifest = _ExtendedManifest(
+            **{
+                field.name: getattr(activation.manifest, field.name)
+                for field in fields(activation.manifest)
+            },
+            layouts=(None, _Layout(_LayoutMode.LIST, (leaf,))),
+        )
+        object.__setattr__(activation, "manifest", manifest)
+
+        # Rebuild the process-local index against the simulated next Core schema.
+        for cache in (subject._schema, subject._schema_index):
+            cache.cache_clear()
+            self.addCleanup(cache.cache_clear)
+        with patch.object(plugins, "PluginManifest", _ExtendedManifest):
+            for retained in (True, False):
+                with self.subTest(retained=retained):
+                    snapshot = subject.capture_profile_metadata(*original, retained=retained)
+                    acquired = snapshot.materialize()
+                    captured = acquired[7][0].manifest.layouts[1].children[0]
+                    self.assertIsNot(captured, leaf)
+                    self.assertIs(captured.mode, _LayoutMode.GRID)
+                    snapshot.require_matches(*acquired)
+                    object.__setattr__(captured, "mode", _LayoutMode.LIST)
+                    with self.assertRaises(subject._ProfileMetadataUnavailable):
+                        snapshot.require_matches(*acquired)
+                    snapshot.require_matches(*original)
+
+            class UndeclaredLayout(_Layout):
+                pass
+
+            object.__setattr__(manifest, "settings_schema", {"layout": UndeclaredLayout(leaf.mode)})
+            for retained in (True, False):
+                with (
+                    self.subTest(retained=retained),
+                    self.assertRaises(subject._ProfileMetadataUnavailable),
+                ):
+                    subject.capture_profile_metadata(*original, retained=retained)
 
     def test_workspace_and_file_preview_declarations_survive_profile_permission_preparation(self):
         from branespace.kernel.domain.extensions.plugin_views import (
@@ -443,6 +477,9 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
         first, second = snapshot.materialize(), snapshot.materialize()
         snapshot.require_matches(*first)
         snapshot.require_matches(*second)
+        path = original[7][0].manifest_path
+        self.assertIs(type(first[7][0].manifest_path), type(path))
+        self.assertEqual(first[7][0].manifest_path, path)
         self.assertIsNot(first[0], second[0])
         self.assertIsNot(first[1].role, second[1].role)
         self.assertIsNot(
@@ -593,7 +630,10 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
     def test_repeated_snapshot_work_does_not_rescan_the_class_schema(self):
         original = _fixture()
         subject._schema_index()
-        with patch.object(subject, "_exact_class", side_effect=AssertionError("schema rescanned")):
+        with (
+            patch.object(subject, "_exact_class", side_effect=AssertionError("schema rescanned")),
+            patch.object(subject, "get_type_hints", side_effect=AssertionError("hints rescanned")),
+        ):
             snapshot = subject.capture_profile_metadata(*original)
             snapshot.require_matches(*snapshot.materialize())
             snapshot.require_integrity()

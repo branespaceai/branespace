@@ -17,6 +17,8 @@ from branespace.kernel.domain.model_context.persistence import (
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.models.context_journal import ContextProgressCommand
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
@@ -117,10 +119,12 @@ def acquisition_mutation_rolls_back(case):
 
 
 def cleanup_preserves_committed_outcome(case):
+    from tests.support.models.context_publication import lose_commit_acknowledgement
+
     journal = case.begin()
     provider_type = type(case.provider)
     open_phase = provider_type.phase_session
-    for failure in ("exception", "unconfirmed"):
+    for failure in ("exception", "native_cleanup", "unconfirmed", "missing"):
         with case.subTest(failure=failure):
             progress = CompactionProgress(journal.operation_id, "compacting", input_tokens=123)
 
@@ -130,14 +134,27 @@ def cleanup_preserves_committed_outcome(case):
                     yield owner
                 if _failure == "exception":
                     raise RuntimeError("synthetic progress cleanup failure")
-                owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+                if _failure == "native_cleanup":
+                    raise TransactionOutcomeUnknownError("Native phase cleanup unconfirmed.")
+                owner._session._fact_cleanup_receipt = (
+                    None if _failure == "missing" else SimpleNamespace(confirmed=False)
+                )
 
             with (
                 patch.object(provider_type, "phase_session", failed_cleanup),
-                case.assertRaises(TransactionOutcomeUnknownError),
+                case.assertRaises(TransactionCommittedCleanupError),
             ):
                 journal.record_progress(progress)
             case.assertEqual(replace(journal.read_status(), revision=None), progress)
+
+    progress = replace(progress, input_tokens=124)
+    with (
+        lose_commit_acknowledgement(case.provider) as commits,
+        case.assertRaises(TransactionCommitOutcomeUnknownError),
+    ):
+        journal.record_progress(progress)
+    case.assertEqual(commits, ["COMMIT"])
+    case.assertEqual(replace(journal.read_status(), revision=None), progress)
 
 
 def caller_values_rejected_before_native_entry(case):

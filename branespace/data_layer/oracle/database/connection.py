@@ -24,8 +24,10 @@ from branespace.data_layer.common.transactions.connections.leased_handles import
 from branespace.data_layer.common.transport.security import certificate_bytes
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 _NATIVE_CALL_TIMEOUT_MS = 5_000
+_WRITER_ROW_REPLY_MARGIN_MS = 2_000
 _NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
 _DRIVER_CODE = re.compile(r"(?:ORA-[0-9]{5}|(?:DPY|DPI)-[0-9]{4})\Z")
 _RECORD_FIELD_TABLES = frozenset(
@@ -427,6 +429,32 @@ def _log_admission_timeout(operation, role, wait_ms, holders):
             for holder_role, site, held_ms in holders
         ),
     )
+
+
+@contextmanager
+def writer_row_timeout(connection, *, wait_for_locks):
+    """Allow Oracle to acknowledge its five-second row wait before the driver cancels it."""
+    lease = connection._lease if type(connection) is LeaseConnection else None
+    if lease is not None:
+        connection._require_live()
+    native = connection if lease is None else lease.connection
+    if (
+        not wait_for_locks
+        or type(native) is not oracledb.Connection
+        or native.call_timeout != _NATIVE_CALL_TIMEOUT_MS
+    ):
+        yield
+        return
+    try:
+        native.call_timeout = _NATIVE_CALL_TIMEOUT_MS + _WRITER_ROW_REPLY_MARGIN_MS
+        yield
+    finally:
+        try:
+            native.call_timeout = _NATIVE_CALL_TIMEOUT_MS
+        except BaseException:
+            if lease is not None:
+                lease.cleanup_failed()
+            raise
 
 
 class OracleConnectionOwner:
@@ -853,6 +881,10 @@ def open_connection(
         if owner.state().cleanup_failures:
             cleanup_receipt.confirmed = False
         if refusal is not None:
+            if cleanup_receipt.confirmed is not True:
+                raise TransactionOutcomeUnknownError(
+                    "Oracle writer admission cleanup is unconfirmed."
+                )
             raise refusal
         return
     # Maintenance must read the owned original substrate before applying its
@@ -889,6 +921,14 @@ def open_connection(
                     cleanup_receipt.confirmed = True
             except BaseException as error:
                 if primary is not None:
+                    if (
+                        cleanup_receipt is not None
+                        and getattr(cleanup_receipt.transactions, "_unstarted_refusal", None)
+                        is primary
+                    ):
+                        raise TransactionOutcomeUnknownError(
+                            "Oracle writer admission cleanup is unconfirmed."
+                        ) from None
                     primary.add_note("Oracle connection cleanup could not be confirmed.")
                 else:
                     # Cleanup cannot change an already acknowledged commit into

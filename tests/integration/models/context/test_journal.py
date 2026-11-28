@@ -222,9 +222,10 @@ class ContextJournalTests(SummaryCandidateContract, unittest.TestCase):
         from unittest.mock import patch
 
         from branespace.kernel.domain.model_context.persistence import CONTEXT_GENERATION_PUBLISHED
-        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+        from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
 
-        for mode in ("raised", "unconfirmed"):
+        context_publication.check_opaque_writer_cleanup(self)
+        for mode in ("raised", "unconfirmed", "missing"):
             with self.subTest(mode=mode):
                 journal = self.begin()
                 original = type(self.provider).phase_session
@@ -235,11 +236,13 @@ class ContextJournalTests(SummaryCandidateContract, unittest.TestCase):
                         yield owner
                     if _mode == "raised":
                         raise RuntimeError("fixture failed after native commit and cleanup")
-                    owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+                    owner._session._fact_cleanup_receipt = (
+                        None if _mode == "missing" else SimpleNamespace(confirmed=False)
+                    )
 
                 with (
                     patch.object(type(self.provider), "phase_session", failed_cleanup),
-                    self.assertRaises(TransactionOutcomeUnknownError),
+                    self.assertRaises(TransactionCommittedCleanupError),
                 ):
                     journal.publish(
                         (self.original,),

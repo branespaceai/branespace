@@ -18,6 +18,8 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.models.context_journal import ContextBeginCommand
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
@@ -211,8 +213,10 @@ def acquisition_mutation_is_rejected(case):
 
 
 def cleanup_retains_committed_outcome(case):
+    from tests.support.models.context_publication import lose_commit_acknowledgement
+
     original = type(case.provider).phase_session
-    for mode in ("exception", "unconfirmed"):
+    for mode in ("exception", "native_cleanup", "unconfirmed", "missing"):
         before = _events(case)
 
         @contextmanager
@@ -221,17 +225,30 @@ def cleanup_retains_committed_outcome(case):
                 yield owner
             if _mode == "exception":
                 raise RuntimeError("synthetic cleanup failure")
-            owner._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
+            if _mode == "native_cleanup":
+                raise TransactionOutcomeUnknownError("Native phase cleanup unconfirmed.")
+            owner._session._fact_cleanup_receipt = (
+                None if _mode == "missing" else SimpleNamespace(confirmed=False)
+            )
 
         with (
             patch.object(type(case.provider), "phase_session", failed),
-            case.assertRaises(TransactionOutcomeUnknownError),
+            case.assertRaises(TransactionCommittedCleanupError),
         ):
             case.provider.begin_context_operation(command(case))
         events = _events(case)[len(before) :]
         case.assertEqual(len(events), 4)
         with case.provider.session(readonly=True) as session, session.read_snapshot():
             _journal(case, events[-1].payload["operation_id"])._require_owned(session)
+
+    before = _events(case)
+    with (
+        lose_commit_acknowledgement(case.provider) as commits,
+        case.assertRaises(TransactionCommitOutcomeUnknownError),
+    ):
+        case.provider.begin_context_operation(command(case))
+    case.assertEqual(commits, ["COMMIT"])
+    case.assertEqual(len(_events(case)) - len(before), 4)
 
 
 def caller_values_precede_native_entry(case):

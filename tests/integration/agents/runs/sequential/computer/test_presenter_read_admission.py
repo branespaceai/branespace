@@ -1,5 +1,6 @@
 """Routine approval absence is remembered; review disclosure reads fresh."""
 
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -15,6 +16,7 @@ from tests.integration.agents.runs.sequential.computer import (
 class PresenterReadAdmissionTests(TestCase):
     def setUp(self):
         self.fixture = fixtures.SequentialWebComputerOperationApprovalTests()
+        self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         self.addCleanup(self.fixture.tearDown)
         self.presenter = self.fixture._presenter()
@@ -57,3 +59,33 @@ class PresenterReadAdmissionTests(TestCase):
             self.assertEqual(
                 [call.kwargs["preliminary"] for call in resolve.call_args_list], [True, False]
             )
+
+    def test_review_changed_during_binding_read_does_not_disclose_either_packet(self):
+        binding = self.presenter._current_session()
+        self.presenter._pending = SimpleNamespace(packet=object())
+        replacement = SimpleNamespace(packet=object())
+
+        def replace_pending():
+            if not self.presenter._condition.acquire(blocking=False):
+                return False
+            try:
+                self.presenter._pending = replacement
+                return True
+            finally:
+                self.presenter._condition.release()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+
+            def resolve(**options):
+                if not options["preliminary"]:
+                    self.assertTrue(pool.submit(replace_pending).result(timeout=2))
+                return binding
+
+            with patch.object(
+                type(self.fixture.registry), "resolve_active_successor", side_effect=resolve
+            ):
+                result = self.presenter.get_computer_operation_approval(
+                    presenter_session_id=binding.presenter_session_id
+                )
+        self.assertIs(result.state, State.NONE)
+        self.assertIsNone(result.packet)

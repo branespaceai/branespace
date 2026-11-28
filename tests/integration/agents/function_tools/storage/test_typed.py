@@ -312,9 +312,11 @@ class SelectedTypedContract(SelectedTypedFixture):
 
     def test_projection_without_canonical_grant_event_cannot_authorize(self):
         self.arrange()
-        with self.run_storage.write("fixture_incomplete_grant") as phase:
+        before = self.event_rows()
+        # Seed the inconsistent projection outside the run's guarded write phase.
+        with self.reopen().session() as session, session.transaction():
             for capability, risk, scope in self.authority_rows():
-                phase.session.scoped_permissions.grant(
+                session.scoped_permissions.grant(
                     caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
                     capability_name=capability,
                     risk_class=risk,
@@ -323,7 +325,6 @@ class SelectedTypedContract(SelectedTypedFixture):
                     authority_scope=scope.payload,
                     granted_by="fixture.operator",
                 )
-        before = self.event_rows()
         with self.assertRaisesRegex(FunctionToolAdmissionError, "^tool_run_admission_unavailable$"):
             self.derive()
         self.assertEqual(self.event_rows(), before)

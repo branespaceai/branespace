@@ -927,6 +927,9 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         exclusion and rechecking before commit. It opens no preliminary read
         transaction and installs no observation or fixed-command exemption.
         Native callback guards, original pins and cleanup remain mandatory.
+        Successful phase exit confirms native cleanup. Providers raise if cleanup
+        cannot be confirmed. When a closed owner or its cleanup receipt supplies
+        explicit evidence, callers must also require positive confirmation.
         Optional admitted_read_with_completion independently confirms whether the
         committed prefix was unchanged at successful read release. That evidence
         never supplies admission or authority for a later phase or effect.

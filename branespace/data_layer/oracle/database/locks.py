@@ -22,6 +22,10 @@ class _MaintenanceAdmissionBusy(TransactionAdmissionBusy):
     """The native pre-body maintenance lock refused this writer."""
 
 
+class _WriterRowBusy(TransactionError):
+    """Oracle declined the singleton SELECT before native writer admission."""
+
+
 class OracleWriterAdmission:
     """Give local writers one turn each at the database's singleton writer row."""
 
@@ -57,25 +61,66 @@ class OracleWriterAdmission:
                 self._condition.notify_all()
 
 
+def _writer_row_block(wait_for_locks):
+    wait = "WAIT 5" if wait_for_locks else "NOWAIT"
+    return (
+        "BEGIN SELECT singleton INTO gate FROM core_write_serialization WHERE singleton=1 "
+        f"FOR UPDATE {wait}; EXCEPTION WHEN NO_DATA_FOUND THEN :status := -1; RETURN; "
+        "WHEN OTHERS THEN IF SQLCODE IN (-54,-30006) THEN :status := -3; RETURN; END IF; "
+        "RAISE; END; "
+    )
+
+
+def _require_writer_row(status):
+    if status == -3:
+        raise _WriterRowBusy("Core writer row is busy.")
+    if status == -1:
+        raise TransactionError("Core write serialization is unavailable.")
+
+
+def lock_writer_namespace(connection, *, wait_for_locks):
+    """Return the schema of the locked row to a writer without a selected profile."""
+    from branespace.data_layer.oracle.database.connection import writer_row_timeout
+
+    with (
+        writer_row_timeout(connection, wait_for_locks=wait_for_locks),
+        connection.cursor() as cursor,
+    ):
+        status, namespace = cursor.var(int), cursor.var(str, size=128)
+        cursor.execute(
+            "DECLARE gate NUMBER; BEGIN "
+            + _writer_row_block(wait_for_locks)
+            + ":namespace := SYS_CONTEXT('USERENV','CURRENT_SCHEMA'); :status := 0; END;",
+            status=status,
+            namespace=namespace,
+        )
+        result, name = status.getvalue(), namespace.getvalue()
+    _require_writer_row(result)
+    if result != 0 or not name:
+        raise TransactionError("Oracle writer namespace is unavailable.")
+    return name
+
+
 def begin_selected_writer(connection, namespace, *, wait_for_locks):
     """Start the transaction and acquire the writer row and maintenance lock in one call."""
-    wait = " WAIT 5" if wait_for_locks else " NOWAIT"
-    with connection.cursor() as cursor:
+    from branespace.data_layer.oracle.database.connection import writer_row_timeout
+
+    with (
+        writer_row_timeout(connection, wait_for_locks=wait_for_locks),
+        connection.cursor() as cursor,
+    ):
         status = cursor.var(int)
         cursor.execute(
             "DECLARE gate NUMBER; BEGIN SET TRANSACTION ISOLATION LEVEL READ COMMITTED; "
             "IF SYS_CONTEXT('USERENV','CURRENT_SCHEMA') <> :expected THEN :status := -2; RETURN; END IF; "
-            "BEGIN SELECT singleton INTO gate FROM core_write_serialization WHERE singleton=1 FOR UPDATE"
-            + wait
-            + "; EXCEPTION WHEN NO_DATA_FOUND THEN :status := -1; RETURN; END; "
-            ":status := SYS.DBMS_LOCK.REQUEST(id=>:key,lockmode=>4,timeout=>0,release_on_commit=>TRUE); END;",
+            + _writer_row_block(wait_for_locks)
+            + ":status := SYS.DBMS_LOCK.REQUEST(id=>:key,lockmode=>4,timeout=>0,release_on_commit=>TRUE); END;",
             expected=namespace,
             key=_lock_id(namespace, "initialization"),
             status=status,
         )
         result = status.getvalue()
-    if result == -1:
-        raise TransactionError("Core write serialization is unavailable.")
+    _require_writer_row(result)
     if result == -2 or not connection.transaction_in_progress:
         raise TransactionError("Oracle write admission lost its selected namespace or transaction.")
     if result not in {0, 4}:

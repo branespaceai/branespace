@@ -1,6 +1,6 @@
 """Private, bounded detached Profile metadata; never an authority cache.
 
-Only the named DTO vocabulary is accepted. Operational identity leaves stay
+Only Core-declared metadata types are accepted. Operational identity leaves stay
 mounted; their consumed descriptors are witnessed separately. Mounted runtime,
 loading generation and artifact bytes remain the mounted checker's responsibility.
 """
@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import gc
 import math
-from dataclasses import fields
+from dataclasses import fields, is_dataclass
+from enum import Enum
 from functools import lru_cache
-from pathlib import PosixPath
+from pathlib import Path
 from types import BuiltinFunctionType, FunctionType, MappingProxyType, MethodType
-from typing import NamedTuple
+from typing import NamedTuple, TypeAliasType, get_args, get_origin, get_type_hints
 
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
@@ -21,6 +22,7 @@ __all__: tuple[str, ...] = ()
 _MAX_NODES = 100_000
 _MAX_BYTES = 8 * 1024 * 1024
 _MAX_DEPTH = 64
+_NATIVE_PATH = type(Path())
 
 
 class _ProfileMetadataUnavailable(ValueError):
@@ -30,6 +32,35 @@ class _ProfileMetadataUnavailable(ValueError):
 
 class _ProfileMetadataCacheIneligible(_ProfileMetadataUnavailable):
     """Capture was unsupported or over budget; the ordinary cold path may run."""
+
+
+def _manifest_schema():
+    """Derive inert field shapes from Core's manifest annotations, never from plugin values."""
+    from branespace.kernel.domain.extensions.plugins import PluginManifest
+
+    records = {}
+    enums = []
+    visited = set()
+    pending = [PluginManifest]
+    while pending:
+        annotation = pending.pop()
+        origin = get_origin(annotation)
+        if origin is not None:
+            pending.extend(get_args(annotation))
+            annotation = origin
+        if not isinstance(annotation, (type, TypeAliasType)) or annotation in visited:
+            continue
+        visited.add(annotation)
+        if isinstance(annotation, TypeAliasType):
+            pending.append(annotation.__value__)
+        elif is_dataclass(annotation):
+            names = tuple(field.name for field in fields(annotation))
+            records[annotation] = names
+            hints = get_type_hints(annotation)
+            pending.extend(hints[name] for name in names)
+        elif issubclass(annotation, Enum):
+            enums.append(annotation)
+    return records, tuple(enums)
 
 
 @lru_cache(maxsize=1)
@@ -103,64 +134,8 @@ def _schema():
     from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
         AgentRunSequentialWorkerSettings,
     )
-    from branespace.kernel.domain.capabilities.contract_declarations import (
-        CapabilityContractPackage,
-        CapabilityContractReference,
-        CapabilityContractSchema,
-        CapabilityContractSemanticProfile,
-        RequiredCapabilityContractRequirement,
-    )
     from branespace.kernel.domain.computer.resources.resource_selections import (
         ComputerSelectionId,
-    )
-    from branespace.kernel.domain.extensions.domain_record_authorities import (
-        DomainRecordAuthorityDeclaration,
-        DomainRecordAuthorityKind,
-        DomainRecordAuthorityModeDeclaration,
-    )
-    from branespace.kernel.domain.extensions.domain_records import (
-        DomainRecordDisplayDeclaration,
-        DomainRecordPresentationControl,
-        DomainRecordPresentationDeclaration,
-        DomainRecordPresentationField,
-        DomainRecordPresentationOperation,
-        DomainRecordReferenceDeclaration,
-        DomainRecordTypeDeclaration,
-        DomainRecordVersionReferenceDeclaration,
-    )
-    from branespace.kernel.domain.extensions.plugin_views import (
-        PluginViewAgentAccess,
-        PluginViewFileSubject,
-        PluginViewOperationDeclaration,
-        PluginViewRecordAccessDeclaration,
-        PluginViewResourceDeclaration,
-        PluginViewSubjectAccessDeclaration,
-        PluginViewToolResultAccessDeclaration,
-        PluginViewTypeDeclaration,
-        ViewRecordOperation,
-    )
-    from branespace.kernel.domain.extensions.plugins import (
-        PluginCapabilities,
-        PluginConnectionSecretRequirement,
-        PluginConnectionType,
-        PluginManifest,
-        PluginMetadataFacetSchema,
-        PluginSettingsAction,
-        ProvidedCapability,
-        ProviderRuntimeArtifactDeclaration,
-    )
-    from branespace.kernel.domain.extensions.relevance_declarations import (
-        RelevanceQueryMode,
-        RelevanceRouteDeclaration,
-        RelevanceRouteKind,
-        SemanticFacetDeclaration,
-        SemanticMaterialKind,
-    )
-    from branespace.kernel.domain.extensions.skills import (
-        PluginSkillDeclaration,
-    )
-    from branespace.kernel.domain.governance.permissions import (
-        RiskClass,
     )
     from branespace.kernel.domain.model_context.budgets import ModelContextFacts
     from branespace.kernel.domain.tools.agent.authority.scopes import (
@@ -238,42 +213,11 @@ def _schema():
         ComputerSelectionId,
         ImageGenerationAuthorityScope,
         WebSearchAuthorityScope,
-        PluginManifest,
-        PluginCapabilities,
-        ProvidedCapability,
-        PluginMetadataFacetSchema,
-        PluginConnectionSecretRequirement,
-        PluginConnectionType,
-        PluginSettingsAction,
-        ProviderRuntimeArtifactDeclaration,
-        DomainRecordReferenceDeclaration,
-        DomainRecordVersionReferenceDeclaration,
-        DomainRecordDisplayDeclaration,
-        DomainRecordTypeDeclaration,
-        DomainRecordPresentationField,
-        DomainRecordPresentationDeclaration,
-        DomainRecordAuthorityDeclaration,
-        DomainRecordAuthorityModeDeclaration,
-        PluginViewTypeDeclaration,
-        PluginViewRecordAccessDeclaration,
-        PluginViewSubjectAccessDeclaration,
-        PluginViewFileSubject,
-        PluginViewOperationDeclaration,
-        PluginViewToolResultAccessDeclaration,
-        PluginViewResourceDeclaration,
-        PluginViewAgentAccess,
-        SemanticFacetDeclaration,
-        RelevanceRouteDeclaration,
-        PluginSkillDeclaration,
-        CapabilityContractPackage,
-        CapabilityContractReference,
-        RequiredCapabilityContractRequirement,
-        CapabilityContractSemanticProfile,
-        CapabilityContractSchema,
         ActivatedPluginManifest,
         ActiveCapabilityProviderDescriptor,
     )
-    schemas = {cls: tuple(field.name for field in fields(cls)) for cls in classes}
+    schemas, manifest_enums = _manifest_schema()
+    schemas.update({cls: tuple(field.name for field in fields(cls)) for cls in classes})
     schemas[PluginRuntimeLoadResult] = (
         "plugin_id",
         "state",
@@ -319,14 +263,7 @@ def _schema():
         PluginRuntimeLoadState,
         SequentialAgentRunMemoryMode,
         AgentRunCompositionPresetStatus,
-        DomainRecordPresentationControl,
-        DomainRecordPresentationOperation,
-        DomainRecordAuthorityKind,
-        ViewRecordOperation,
-        SemanticMaterialKind,
-        RelevanceRouteKind,
-        RelevanceQueryMode,
-        RiskClass,
+        *manifest_enums,
     )
     roots = (
         SequentialAgentRunCompositionPresetRecord,
@@ -458,7 +395,7 @@ class _Encoder:
             return ("identity", index)
         if shape is not None and shape.kind == "enum":
             return ("enum", cls, self.encode(value.value, depth + 1))
-        if cls is PosixPath:
+        if cls is _NATIVE_PATH:
             return ("path", self.encode(str(value), depth + 1))
         if cls is FrozenJsonArray:
             values = object.__getattribute__(value, "_values")
@@ -525,7 +462,7 @@ def _materialize(tree, leaves, nodes, memo):
     if kind == "enum":
         return tree[1](_materialize(tree[2], leaves, nodes, memo))
     if kind == "path":
-        return PosixPath(_materialize(tree[1], leaves, nodes, memo))
+        return _NATIVE_PATH(_materialize(tree[1], leaves, nodes, memo))
     if kind == "array":
         return FrozenJsonArray(iter(_materialize(tree[1], leaves, nodes, memo)))
     if kind == "sequence":
@@ -639,7 +576,7 @@ class _Matcher(_Encoder):
         if kind == "enum":
             return cls is tree[1] and self.matches(tree[2], value.value, depth + 1)
         if kind == "path":
-            return cls is PosixPath and self.matches(tree[1], str(value), depth + 1)
+            return cls is _NATIVE_PATH and self.matches(tree[1], str(value), depth + 1)
         if kind == "array":
             if cls is not FrozenJsonArray:
                 return False

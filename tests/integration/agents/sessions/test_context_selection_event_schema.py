@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 from branespace.app.services.agents.sessions.context.selection import read_context_selection
@@ -22,8 +22,9 @@ from tests.support.agents.runs.session_service import (
 
 class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
     def test_materialization_persists_only_the_closed_metadata_projection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             completed, claimed, generation_id = _completed_turn_and_claimed_successor(
                 service,
                 preset_id=preset_id,

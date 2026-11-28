@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -206,7 +207,7 @@ class SequentialWebComputerOperationApprovalPresenter:
             raise ValueError("Folder source is unavailable.")
         self._folder_source = source
 
-    def folder_read_consent(self, path, source):
+    def folder_read_consent(self, path, source, *, storage_session=None):
         with self._condition:
             if (
                 self._closed
@@ -218,7 +219,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         if (
             choice is not None
             and choice.folder != path
-            and self._current_session() == choice.presenter
+            and self._current_session(storage_session=storage_session) == choice.presenter
         ):
             return choice
         return None
@@ -226,7 +227,10 @@ class SequentialWebComputerOperationApprovalPresenter:
     def require_folder_read(
         self, storage, path, *, consent, source, run_id, job_id, worker_generation
     ):
-        if self.folder_read_consent(path, source) != consent or consent is None:
+        if (
+            consent is None
+            or self.folder_read_consent(path, source, storage_session=storage) != consent
+        ):
             raise ValueError("Folder authorization changed.")
         event = consent.event
         record = storage.sequential_computer_approvals.get_by_id(event.payload["approval_id"])
@@ -268,11 +272,14 @@ class SequentialWebComputerOperationApprovalPresenter:
         pending = _PendingApproval(exact)
         expires_at = _timestamp("expires_at", exact.plan.payload["expires_at"])
         with self._condition:
+            consent = self._command_consents.find(exact, presenter=session)
+        # Only a remembered approval can open a writer at this point.
+        gate = nullcontext() if consent is None else plugin_runtime_callback_gate()
+        with gate, self._condition:
             if get_ident() != self._owner_thread_id or self._closed or self._pending is not None:
                 raise SequentialComputerOperationApprovalOutcomeUnknown(
                     "Web computer operation presenter owner is unavailable."
                 )
-            consent = self._command_consents.find(exact, presenter=session)
             if consent is not None and not self._inspection_uncertainty_recorded:
                 try:
                     outcome = self._context.registry.apply_while_command_presenter_active(
@@ -300,6 +307,8 @@ class SequentialWebComputerOperationApprovalPresenter:
                     raise _SequentialComputerOperationApprovalClassificationRequired
             self._pending = pending
             self._wake = _PresenterWake.WAITING
+        # Wake state retains decisions made before the owner starts waiting here.
+        with self._condition:
             try:
                 while self._wake is _PresenterWake.WAITING:
                     now = _utc_snapshot(self._utc_now)
@@ -331,10 +340,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         """Return the sole live packet only to its exact session selector."""
 
         try:
-            exact_session_id = require_uuid(
-                "presenter_session_id",
-                presenter_session_id,
-            )
+            exact_session_id = require_uuid("presenter_session_id", presenter_session_id)
         except TypeError, ValueError:
             return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
         try:
@@ -345,35 +351,42 @@ class SequentialWebComputerOperationApprovalPresenter:
             if self._closed or current_session is None:
                 return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
             pending = self._pending
-            if exact_session_id != current_session.presenter_session_id:
+            other_presenter = exact_session_id != current_session.presenter_session_id
+            if other_presenter:
                 if pending is not None or self._inspection_uncertainty_recorded:
                     return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
-                try:
-                    requester_session = self._context.registry.resolve_session(
-                        presenter_session_id=exact_session_id,
-                        shell_origin=self._context.shell_origin,
-                        actor_id=current_session.actor_id,
-                        authority_scope=current_session.authority_scope,
-                        host_generation_id=current_session.host_generation_id,
-                        preliminary=True,
-                    )
-                except Exception:
-                    return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
-                if requester_session is None:
-                    return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
-                # An independently live tab may inspect absence, never another
-                # presenter's pending packet or decision authority.
+            elif pending is None or self._wake is not _PresenterWake.WAITING:
                 return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
-            if pending is None or self._wake is not _PresenterWake.WAITING:
-                return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
-            # Absence is a status read. Delivering a new review is a fresh
-            # admission boundary, even if this binding was just remembered.
-            try:
+
+        # Binding verification can need storage. Release the condition, then
+        # check that this exact pending review still belongs to the presenter.
+        try:
+            if other_presenter:
+                admitted = self._context.registry.resolve_session(
+                    presenter_session_id=exact_session_id,
+                    shell_origin=self._context.shell_origin,
+                    actor_id=current_session.actor_id,
+                    authority_scope=current_session.authority_scope,
+                    host_generation_id=current_session.host_generation_id,
+                    preliminary=True,
+                )
+            else:
                 admitted = self._current_session()
-            except Exception:
-                return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
-            if admitted is None or admitted.presenter_session_id != exact_session_id:
+        except Exception:
+            return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
+        with self._condition:
+            if (
+                self._closed
+                or admitted is None
+                or admitted.presenter_session_id != exact_session_id
+            ):
                 return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
+            if other_presenter:
+                if self._pending is not None or self._inspection_uncertainty_recorded:
+                    return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
+                return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
+            if self._pending is not pending or self._wake is not _PresenterWake.WAITING:
+                return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
             packet = pending.packet
             return SequentialHttpOperationApprovalQueryResult(
                 state=SequentialHttpOperationApprovalQueryState.PENDING,
@@ -441,7 +454,7 @@ class SequentialWebComputerOperationApprovalPresenter:
 
         if type(command) is not SequentialHttpOperationApprovalDecisionCommand:
             raise TypeError("Web computer operation decision is not exact.")
-        with self._condition:
+        with plugin_runtime_callback_gate(), self._condition:
             if self._closed:
                 return _decision_result(
                     command.approval_id,
@@ -752,7 +765,9 @@ class SequentialWebComputerOperationApprovalPresenter:
                 "Web computer operation packet owner changed."
             )
 
-    def _current_session(self, *, preliminary=False) -> WebShellPresenterSessionBinding | None:
+    def _current_session(
+        self, *, preliminary=False, storage_session=None
+    ) -> WebShellPresenterSessionBinding | None:
         session = self._context.session
         return self._context.registry.resolve_active_successor(
             presenter_session_id=session.presenter_session_id,
@@ -761,6 +776,7 @@ class SequentialWebComputerOperationApprovalPresenter:
             authority_scope=session.authority_scope,
             host_generation_id=session.host_generation_id,
             preliminary=preliminary,
+            storage_session=storage_session,
         )
 
     def __repr__(self) -> str:

@@ -13,12 +13,13 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.compaction import CompactionProgress
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.models.context_journal import ContextProgressAdmissionBusy
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
-    TransactionOutcomeUnknownError,
+    TransactionCommittedCleanupError,
     TransactionScopeError,
 )
 from tests.integration.models.context import test_journal
@@ -45,7 +46,7 @@ class SQLiteContextProgressAdmissionTests(unittest.TestCase):
             return self.journal.owned_status_events(session)
 
     @contextmanager
-    def _occupied_roots(self, *, release_after_first):
+    def _occupied_roots(self, *, release_after_first, after_release=None):
         # Occupy both physical slots from independent borrowers. Release on the
         # observed first deadline so correctness does not depend on thread timing.
         ready, release = Barrier(3), Event()
@@ -66,6 +67,8 @@ class SQLiteContextProgressAdmissionTests(unittest.TestCase):
                         release.set()
                         for holder in holders:
                             holder.result(timeout=5)
+                        if after_release is not None:
+                            after_release()
 
                 report = Mock(side_effect=timeout)
                 with (
@@ -96,6 +99,23 @@ class SQLiteContextProgressAdmissionTests(unittest.TestCase):
         self.assertEqual(refused.call_count, 2)
         body.assert_not_called()
         self.assertEqual(self._events(), self.before)
+
+    def test_waiting_measurement_cannot_replace_newer_selection_progress(self):
+        selected = []
+
+        def select_recent_history():
+            selected.append(self.journal.record_progress(replace(self.progress, phase="selecting")))
+
+        with (
+            self._occupied_roots(
+                release_after_first=True, after_release=select_recent_history
+            ) as refused,
+            self.assertRaisesRegex(ContextBudgetError, "cannot move backwards"),
+        ):
+            self.journal.record_progress(replace(self.progress, phase="measuring"))
+        refused.assert_called_once()
+        self.assertEqual(selected, [self.journal.read_status()])
+        self.assertEqual(len(self._events()), len(self.before) + 1)
 
     def test_writer_retry_keeps_original_history_pin(self):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
@@ -198,7 +218,7 @@ class SQLiteContextProgressAdmissionTests(unittest.TestCase):
                 autospec=True,
                 side_effect=unconfirmed_cleanup,
             ) as cleanup,
-            self.assertRaises(TransactionOutcomeUnknownError),
+            self.assertRaises(TransactionCommittedCleanupError),
         ):
             write()
         cleanup.assert_called_once()

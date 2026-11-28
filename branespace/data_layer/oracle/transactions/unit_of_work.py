@@ -7,7 +7,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from threading import get_ident
 
-from oracledb import Connection, DatabaseError
+from oracledb import Connection
 
 from branespace.data_layer.common.transactions import AtomicCommands
 from branespace.data_layer.common.transactions.connections import publishes_storage_changes
@@ -19,11 +19,13 @@ from branespace.data_layer.common.transactions.phase import (
 )
 from branespace.data_layer.oracle.database.locks import (
     _MaintenanceAdmissionBusy,
+    _WriterRowBusy,
     admit_core_write,
     begin_selected_writer,
+    lock_writer_namespace,
     session_lock,
 )
-from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.database.statements import execute, rows
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommitOutcomeUnknownError,
@@ -33,7 +35,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 
-_SERIALIZATION_ROW = row
+_SERIALIZATION_ROW = lock_writer_namespace
 _MAINTENANCE_ADMISSION = admit_core_write
 _SELECTED_WRITER_ENTRY = begin_selected_writer
 
@@ -401,45 +403,33 @@ class OracleUnitOfWork(AtomicCommands):
                 and type(self._connection) is LeaseConnection
                 and owner._physical_profile(self._connection) is not None
                 and execute is _SNAPSHOT_EXECUTE
-                and row is _SERIALIZATION_ROW
+                and lock_writer_namespace is _SERIALIZATION_ROW
                 and admit_core_write is _MAINTENANCE_ADMISSION
                 and begin_selected_writer is _SELECTED_WRITER_ENTRY
             ):
-                begin_selected_writer(
-                    self._connection,
-                    owner.destination.namespace,
-                    wait_for_locks=self._wait_for_locks,
-                )
+                try:
+                    begin_selected_writer(
+                        self._connection,
+                        owner.destination.namespace,
+                        wait_for_locks=self._wait_for_locks,
+                    )
+                except _WriterRowBusy:
+                    native_busy = True
+                    raise
             else:
                 execute(self._connection, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-                # Only the native row/maintenance lock can prove a deferrable
-                # refusal. Ordinary transaction failures retain their outcome.
                 try:
-                    record = row(
+                    namespace = lock_writer_namespace(
                         self._connection,
-                        "SELECT singleton,SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace "
-                        "FROM core_write_serialization WHERE singleton = 1 "
-                        + (
-                            "FOR UPDATE NOWAIT"
-                            if defer_unstarted or not self._wait_for_locks
-                            else "FOR UPDATE WAIT 5"
-                        ),
+                        wait_for_locks=self._wait_for_locks and not defer_unstarted,
                     )
-                    if record is None:
-                        raise TransactionError("Core write serialization is unavailable.")
-                    admit_core_write(
-                        self._connection, record["namespace"], defer_unstarted=defer_unstarted
-                    )
-                except DatabaseError as error:
-                    native_busy = (
-                        row is _SERIALIZATION_ROW
-                        and admit_core_write is _MAINTENANCE_ADMISSION
-                        and bool(error.args)
-                        and getattr(error.args[0], "code", None) in (54, 30006)
-                    )
+                except _WriterRowBusy:
+                    native_busy = lock_writer_namespace is _SERIALIZATION_ROW
                     raise
+                try:
+                    admit_core_write(self._connection, namespace, defer_unstarted=defer_unstarted)
                 except _MaintenanceAdmissionBusy:
-                    native_busy = admit_core_write is _MAINTENANCE_ADMISSION
+                    native_busy = defer_unstarted and admit_core_write is _MAINTENANCE_ADMISSION
                     raise
             entered = True
             self._write_generation += 1
@@ -473,7 +463,7 @@ class OracleUnitOfWork(AtomicCommands):
                     "Oracle rollback could not be confirmed."
                 ) from None
             scope.outcome = "rolled_back"
-            if defer_unstarted and not entered and native_busy:
+            if not entered and native_busy:
                 refusal = TransactionAdmissionBusy("Core write admission is busy.")
                 self._unstarted_refusal = refusal
                 raise refusal from None

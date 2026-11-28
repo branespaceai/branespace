@@ -6,9 +6,10 @@ import ast
 import threading
 import unittest
 from contextlib import closing, contextmanager
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.runtime.plugins import snapshot_imports
+from branespace.app.services.agents.sessions.context import function_tool_context
 from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -138,30 +139,59 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
         )
 
     def test_context_selection_guards_its_profile_revalidation_transaction(self):
-        path = REPOSITORY_ROOT / (
-            "branespace/app/services/agents/sessions/context/function_tool_context.py"
-        )
-        tree = ast.parse(path.read_text())
-        # Personal selection is the current path; the legacy selector was removed.
-        # _prepare's final transaction checks only records.
-        for name in ("_select_personal_context",):
-            with self.subTest(method=name):
-                method = next(
-                    node
-                    for node in ast.walk(tree)
-                    if isinstance(node, ast.FunctionDef) and node.name == name
-                )
-                writers = [
-                    ast.unparse(item.context_expr)
-                    for node in ast.walk(method)
-                    if isinstance(node, ast.With)
-                    for item in node.items
-                    if isinstance(item.context_expr, ast.Call)
-                    and (
-                        isinstance(item.context_expr.func, ast.Name)
-                        and item.context_expr.func.id == "runtime_currentness_transaction"
-                        or isinstance(item.context_expr.func, ast.Attribute)
-                        and item.context_expr.func.attr == "transaction"
+        class ReachedSelection(Exception):
+            pass
+
+        gate = threading.RLock()
+        entries = []
+
+        @contextmanager
+        def guarded(label, value):
+            self.assertTrue(gate.locked(), f"{label} opened before the callback gate")
+            entries.append(label)
+            try:
+                yield value
+            finally:
+                self.assertTrue(gate.locked(), f"{label} closed after the callback gate")
+
+        for native, owned_input, writer in (
+            (False, False, "compatibility writer"),
+            (True, False, "native writer"),
+            (True, True, "observed writer"),
+        ):
+            with self.subTest(writer=writer):
+                entries.clear()
+                storage, owner, provider, roles = Mock(), Mock(), Mock(), Mock()
+                history, scope = object(), object()
+                storage.require_participants.side_effect = ReachedSelection
+                provider.session.return_value = guarded("session", storage)
+                provider.phase_session.return_value = guarded("phase session", owner)
+                admission = storage, scope, history
+                storage.transaction.return_value = guarded("compatibility writer", scope)
+                owner.admitted_transaction.return_value = guarded("native writer", admission)
+                roles._observations.admission.return_value = guarded("observed writer", admission)
+
+                with (
+                    patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", gate),
+                    patch.object(
+                        function_tool_context, "has_native_phase_reader", return_value=native
+                    ),
+                    self.assertRaises(ReachedSelection),
+                ):
+                    function_tool_context._select_personal_context(
+                        profile=None,
+                        computer=Mock(_storage_history=history),
+                        provider=provider,
+                        claimed=None,
+                        binding=None,
+                        origin="local.cli",
+                        presenter_id=None,
+                        memory=None,
+                        web_roles=roles if owned_input else None,
+                        actor=None,
+                        remote=None,
+                        owned_input=owned_input,
                     )
-                ]
-                self.assertEqual(writers, ["runtime_currentness_transaction(storage)"])
+                storage.require_participants.assert_called_once_with(scope)
+                self.assertEqual(entries, ["phase session" if native else "session", writer])
+                self.assertFalse(gate.locked())

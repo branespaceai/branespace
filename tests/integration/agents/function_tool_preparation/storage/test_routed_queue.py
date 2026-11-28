@@ -270,6 +270,80 @@ class MySQLRefusedWriterTests(
 class OracleRefusedWriterTests(
     RefusedPromptWriterContract, selected_records.SelectedOracleRecordFixture
 ):
+    def test_external_writer_row_refusal_preserves_proof_through_cleanup(self):
+        from threading import Event
+        from unittest.mock import patch
+
+        import oracledb
+
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+        with open_connection(self.operator) as holder:
+            with holder.cursor() as cursor:
+                cursor.execute("SELECT singleton FROM core_write_serialization FOR UPDATE")
+                self.assertEqual(cursor.fetchall(), [(1,)])
+
+            unpooled = replace(self.storage, connection_owner=None)
+            for provider, defer in ((self.storage, False), (unpooled, False), (self.storage, True)):
+                with self.subTest(pooled=provider is self.storage, defer=defer):
+                    with (
+                        self.assertRaises(TransactionAdmissionBusy) as propagated,
+                        provider.phase_session() as owner,
+                    ):
+                        try:
+                            with owner.admitted_transaction(defer_unstarted=defer):
+                                self.fail("A competing Oracle writer entered its body")
+                        except TransactionAdmissionBusy as refusal:
+                            self.assertTrue(owner.writer_admission_refused(refusal))
+                            expected = refusal
+                            raise
+                    self.assertIs(propagated.exception, expected)
+                    self.assertTrue(owner.closed_cleanup_confirmed)
+
+            with (
+                patch.object(self.storage.connection_owner, "finish", return_value=False),
+                self.assertRaises(TransactionOutcomeUnknownError),
+                self.storage.phase_session() as owner,
+                owner.admitted_transaction(defer_unstarted=True),
+            ):
+                self.fail("A competing writer entered during unconfirmed cleanup")
+            self.assertFalse(owner.closed_cleanup_confirmed)
+
+            close = oracledb.Connection.close
+
+            def lose_close_acknowledgement(connection):
+                close(connection)
+                raise OSError("Connection close acknowledgement lost")
+
+            with (
+                patch.object(oracledb.Connection, "close", lose_close_acknowledgement),
+                self.assertRaises(TransactionOutcomeUnknownError),
+                unpooled.phase_session() as owner,
+                owner.admitted_transaction(defer_unstarted=True),
+            ):
+                self.fail("An unpooled writer entered during unconfirmed cleanup")
+            self.assertFalse(owner.closed_cleanup_confirmed)
+            waiting, bodies = Event(), []
+
+            def wait_for_release():
+                with self.storage.phase_session() as owner:
+                    waiting.set()
+                    with owner.admitted_transaction() as (session, _, _):
+                        bodies.append(session._connection.call_timeout)
+                return owner.closed_cleanup_confirmed
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                waiter = pool.submit(wait_for_release)
+                try:
+                    self.assertTrue(waiting.wait(5))
+                    with self.assertRaises(TimeoutError):
+                        waiter.result(timeout=4)
+                finally:
+                    holder.rollback()
+                self.assertTrue(waiter.result(timeout=5))
+            self.assertEqual(bodies, [5000])
+
     def test_selected_writer_enters_once_and_releases_the_native_row_at_rollback(self):
         from branespace.data_layer.oracle.database.locks import begin_selected_writer
         from tests.support.agents.performance.timer import StageTimer

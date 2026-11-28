@@ -6,8 +6,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from threading import Timer
+from threading import Event, Timer, current_thread
+from unittest.mock import patch
 
+from branespace.app.runtime.plugins import snapshot_imports
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.folder_listing import (
     guarded_listing_request,
     reviewed_listing_folder,
@@ -96,6 +98,7 @@ class RequestCommandConsentTests(unittest.TestCase):
         self.assertEqual(
             self.presenter.decide_computer_operation_approval(command).state.value, "approved"
         )
+        return command
 
     def begin(self):
         self.review = lambda: self.decide(remember=True)
@@ -139,7 +142,14 @@ class RequestCommandConsentTests(unittest.TestCase):
         consent = self.presenter.folder_read_consent(root + "/images/p.png", source)
         self.assertIsNotNone(consent)
         identity = self.presenter._identity
-        with self.web.run_storage.read("fixture.folder.read") as phase:
+        with (
+            self.web.run_storage.write("artifact_approval_prepare") as phase,
+            patch.object(
+                type(self.web.registry),
+                "resolve_active_successor",
+                wraps=self.web.registry.resolve_active_successor,
+            ) as resolve,
+        ):
             self.presenter.require_folder_read(
                 phase.session,
                 root + "/images/p.png",
@@ -149,8 +159,62 @@ class RequestCommandConsentTests(unittest.TestCase):
                 job_id=identity.job_id,
                 worker_generation=identity.worker_generation_id,
             )
+            self.assertIs(resolve.call_args.kwargs["storage_session"], phase.session)
         self.presenter.close()
         self.assertIsNone(self.presenter.folder_read_consent(root + "/file", source))
+
+    def test_folder_read_and_replayed_decision_can_both_finish(self):
+        source = "sha256:" + "a" * 64
+        root = "/Users/example/Desktop"
+        path = root + "/images/p.png"
+        self.presenter.bind_folder_source(source)
+        request = self.command(
+            arguments=guarded_listing_request(
+                {"executable": "/usr/bin/env", "arguments": ["/bin/ls", "-1A", root]}
+            )["arguments"]
+        )
+        commands = []
+        self.review = lambda: commands.append(self.decide(folder=True))
+        self.web._consume_and_release(self.propose(1, request), request)
+        consent = self.presenter.folder_read_consent(path, source)
+        self.assertIsNotNone(consent)
+
+        writer = current_thread()
+        waiting = Event()
+        original = snapshot_imports._PLUGIN_RUNTIME_IMPORT_LOCK
+
+        class ObservedGate:
+            def __enter__(self):
+                if current_thread() is not writer:
+                    waiting.set()
+                original.acquire()
+
+            def __exit__(self, *_args):
+                original.release()
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedGate()),
+        ):
+            with self.web.run_storage.write("artifact_approval_prepare") as phase:
+                replay = pool.submit(self.presenter.decide_computer_operation_approval, commands[0])
+                self.assertTrue(waiting.wait(3))
+                # A failed ordering check must still release the writer and finish the replay.
+                self.assertTrue(self.presenter._condition.acquire(blocking=False))
+                try:
+                    identity = self.presenter._identity
+                    self.presenter.require_folder_read(
+                        phase.session,
+                        path,
+                        consent=consent,
+                        source=source,
+                        run_id=identity.run_id,
+                        job_id=identity.job_id,
+                        worker_generation=identity.worker_generation_id,
+                    )
+                finally:
+                    self.presenter._condition.release()
+            self.assertEqual(replay.result(timeout=3).state.value, "already_decided")
 
     def test_directory_walk_rejects_symlinks_and_arbitrary_commands_do_not_qualify(self):
         with tempfile.TemporaryDirectory() as temporary:

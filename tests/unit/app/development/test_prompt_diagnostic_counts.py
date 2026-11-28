@@ -419,28 +419,30 @@ class OracleFirstBudgetTests(unittest.TestCase):
             for node in ast.walk(transaction)
             if isinstance(node, ast.If) and assignments[0] in node.body
         )
-        self.assertEqual(
-            ast.unparse(parent.test), "defer_unstarted and (not entered) and native_busy"
-        )
+        self.assertEqual(ast.unparse(parent.test), "not entered and native_busy")
         self.assertEqual(
             ast.unparse(assignments[0]),
             "refusal = TransactionAdmissionBusy('Core write admission is busy.')",
         )
         self.assertEqual(ast.unparse(parent.body[1]), "self._unstarted_refusal = refusal")
         self.assertEqual(ast.unparse(parent.body[2]), "raise refusal from None")
-        busy = [
-            ast.unparse(node.value)
-            for node in ast.walk(transaction)
+        busy_sources = {
+            (ast.unparse(handler.type), ast.unparse(node.value))
+            for handler in ast.walk(transaction)
+            if isinstance(handler, ast.ExceptHandler) and handler.type
+            for node in handler.body
             if isinstance(node, ast.Assign)
             and any(isinstance(t, ast.Name) and t.id == "native_busy" for t in node.targets)
-        ]
+        }
         self.assertEqual(
-            set(busy),
+            busy_sources,
             {
-                "False",
-                "admit_core_write is _MAINTENANCE_ADMISSION",
-                "row is _SERIALIZATION_ROW and admit_core_write is _MAINTENANCE_ADMISSION and bool(error.args) "
-                "and (getattr(error.args[0], 'code', None) in (54, 30006))",
+                ("_WriterRowBusy", "True"),
+                ("_WriterRowBusy", "lock_writer_namespace is _SERIALIZATION_ROW"),
+                (
+                    "_MaintenanceAdmissionBusy",
+                    "defer_unstarted and admit_core_write is _MAINTENANCE_ADMISSION",
+                ),
             },
         )
         handler = next(

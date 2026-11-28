@@ -59,7 +59,7 @@ def context_progress_needs_append(previous, progress):
         raise ContextBudgetError("completion requires atomic generation publication")
     if (
         previous is not None
-        and previous.phase is CompactionPhase.COMPACTING
+        and previous.phase in {CompactionPhase.COMPACTING, CompactionPhase.SELECTING}
         and progress.phase is CompactionPhase.MEASURING
     ):
         raise ContextBudgetError("context operation cannot move backwards")

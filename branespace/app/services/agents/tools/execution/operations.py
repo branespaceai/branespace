@@ -453,7 +453,8 @@ class FunctionToolInvocationJournal:
                 raise
             # The first presenter and writer have exited. Recheck the original
             # deadline and reacquire both under the same approved reservation.
-            self.operation_deadline_ns(seal)
+            if self._remaining_operation_seconds(seal) <= 0:
+                raise
             return mark(refusal)
 
     def _mark_dispatch_started(self, seal, protected_resource_dispatch, previous):
@@ -499,19 +500,22 @@ class FunctionToolInvocationJournal:
         finally:
             self._busy = False
 
-    def operation_deadline_ns(self, seal: _InvocationSeal) -> int:
-        """Conservatively anchor the remaining journal budget to the shared host clock."""
-        anchor = time.monotonic_ns()
+    def _remaining_operation_seconds(self, seal: _InvocationSeal) -> float:
         record = self.inspect(seal)
         if self._seal_deadline_monotonic is None:
             raise ToolInvocationJournalError("tool_journal_deadline_expired")
-        remaining = min(
+        return min(
             self._seal_deadline_monotonic - self._monotonic_time(),
             (
                 tool_timestamp(record.reservation.payload["deadline"]) - tool_timestamp(self._now())
             ).total_seconds(),
             MAX_TOOL_OPERATION_SECONDS,
         )
+
+    def operation_deadline_ns(self, seal: _InvocationSeal) -> int:
+        """Conservatively anchor the remaining journal budget to the shared host clock."""
+        anchor = time.monotonic_ns()
+        remaining = self._remaining_operation_seconds(seal)
         if remaining <= 0:
             raise ToolInvocationJournalError("tool_journal_deadline_expired")
         return anchor + int(remaining * 1_000_000_000)

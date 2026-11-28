@@ -31,7 +31,7 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.ports.models.context_journal import ContextBeginCommand
 from branespace.kernel.ports.substrate.transactions import (
-    TransactionOutcomeUnknownError,
+    TransactionCommittedCleanupError,
     TransactionScopeError,
 )
 
@@ -52,15 +52,14 @@ def begin_context_operation(provider, command, *, dialect, expected_history=None
         with provider.phase_session(expected_history=expected_history) as owner:
             result = _execute(owner, command, dialect=dialect)
             committed = True
-        cleanup = getattr(owner._session, "_fact_cleanup_receipt", None)
-        if cleanup is not None and cleanup.confirmed is not True:
-            raise TransactionOutcomeUnknownError("Context begin cleanup is unconfirmed.")
+        if owner.closed_cleanup_confirmed is not True:
+            raise TransactionCommittedCleanupError("Context begin cleanup is unconfirmed.")
         return result
-    except TransactionOutcomeUnknownError:
+    except TransactionCommittedCleanupError:
         raise
     except BaseException as error:
         if committed:
-            raise TransactionOutcomeUnknownError(
+            raise TransactionCommittedCleanupError(
                 "Committed Context begin cleanup is unconfirmed."
             ) from error
         raise

@@ -30,7 +30,7 @@ from branespace.kernel.ports.models.context_journal import (
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
-    TransactionOutcomeUnknownError,
+    TransactionCommittedCleanupError,
     TransactionScopeError,
 )
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
@@ -53,15 +53,14 @@ def record_context_progress(provider, command, *, dialect, pool, expected_histor
             owner = _open_progress_phase(stack, provider, expected_history, pool)
             result = _execute(owner, command, dialect=dialect)
             committed = True
-        cleanup = getattr(owner._session, "_fact_cleanup_receipt", None)
-        if cleanup is not None and cleanup.confirmed is not True:
-            raise TransactionOutcomeUnknownError("Context progress cleanup is unconfirmed.")
+        if owner.closed_cleanup_confirmed is not True:
+            raise TransactionCommittedCleanupError("Context progress cleanup is unconfirmed.")
         return result
-    except TransactionOutcomeUnknownError:
+    except TransactionCommittedCleanupError:
         raise
     except BaseException as error:
         if committed:
-            raise TransactionOutcomeUnknownError(
+            raise TransactionCommittedCleanupError(
                 "Committed Context progress cleanup is unconfirmed."
             ) from error
         raise
