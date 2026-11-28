@@ -437,8 +437,12 @@ class SelectedActualRebuildTests(unittest.TestCase):
             patch.object(SelectedMemoryRebuildController, "with_transaction", lose_acknowledgement),
         ):
             recovered = driver.recover_startup()
-        self.assertTrue(interrupted)
-        self.assertEqual(recovered.terminal_count, 1)
+            self.assertTrue(interrupted)
+            self.assertEqual(recovered.outcome_unknown_count, 1)
+            self.assertEqual(recovered.terminal_count, 0)
+            self.assertEqual(self.model_calls(), 1)
+            resumed = driver.recover_startup()
+        self.assertEqual(resumed.terminal_count, 1)
         self.assert_terminal(job_id, "completed")
         self.assertEqual(self.model_calls(), 2)
         state, snapshot = self.corpus_state(job_id)

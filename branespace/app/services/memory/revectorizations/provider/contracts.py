@@ -350,6 +350,14 @@ def _require_source_roots(value: object) -> tuple[Path, ...]:
     return tuple(root.expanduser() for root in value)
 
 
+def _embedding_dispatch_settlement(invocation_state: str) -> str:
+    if invocation_state == "succeeded":
+        return "succeeded"
+    if invocation_state in ("unavailable", "authority_denied", "request_invalid"):
+        return "not_dispatched"
+    return invocation_state
+
+
 def _require_uuid(value: object) -> str:
     if type(value) is not str or not value or value != value.strip():
         raise ValueError

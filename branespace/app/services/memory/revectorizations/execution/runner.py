@@ -314,21 +314,44 @@ def _provider_context_controller(
                 attempt=attempt,
             )
 
+    from .dispatch_fence import (
+        record_embedding_dispatch_settled,
+        record_embedding_dispatch_started,
+    )
     from .native_layouts import prepare_rebuild_generation
 
+    storage_provider = runtime_storage_provider(app_home, mounted_runtime.loading_result)
+    build_phase = attempt.phase is _MemoryRevectorizationProviderContextPhase.BUILD
     return _MemoryRevectorizationProviderContextController(
         host_prepare_generation=(
             None
-            if native_vector_layouts is None
-            or attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD
+            if native_vector_layouts is None or not build_phase
             else lambda: prepare_rebuild_generation(attempt, native_vector_layouts)
         ),
         host_build_index=(
             None
-            if native_vector_layouts is None
-            or attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD
+            if native_vector_layouts is None or not build_phase
             else lambda: prepare_rebuild_generation(
                 attempt, native_vector_layouts, build_index=True
+            )
+        ),
+        host_record_embedding_dispatch=(
+            None
+            if not build_phase
+            else lambda attempt_id: record_embedding_dispatch_started(
+                storage_provider=storage_provider,
+                attempt=attempt,
+                attempt_id=attempt_id,
+            )
+        ),
+        host_settle_embedding_dispatch=(
+            None
+            if not build_phase
+            else lambda attempt_id, outcome: record_embedding_dispatch_settled(
+                storage_provider=storage_provider,
+                attempt=attempt,
+                attempt_id=attempt_id,
+                outcome=outcome,
             )
         ),
         app_home=app_home,

@@ -32,6 +32,7 @@ from .acquisition import (
     _MemoryRevectorizationJobAcquisitionLane,
     _revalidate_loaded_job_authorization,
 )
+from .dispatch_fence import has_unresolved_embedding_dispatch
 from .runner import (
     _MemoryRevectorizationRunnerResult,
     _MemoryRevectorizationRunnerResultState,
@@ -41,7 +42,6 @@ from .runner import (
 __all__: tuple[str, ...] = ()
 
 _MAX_RUNNER_ATTEMPTS_PER_WAKE = 3
-_UNKNOWN_OUTCOME_RETRY_LIMIT = 1
 
 
 class _MemoryRevectorizationJobDriveState(StrEnum):
@@ -158,6 +158,7 @@ class _MemoryRevectorizationStartupDiscoveryResult:
 class _MemoryRevectorizationCoreDecisionState(StrEnum):
     LIVE = "live"
     TERMINAL = "terminal"
+    OUTCOME_UNKNOWN = "outcome_unknown"
     UNAVAILABLE = "unavailable"
 
 
@@ -311,6 +312,8 @@ class _MemoryRevectorizationDriver:
                 runner_attempt_count=0,
                 terminal_job_state=decision.terminal_job_state,
             )
+        if decision.state is _MemoryRevectorizationCoreDecisionState.OUTCOME_UNKNOWN:
+            return _drive_result(_MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN)
         if decision.state is not _MemoryRevectorizationCoreDecisionState.LIVE:
             return _drive_result(_MemoryRevectorizationJobDriveState.UNAVAILABLE)
         lane = decision.lane
@@ -319,7 +322,6 @@ class _MemoryRevectorizationDriver:
 
         attempts = 0
         followed_monotonic_transition = False
-        unknown_outcome_retry_count = 0
         while attempts < _MAX_RUNNER_ATTEMPTS_PER_WAKE:
             attempts += 1
             try:
@@ -425,25 +427,17 @@ class _MemoryRevectorizationDriver:
                         runner_attempt_count=attempts,
                     )
                 next_lane = reread.lane
-                lane_changed = next_lane is not lane
                 if (
                     type(next_lane) is not _MemoryRevectorizationJobAcquisitionLane
-                    or unknown_outcome_retry_count >= _UNKNOWN_OUTCOME_RETRY_LIMIT
-                    or (
-                        lane_changed
-                        and (
-                            followed_monotonic_transition
-                            or not _is_monotonic_lane_successor(lane, next_lane)
-                        )
-                    )
+                    or next_lane is lane
+                    or followed_monotonic_transition
+                    or not _is_monotonic_lane_successor(lane, next_lane)
                 ):
                     return _drive_result(
                         _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,
                         runner_attempt_count=attempts,
                     )
-                unknown_outcome_retry_count += 1
-                if lane_changed:
-                    followed_monotonic_transition = True
+                followed_monotonic_transition = True
                 lane = next_lane
                 continue
 
@@ -471,7 +465,21 @@ def _read_memory_revectorization_core_decision(
         ):
             job = session.runtime.get_job(job_id)
             record = session.memory_authorizations.get(job_id)
-            return _decision_from_records(job=job, record=record)
+            decision = _decision_from_records(job=job, record=record)
+            if (
+                decision.state is _MemoryRevectorizationCoreDecisionState.LIVE
+                and decision.lane is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
+                and record is not None
+                and has_unresolved_embedding_dispatch(
+                    session,
+                    job_id=job_id,
+                    authorization_digest=record.authorization_digest,
+                )
+            ):
+                return _MemoryRevectorizationCoreDecision(
+                    state=_MemoryRevectorizationCoreDecisionState.OUTCOME_UNKNOWN
+                )
+            return decision
     except Exception:
         return _MemoryRevectorizationCoreDecision(
             state=_MemoryRevectorizationCoreDecisionState.UNAVAILABLE

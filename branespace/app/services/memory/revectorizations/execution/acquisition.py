@@ -202,6 +202,15 @@ def _acquire_memory_revectorization_job(
                 )
                 if job is None or record is None:
                     raise ValueError(_ACQUISITION_UNAVAILABLE_REASON)
+                if exact_lane is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH:
+                    from .dispatch_fence import has_unresolved_embedding_dispatch
+
+                    if has_unresolved_embedding_dispatch(
+                        session,
+                        job_id=job.id,
+                        authorization_digest=record.authorization_digest,
+                    ):
+                        raise TransactionOutcomeUnknownError(_ACQUISITION_OUTCOME_UNKNOWN_REASON)
                 if job.state is JobState.QUEUED:
                     job = runtime_service.transition_job_in_current_transaction(
                         scope=scope,
