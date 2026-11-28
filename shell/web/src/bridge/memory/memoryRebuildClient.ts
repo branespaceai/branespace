@@ -1,13 +1,32 @@
 import type {
+  MemoryRebuildLastCheckStatus,
   MemoryRebuildOperations,
+  MemoryRebuildPausedReason,
+  MemoryRebuildPendingRecovery,
   MemoryRebuildPreview,
   MemoryRebuildRequest,
+  MemoryRebuildVerificationState,
 } from "../../contracts/memory/memoryRebuild";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const ROOT = "/api/v1/memory-revectorizations";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
+const PAUSED_REASONS = new Set<MemoryRebuildPausedReason>([
+  "outcome_unconfirmed",
+  "memory_index_unconfirmed",
+  "memory_layout_table_unconfirmed",
+  "memory_layout_grant_unconfirmed",
+]);
+const VERIFICATION_STATES = new Set<MemoryRebuildVerificationState>([
+  "waiting",
+  "verifying",
+]);
+const LAST_CHECK_STATUSES = new Set<MemoryRebuildLastCheckStatus>([
+  "failed",
+  "inconclusive",
+  "outcome_unknown",
+]);
 const STATES = new Set([
   "ready",
   "compatible",
@@ -85,10 +104,108 @@ export function createMemoryRebuildOperations(
       ) {
         throw new TypeError("Memory rebuild status is unavailable.");
       }
+      const pausedReason = value.paused_reason;
+      if (
+        pausedReason !== undefined &&
+        pausedReason !== null &&
+        !PAUSED_REASONS.has(pausedReason as MemoryRebuildPausedReason)
+      ) {
+        throw new TypeError("Memory rebuild status is unavailable.");
+      }
+      const verificationState = value.verification_state;
+      if (
+        verificationState !== undefined &&
+        verificationState !== null &&
+        !VERIFICATION_STATES.has(
+          verificationState as MemoryRebuildVerificationState,
+        )
+      ) {
+        throw new TypeError("Memory rebuild status is unavailable.");
+      }
+      const lastCheckStatus = value.operational_last_check_status;
+      if (
+        lastCheckStatus !== undefined &&
+        lastCheckStatus !== null &&
+        !LAST_CHECK_STATUSES.has(lastCheckStatus as MemoryRebuildLastCheckStatus)
+      ) {
+        throw new TypeError("Memory rebuild status is unavailable.");
+      }
+      const failureId =
+        value.operational_failure_id === undefined ||
+        value.operational_failure_id === null
+          ? null
+          : text(value.operational_failure_id);
+      const failureRevision = value.operational_failure_revision;
+      if (
+        failureRevision !== undefined &&
+        failureRevision !== null &&
+        (!Number.isSafeInteger(failureRevision) || Number(failureRevision) < 1)
+      ) {
+        throw new TypeError("Memory rebuild status is unavailable.");
+      }
+      const recoveryActionId =
+        value.operational_recovery_action_id === undefined ||
+        value.operational_recovery_action_id === null
+          ? null
+          : text(value.operational_recovery_action_id);
+      let pendingRecovery: MemoryRebuildPendingRecovery | null = null;
+      if (
+        value.operational_pending_recovery !== undefined &&
+        value.operational_pending_recovery !== null
+      ) {
+        const pending = record(value.operational_pending_recovery);
+        const expectedRevision = pending.expected_revision;
+        if (
+          !Number.isSafeInteger(expectedRevision) ||
+          Number(expectedRevision) < 1
+        ) {
+          throw new TypeError("Memory rebuild status is unavailable.");
+        }
+        pendingRecovery = {
+          requestId: text(pending.request_id),
+          actionId: text(pending.action_id),
+          expectedRevision: Number(expectedRevision),
+        };
+      }
       return {
         jobId: id,
         jobState: String(value.job_state),
         authorizationState: String(value.authorization_state),
+        pausedReason:
+          pausedReason === undefined || pausedReason === null
+            ? null
+            : (pausedReason as MemoryRebuildPausedReason),
+        ...(verificationState !== undefined
+          ? {
+              verificationState:
+                verificationState === null
+                  ? null
+                  : (verificationState as MemoryRebuildVerificationState),
+            }
+          : {}),
+        ...(value.operational_failure_id !== undefined
+          ? { operationalFailureId: failureId }
+          : {}),
+        ...(failureRevision !== undefined
+          ? {
+              operationalFailureRevision:
+                failureRevision === null ? null : Number(failureRevision),
+            }
+          : {}),
+        ...(value.operational_recovery_action_id !== undefined
+          ? { operationalRecoveryActionId: recoveryActionId }
+          : {}),
+        ...(value.operational_pending_recovery !== undefined
+          ? { operationalPendingRecovery: pendingRecovery }
+          : {}),
+        ...(lastCheckStatus !== undefined
+          ? {
+              operationalLastCheckStatus:
+                lastCheckStatus === null
+                  ? null
+                  : (lastCheckStatus as MemoryRebuildLastCheckStatus),
+            }
+          : {}),
       };
     },
     async cancelMemoryRebuild(jobId, actionId) {

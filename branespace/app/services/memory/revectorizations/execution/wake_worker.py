@@ -212,6 +212,43 @@ class MemoryRevectorizationWakeWorker:
             return _submission_result(MemoryRevectorizationWakeSubmissionState.QUEUE_FULL)
         return _submission_result(MemoryRevectorizationWakeSubmissionState.ACCEPTED)
 
+    def submit_wake_threadsafe(self, *, job_id: str) -> MemoryRevectorizationWakeSubmissionResult:
+        """Queue one exact Job ID safely from either the owner loop or a worker thread."""
+        from concurrent.futures import Future
+
+        exact_job_id = _require_job_id(job_id)
+        if exact_job_id is None:
+            return _submission_result(MemoryRevectorizationWakeSubmissionState.INPUT_INVALID)
+        owner_loop = self._owner_loop
+        if (
+            self._state is not _MemoryRevectorizationWakeWorkerState.RUNNING
+            or owner_loop is None
+            or owner_loop.is_closed()
+            or self._update_sealed
+        ):
+            return _submission_result(MemoryRevectorizationWakeSubmissionState.UNAVAILABLE)
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if running_loop is owner_loop:
+            return self.submit_wake(job_id=exact_job_id)
+        outcome: Future[MemoryRevectorizationWakeSubmissionResult] = Future()
+
+        def _enqueue() -> None:
+            if outcome.cancelled():
+                return
+            try:
+                outcome.set_result(self.submit_wake(job_id=exact_job_id))
+            except Exception as error:
+                outcome.set_exception(error)
+
+        try:
+            owner_loop.call_soon_threadsafe(_enqueue)
+            return outcome.result(timeout=5.0)
+        except Exception:
+            return _submission_result(MemoryRevectorizationWakeSubmissionState.UNAVAILABLE)
+
     async def try_pause_for_update(self) -> object | None:
         """Hold an idle wake lane only after a fresh, empty durable Job scan.
 

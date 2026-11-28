@@ -192,6 +192,12 @@ class ConversationEventStore(EventAppender, Protocol):
         """
         ...
 
+    def read_latest_correlated_events(
+        self, *, parent_operation_id: str, event_type: str, limit: int
+    ) -> tuple[Event, ...]:
+        """At most 32 newest events matching an exact parent_operation_id and event_type."""
+        ...
+
     def list_events_by_type(
         self,
         *,

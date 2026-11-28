@@ -111,7 +111,7 @@ def _reconcile_memory_revectorization_terminal(
     """Invalidate one exact authorization before terminalizing its Job."""
 
     try:
-        _require_app_home(app_home)
+        exact_home = _require_app_home(app_home)
         exact_acquisition = _require_acquisition(acquisition)
         exact_kind = _require_terminal_kind(terminal_kind)
         transition = _TERMINAL_TRANSITIONS[exact_kind]
@@ -173,7 +173,37 @@ def _reconcile_memory_revectorization_terminal(
     except Exception:
         return _result(_MemoryRevectorizationTerminalReconciliationState.UNAVAILABLE)
 
+    _resolve_revectorization_operational_failure(
+        app_home=exact_home,
+        storage_provider=storage_provider,
+        job_id=exact_acquisition.job.id,
+        terminal_state=transition.job_state.value,
+        acquisition_generation=exact_acquisition.acquisition_generation,
+    )
     return _result(outcome)
+
+
+def _resolve_revectorization_operational_failure(
+    *,
+    app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    job_id: str,
+    terminal_state: str,
+    acquisition_generation: int,
+) -> None:
+    from contextlib import suppress
+
+    from branespace.app.services.operational_failures.memory_revectorization import (
+        resolve_memory_revectorization_failure_if_terminal,
+    )
+
+    del terminal_state, acquisition_generation
+    with suppress(Exception):
+        resolve_memory_revectorization_failure_if_terminal(
+            app_home=app_home,
+            storage_provider=storage_provider,
+            job_id=job_id,
+        )
 
 
 def _revalidate_exact_acquisition(

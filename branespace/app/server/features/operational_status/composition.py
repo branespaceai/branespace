@@ -8,6 +8,13 @@ from branespace.app.services.agents.tools.native.check_reporting import (
     is_cleared_check_warning,
     reconcile_compatibility_check_warnings,
 )
+from branespace.app.services.operational_failures.memory_revectorization import (
+    MEMORY_NATIVE_CHECK_ACTION_ID,
+    MEMORY_REVECTORIZATION_OPERATION,
+    memory_native_step_action_is_current,
+    memory_revectorization_status_context,
+    reconcile_existing_memory_revectorization_failures,
+)
 from branespace.app.services.operational_failures.native_cleanup import (
     ACTIONS as CLEANUP_ACTIONS,
 )
@@ -77,6 +84,16 @@ _DETAILS = {
     "recovery_failed": "Recovery did not resolve this problem.",
     "recovery_unavailable": "Recovery is unavailable. Review the affected plugin's settings.",
     "outcome_unconfirmed": "The operation's outcome remains unconfirmed.",
+    "memory_index_unconfirmed": (
+        "The new index hasn’t been confirmed. Your current index is still in use."
+    ),
+    "memory_layout_table_unconfirmed": (
+        "The new layout table hasn’t been confirmed. Your current index is still in use."
+    ),
+    "memory_layout_grant_unconfirmed": (
+        "Access permissions for the new layout haven’t been confirmed. "
+        "Your current index is still in use."
+    ),
 }
 _LABELS = {
     "clean_unused_index": "Remove unused index",
@@ -85,17 +102,22 @@ _LABELS = {
     "rebuild_index": "Discard unfinished index and rebuild…",
     "check_indexing_outcome": "Check indexing outcome",
     "check_request_outcome": "Check request outcome",
+    "check_memory_native_step": "Check again",
     "finish_connection_setup": "Finish connection setup",
     "open_settings": "Open settings",
     "disable_plugin": "Disable plugin…",
 }
 
 
-def _binding_unavailable(action, owner, runtime):
+def _binding_unavailable(action, owner, runtime, *, failure=None, memory_native_available=False):
     """Project retained binding metadata only; invocation still rechecks authority."""
     try:
         if action.action_id in CLEANUP_ACTIONS:
             available = native_cleanup_action_is_current(action, storage=owner.relevance_storage())
+        elif action.action_id == MEMORY_NATIVE_CHECK_ACTION_ID:
+            available = memory_native_available and memory_native_step_action_is_current(
+                action, session=owner.session, failure=failure
+            )
         elif action.action_id == "check_request_outcome":
             from branespace.app.services.operational_failures.uncertainty import (
                 tool_recovery_binding,
@@ -133,6 +155,23 @@ def _binding_unavailable(action, owner, runtime):
 
 
 def _observation_detail(operation, diagnostic_code, outcome):
+    if operation == MEMORY_REVECTORIZATION_OPERATION:
+        if diagnostic_code in (
+            "memory_index_unconfirmed",
+            "memory_layout_table_unconfirmed",
+            "memory_layout_grant_unconfirmed",
+        ):
+            return _DETAILS[diagnostic_code]
+        if outcome == "outcome_unknown":
+            return (
+                "An embedding step ended without a confirmed result, so this rebuild is paused "
+                "to avoid repeating model work. Open the affected collection to cancel it and "
+                "start a fresh rebuild."
+            )
+        return (
+            "A Memory collection rebuild could not complete. Open the affected collection to "
+            "review its status."
+        )
     if diagnostic_code == "operation_failed" and outcome == "outcome_unknown":
         if operation == "model.embed":
             return (
@@ -142,7 +181,14 @@ def _observation_detail(operation, diagnostic_code, outcome):
     return _DETAILS[diagnostic_code]
 
 
-def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
+def _failure_view(
+    failure,
+    *,
+    owner,
+    mounted_runtime,
+    lifecycle,
+    memory_native_available=False,
+):
     runtime = None if mounted_runtime is None else mounted_runtime.loading_result
     mounted = runtime is not None and runtime.active_capabilities.has_plugin(failure.plugin_id)
     if mounted:
@@ -186,6 +232,8 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         else _observation_detail(failure.operation, failure.diagnostic_code, failure.outcome)
     )
     check = check_status_context(owner.session, failure)
+    memory_rebuild = memory_revectorization_status_context(owner.session, failure)
+    is_memory_rebuild = failure.operation == MEMORY_REVECTORIZATION_OPERATION
     choose_model = (
         check is not None and failure.diagnostic_code == "resource_unavailable" and not unknown
     )
@@ -202,7 +250,13 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         detail += " " + unavailable
     actions = []
     for action in failure.actions:
-        action_unavailable = unavailable or _binding_unavailable(action, owner, runtime)
+        action_unavailable = unavailable or _binding_unavailable(
+            action,
+            owner,
+            runtime,
+            failure=failure,
+            memory_native_available=memory_native_available,
+        )
         actions.append(
             {
                 "id": action.action_id,
@@ -234,6 +288,11 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
             navigation = (("view_plugin", "View plugin", "plugin"),)
     if choose_model:
         navigation = (("open_profiles", "Open profiles", "settings"), *navigation[:1])
+    elif memory_rebuild is not None and unavailable is None:
+        navigation = (
+            ("open_memory_collection", "Open Memory collection", "settings"),
+            *navigation,
+        )
     actions.extend(
         {
             "id": action_id,
@@ -246,7 +305,7 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
     )
     cleanup = failure.operation == CLEANUP_OPERATION
     indexing = failure.operation == "relevance.projection.host_local.v1"
-    return {
+    view = {
         "id": failure.failure_id,
         "revision": failure.revision,
         "status": "resolved"
@@ -256,6 +315,10 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         "operation": failure.operation,
         "scope_label": check[1]
         if check
+        else f"Memory collection · {memory_rebuild.scope_id}"
+        if memory_rebuild
+        else "Memory collection"
+        if is_memory_rebuild
         else "Index storage"
         if cleanup
         else "Related items"
@@ -263,6 +326,16 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         else "Affected operation",
         "title": f"{check[0]} compatibility check"
         if check
+        else "Memory collection index unconfirmed"
+        if is_memory_rebuild and failure.diagnostic_code == "memory_index_unconfirmed"
+        else "Memory collection layout unconfirmed"
+        if is_memory_rebuild and failure.diagnostic_code == "memory_layout_table_unconfirmed"
+        else "Memory collection permissions unconfirmed"
+        if is_memory_rebuild and failure.diagnostic_code == "memory_layout_grant_unconfirmed"
+        else "Memory collection rebuild paused"
+        if is_memory_rebuild and unknown
+        else "Memory collection rebuild unavailable"
+        if is_memory_rebuild
         else "Unused index cleanup needs attention"
         if cleanup
         else "Related-item query outcome unconfirmed"
@@ -280,6 +353,14 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         "actions": actions if failure.active else [],
         "pending_recovery": pending_recovery,
     }
+    if memory_rebuild is not None:
+        view["navigation_target"] = {
+            "kind": "memory_collection",
+            "provider_id": memory_rebuild.provider_id,
+            "scope_id": memory_rebuild.scope_id,
+            "job_id": memory_rebuild.job_id,
+        }
+    return view
 
 
 def _history_item(event, session):
@@ -311,13 +392,18 @@ def _history_item(event, session):
     return {"id": event.id, "timestamp": event.created_at, "kind": kind, "detail": detail}
 
 
-def _reconcile_existing_failures(provider, history):
+def _reconcile_existing_failures(provider, history, *, app_home=None):
     for reconcile in (
         reconcile_existing_tool_failures,
         reconcile_existing_query_failures,
         reconcile_compatibility_check_warnings,
     ):
         reconcile(storage_provider=provider, expected_history=history)
+    reconcile_existing_memory_revectorization_failures(
+        storage_provider=provider,
+        expected_history=history,
+        app_home=app_home,
+    )
 
 
 class AppOperationalEndpoint:
@@ -328,6 +414,8 @@ class AppOperationalEndpoint:
         mounted_runtime=None,
         plugin_source_roots=(),
         maintenance_service=None,
+        memory_native_vector_layouts=None,
+        memory_wake_worker=None,
         reporting_complete: Callable[[], object] | None = None,
         storage_provider,
         expected_history=None,
@@ -337,13 +425,14 @@ class AppOperationalEndpoint:
         self._reporting_complete = reporting_complete
         self._provider = storage_provider
         self._history = expected_history
+        self._memory_native_available = memory_native_vector_layouts is not None
         # Reconcile retained tool/query facts and audit once before this host starts
         # work, outside status reads. Failure must not block unrelated Core work.
         self._projection_audit_failed = False
         try:
             with self._storage(readonly=True) as owner:
                 self._history = owner.history
-            _reconcile_existing_failures(self._provider, self._history)
+            _reconcile_existing_failures(self._provider, self._history, app_home=self.home)
             with self._storage(readonly=True) as owner, owner.snapshot():
                 owner.store.audit()
         except Exception:
@@ -353,6 +442,8 @@ class AppOperationalEndpoint:
             mounted_runtime=mounted_runtime,
             plugin_source_roots=plugin_source_roots,
             maintenance_service=maintenance_service,
+            memory_native_vector_layouts=memory_native_vector_layouts,
+            memory_wake_worker=memory_wake_worker,
             storage_provider=self._provider,
             expected_history=self._history,
         )
@@ -393,6 +484,7 @@ class AppOperationalEndpoint:
                         owner=owner,
                         mounted_runtime=self.mounted,
                         lifecycle=lifecycles[f.plugin_id],
+                        memory_native_available=self._memory_native_available,
                     )
                     for f in failures
                 ],
@@ -425,7 +517,7 @@ class AppOperationalEndpoint:
             raise OperationalRequestConflict
         try:
             # These existing owners inspect retained facts, never dispatch work.
-            _reconcile_existing_failures(self._provider, self._history)
+            _reconcile_existing_failures(self._provider, self._history, app_home=self.home)
             with self._storage() as owner:
                 acknowledge_coverage(
                     owner,
@@ -472,6 +564,7 @@ class AppOperationalEndpoint:
                 owner=owner,
                 mounted_runtime=self.mounted,
                 lifecycle=owner.lifecycle.get(outcome.failure.plugin_id),
+                memory_native_available=self._memory_native_available,
             )
         return {
             "failure": view,

@@ -741,4 +741,74 @@ describe("global operational status", () => {
     expect(current.readOperationalStatus).toHaveBeenCalledTimes(reads + 4);
     expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
   });
+
+  test("unconfirmed Memory index offers Check again from Operational Status and single-flights double-clicks", async () => {
+    let settle!: (result: OperationalActionResult) => void;
+    const inflight = new Promise<OperationalActionResult>((resolve) => {
+      settle = resolve;
+    });
+    const memoryFailure: OperationalFailure = {
+      id: "failure-memory-index",
+      revision: 2,
+      status: "outcome_unknown",
+      pluginId: "ai.branespace.memory",
+      operation: "Memory collection rebuild",
+      scopeLabel: "Memory collection · default",
+      title: "Memory index unconfirmed",
+      detail: "The new index hasn’t been confirmed. Your current index is still in use.",
+      firstObservedAt: "2026-11-28T10:00:00Z",
+      lastObservedAt: "2026-11-28T10:01:00Z",
+      pendingRecovery: null,
+      actions: [
+        {
+          id: "check_memory_native_step",
+          kind: "command",
+          label: "Check again",
+          available: true,
+          unavailableReason: null,
+        },
+        {
+          id: "open_memory_collection",
+          kind: "settings",
+          label: "Open Memory collection",
+          available: true,
+          unavailableReason: null,
+        },
+      ],
+    };
+    const current = operations(snapshot([memoryFailure]));
+    current.requestOperationalRecovery.mockReturnValueOnce(inflight);
+    const { host } = mount(current);
+    await ready(host);
+    expect(host.textContent).toContain(
+      "The new index hasn’t been confirmed. Your current index is still in use.",
+    );
+    const checkBtn = button(host, "Check again");
+    checkBtn.click();
+    checkBtn.click();
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain(
+        "Checking saved database status. No index rebuild will be repeated.",
+      ),
+    );
+    expect(checkBtn.disabled).toBe(true);
+    expect(current.requestOperationalRecovery).toHaveBeenCalledTimes(1);
+    expect(current.requestOperationalRecovery).toHaveBeenCalledWith({
+      failureId: "failure-memory-index",
+      actionId: "check_memory_native_step",
+      expectedRevision: 2,
+      requestId: expect.any(String),
+    });
+
+    current.readOperationalStatus.mockResolvedValue(snapshot([]));
+    settle({
+      failure: { ...memoryFailure, revision: 4, status: "resolved" },
+      resolved: true,
+      resolutionEventId: "evt-mem-resolved",
+      detail: "Recovery completed.",
+    });
+    await vi.waitFor(() =>
+      expect(host.querySelector("[data-operational-failure]")).toBeNull(),
+    );
+  });
 });

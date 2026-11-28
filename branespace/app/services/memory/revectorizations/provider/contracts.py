@@ -207,11 +207,20 @@ class _MemoryRevectorizationProviderContextSnapshot:
         repr=False,
         compare=False,
     )
+    native_preparation_outcome_unknown: bool = False
+    native_preparation_readiness_unavailable: bool = False
 
     def __post_init__(self) -> None:
         if (
             self.failure_state not in (None, "provider_failed", "unavailable")
             or type(self.outcome_unknown) is not bool
+            or type(self.native_preparation_outcome_unknown) is not bool
+            or type(self.native_preparation_readiness_unavailable) is not bool
+            or (self.native_preparation_outcome_unknown and not self.outcome_unknown)
+            or (
+                self.native_preparation_readiness_unavailable
+                and not self.native_preparation_outcome_unknown
+            )
             or (self.known_private_outcome is None and self.private_outcome_proof is not None)
             or (
                 type(self.known_private_outcome) is _MemoryRevectorizationKnownPrivateOutcome
@@ -348,6 +357,73 @@ def _require_source_roots(value: object) -> tuple[Path, ...]:
     if type(value) is not tuple or any(not isinstance(root, Path) for root in value):
         raise ValueError
     return tuple(root.expanduser() for root in value)
+
+
+def _embedding_dispatch_settlement(invocation_state: str) -> str:
+    if invocation_state == "succeeded":
+        return "succeeded"
+    if invocation_state in ("unavailable", "authority_denied", "request_invalid"):
+        return "not_dispatched"
+    return invocation_state
+
+
+def _rejects_embedding_dispatch_fence(value: object) -> bool:
+    return value is not None and any(
+        _rejects_async_or_generator_callable(getattr(value, name, None))
+        for name in (
+            "bind_dispatch",
+            "start",
+            "settle",
+            "settle_non_dispatched_if_started",
+            "hold_for_commit",
+            "clear_in_tx",
+            "confirm_committed",
+        )
+    )
+
+
+def _finalize_embedding_dispatch(
+    *,
+    dispatch: Any,
+    attempt_id: str,
+    dispatch_recorded: bool,
+    dispatch_uncertain: bool,
+    result: object,
+) -> tuple[str, Any]:
+    """Return ('succeeded', response), ('unavailable', None), or ('outcome_unknown', exc|None)."""
+    from branespace.app.services.models.embedding.bound_invocations import (
+        _BoundModelEmbeddingInvocationResult,
+    )
+    from branespace.kernel.domain.models.model_embedding import ModelEmbeddingResponse
+
+    try:
+        if type(result) is not _BoundModelEmbeddingInvocationResult:
+            raise ValueError
+        result.__post_init__()
+    except Exception:
+        return (
+            "outcome_unknown" if (dispatch_recorded or dispatch_uncertain) else "unavailable"
+        ), None
+    if dispatch_uncertain:
+        if result.invocation_state == "unavailable" and dispatch is not None:
+            try:
+                if dispatch.settle_non_dispatched_if_started(attempt_id):
+                    return "unavailable", None
+            except BaseException as exc:
+                return "outcome_unknown", exc
+        return "outcome_unknown", None
+    if result.invocation_state == "outcome_unknown":
+        return "outcome_unknown", None
+    if result.invocation_state == "succeeded" and type(result.response) is ModelEmbeddingResponse:
+        if dispatch_recorded and dispatch is not None:
+            dispatch.hold_for_commit(attempt_id)
+        return "succeeded", result.response
+    if dispatch_recorded and dispatch is not None:
+        try:
+            dispatch.settle(attempt_id, _embedding_dispatch_settlement(result.invocation_state))
+        except BaseException as exc:
+            return "outcome_unknown", exc
+    return "unavailable", None
 
 
 def _require_uuid(value: object) -> str:

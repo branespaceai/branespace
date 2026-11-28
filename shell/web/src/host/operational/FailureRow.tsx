@@ -28,7 +28,11 @@ export function FailureRow(props: {
           <small>Scope: {props.failure.scopeLabel}</small></span>
         <p>{props.failure.detail}</p>
         <Show when={props.busy || props.failure.status === "recovering"}>
-          <p role="status" class="operational-failure__note">Recovery requested. Its outcome has not yet been confirmed.</p>
+          <p role="status" class="operational-failure__note">
+            {props.failure.actions.some(item => item.id === "check_memory_native_step")
+              ? "Checking saved database status. No index rebuild will be repeated."
+              : "Recovery requested. Its outcome has not yet been confirmed."}
+          </p>
         </Show>
         <Show when={props.message}>{(message) => <p role="status" class="operational-failure__note">{message()}</p>}</Show>
         <For each={props.failure.actions}>{(action) => (
@@ -57,8 +61,13 @@ export function FailureRow(props: {
           />
         </Show>
         <For each={props.failure.actions}>{(action) => {
-          if (action.kind === "settings" && action.id === "open_profiles") {
+          if (action.kind === "settings" && (action.id === "open_profiles" || action.id === "open_memory_collection")) {
             return <Button variant="quiet" size="small" disabled={props.unavailable || !action.available}
+              onClick={() => props.onAction(action)}>{action.label}</Button>;
+          }
+          if (action.kind === "command" && action.id === "check_memory_native_step") {
+            return <Button variant="secondary" size="small"
+              disabled={!action.available || props.unavailable || props.busy || props.failure.status === "recovering"}
               onClick={() => props.onAction(action)}>{action.label}</Button>;
           }
           const presentation = actionPresentation(action);
@@ -136,6 +145,7 @@ function actionPresentation(action: OperationalAction): { icon: IconName; descri
     case "check_index_cleanup": return { icon: "search", description: "Check whether the previously requested index cleanup finished." };
     case "check_indexing_outcome": return { icon: "search", description: "Check the result of the previous indexing attempt." };
     case "check_request_outcome": return { icon: "search", description: "Check the result of the previous request." };
+    case "check_memory_native_step": return { icon: "search", description: "Verify whether the recorded database step completed without repeating DDL." };
     case "finish_connection_setup": return { icon: "link", description: "Review and finish the affected connection's setup." };
     default: return { icon: "reset", description: "Request recovery for this issue." };
   }

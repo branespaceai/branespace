@@ -16,7 +16,7 @@ import { SystemMenu } from "./SystemMenu";
 import { AboutDialog } from "./AboutDialog";
 import { RestartDialog } from "./RestartDialog";
 import { applyShellAppearance, savedShellAppearance, saveShellAppearance, resolvedSkin, type ShellAppearance } from "../appearance/appearance";
-import type { MemoryRebuildOperations } from "../../contracts/memory/memoryRebuild";
+import type { MemoryCollectionNavigationTarget, MemoryRebuildOperations } from "../../contracts/memory/memoryRebuild";
 import type { FeedbackOperations } from "../../contracts/feedback/feedback";
 import {
   Show,
@@ -321,11 +321,18 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     section: SystemSection,
     permissionCategory?: "query" | "maintenance",
     profileCategory?: SystemSectionRequest["profileCategory"],
+    memoryCollectionTarget?: MemoryCollectionNavigationTarget,
   ): void {
     finishProfileDetails("cancelled");
     profileDetailsOrigin = undefined;
     systemSectionRequestId += 1;
-    setSystemSectionRequest({ id: systemSectionRequestId, section, permissionCategory, profileCategory });
+    setSystemSectionRequest({
+      id: systemSectionRequestId,
+      section,
+      permissionCategory,
+      profileCategory,
+      memoryCollectionTarget,
+    });
     setSystemOpen(true);
     closeSystemMenu();
   }
@@ -546,6 +553,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       <OperationalStatus
         operations={props.operationalFailures}
         onOpenProfiles={() => openSystemSection("profiles", undefined, "run")}
+        onOpenMemoryCollection={(target) => openSystemSection("profiles", undefined, "memory", target)}
         onOpenPlugin={(pluginId, target) => {
           if (target === "settings") openDeclaredModuleSettings(pluginId, "operational-status");
           else openPluginDetails(pluginId);
@@ -808,6 +816,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           onWorkspaceSelectorMount={setWorkspaceSelectorMount}
           pluginSettings={props.pluginSettings}
           memoryRebuilds={props.memoryRebuilds}
+          operationalFailures={props.operationalFailures}
           pluginRegistries={props.pluginRegistries}
           pluginPreviews={props.pluginPreviews}
           connections={props.connections}
@@ -822,7 +831,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           relevanceAuthorizationFocus={relevanceAuthorizationFocus()}
           sectionRequest={systemSectionRequest()}
           onInventoryStateChange={setModuleInventoryState}
-          onRunProfilesChanged={() => publishCoreConfigurationChange()}
+          onRunProfilesChanged={() => {
+            publishCoreConfigurationChange();
+            operationalStatus.refresh?.();
+          }}
           onRelevanceAuthorizationChanged={() => {
             setRelevanceAuthorizationRevision((revision) => revision + 1);
             void indexing.refresh();

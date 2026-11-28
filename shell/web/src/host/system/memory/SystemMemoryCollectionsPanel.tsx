@@ -10,11 +10,15 @@ import {
   type JSX,
 } from "solid-js";
 import type {
+  MemoryCollectionNavigationTarget,
+  MemoryRebuildLastCheckStatus,
   MemoryRebuildOperations,
+  MemoryRebuildPausedReason,
   MemoryRebuildPreview,
   MemoryRebuildRequest,
   MemoryRebuildStatus,
 } from "../../../contracts/memory/memoryRebuild";
+import type { OperationalFailureOperations } from "../../../bridge/operational/types";
 import type { EmbeddingTargetPreset } from "../../../contracts/onboarding/onboarding";
 import type { ActivatedSettingsCatalog } from "../../../contracts/plugins/pluginSystem";
 import type {
@@ -32,7 +36,9 @@ export interface MemoryCollectionChoice {
 
 export function SystemMemoryCollectionsPanel(props: {
   readonly collections: readonly MemoryCollectionChoice[];
+  readonly collectionRequest?: { readonly id: number; readonly target: MemoryCollectionNavigationTarget };
   readonly operations?: MemoryRebuildOperations;
+  readonly operationalFailures?: OperationalFailureOperations;
   readonly settings?: PluginSettingsOperations;
   readonly settingsCatalog?: ActivatedSettingsCatalog;
   readonly embeddingProfiles: readonly EmbeddingTargetPreset[];
@@ -44,7 +50,9 @@ export function SystemMemoryCollectionsPanel(props: {
   const [preview, setPreview] = createSignal<MemoryRebuildPreview>();
   const [status, setStatus] = createSignal<MemoryRebuildStatus>();
   const [error, setError] = createSignal<string>();
+  const [checkFeedback, setCheckFeedback] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
+  const [checking, setChecking] = createSignal(false);
   const [embeddingProfile, setEmbeddingProfile] = createSignal("");
   const [uncertain, setUncertain] = createSignal(false);
   let startAttempt:
@@ -53,6 +61,7 @@ export function SystemMemoryCollectionsPanel(props: {
   let generation = 0;
   let poll: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  let lastRefreshedSignature = "";
   const key = (value: MemoryCollectionChoice) =>
     JSON.stringify([value.providerId, value.scopeId]);
   const collection = createMemo(
@@ -61,6 +70,19 @@ export function SystemMemoryCollectionsPanel(props: {
       props.collections[0],
   );
   const live = () => ["queued", "running"].includes(status()?.jobState ?? "");
+  const embeddingPaused = () =>
+    live() &&
+    status()?.pausedReason === "outcome_unconfirmed" &&
+    status()?.authorizationState === "active";
+  const nativeUnconfirmed = () =>
+    live() &&
+    isNativePausedReason(status()?.pausedReason) &&
+    status()?.authorizationState === "active";
+  const verifying = () =>
+    nativeUnconfirmed() &&
+    (checking() || status()?.verificationState === "verifying");
+  const waitingForVerification = () => nativeUnconfirmed() && !verifying();
+  const paused = () => embeddingPaused() || nativeUnconfirmed();
   const request = (): MemoryRebuildRequest | undefined => {
     const item = collection();
     const settings = snapshot();
@@ -85,8 +107,31 @@ export function SystemMemoryCollectionsPanel(props: {
     clearTimeout(poll);
   });
   createEffect(() => {
+    const request = props.collectionRequest;
+    if (!request) return;
+    const { target } = request;
+    if (target.providerId && target.scopeId) {
+      setSelection(JSON.stringify([target.providerId, target.scopeId]));
+      setEmbeddingProfile("");
+      return;
+    }
+    const byPlugin = props.collections.find((item) => item.pluginId === target.pluginId);
+    if (byPlugin) {
+      setSelection(key(byPlugin));
+      setEmbeddingProfile("");
+    }
+  });
+  createEffect(() => {
     const current = collection();
-    if (current) void refresh(current);
+    const requestId = props.collectionRequest?.id ?? 0;
+    if (!current) {
+      lastRefreshedSignature = "";
+      return;
+    }
+    const signature = `${key(current)}|${current.pluginId}|${requestId}`;
+    if (signature === lastRefreshedSignature) return;
+    lastRefreshedSignature = signature;
+    void refresh(current);
   });
 
   async function refresh(item = collection()) {
@@ -95,6 +140,7 @@ export function SystemMemoryCollectionsPanel(props: {
     clearTimeout(poll);
     setBusy(true);
     setError(undefined);
+    setCheckFeedback(undefined);
     setPreview(undefined);
     setStatus(undefined);
     setSnapshot(undefined);
@@ -127,6 +173,7 @@ export function SystemMemoryCollectionsPanel(props: {
     jobId: string,
     ticket = generation,
     settlesStart = false,
+    refreshOnTerminal = false,
   ) {
     try {
       const result = await props.operations!.memoryRebuildStatus(jobId);
@@ -137,8 +184,11 @@ export function SystemMemoryCollectionsPanel(props: {
         startAttempt = undefined;
       }
       if (["queued", "running"].includes(result.jobState)) {
-        poll = setTimeout(() => void watch(jobId, ticket), 1500);
-      } else if (result.jobState === "completed") {
+        poll = setTimeout(() => void watch(jobId, ticket, false, true), 1500);
+      } else if (
+        result.jobState === "completed" ||
+        (refreshOnTerminal && ["cancelled", "failed"].includes(result.jobState))
+      ) {
         props.onChanged?.();
         const input = request();
         if (input) {
@@ -181,7 +231,7 @@ export function SystemMemoryCollectionsPanel(props: {
       const result = await props.operations.startMemoryRebuild(startAttempt);
       if (disposed || ticket !== generation) return;
       setPreview(result);
-      if (result.jobId) await watch(result.jobId, ticket, true);
+      if (result.jobId) await watch(result.jobId, ticket, true, true);
       else if (result.resultState === "outcome_unknown") {
         setUncertain(true);
         setError(
@@ -215,7 +265,9 @@ export function SystemMemoryCollectionsPanel(props: {
         job.jobId,
         crypto.randomUUID(),
       );
-      await watch(job.jobId, ticket);
+      setCheckFeedback(undefined);
+      clearTimeout(poll);
+      await watch(job.jobId, ticket, false, true);
     } catch {
       if (ticket === generation)
         setError(
@@ -223,6 +275,57 @@ export function SystemMemoryCollectionsPanel(props: {
         );
     } finally {
       if (!disposed && ticket === generation) setBusy(false);
+    }
+  }
+
+  async function checkNativeStep(usePending = false) {
+    const job = status();
+    const operational = props.operationalFailures;
+    if (!job || !operational || checking() || busy()) return;
+    const failureId = job.operationalFailureId;
+    if (!failureId) return;
+    const pending = job.operationalPendingRecovery;
+    const payload = usePending
+      ? pending
+        ? {
+            failureId,
+            actionId: pending.actionId,
+            expectedRevision: pending.expectedRevision,
+            requestId: pending.requestId,
+          }
+        : undefined
+      : job.operationalFailureRevision && job.operationalRecoveryActionId
+        ? {
+            failureId,
+            actionId: job.operationalRecoveryActionId,
+            expectedRevision: job.operationalFailureRevision,
+            requestId: crypto.randomUUID(),
+          }
+        : undefined;
+    if (!payload) return;
+    if (!usePending && job.verificationState === "verifying") return;
+    const ticket = generation;
+    setChecking(true);
+    setError(undefined);
+    setCheckFeedback(undefined);
+    try {
+      const result = await operational.requestOperationalRecovery(payload);
+      if (disposed || ticket !== generation) return;
+      if (!result.resolved && result.detail) setCheckFeedback(result.detail);
+      props.onChanged?.();
+      clearTimeout(poll);
+      await watch(job.jobId, ticket, false, true);
+    } catch {
+      if (!disposed && ticket === generation) {
+        setCheckFeedback(
+          "The verification outcome could not be confirmed. It will not be repeated. Refresh to inspect its saved status.",
+        );
+        props.onChanged?.();
+        clearTimeout(poll);
+        await watch(job.jobId, ticket, false, true);
+      }
+    } finally {
+      if (!disposed && ticket === generation) setChecking(false);
     }
   }
 
@@ -237,6 +340,7 @@ export function SystemMemoryCollectionsPanel(props: {
     const ticket = generation;
     setBusy(true);
     setError(undefined);
+    setCheckFeedback(undefined);
     setPreview(undefined);
     try {
       const settings = replaceSelector(saved.settings, path, {
@@ -342,13 +446,68 @@ export function SystemMemoryCollectionsPanel(props: {
               Rebuild:{" "}
               {job().authorizationState === "cancel_requested"
                 ? "cancellation requested"
-                : job().jobState}
+                : embeddingPaused()
+                  ? "paused (embedding outcome unconfirmed)"
+                  : verifying()
+                    ? nativeVerifyingLabel(job().pausedReason)
+                    : waitingForVerification()
+                      ? "waiting for verification"
+                      : job().jobState}
               .
             </p>
           )}
         </Show>
+        <Show when={embeddingPaused()}>
+          <UiAlert severity="warning" role="alert">
+            This rebuild is paused because an embedding step ended without a
+            confirmed result. Branespace will not repeat model work
+            automatically. Cancel this rebuild to discard the unfinished index,
+            then start a fresh rebuild.
+          </UiAlert>
+        </Show>
+        <Show when={nativeUnconfirmed()}>
+          <UiAlert severity="warning" role="alert">
+            {nativeUnconfirmedMessage(status()?.pausedReason)}
+            <Show when={checkFeedback() ?? lastCheckNote(status()?.operationalLastCheckStatus)}>
+              {(note) => <> {note()}</>}
+            </Show>
+          </UiAlert>
+        </Show>
         <Show when={live()}>
-          <IndexProgress entry={{ state: "indexing", jobId: status()?.jobId ?? null, completed: null, total: null }} />
+          <Show when={!paused() || verifying()}>
+            <IndexProgress entry={{ state: "indexing", jobId: status()?.jobId ?? null, completed: null, total: null }} />
+          </Show>
+          <Show when={nativeUnconfirmed()}>
+            <Show when={status()?.operationalPendingRecovery}>
+              <UiAsyncButton
+                variant="secondary"
+                class="system-action"
+                type="button"
+                disabled={busy() || checking() || !props.operationalFailures}
+                onClick={() => void checkNativeStep(true)}
+              >
+                Check recovery outcome
+              </UiAsyncButton>
+            </Show>
+            <Show when={status()?.operationalRecoveryActionId}>
+              <UiAsyncButton
+                variant="primary"
+                class="system-action"
+                type="button"
+                disabled={
+                  busy() ||
+                  checking() ||
+                  verifying() ||
+                  !props.operationalFailures ||
+                  !status()?.operationalFailureId ||
+                  !status()?.operationalFailureRevision
+                }
+                onClick={() => void checkNativeStep(false)}
+              >
+                Check again
+              </UiAsyncButton>
+            </Show>
+          </Show>
           <UiAsyncButton variant="quiet"
             class="system-action profile-danger-action"
             type="button"
@@ -413,6 +572,55 @@ export function rebuildMessage(state: string): string {
       } as Record<string, string>
     )[state] ?? "Refresh the collection to check the saved rebuild status."
   );
+}
+
+function isNativePausedReason(
+  reason: MemoryRebuildPausedReason | null | undefined,
+): boolean {
+  return (
+    reason === "memory_index_unconfirmed" ||
+    reason === "memory_layout_table_unconfirmed" ||
+    reason === "memory_layout_grant_unconfirmed"
+  );
+}
+
+function nativeUnconfirmedMessage(
+  reason: MemoryRebuildPausedReason | null | undefined,
+): string {
+  if (reason === "memory_layout_table_unconfirmed") {
+    return "The new layout table hasn’t been confirmed. Your current index is still in use.";
+  }
+  if (reason === "memory_layout_grant_unconfirmed") {
+    return "Access permissions for the new layout haven’t been confirmed. Your current index is still in use.";
+  }
+  return "The new index hasn’t been confirmed. Your current index is still in use.";
+}
+
+function nativeVerifyingLabel(
+  reason: MemoryRebuildPausedReason | null | undefined,
+): string {
+  if (reason === "memory_layout_table_unconfirmed") {
+    return "checking layout table";
+  }
+  if (reason === "memory_layout_grant_unconfirmed") {
+    return "checking layout permissions";
+  }
+  return "checking index";
+}
+
+function lastCheckNote(
+  status: MemoryRebuildLastCheckStatus | null | undefined,
+): string | undefined {
+  if (status === "inconclusive") {
+    return "The latest check found no confirmed resolution.";
+  }
+  if (status === "failed") {
+    return "The latest recovery attempt failed; the problem remains active.";
+  }
+  if (status === "outcome_unknown") {
+    return "The latest check outcome could not be confirmed.";
+  }
+  return undefined;
 }
 
 function object(

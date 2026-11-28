@@ -75,6 +75,20 @@ class OracleEventStore(ObservedEventCommands):
             decode=_decode_event_record,
         )
 
+    def read_latest_correlated_events(self, *, parent_operation_id, event_type, limit):
+        from branespace.data_layer.common.transactions.fact_readers.correlated_events import (
+            read_latest_correlated_events,
+        )
+
+        return read_latest_correlated_events(
+            self._connection,
+            parent_operation_id=parent_operation_id,
+            event_type=event_type,
+            limit=limit,
+            dialect="oracle",
+            decode=_decode_event_record,
+        )
+
     def head_sequence(self) -> int:
         return int(
             row(self._connection, "SELECT COALESCE(MAX(sequence), 0) AS head FROM events")["head"]

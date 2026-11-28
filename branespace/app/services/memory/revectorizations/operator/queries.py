@@ -14,6 +14,12 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     ResolvedConnectionType,
     resolve_activated_connection_type,
 )
+from branespace.app.services.operational_failures.memory_revectorization import (
+    MEMORY_NATIVE_CHECK_ACTION_ID,
+    MEMORY_REVECTORIZATION_OPERATION,
+    NATIVE_STEP_DIAGNOSTIC_CODE_SET,
+    memory_revectorization_problem_key,
+)
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -47,6 +53,7 @@ from branespace.kernel.services.capabilities.registry import (
 
 from .dtos import (
     _TARGET_INSPECTION_UNAVAILABLE_REASON,
+    MemoryRevectorizationPendingRecovery,
     MemoryRevectorizationStatusResult,
     _EligibleMemoryRevectorizationEmbeddingTarget,
     _MemoryRevectorizationTargetInspectionUnavailable,
@@ -104,7 +111,16 @@ def get_memory_revectorization_status(
                     job_id=exact_job_id,
                 )
             authorization_record = session.memory_authorizations.get(exact_job_id)
-            return project_memory_revectorization_status(job, authorization_record)
+            operational_projection = _read_operational_projection(
+                session,
+                job=job,
+                authorization_record=authorization_record,
+            )
+            return project_memory_revectorization_status(
+                job,
+                authorization_record,
+                **operational_projection,
+            )
 
     except (
         MemoryRevectorizationValidationError,
@@ -129,6 +145,14 @@ def get_memory_revectorization_status(
 def project_memory_revectorization_status(
     job: Job,
     authorization_record: MemoryRevectorizeJobAuthorizationRecord | None,
+    *,
+    paused_reason: str | None = None,
+    verification_state: str | None = None,
+    operational_failure_id: str | None = None,
+    operational_failure_revision: int | None = None,
+    operational_recovery_action_id: str | None = None,
+    operational_pending_recovery: MemoryRevectorizationPendingRecovery | None = None,
+    operational_last_check_status: str | None = None,
 ) -> MemoryRevectorizationStatusResult:
     """Project exact owner evidence supplied by a caller's coherent read snapshot."""
     metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
@@ -155,7 +179,87 @@ def project_memory_revectorization_status(
         authorization_state=authorization_record.state.value,
         created_at=job.created_at,
         updated_at=job.updated_at,
+        paused_reason=paused_reason,
+        verification_state=verification_state,
+        operational_failure_id=operational_failure_id,
+        operational_failure_revision=operational_failure_revision,
+        operational_recovery_action_id=operational_recovery_action_id,
+        operational_pending_recovery=operational_pending_recovery,
+        operational_last_check_status=operational_last_check_status,
     )
+
+
+def _read_operational_projection(
+    session,
+    *,
+    job: Job,
+    authorization_record: MemoryRevectorizeJobAuthorizationRecord | None,
+) -> dict[str, object]:
+    """Side-effect-free projection of the durable ADR-167 failure and check state."""
+    empty: dict[str, object] = {
+        "paused_reason": None,
+        "verification_state": None,
+        "operational_failure_id": None,
+        "operational_failure_revision": None,
+        "operational_recovery_action_id": None,
+        "operational_pending_recovery": None,
+        "operational_last_check_status": None,
+    }
+    if (
+        job.state not in _LIVE_JOB_STATES
+        or authorization_record is None
+        or authorization_record.state is not MemoryRevectorizeJobAuthorizationState.ACTIVE
+    ):
+        return empty
+    operational_failures = getattr(session, "operational_failures", None)
+    if operational_failures is None:
+        return empty
+    active = operational_failures.get_active(memory_revectorization_problem_key(job.id))
+    if (
+        active is None
+        or not active.active
+        or active.operation != MEMORY_REVECTORIZATION_OPERATION
+        or active.outcome != "outcome_unknown"
+    ):
+        return empty
+    if active.diagnostic_code in NATIVE_STEP_DIAGNOSTIC_CODE_SET:
+        request = active.last_request
+        verifying = request is not None and request.status == "pending"
+        action_id = next(
+            (
+                action.action_id
+                for action in active.actions
+                if action.action_id == MEMORY_NATIVE_CHECK_ACTION_ID
+            ),
+            None,
+        )
+        pending_recovery = (
+            MemoryRevectorizationPendingRecovery(
+                request_id=request.request_id,
+                action_id=request.action.action_id,
+                expected_revision=request.expected_revision,
+            )
+            if request is not None and request.status in ("pending", "outcome_unknown")
+            else None
+        )
+        last_check_status = (
+            request.status
+            if request is not None and request.status in ("failed", "inconclusive", "outcome_unknown")
+            else None
+        )
+        return {
+            "paused_reason": active.diagnostic_code,
+            "verification_state": "verifying" if verifying else "waiting",
+            "operational_failure_id": active.failure_id,
+            "operational_failure_revision": active.revision,
+            "operational_recovery_action_id": action_id,
+            "operational_pending_recovery": pending_recovery,
+            "operational_last_check_status": last_check_status,
+        }
+    return {
+        **empty,
+        "paused_reason": "outcome_unconfirmed",
+    }
 
 
 def _require_exact_status_evidence(

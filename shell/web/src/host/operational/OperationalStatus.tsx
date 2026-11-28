@@ -2,6 +2,7 @@ import { Button, Icon } from "@brane-uikit";
 import { For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { OperationalAction, OperationalFailure, OperationalFailureOperations, OperationalStatusSnapshot } from "../../bridge/operational/types";
+import type { MemoryCollectionNavigationTarget } from "../../contracts/memory/memoryRebuild";
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
 import { UiAlert, UiTooltip } from "../ui/UiPrimitives";
 import { FailureRow } from "./FailureRow";
@@ -19,11 +20,13 @@ export interface OperationalStatusControl {
   readonly attentionCount: number;
   readonly unavailable: boolean;
   open(): void;
+  refresh?(): void;
 }
 
 export function OperationalStatus(props: {
   operations: OperationalFailureOperations | undefined;
   onOpenProfiles(): void;
+  onOpenMemoryCollection?(target: MemoryCollectionNavigationTarget): void;
   onOpenPlugin(pluginId: string, target: "plugin" | "settings"): void;
   children(status: OperationalStatusControl): JSX.Element;
 }) {
@@ -196,7 +199,15 @@ export function OperationalStatus(props: {
       const target = action.kind;
       queueMicrotask(() => {
         if (target === "settings" && action.id === "open_profiles") props.onOpenProfiles();
-        else props.onOpenPlugin(failure.pluginId, target);
+        else if (target === "settings" && action.id === "open_memory_collection" && props.onOpenMemoryCollection) {
+          const collection = failure.navigationTarget;
+          props.onOpenMemoryCollection({
+            pluginId: failure.pluginId,
+            providerId: collection?.providerId,
+            scopeId: collection?.scopeId,
+            jobId: collection?.jobId,
+          });
+        } else props.onOpenPlugin(failure.pluginId, target);
       });
       return;
     }
@@ -291,6 +302,7 @@ export function OperationalStatus(props: {
         get attentionCount() { return needingAttention(); },
         get unavailable() { return unavailable(); },
         open() { setOpen(true); void refresh(undefined); },
+        refresh() { void refresh(cursor()); },
       })}
       <Show when={open()}>
         <SystemAgendaDialog

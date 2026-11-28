@@ -17,6 +17,9 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
+from branespace.kernel.ports.memory.native_vector_layouts import (
+    MemoryNativeVectorPreconditionUnavailable,
+)
 
 
 def layout_name(job_id):
@@ -31,7 +34,7 @@ def require_target(connection, transactions, request, authorizations, *, buildin
         or record.acquisition_generation != request.acquisition_generation
         or (record.state is not MemoryRevectorizeJobAuthorizationState.ACTIVE)
     ):
-        raise CoreStorageUnavailable("Memory native layout Job authority changed.")
+        raise MemoryNativeVectorPreconditionUnavailable("Memory native layout Job authority changed.")
     job = connection.execute(
         "SELECT job_type,state,payload_json FROM jobs WHERE id=%(id)s", {"id": request.job_id}
     ).fetchone()
@@ -40,7 +43,7 @@ def require_target(connection, transactions, request, authorizations, *, buildin
         or job["job_type"] != "memory.revectorize.v1"
         or job["state"] not in ("queued", "running")
     ):
-        raise CoreStorageUnavailable("Memory native layout Job is unavailable.")
+        raise MemoryNativeVectorPreconditionUnavailable("Memory native layout Job is unavailable.")
     metadata = MemoryRevectorizeJobMetadata.from_payload(decode(job["payload_json"]))
     facts = record.authorization.payload
     if metadata.digest != facts["job_metadata_digest"] or any(
@@ -55,16 +58,19 @@ def require_target(connection, transactions, request, authorizations, *, buildin
             "authority_scope",
         )
     ):
-        raise CoreStorageUnavailable("Memory native layout Job metadata differs.")
+        raise MemoryNativeVectorPreconditionUnavailable("Memory native layout Job metadata differs.")
     owner = MemoryCorpusOwner(record.provider_plugin_id, record.memory_scope_id)
     store = PostgreSQLMemoryCorpusStore(
         connection, transactions, require_readable=lambda: require_snapshot(connection)
     )
     rebuild = store.read_rebuild(owner=owner, job_id=request.job_id)
     target = facts["target_embedding"]
+    expected_states = ("building", "ready") if building_index is None else (
+        ("ready",) if building_index else ("building",)
+    )
     if (
         rebuild is None
-        or rebuild.state != ("ready" if building_index else "building")
+        or rebuild.state not in expected_states
         or rebuild.target.generation_pin != request.target_generation_pin
         or (rebuild.target.desired_settings_revision != facts["desired_settings_revision"])
         or (rebuild.target.vector_space.digest != target["vector_space"]["digest"])
@@ -76,7 +82,9 @@ def require_target(connection, transactions, request, authorizations, *, buildin
         )
         or (rebuild.target.vector_space.model_id != target["model"]["model_id"])
     ):
-        raise CoreStorageUnavailable("Memory native layout target differs from its Job.")
+        raise MemoryNativeVectorPreconditionUnavailable(
+            "Memory native layout target differs from its Job."
+        )
     snapshot = store.snapshot(owner=owner)
     key = SelectedMemoryCorpusStore._key(owner)
     fence = connection.execute(
@@ -84,9 +92,11 @@ def require_target(connection, transactions, request, authorizations, *, buildin
     ).fetchone()
     if snapshot.generation != rebuild.source or fence != {
         "job_id": request.job_id,
-        "phase": "ready" if building_index else "building",
+        "phase": rebuild.state,
     }:
-        raise CoreStorageUnavailable("Memory native layout source or write fence changed.")
+        raise MemoryNativeVectorPreconditionUnavailable(
+            "Memory native layout source or write fence changed."
+        )
     source = metadata.payload["source"]
     if (
         rebuild.source.vector_space.digest != source["vector_space_digest"]
@@ -94,7 +104,9 @@ def require_target(connection, transactions, request, authorizations, *, buildin
         or rebuild.source.vector_space.model_id != source["embedding_model_id"]
         or (rebuild.source.vector_space.payload["provider_id"] != source["embedding_provider_id"])
     ):
-        raise CoreStorageUnavailable("Memory native layout source differs from its Job.")
+        raise MemoryNativeVectorPreconditionUnavailable(
+            "Memory native layout source differs from its Job."
+        )
     return (key, owner, rebuild)
 
 
@@ -131,7 +143,7 @@ def require_space(space):
         or space.payload["distance_metric"] != "cosine"
         or space.payload["normalization"] not in {"none", "unit_l2"}
     ):
-        raise CoreStorageUnavailable(
+        raise MemoryNativeVectorPreconditionUnavailable(
             "Memory native vectors require float32 cosine vectors with 1..2000 dimensions."
         )
 

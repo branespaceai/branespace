@@ -35,6 +35,10 @@ class MemoryActiveGenerationFenceUnavailable(RuntimeError):
     """Fixed host-facing failure for unavailable cross-process custody."""
 
 
+class _FenceBusy(Exception):
+    """Internal sentinel when a non-blocking lock attempt sees a live owner."""
+
+
 class _FileFenceHandle:
     __slots__ = ("path", "descriptor", "identity", "native_custody", "locked")
 
@@ -190,6 +194,26 @@ def acquire_memory_active_generation_shared_scope_fence(
     )
 
 
+def try_acquire_memory_active_generation_shared_scope_fence(
+    *,
+    app_home: Path,
+    provider_plugin_id: str,
+    memory_scope_id: str,
+) -> MemoryActiveGenerationFenceCustody | None:
+    """Non-blocking shared scope custody probe; returns None when an exclusive owner is live."""
+
+    try:
+        return _acquire_hierarchical_fence(
+            app_home=app_home,
+            provider_plugin_id=provider_plugin_id,
+            memory_scope_id=memory_scope_id,
+            mode=_PROVIDER_SHARED_SCOPE_SHARED,
+            non_blocking=True,
+        )
+    except _FenceBusy:
+        return None
+
+
 def acquire_memory_active_generation_exclusive_scope_fence(
     *,
     app_home: Path,
@@ -245,6 +269,7 @@ def _acquire_hierarchical_fence(
     provider_plugin_id: str,
     memory_scope_id: str,
     mode: str,
+    non_blocking: bool = False,
 ) -> MemoryActiveGenerationFenceCustody:
     handles: list[_FileFenceHandle] = []
     try:
@@ -269,6 +294,7 @@ def _acquire_hierarchical_fence(
                 exclusive=False,
                 fence_kind="provider",
                 key_digest=provider_digest,
+                non_blocking=non_blocking,
             )
         )
         handles.append(
@@ -277,18 +303,22 @@ def _acquire_hierarchical_fence(
                 exclusive=mode == _PROVIDER_SHARED_SCOPE_EXCLUSIVE,
                 fence_kind="scope",
                 key_digest=scope_digest,
+                non_blocking=non_blocking,
             )
         )
         return MemoryActiveGenerationFenceCustody(
             mode=mode,
             handles=tuple(handles),
         )
+    except _FenceBusy:
+        _release_handles_no_raise(handles)
+        raise
     except BaseException:
         _release_handles_no_raise(handles)
     raise _unavailable()
 
 
-def _acquire_file_fence(path, *, exclusive, fence_kind, key_digest):
+def _acquire_file_fence(path, *, exclusive, fence_kind, key_digest, non_blocking=False):
     handle = None
     try:
         if os.name == "nt":
@@ -304,7 +334,7 @@ def _acquire_file_fence(path, *, exclusive, fence_kind, key_digest):
         else:
             raise OSError("Memory file locking is unavailable on this platform")
         deadline = time.monotonic() + _LOCK_TIMEOUT_MS / 1000
-        _lock_file(handle, exclusive=exclusive, deadline=deadline)
+        _lock_file(handle, exclusive=exclusive, deadline=deadline, non_blocking=non_blocking)
         expected = _identity_bytes(fence_kind, key_digest)
         content = _read_identity(handle)
         if not content:
@@ -312,11 +342,11 @@ def _acquire_file_fence(path, *, exclusive, fence_kind, key_digest):
                 # Never upgrade a shared lock: concurrent first readers must
                 # all be able to yield to the one initializing writer.
                 _unlock_file(handle)
-                _lock_file(handle, exclusive=True, deadline=deadline)
+                _lock_file(handle, exclusive=True, deadline=deadline, non_blocking=non_blocking)
             _initialize_empty_identity(handle, expected=expected)
             if not exclusive:
                 _unlock_file(handle)
-                _lock_file(handle, exclusive=False, deadline=deadline)
+                _lock_file(handle, exclusive=False, deadline=deadline, non_blocking=non_blocking)
             content = _read_identity(handle)
         _validate_identity(handle, expected=expected, content=content)
         handle.require_active()
@@ -328,7 +358,7 @@ def _acquire_file_fence(path, *, exclusive, fence_kind, key_digest):
         raise
 
 
-def _lock_file(handle, *, exclusive, deadline):
+def _lock_file(handle, *, exclusive, deadline, non_blocking=False):
     while True:
         if handle.native_custody is not None:
             acquired = handle.native_custody.try_lock(exclusive=exclusive)
@@ -348,6 +378,8 @@ def _lock_file(handle, *, exclusive, deadline):
         if acquired:
             handle.locked = True
             return
+        if non_blocking:
+            raise _FenceBusy
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Memory coordination lock wait expired")

@@ -18,6 +18,7 @@ from branespace.app.services.memory.provider_databases.rebuild_binding import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.common.memory_corpus.coordination import (
     acquire_memory_active_generation_exclusive_scope_fence,
+    try_acquire_memory_active_generation_shared_scope_fence,
 )
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.memory_operations import MemoryRevectorizeRequest
@@ -80,9 +81,21 @@ class _MemoryRevectorizationRunnerResult:
     reason: str
     next_lane: _MemoryRevectorizationJobAcquisitionLane | None = None
     terminal_job_state: JobState | None = None
+    reconcile_native_preparation: bool = False
+    reconcile_native_readiness: bool = False
 
     def __post_init__(self) -> None:
         if type(self.state) is not _MemoryRevectorizationRunnerResultState:
+            raise ValueError(_LIVE_UNAVAILABLE_REASON)
+        if (
+            type(self.reconcile_native_preparation) is not bool
+            or type(self.reconcile_native_readiness) is not bool
+            or (
+                self.reconcile_native_preparation
+                and self.state is not _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN
+            )
+            or (self.reconcile_native_readiness and not self.reconcile_native_preparation)
+        ):
             raise ValueError(_LIVE_UNAVAILABLE_REASON)
         expected_reason = {
             _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED: (
@@ -188,8 +201,23 @@ def _run_memory_revectorization_job_once(
             acquisition=acquisition,
         )
         request = MemoryRevectorizeRequest.from_payload({"schema_version": 1})
+        dispatch_fence = _embedding_dispatch_fence(
+            app_home=exact_home,
+            mounted_runtime=mounted_runtime,
+            attempt=attempt,
+        )
         operation = _open_memory_provider_database(
-            attempt.prepared_database, corpus_binding=MemoryRebuildOperationBinding(attempt)
+            attempt.prepared_database,
+            corpus_binding=MemoryRebuildOperationBinding(
+                attempt,
+                on_read_page=(None if dispatch_fence is None else dispatch_fence.observe_read_page),
+                on_stage_commit_page=(
+                    None if dispatch_fence is None else dispatch_fence.stage_commit_page
+                ),
+                on_commit_page=(
+                    None if dispatch_fence is None else dispatch_fence.settle_in_commit_transaction
+                ),
+            ),
         )
         operation.__enter__()
         controller = _provider_context_controller(
@@ -199,6 +227,7 @@ def _run_memory_revectorization_job_once(
             mounted_runtime=mounted_runtime,
             attempt=attempt,
             operation=operation,
+            dispatch_fence=dispatch_fence,
         )
         context = controller.claim_provider_context()
         try:
@@ -257,7 +286,24 @@ def _run_memory_revectorization_job_once(
             or database_close_failed
             or (database_snapshot is not None and database_snapshot.outcome_unknown)
         ):
-            return _result(_MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN)
+            reconcile_native = (
+                context_snapshot is not None
+                and context_snapshot.native_preparation_outcome_unknown
+                and not database_close_failed
+                and (database_snapshot is None or not database_snapshot.outcome_unknown)
+                and attempt.phase is _MemoryRevectorizationProviderContextPhase.BUILD
+                and (dispatch_fence is None or not dispatch_fence.has_pending)
+            )
+            reconcile_readiness = bool(
+                reconcile_native
+                and context_snapshot is not None
+                and context_snapshot.native_preparation_readiness_unavailable
+            )
+            return _result(
+                _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN,
+                reconcile_native_preparation=reconcile_native,
+                reconcile_native_readiness=reconcile_readiness,
+            )
 
         next_lane = _monotonic_next_lane(
             app_home=exact_home,
@@ -290,6 +336,35 @@ def _run_memory_revectorization_job_once(
                 generation_fence.release()
 
 
+def _try_acquire_memory_revectorization_shared_scope_fence(
+    *,
+    app_home: Path,
+    provider_plugin_id: str,
+    memory_scope_id: str,
+):
+    return try_acquire_memory_active_generation_shared_scope_fence(
+        app_home=app_home,
+        provider_plugin_id=provider_plugin_id,
+        memory_scope_id=memory_scope_id,
+    )
+
+
+def _embedding_dispatch_fence(
+    *,
+    app_home: Path,
+    mounted_runtime: MountedPluginRuntime,
+    attempt: _MemoryRevectorizationReacquiredProviderAttempt,
+):
+    if attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD:
+        return None
+    from .dispatch_fence import _MemoryRevectorizationEmbeddingDispatchFence
+
+    return _MemoryRevectorizationEmbeddingDispatchFence(
+        storage_provider=runtime_storage_provider(app_home, mounted_runtime.loading_result),
+        attempt=attempt,
+    )
+
+
 def _provider_context_controller(
     *,
     app_home: Path,
@@ -298,6 +373,7 @@ def _provider_context_controller(
     attempt: _MemoryRevectorizationReacquiredProviderAttempt,
     operation: MemoryProviderDatabaseOperation,
     native_vector_layouts: MemoryNativeVectorLayoutProvisioner | None = None,
+    dispatch_fence=None,
 ) -> _MemoryRevectorizationProviderContextController:
     acquisition = attempt.acquisition
     reserve_cutover = None
@@ -316,21 +392,21 @@ def _provider_context_controller(
 
     from .native_layouts import prepare_rebuild_generation
 
+    build_phase = attempt.phase is _MemoryRevectorizationProviderContextPhase.BUILD
     return _MemoryRevectorizationProviderContextController(
         host_prepare_generation=(
             None
-            if native_vector_layouts is None
-            or attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD
+            if native_vector_layouts is None or not build_phase
             else lambda: prepare_rebuild_generation(attempt, native_vector_layouts)
         ),
         host_build_index=(
             None
-            if native_vector_layouts is None
-            or attempt.phase is not _MemoryRevectorizationProviderContextPhase.BUILD
+            if native_vector_layouts is None or not build_phase
             else lambda: prepare_rebuild_generation(
                 attempt, native_vector_layouts, build_index=True
             )
         ),
+        host_embedding_dispatch=dispatch_fence,
         app_home=app_home,
         plugin_source_roots=source_roots,
         job_id=acquisition.job.id,
@@ -548,6 +624,8 @@ def _result(
     *,
     next_lane: _MemoryRevectorizationJobAcquisitionLane | None = None,
     terminal_job_state: JobState | None = None,
+    reconcile_native_preparation: bool = False,
+    reconcile_native_readiness: bool = False,
 ) -> _MemoryRevectorizationRunnerResult:
     reason = {
         _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED: (_TERMINAL_COMMITTED_REASON),
@@ -560,4 +638,6 @@ def _result(
         reason=reason,
         next_lane=next_lane,
         terminal_job_state=terminal_job_state,
+        reconcile_native_preparation=reconcile_native_preparation,
+        reconcile_native_readiness=reconcile_native_readiness,
     )

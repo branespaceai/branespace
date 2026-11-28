@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.extensions.runtime import (
     load_and_mount_plugin_runtime,
 )
@@ -35,9 +35,6 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
     _result as _runner_result,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -89,8 +86,9 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.source_root.mkdir()
         ensure_home(self.home)
         initialize_selected_core(self.home)
+        storage = self.enterContext(select_core_storage(self.home))
         self.mounted_runtime = load_and_mount_plugin_runtime(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
+            storage_provider=storage.conversation_storage(),
             home=self.home,
             plugin_source_roots=(self.source_root,),
         )
@@ -253,7 +251,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             ),
         )
 
-    def test_unknown_outcome_rereads_core_and_retries_only_once(self) -> None:
+    def test_unknown_outcome_in_active_batch_stops_without_retrying(self) -> None:
         job, _, _ = self._create_live_job(index=1)
         runner = _RecordingRunner(
             lambda **_kwargs: _runner_result(
@@ -264,11 +262,10 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         result = self._driver(runner).wake_job(job_id=job.id)
 
         self.assertIs(result.state, _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN)
-        self.assertEqual(result.runner_attempt_count, 2)
-        self.assertEqual(len(runner.calls), 2)
+        self.assertEqual(result.runner_attempt_count, 1)
         self.assertEqual(
-            {lane for _job_id, lane in runner.calls},
-            {_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH},
+            runner.calls,
+            [(job.id, _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)],
         )
 
     def test_unknown_outcome_uses_fresh_monotonic_cancel_decision(self) -> None:
@@ -733,6 +730,244 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             job = SQLiteRuntimeStore(connection).get_job(job_id)
         assert job is not None
         return job.created_at, job.id
+
+
+class MemoryRevectorizationEmbeddingReplayTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from tests.support.memory.revectorization import start as source
+        from tests.support.substrate.home import initialized_home
+
+        temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        root = Path(temporary_directory.name)
+        app_home = initialized_home(root)
+        storage = self.enterContext(select_core_storage(app_home))
+        self.fixture = source._build_fixture(
+            root,
+            app_home=app_home,
+            storage_provider=storage.conversation_storage(),
+        )
+        self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
+        source._insert_active_generation(self.fixture)
+        with source._patched_target(self.fixture):
+            started = source._cli_start(self.fixture)
+        self.assertEqual(started.result_state, "queued")
+        assert started.job_id is not None
+        self.job_id = started.job_id
+
+    def _patched_target(self):
+        from contextlib import ExitStack, contextmanager
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
+        import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
+        import branespace.app.services.models.embedding.bound_invocations as bound_embedding
+        from tests.support.memory.revectorization import start as source
+
+        original = bound_embedding.resolve_model_embedding_operation_binding
+        scoped_original = bound_embedding._resolve_profile_scoped_model_embedding_operation_binding
+
+        def fixture_binding(value):
+            return replace(
+                value,
+                provider_class="local_runtime",
+                data_egress_class="local_process",
+                connection_type_id=source.CONNECTION_TYPE_ID,
+            )
+
+        @contextmanager
+        def active():
+            with ExitStack() as stack:
+                for module in (reacquisition, checkpoints):
+                    stack.enter_context(
+                        patch.object(
+                            module,
+                            "_inspect_memory_revectorization_target_eligibility",
+                            return_value=self.fixture.eligibility,
+                        )
+                    )
+                    stack.enter_context(
+                        patch.object(
+                            module,
+                            "resolve_model_embedding_operation_binding",
+                            side_effect=lambda **kw: fixture_binding(original(**kw)),
+                        )
+                    )
+                stack.enter_context(
+                    patch.object(
+                        bound_embedding,
+                        "resolve_model_embedding_operation_binding",
+                        side_effect=lambda **kw: fixture_binding(original(**kw)),
+                    )
+                )
+                stack.enter_context(
+                    patch.object(
+                        bound_embedding,
+                        "_resolve_profile_scoped_model_embedding_operation_binding",
+                        side_effect=lambda **kw: (
+                            fixture_binding(scoped_original(**kw)[0]),
+                            scoped_original(**kw)[1],
+                        ),
+                    )
+                )
+                yield
+
+        return active()
+
+    def _install_doubles(self, *, embedding_behavior: Callable[..., Any]) -> list[int]:
+        import struct
+        from dataclasses import replace
+
+        from branespace.app.services.extensions.runtime import ProviderHandlerReference
+        from tests.support.memory.revectorization import start as source
+
+        dispatches: list[int] = []
+
+        def confirm(database: Any, context: Any, *, target: bool = False) -> Any:
+            generation = database.snapshot().generation
+            assert generation is not None
+            space = generation.vector_space
+            context.active_generation.confirm_current(
+                generation_pin=generation.generation_pin,
+                embedding_provider_id=space.payload["provider_id"],
+                embedding_model_id=space.model_id,
+                vector_space_schema_id=space.payload["schema_id"],
+                vector_space_digest=space.digest,
+            )
+            return database
+
+        def memory_handler(_request: object, context: Any) -> object:
+            if context.phase == "cancel_reconciliation":
+                context.complete_abandonment(lambda db: confirm(db, context).abandon())
+                return {"schema_version": 1, "outcome": "cancelled"}
+            if context.phase == "promotion_reconciliation":
+                context.confirm_promoted(
+                    lambda db: confirm(db, context, target=True).confirm_promoted()
+                )
+                return {"schema_version": 1, "outcome": "already_active"}
+            state = context.provider_database.with_transaction(
+                lambda db: confirm(db, context).begin(
+                    target_generation_pin="target-pin-" + self.job_id
+                )
+            )
+            page = context.provider_database.with_transaction(
+                lambda db: confirm(db, context).read_page(expected=state, limit=8)
+            )
+            response = context.embed_documents(text_inputs=tuple(item.proposition for item in page))
+            vectors = tuple(struct.pack(f"<{len(v)}f", *v) for v in response.float_vectors)
+            state = context.provider_database.with_transaction(
+                lambda db: confirm(db, context).commit_page(
+                    expected=state, page=page, vectors=vectors
+                )
+            )
+            context.provider_database.with_transaction(
+                lambda db: confirm(db, context).ready(expected=state)
+            )
+            context.promote(lambda db: confirm(db, context).promote())
+            return {"schema_version": 1, "outcome": "activated"}
+
+        runtime = self.fixture.mounted_runtime.loading_result
+        handlers = []
+        for reference in runtime.provider_handlers:
+            if reference.provider_id == source.MEMORY_PROVIDER_ID:
+                handlers.append(replace(reference, handler=memory_handler))
+            elif reference.provider_id == source.EMBEDDING_PROVIDER_ID:
+                original_embed = reference.handler
+
+                def counting_embed(request_envelope: Any, ctx: Any, _orig=original_embed) -> Any:
+                    dispatches.append(1)
+                    return embedding_behavior(request_envelope, ctx, _orig)
+
+                handlers.append(
+                    ProviderHandlerReference(
+                        provider_id=reference.provider_id,
+                        provider_plugin_id=reference.provider_plugin_id,
+                        capability_name=reference.capability_name,
+                        handler=counting_embed,
+                        accepts_context=reference.accepts_context,
+                    )
+                )
+            else:
+                handlers.append(reference)
+        self.fixture.mounted_runtime._loading_result = replace(
+            runtime, provider_handlers=tuple(handlers)
+        )
+        return dispatches
+
+    def _new_driver(self) -> _MemoryRevectorizationDriver:
+        return _MemoryRevectorizationDriver(
+            app_home=self.fixture.app_home,
+            plugin_source_roots=(self.fixture.source_root,),
+            mounted_runtime=self.fixture.mounted_runtime,
+        )
+
+    def test_uncertain_embedding_response_dispatches_once_including_on_subsequent_wakes(
+        self,
+    ) -> None:
+        from branespace.app.services.memory.revectorizations.operator.cancel import (
+            cancel_memory_revectorization_from_local_operator,
+        )
+
+        def uncertain_provider(_request: Any, _ctx: Any, _orig: Any) -> Any:
+            raise RuntimeError("simulated network timeout after external send")
+
+        dispatches = self._install_doubles(embedding_behavior=uncertain_provider)
+        driver = self._new_driver()
+
+        with self._patched_target():
+            first = driver.wake_job(job_id=self.job_id)
+            second = driver.wake_job(job_id=self.job_id)
+            restarted = self._new_driver().recover_startup()
+
+        self.assertIs(first.state, _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN)
+        self.assertEqual(first.runner_attempt_count, 1)
+        self.assertIs(second.state, _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN)
+        self.assertEqual(second.runner_attempt_count, 0)
+        self.assertEqual(restarted.outcome_unknown_count, 1)
+        self.assertEqual(restarted.terminal_count, 0)
+        self.assertEqual(len(dispatches), 1)
+
+        cancelled = cancel_memory_revectorization_from_local_operator(
+            storage_provider=self.fixture.storage_provider,
+            home=self.fixture.app_home,
+            job_id=self.job_id,
+        )
+        self.assertEqual(cancelled.result_state, "cancel_requested")
+        with self._patched_target():
+            reconciled = self._new_driver().wake_job(job_id=self.job_id)
+        self.assertIs(reconciled.state, _MemoryRevectorizationJobDriveState.TERMINAL)
+        self.assertIs(reconciled.terminal_job_state, JobState.CANCELLED)
+        self.assertEqual(len(dispatches), 1)
+
+    def test_proven_pre_dispatch_failure_can_still_recover(self) -> None:
+        from unittest.mock import patch
+
+        from branespace.app.services.models.embedding import bound_invocations
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        dispatches = self._install_doubles(embedding_behavior=lambda req, ctx, orig: orig(req, ctx))
+        driver = self._new_driver()
+
+        with (
+            self._patched_target(),
+            patch.object(
+                bound_invocations.embedding_invocation_events,
+                "record_model_embedding_started_event",
+                side_effect=CoreStorageUnavailable("transient pre-dispatch outage"),
+            ),
+        ):
+            first = driver.wake_job(job_id=self.job_id)
+
+        self.assertIs(first.state, _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE)
+        self.assertEqual(len(dispatches), 0)
+
+        with self._patched_target():
+            second = driver.wake_job(job_id=self.job_id)
+
+        self.assertIs(second.state, _MemoryRevectorizationJobDriveState.TERMINAL)
+        self.assertIs(second.terminal_job_state, JobState.COMPLETED)
+        self.assertEqual(len(dispatches), 1)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import type {
   MemoryRebuildOperations,
   MemoryRebuildPreview,
 } from "../../../contracts/memory/memoryRebuild";
+import type { OperationalFailureOperations } from "../../../bridge/operational/types";
 import type {
   PluginSettingsOperations,
   PluginSettingsSnapshot,
@@ -239,4 +240,358 @@ test("ambiguous embedding selector schemas do not allow a guessed settings write
       properties: { first: selector, second: selector },
     }),
   ).toBeUndefined();
+});
+
+test("paused rebuild explains why it stopped, refreshes after cancel, and allows starting a fresh rebuild", async () => {
+  const FRESH_JOB = "11111111-2222-4333-8444-555555555555";
+  const onChanged = vi.fn();
+  const operations: MemoryRebuildOperations = {
+    previewMemoryRebuild: vi.fn().mockResolvedValue({ ...preview, latestJobId: JOB }),
+    startMemoryRebuild: vi.fn().mockResolvedValue({
+      ...preview,
+      resultState: "queued",
+      jobId: FRESH_JOB,
+      jobState: "queued",
+    }),
+    memoryRebuildStatus: vi.fn().mockResolvedValue({
+      jobId: JOB,
+      jobState: "running",
+      authorizationState: "active",
+      pausedReason: "outcome_unconfirmed",
+    }),
+    cancelMemoryRebuild: vi.fn().mockResolvedValue(undefined),
+  };
+  const settings: PluginSettingsOperations = {
+    listPluginSettings: vi
+      .fn()
+      .mockResolvedValue({ limit: 100, returnedCount: 1, snapshots: [saved] }),
+    replacePluginSettings: vi.fn().mockResolvedValue(saved),
+  };
+  const container = document.createElement("div");
+  document.body.append(container);
+  dispose = render(
+    () => (
+      <SystemMemoryCollectionsPanel
+        collections={[
+          {
+            pluginId: "memory.plugin",
+            providerId: "memory.rebuild",
+            scopeId: "default",
+            profileNames: ["Default agent"],
+          },
+          {
+            pluginId: "memory.plugin",
+            providerId: "memory.rebuild",
+            scopeId: "research",
+            profileNames: ["Research agent"],
+          },
+        ]}
+        collectionRequest={{
+          id: 1,
+          target: {
+            pluginId: "memory.plugin",
+            providerId: "memory.rebuild",
+            scopeId: "research",
+            jobId: JOB,
+          },
+        }}
+        operations={operations}
+        settings={settings}
+        embeddingProfiles={[]}
+        onChanged={onChanged}
+      />
+    ),
+    container,
+  );
+
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Rebuild: paused (embedding outcome unconfirmed)."),
+  );
+  expect(operations.previewMemoryRebuild).toHaveBeenCalledWith({
+    memoryProviderId: "memory.rebuild",
+    memoryScopeId: "research",
+    expectedSettingsRevision: "revision-1",
+  });
+  expect(container.textContent).toContain("will not repeat model work automatically");
+  expect(container.querySelector('[role="progressbar"]')).toBeNull();
+  expect(container.textContent).not.toContain("Approve and rebuild collection");
+
+  vi.mocked(operations.memoryRebuildStatus).mockResolvedValueOnce({
+    jobId: JOB,
+    jobState: "cancelled",
+    authorizationState: "invalidated",
+    pausedReason: null,
+  });
+  vi.mocked(operations.previewMemoryRebuild).mockResolvedValueOnce({
+    ...preview,
+    latestJobId: JOB,
+  });
+
+  button("Cancel rebuild").click();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Approve and rebuild collection"),
+  );
+  expect(operations.cancelMemoryRebuild).toHaveBeenCalledWith(JOB, expect.any(String));
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain("Rebuild: cancelled.");
+
+  vi.mocked(operations.memoryRebuildStatus).mockResolvedValueOnce({
+    jobId: FRESH_JOB,
+    jobState: "completed",
+    authorizationState: "invalidated",
+    pausedReason: null,
+  });
+  vi.mocked(operations.previewMemoryRebuild).mockResolvedValueOnce({
+    ...preview,
+    resultState: "compatible",
+    sourceModelId: "new",
+    latestJobId: FRESH_JOB,
+  });
+
+  button("Approve and rebuild collection").click();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("no rebuild is needed"),
+  );
+  expect(operations.startMemoryRebuild).toHaveBeenCalledWith({
+    memoryProviderId: "memory.rebuild",
+    memoryScopeId: "research",
+    expectedSettingsRevision: "revision-1",
+    approvalDigest: DIGEST,
+    actionId: expect.any(String),
+  });
+  expect(container.textContent).toContain("Rebuild: completed.");
+  expect(onChanged).toHaveBeenCalledTimes(2);
+});
+
+test("unconfirmed native index distinguishes waiting vs verifying, runs Check again once on double-click, and preserves Cancel", async () => {
+  const onChanged = vi.fn();
+  let resolveCheck!: (value: {
+    failure: never;
+    resolved: boolean;
+    resolutionEventId: string | null;
+    detail: string;
+  }) => void;
+  const checkPromise = new Promise<{
+    failure: never;
+    resolved: boolean;
+    resolutionEventId: string | null;
+    detail: string;
+  }>((resolve) => {
+    resolveCheck = resolve;
+  });
+
+  const operationalFailures: OperationalFailureOperations = {
+    readOperationalStatus: vi.fn(),
+    readOperationalFailureHistory: vi.fn(),
+    acknowledgeReportingGap: vi.fn(),
+    requestOperationalRecovery: vi.fn().mockReturnValue(checkPromise),
+  };
+  const operations: MemoryRebuildOperations = {
+    previewMemoryRebuild: vi.fn().mockResolvedValue({ ...preview, latestJobId: JOB }),
+    startMemoryRebuild: vi.fn(),
+    memoryRebuildStatus: vi.fn().mockResolvedValue({
+      jobId: JOB,
+      jobState: "running",
+      authorizationState: "active",
+      pausedReason: "memory_index_unconfirmed",
+      verificationState: "waiting",
+      operationalFailureId: "failure-index-1",
+      operationalFailureRevision: 2,
+      operationalRecoveryActionId: "check_memory_native_step",
+      operationalPendingRecovery: null,
+      operationalLastCheckStatus: null,
+    }),
+    cancelMemoryRebuild: vi.fn().mockResolvedValue(undefined),
+  };
+  const settings: PluginSettingsOperations = {
+    listPluginSettings: vi
+      .fn()
+      .mockResolvedValue({ limit: 100, returnedCount: 1, snapshots: [saved] }),
+    replacePluginSettings: vi.fn().mockResolvedValue(saved),
+  };
+  const container = document.createElement("div");
+  document.body.append(container);
+  dispose = render(
+    () => (
+      <SystemMemoryCollectionsPanel
+        collections={[
+          {
+            pluginId: "memory.plugin",
+            providerId: "memory.rebuild",
+            scopeId: "default",
+            profileNames: ["My agent"],
+          },
+        ]}
+        operations={operations}
+        operationalFailures={operationalFailures}
+        settings={settings}
+        embeddingProfiles={[]}
+        onChanged={onChanged}
+      />
+    ),
+    container,
+  );
+
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Rebuild: waiting for verification."),
+  );
+  expect(container.textContent).toContain(
+    "The new index hasn’t been confirmed. Your current index is still in use.",
+  );
+  expect(container.textContent).not.toContain("will not repeat model work automatically");
+  expect(container.querySelector('[role="progressbar"]')).toBeNull();
+  expect(button("Cancel rebuild").disabled).toBe(false);
+
+  // Double-click Check again -> active verification state and exactly ONE recovery request.
+  const checkBtn = button("Check again");
+  checkBtn.click();
+  checkBtn.click();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Rebuild: checking index."),
+  );
+  expect(container.querySelector('[role="progressbar"]')).not.toBeNull();
+  expect(operationalFailures.requestOperationalRecovery).toHaveBeenCalledTimes(1);
+  expect(operationalFailures.requestOperationalRecovery).toHaveBeenCalledWith({
+    failureId: "failure-index-1",
+    actionId: "check_memory_native_step",
+    expectedRevision: 2,
+    requestId: expect.any(String),
+  });
+
+  // Inconclusive check keeps waiting state, shows feedback, and keeps Check again + Cancel available.
+  vi.mocked(operations.memoryRebuildStatus).mockResolvedValueOnce({
+    jobId: JOB,
+    jobState: "running",
+    authorizationState: "active",
+    pausedReason: "memory_index_unconfirmed",
+    verificationState: "waiting",
+    operationalFailureId: "failure-index-1",
+    operationalFailureRevision: 4,
+    operationalRecoveryActionId: "check_memory_native_step",
+    operationalPendingRecovery: null,
+    operationalLastCheckStatus: "inconclusive",
+  });
+  resolveCheck({
+    failure: {} as never,
+    resolved: false,
+    resolutionEventId: null,
+    detail: "The new index hasn’t been confirmed. Your current index is still in use.",
+  });
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Rebuild: waiting for verification."),
+  );
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  expect(button("Check again").disabled).toBe(false);
+  expect(button("Cancel rebuild").disabled).toBe(false);
+
+  // Next Check again succeeds -> clears warning and resumes normal running/completed rebuild.
+  vi.mocked(operationalFailures.requestOperationalRecovery).mockResolvedValueOnce({
+    failure: {} as never,
+    resolved: true,
+    resolutionEventId: "evt-resolved-1",
+    detail: "Recovery completed.",
+  });
+  vi.mocked(operations.memoryRebuildStatus).mockResolvedValueOnce({
+    jobId: JOB,
+    jobState: "completed",
+    authorizationState: "invalidated",
+    pausedReason: null,
+    verificationState: null,
+    operationalFailureId: null,
+    operationalFailureRevision: null,
+    operationalRecoveryActionId: null,
+    operationalPendingRecovery: null,
+    operationalLastCheckStatus: null,
+  });
+  vi.mocked(operations.previewMemoryRebuild).mockResolvedValueOnce({
+    ...preview,
+    resultState: "compatible",
+    sourceModelId: "new",
+    latestJobId: JOB,
+  });
+  button("Check again").click();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Rebuild: completed."),
+  );
+  expect(operations.startMemoryRebuild).not.toHaveBeenCalled();
+  expect(operationalFailures.requestOperationalRecovery).toHaveBeenCalledTimes(2);
+});
+
+test("table and grant unconfirmed steps render step-specific copy and Check recovery outcome when pending", async () => {
+  const operationalFailures: OperationalFailureOperations = {
+    readOperationalStatus: vi.fn(),
+    readOperationalFailureHistory: vi.fn(),
+    acknowledgeReportingGap: vi.fn(),
+    requestOperationalRecovery: vi.fn().mockResolvedValue({
+      failure: {} as never,
+      resolved: false,
+      resolutionEventId: null,
+      detail: "Still unconfirmed.",
+    }),
+  };
+  const operations: MemoryRebuildOperations = {
+    previewMemoryRebuild: vi.fn().mockResolvedValue({ ...preview, latestJobId: JOB }),
+    startMemoryRebuild: vi.fn(),
+    memoryRebuildStatus: vi.fn().mockResolvedValue({
+      jobId: JOB,
+      jobState: "running",
+      authorizationState: "active",
+      pausedReason: "memory_layout_table_unconfirmed",
+      verificationState: "verifying",
+      operationalFailureId: "failure-table-1",
+      operationalFailureRevision: 3,
+      operationalRecoveryActionId: "check_memory_native_step",
+      operationalPendingRecovery: {
+        requestId: "pending-req-1",
+        actionId: "check_memory_native_step",
+        expectedRevision: 2,
+      },
+      operationalLastCheckStatus: null,
+    }),
+    cancelMemoryRebuild: vi.fn().mockResolvedValue(undefined),
+  };
+  const settings: PluginSettingsOperations = {
+    listPluginSettings: vi
+      .fn()
+      .mockResolvedValue({ limit: 100, returnedCount: 1, snapshots: [saved] }),
+    replacePluginSettings: vi.fn().mockResolvedValue(saved),
+  };
+  const container = document.createElement("div");
+  document.body.append(container);
+  dispose = render(
+    () => (
+      <SystemMemoryCollectionsPanel
+        collections={[
+          {
+            pluginId: "memory.plugin",
+            providerId: "memory.rebuild",
+            scopeId: "default",
+            profileNames: ["My agent"],
+          },
+        ]}
+        operations={operations}
+        operationalFailures={operationalFailures}
+        settings={settings}
+        embeddingProfiles={[]}
+      />
+    ),
+    container,
+  );
+
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Rebuild: checking layout table."),
+  );
+  expect(container.textContent).toContain(
+    "The new layout table hasn’t been confirmed. Your current index is still in use.",
+  );
+  expect(button("Check again").disabled).toBe(true);
+  button("Check recovery outcome").click();
+  await vi.waitFor(() =>
+    expect(operationalFailures.requestOperationalRecovery).toHaveBeenCalledWith({
+      failureId: "failure-table-1",
+      actionId: "check_memory_native_step",
+      expectedRevision: 2,
+      requestId: "pending-req-1",
+    }),
+  );
 });

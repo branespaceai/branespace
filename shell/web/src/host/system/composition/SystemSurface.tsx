@@ -8,7 +8,8 @@ export type { SystemSection } from "./SystemTabs";
 import type { NativeStatsOperations } from "../../../contracts/statistics/tokenUsage";
 import type { AgentDebuggerOperations } from "../../../contracts/agents/agentDebugger";
 import { Button, Tabs } from "@brane-uikit";
-import type { MemoryRebuildOperations } from "../../../contracts/memory/memoryRebuild";
+import type { MemoryCollectionNavigationTarget, MemoryRebuildOperations } from "../../../contracts/memory/memoryRebuild";
+import type { OperationalFailureOperations } from "../../../bridge/operational/types";
 import {
   For,
   Show,
@@ -96,7 +97,8 @@ export interface SystemSectionRequest {
   readonly profileDetails?: FunctionToolProfileDetailsRequest;
   readonly routingDetails?: RoutingProfileDetailsRequest;
   readonly pluginId?: string;
-  readonly profileCategory?: "run" | "contracts";
+  readonly profileCategory?: "run" | "contracts" | "memory";
+  readonly memoryCollectionTarget?: MemoryCollectionNavigationTarget;
   readonly permissionCategory?: "query" | "maintenance";
   readonly setupProfileRequest?: SetupProfileRequest;
   readonly routeRequest?: RelevanceRouteNavigationRequest;
@@ -127,6 +129,7 @@ interface SystemSurfaceProps {
   reconcileManagedRuntime?: ManagedRuntimeReconciler;
   pluginSettings: PluginSettingsOperations | undefined;
   memoryRebuilds?: MemoryRebuildOperations;
+  operationalFailures?: OperationalFailureOperations;
   compositionPresets?: OnboardingOperations;
   agenticHost?: AgenticHostOperations;
   runControls?: RunRequestControlsSource;
@@ -190,7 +193,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [activationConfirmation, setActivationConfirmation] =
     createSignal<string>();
   const [pluginDetailsRequest, setPluginDetailsRequest] = createSignal<{ id: number; pluginId: string }>();
-  const [profileCategoryRequest, setProfileCategoryRequest] = createSignal<{ category: "run" | "contracts" }>();
+  const [profileCategoryRequest, setProfileCategoryRequest] = createSignal<{ id?: number; category: "run" | "contracts" | "memory" }>();
+  const [memoryCollectionRequest, setMemoryCollectionRequest] = createSignal<{ id: number; target: MemoryCollectionNavigationTarget }>();
   const [skillsRequest, setSkillsRequest] = createSignal<number>();
   let systemSequence = 0;
   let queryController: AbortController | undefined;
@@ -238,7 +242,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
       setSection(request.section);
       setPluginDetailsRequest(request.section === "plugins" && request.pluginId
         ? { id: ++pluginDetailsRequestId, pluginId: request.pluginId } : undefined);
-      if (request.profileCategory) setProfileCategoryRequest({ category: request.profileCategory });
+      if (request.profileCategory) setProfileCategoryRequest({ id: request.id, category: request.profileCategory });
+      setMemoryCollectionRequest(request.section === "profiles" && request.memoryCollectionTarget
+        ? { id: request.id, target: request.memoryCollectionTarget } : undefined);
     }
   });
 
@@ -916,6 +922,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           runControls={props.runControls}
           runControlOperations={props.runControlOperations}
           categoryRequest={profileCategoryRequest()}
+          memoryCollectionRequest={memoryCollectionRequest()}
           onOpenRunControls={props.onOpenRunControls}
           onOpenConnectionTools={target => {
             setConnectionProfileRequest(undefined);
@@ -931,6 +938,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           routingDetailsRequest={props.visible !== false && section() === "profiles" && props.sectionRequest?.id !== consumedProfileDetailsRequest() && props.sectionRequest?.routingDetails
             ? { id: String(props.sectionRequest.id), target: props.sectionRequest.routingDetails } : undefined}
           memoryRebuilds={props.memoryRebuilds}
+          operationalFailures={props.operationalFailures}
           pluginSettings={props.pluginSettings}
           settingsCatalog={settingsCatalog()}
           profiles={profiles()}
