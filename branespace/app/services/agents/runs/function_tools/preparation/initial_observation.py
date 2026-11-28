@@ -3,6 +3,7 @@
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.runtime.storage.managed_history import has_native_phase_reader
 from branespace.app.services.agents.tools.authority.binding_observation import (
     _original_dispatch,
@@ -283,7 +284,9 @@ def require_consent_for_turn(
         return
     if not joined:
         consent.require_current(now=now)
-    with ExitStack() as resources:
+    # Tool approval can hold presenter custody while it writes. Reserve the
+    # same callback lane before a consent writer can visit that presenter.
+    with plugin_runtime_callback_gate(), ExitStack() as resources:
         if has_native_phase_reader(provider):
             owner = resources.enter_context(
                 provider.phase_session(expected_history=consent.computer._storage_history)
@@ -380,6 +383,7 @@ def owned_initial_observation(inputs):
         profile, readiness = inputs["profile"], []
         history = profile.agent.generation._publication_metadata.history
         with (
+            plugin_runtime_callback_gate(),
             provider.phase_session(expected_history=history) as owner,
             owner.transaction() as (session, scope),
             bind_initial_prompt_observations(profile, inputs.get("_conversation_source"), session),

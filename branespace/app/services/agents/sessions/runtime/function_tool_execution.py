@@ -55,6 +55,7 @@ def fail_unpublished_function_tool_turn(
     context_permission_required=False,
     context_storage_busy=False,
     initial_storage_check_failed=False,
+    initial_storage_busy=False,
 ):
     """Close a failed launch once, preserving any Run that already exists."""
     home = service._app_home
@@ -95,6 +96,8 @@ def fail_unpublished_function_tool_turn(
         if context_permission_required
         else "function_tool_context_storage_busy"
         if context_storage_busy
+        else "function_tool_initial_storage_busy"
+        if initial_storage_busy
         else "function_tool_initial_storage_check_failed"
         if initial_storage_check_failed
         else "function_tool_initial_unavailable",
@@ -112,7 +115,7 @@ def fail_unpublished_function_tool_turn(
                 "The Agent could not start because local storage was busy. "
                 "Your message was saved. Send it again when you’re ready."
             )
-            if context_storage_busy
+            if context_storage_busy or initial_storage_busy
             else (
                 "Core stopped this attempt because an internal startup storage check failed. "
                 "No Agent Run was created. Your message remains saved; it was not retried."

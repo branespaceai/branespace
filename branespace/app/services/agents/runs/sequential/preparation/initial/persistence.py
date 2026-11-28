@@ -13,7 +13,13 @@ from branespace.app.runtime.storage.selection import (
     select_core_storage,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.storage import (
+    ChallengePreparationAdmissionExhausted,
+)
+from branespace.app.services.agents.runs.sequential.preparation.initial.storage import (
     challenge_writer as _challenge_writer,
+)
+from branespace.app.services.agents.runs.sequential.preparation.initial.storage import (
+    preparation_writer as _preparation_writer,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.storage import (
     require_challenge_cleanup as _require_challenge_cleanup,
@@ -60,6 +66,12 @@ class SequentialRunInitialChallengePersistenceUnavailableError(RuntimeError):
 
 class SequentialRunInitialChallengePersistenceOutcomeUnknownError(RuntimeError):
     """A challenge commit or its cleanup could not be acknowledged."""
+
+
+class SequentialRunInitialChallengeStorageBusy(
+    SequentialRunInitialChallengePersistenceUnavailableError
+):
+    """The preparation writer remained busy before any challenge could be written."""
 
 
 class SequentialRunInitialChallengeStorageCheckFailed(
@@ -166,7 +178,10 @@ def prepare_durable_sequential_run_challenge(
         exact = revalidate_sequential_run_supervised_challenge(challenge)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
             raise ValueError("challenge preparation requires prepared state.")
-        with _challenge_writer(provider, expected_history) as (session, scope):
+        with _preparation_writer(provider, expected_history) as (
+            session,
+            scope,
+        ):
             store = session.sequential_challenges
             result = store.prepare(
                 scope=scope,
@@ -179,7 +194,9 @@ def prepare_durable_sequential_run_challenge(
             elif result.challenge is not None or store.get(exact.challenge_id) is not None:
                 raise ValueError("refused challenge unexpectedly became durable.")
         return result
-    except TransactionOutcomeUnknownError:
+    except ChallengePreparationAdmissionExhausted as error:
+        raise SequentialRunInitialChallengeStorageBusy from error
+    except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
     except Exception:
         raise SequentialRunInitialChallengePersistenceUnavailableError from None
@@ -650,6 +667,7 @@ __all__ = (
     "SequentialRunCliChallengeDecisionReceipt",
     "SequentialRunInitialChallengePersistenceOutcomeUnknownError",
     "SequentialRunInitialChallengePersistenceUnavailableError",
+    "SequentialRunInitialChallengeStorageBusy",
     "SequentialRunInitialChallengeStorageCheckFailed",
     "SequentialRunImplicitChallengeDecisionReceipt",
     "SequentialRunWebChallengeDecisionReceipt",

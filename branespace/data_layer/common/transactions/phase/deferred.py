@@ -488,6 +488,14 @@ class DeferredStorageSession:
         finally:
             self._entered = False
 
+    @property
+    def closed_cleanup_confirmed(self) -> bool:
+        """Report native cleanup of this finished owner without exposing its session."""
+        if not self._closed or self._entered or self._thread != get_ident():
+            return False
+        receipt = getattr(self._session, "_fact_cleanup_receipt", None)
+        return getattr(receipt, "confirmed", False) is True
+
     def close(self):
         self._closed = True
         if self._current_confirmation is not None:

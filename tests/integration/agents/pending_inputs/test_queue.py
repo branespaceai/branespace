@@ -223,6 +223,12 @@ class PendingInputTests(unittest.TestCase):
         )
 
     def test_held_queue_projects_approval_expiry_from_its_linked_turn(self):
+        self.assert_held_turn_reason("computer_operation_approval_expired")
+
+    def test_held_queue_projects_startup_storage_contention_from_its_linked_turn(self):
+        self.assert_held_turn_reason("function_tool_initial_storage_busy")
+
+    def assert_held_turn_reason(self, reason_code):
         first = self.enqueue()
         self.enqueue("Next in line")
         claimed = self.inputs.claim(self.session_id)
@@ -244,21 +250,16 @@ class PendingInputTests(unittest.TestCase):
             claimed=turn,
             generation_id=generation,
             outcome_unknown=False,
-            reason_code="computer_operation_approval_expired",
-            reason="The approval expired.",
+            reason_code=reason_code,
+            reason="The request stopped.",
         )
         snapshot = self.inputs.snapshot(self.session_id)
         self.assertTrue(snapshot["control"]["paused"])
         self.assertIsNone(self.inputs.claim(self.session_id))
         items = {item["input_id"]: item for item in snapshot["items"]}
         self.assertEqual(items[first.input_id]["state"], "held")
-        self.assertEqual(items[first.input_id]["reason"], "computer_operation_approval_expired")
-        self.assertEqual(
-            [item["reason"] for item in items.values()].count(
-                "computer_operation_approval_expired"
-            ),
-            1,
-        )
+        self.assertEqual(items[first.input_id]["reason"], reason_code)
+        self.assertEqual([item["reason"] for item in items.values()].count(reason_code), 1)
 
     def test_acceptance_links_in_same_transaction_and_cancel_pauses_remaining(self):
         first = self.enqueue()

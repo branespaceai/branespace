@@ -134,6 +134,7 @@ describe("Core-owned prompt queue", () => {
   it.each([
     ["routing_unavailable", "Router unavailable", "before choosing a destination"],
     ["profile_preparation_storage_busy", "Storage busy", "before starting this turn"],
+    ["function_tool_initial_storage_busy", "Storage busy", "before the Agent could start"],
     ["routing_target_storage_busy", "Storage busy", "It did not start a turn"],
     ["routing_storage_busy", "Storage busy", "waiting for database access"],
   ])("shows the routing hold %s with a way to reuse the prompt", async (reason, label, explanation) => {

@@ -219,6 +219,12 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
             self.assertNotIn("storage was busy", fail.call_args.kwargs["reason"])
 
     def test_initial_storage_check_detail_never_overrides_unknown_or_existing_run(self):
+        self.assert_guarded_initial_storage_detail(initial_storage_check_failed=True)
+
+    def test_initial_storage_busy_never_overrides_unknown_or_existing_run(self):
+        self.assert_guarded_initial_storage_detail(initial_storage_busy=True)
+
+    def assert_guarded_initial_storage_detail(self, **detail):
         for unknown, bound_run in ((True, False), (False, True)):
             retained = (
                 replace(
@@ -237,13 +243,14 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
                 patch.object(self.f.sessions, "fail_turn") as fail,
             ):
                 fail_unpublished_function_tool_turn(
-                    self.f.sessions, self.turn, unknown=unknown, initial_storage_check_failed=True
+                    self.f.sessions, self.turn, unknown=unknown, **detail
                 )
             self.assertTrue(fail.call_args.kwargs["outcome_unknown"])
             self.assertEqual(
                 fail.call_args.kwargs["reason_code"], "function_tool_turn_outcome_unknown"
             )
             self.assertNotIn("No Agent Run", fail.call_args.kwargs["reason"])
+            self.assertNotIn("Send it again", fail.call_args.kwargs["reason"])
 
     def test_context_writer_checks_the_full_profile_once_through_its_web_roles(self):
         append = SQLiteEventStore.append
@@ -318,6 +325,34 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
 
 
 class FunctionToolWebPermissionFailureTests(unittest.TestCase):
+    def test_hosted_initial_writer_busy_after_acceptance_leaves_no_run_or_effect(self):
+        host = fixture.FunctionToolHostedWebTurnTests()
+        self.addCleanup(host.doCleanups)
+        host.setUp()
+        with patch.object(
+            initial_owner,
+            "prepare_durable_sequential_run_challenge",
+            side_effect=initial_owner.SequentialRunInitialChallengeStorageBusy,
+        ) as persist:
+            submitted = host.hosted.submit(**host.surface)
+            current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
+            while current.state == "preparing":
+                current = host.hosted.wait_for_initial(
+                    after_revision=current.revision, wait_ms=30_000, **host.surface
+                )
+        persist.assert_called_once()
+        self.assertEqual(current.state, "unavailable")
+        turn = host.f.sessions.get_session(session_id=host.f.session_id).turns[-1]
+        self.assertEqual(turn.turn_id, submitted.turn.turn_id)
+        self.assertEqual(turn.state, "failed")
+        self.assertEqual(turn.reason_code, "function_tool_initial_storage_busy")
+        self.assertIsNone(turn.run_id)
+        self.assertIsNone(turn.job_id)
+        self.assertIsNone(turn.agent_run_invocation_id)
+        self.assertEqual(host.h.store.list_jobs(), host.before_jobs)
+        self.assertEqual(host.h.requests(), [])
+        self.assertFalse(host.h.computer_calls.exists())
+
     def test_hosted_owner_retains_initial_storage_check_failure_in_canonical_turn(self):
         host = fixture.FunctionToolHostedWebTurnTests()
         self.addCleanup(host.doCleanups)

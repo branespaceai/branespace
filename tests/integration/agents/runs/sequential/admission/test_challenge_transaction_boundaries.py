@@ -7,12 +7,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from pathlib import Path
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as persistence,
 )
+from branespace.data_layer.common.transactions.phase.deferred import DeferredStorageSession
+from branespace.data_layer.sqlite.agents.challenges.store import SQLiteSequentialRunChallengeStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -23,6 +25,11 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     sequential_run_cli_approval_phrase,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionCommitOutcomeUnknownError,
+    TransactionRollbackOutcomeUnknownError,
+)
 from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
     _AFTER_APPROVAL,
     _EXPIRES,
@@ -32,6 +39,156 @@ from tests.integration.agents.runs.sequential.admission.test_initial_challenge i
 
 
 class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
+    def _unwritten_challenge(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        fixture = _prepared_fixture(Path(directory), resources=self.enterContext(ExitStack()))
+        challenge = fixture.prepared.challenge
+        assert challenge is not None
+        _delete_challenge(fixture.app_home, challenge.challenge_id)
+        self.enterContext(
+            patch.object(persistence, "_transaction_utc_timestamp", return_value=_ISSUED)
+        )
+        return dict(
+            app_home=fixture.app_home,
+            storage_provider=fixture.storage_provider,
+            now=_ISSUED,
+            challenge=challenge,
+        )
+
+    def _read_challenge(self, arguments):
+        return persistence.read_durable_sequential_run_challenge(
+            app_home=arguments["app_home"],
+            storage_provider=arguments["storage_provider"],
+            challenge_id=arguments["challenge"].challenge_id,
+        )
+
+    def _observe_admission(self, refusals):
+        # Intercept the provider boundary before it opens any transaction.
+        admit = DeferredStorageSession.admitted_transaction
+        attempts = Mock(side_effect=[TransactionAdmissionBusy() for _ in range(refusals)] + [None])
+
+        def enter(owner, **options):
+            attempts()
+            return admit(owner, **options)
+
+        self.enterContext(patch.object(DeferredStorageSession, "admitted_transaction", enter))
+        return attempts
+
+    @staticmethod
+    def _watch_prepare(side_effect=None):
+        return patch.object(
+            SQLiteSequentialRunChallengeStore,
+            "prepare",
+            autospec=True,
+            side_effect=side_effect or SQLiteSequentialRunChallengeStore.prepare,
+        )
+
+    def test_prepare_retries_one_writer_refusal_before_persisting_once(self) -> None:
+        arguments = self._unwritten_challenge()
+        attempts = self._observe_admission(refusals=1)
+        prepare = self.enterContext(self._watch_prepare())
+        result = persistence.prepare_durable_sequential_run_challenge(**arguments)
+        self.assertEqual(attempts.call_count, 2)
+        prepare.assert_called_once()
+        self.assertEqual(result.challenge, arguments["challenge"])
+        self.assertEqual(self._read_challenge(arguments), result.challenge)
+
+    def test_prepare_reports_two_writer_refusals_without_persisting(self) -> None:
+        arguments = self._unwritten_challenge()
+        attempts = self._observe_admission(refusals=2)
+        prepare = self.enterContext(self._watch_prepare())
+        with self.assertRaises(persistence.SequentialRunInitialChallengeStorageBusy):
+            persistence.prepare_durable_sequential_run_challenge(**arguments)
+        self.assertEqual(attempts.call_count, 2)
+        prepare.assert_not_called()
+        self.assertIsNone(self._read_challenge(arguments))
+
+    def test_prepare_never_retries_contention_inside_the_writer_body(self) -> None:
+        arguments = self._unwritten_challenge()
+        insert = SQLiteSequentialRunChallengeStore.prepare
+
+        def fail_after_insert(store, **options):
+            insert(store, **options)
+            raise TransactionAdmissionBusy("inner operation refused after challenge insert")
+
+        attempts = self._observe_admission(refusals=0)
+        prepare = self.enterContext(self._watch_prepare(fail_after_insert))
+        with self.assertRaises(
+            persistence.SequentialRunInitialChallengePersistenceUnavailableError
+        ) as raised:
+            persistence.prepare_durable_sequential_run_challenge(**arguments)
+        self.assertNotIsInstance(
+            raised.exception, persistence.SequentialRunInitialChallengeStorageBusy
+        )
+        attempts.assert_called_once()
+        prepare.assert_called_once()
+        self.assertIsNone(self._read_challenge(arguments))
+
+    def test_prepare_never_replays_after_unconfirmed_commit_or_cleanup(self) -> None:
+        from branespace.app.services.agents.runs.sequential.preparation.initial import storage
+
+        original = SQLiteUnitOfWork._execute_owned_transaction
+
+        def lose_commit_acknowledgement(unit, statement):
+            result = original(unit, statement)
+            if statement == "COMMIT":
+                raise TransactionCommitOutcomeUnknownError("injected lost commit acknowledgement")
+            return result
+
+        for failed_boundary in ("admission_rollback", "refusal_cleanup", "commit", "cleanup"):
+            with self.subTest(boundary=failed_boundary), ExitStack() as faults:
+                arguments = self._unwritten_challenge()
+                if failed_boundary == "admission_rollback":
+                    error = TransactionRollbackOutcomeUnknownError("admission rollback unconfirmed")
+                    error.__cause__ = TransactionAdmissionBusy("original contention")
+                    admission = faults.enter_context(
+                        patch.object(
+                            DeferredStorageSession, "admitted_transaction", side_effect=error
+                        )
+                    )
+                elif failed_boundary == "refusal_cleanup":
+                    admission = faults.enter_context(
+                        patch.object(
+                            DeferredStorageSession,
+                            "admitted_transaction",
+                            side_effect=TransactionAdmissionBusy,
+                        )
+                    )
+                    faults.enter_context(
+                        patch.object(DeferredStorageSession, "closed_cleanup_confirmed", False)
+                    )
+                elif failed_boundary == "commit":
+                    faults.enter_context(
+                        patch.object(
+                            SQLiteUnitOfWork,
+                            "_execute_owned_transaction",
+                            lose_commit_acknowledgement,
+                        )
+                    )
+                else:
+                    faults.enter_context(
+                        patch.object(
+                            storage,
+                            "require_challenge_cleanup",
+                            side_effect=TransactionAdmissionBusy(
+                                "injected postcommit cleanup failure"
+                            ),
+                        )
+                    )
+                prepare = faults.enter_context(self._watch_prepare())
+                with self.assertRaises(
+                    persistence.SequentialRunInitialChallengePersistenceOutcomeUnknownError
+                ):
+                    persistence.prepare_durable_sequential_run_challenge(**arguments)
+                if failed_boundary in ("admission_rollback", "refusal_cleanup"):
+                    admission.assert_called_once()
+                    prepare.assert_not_called()
+                    expected = None
+                else:
+                    prepare.assert_called_once()
+                    expected = arguments["challenge"]
+            self.assertEqual(self._read_challenge(arguments), expected)
+
     def test_prepare_crossing_expiry_under_write_lock_rolls_back_without_row(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             fixture = _prepared_fixture(Path(temporary), resources=resources)

@@ -223,7 +223,8 @@ class PendingInputs:
             and turn.state == "failed"
             and (
                 turn.reason_code in COMPUTER_OPERATION_STOP_REASONS
-                or turn.reason_code == "function_tool_initial_approval_expired"
+                or turn.reason_code
+                in {"function_tool_initial_approval_expired", "function_tool_initial_storage_busy"}
             )
         ):
             payload["reason"] = turn.reason_code

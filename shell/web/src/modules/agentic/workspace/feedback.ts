@@ -6,6 +6,8 @@ import { clearNode, element } from "./view";
 
 export function turnInterruption(reason: string | null) {
   switch (reason) {
+    case "function_tool_initial_storage_busy":
+      return { label: "Storage busy", explanation: "Your prompt was saved. Local storage was busy before the Agent could start. You can submit the prompt again." };
     case "function_tool_initial_approval_expired":
       return { label: "Approval expired", explanation: "The approval expired before the request started. Send it again when you’re ready to approve." };
     case "computer_operation_approval_expired":
@@ -24,7 +26,8 @@ export function approvalDeadline(expiresAt: string): string {
 
 export function canReuseStoppedPrompt(turn: AgentSessionTurn): boolean {
   return turn.state === "failed" && !turn.submittedContentError && turn.submittedTextBlocks.some(text => text.trim()) &&
-    (turnInterruption(turn.reasonCode) !== undefined || turn.reasonCode === "function_tool_run_failed");
+    (turnInterruption(turn.reasonCode) !== undefined ||
+      turn.reasonCode === "function_tool_run_failed" || turn.reasonCode === "function_tool_initial_unavailable");
 }
 
 export function appendTechnicalFact(

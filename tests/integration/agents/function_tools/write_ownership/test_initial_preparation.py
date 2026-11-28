@@ -1,19 +1,25 @@
 """The closed initial-consent preparation owns one coherent metadata read."""
 
 import sys
+import threading
 import unittest
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from functools import wraps
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.plugins import snapshot_imports
 from branespace.app.services.agents.runs.function_tools.preparation import initial
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     PreparedFunctionToolProfile,
 )
 from branespace.data_layer.common.transactions.connections import ConnectionOwner
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from tests.integration.agents.function_tools.remote_storage import test_launch
 from tests.integration.agents.function_tools.write_ownership.read_preparation import (
     active_read,
@@ -99,6 +105,81 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
         ):
             self.assertEqual(tuple(job.id for job in session.runtime.list_jobs()), self.jobs_before)
             self.assertEqual(session.turns.get(self.turn.turn_id), self.turn)
+
+    def test_web_initial_writers_allow_a_concurrent_presenter_to_commit(self):
+        prepared, inputs, _ = self.prepare()
+        with self.subTest(writer="joined"), self._concurrent_tool_presenter(prepared):
+            consent = initial._prepare_initial_consent(**inputs)
+            self.assertEqual(consent.binding, prepared.binding)
+        with self.subTest(writer="standalone"), self._concurrent_tool_presenter(prepared):
+            _initial_observation().require_consent_for_turn(prepared, expected=self.turn, now=None)
+
+    @contextmanager
+    def _concurrent_tool_presenter(self, prepared):
+        presenter = prepared.computer._web_presenter_context_for_operation_approval()
+        registry = presenter.registry
+        job_id = str(uuid4())
+        child = registry.issue_tool_operation_session(
+            parent=presenter.session, job_id=job_id, expires_at=presenter.session.expires_at
+        )
+        binding = registry.resolve_tool_operation_session(
+            job_id=job_id, presenter_session_id=child.presenter_session_id
+        )
+        main_thread = threading.get_ident()
+        selected_database = database_path(self.case.sessions.app_home)
+
+        holding, approaching = threading.Event(), threading.Event()
+
+        class ObservedLock:
+            def __init__(self, lock):
+                self.lock = lock
+
+            def __enter__(self):
+                if threading.get_ident() == main_thread:
+                    approaching.set()
+                return self.lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self.lock.__exit__(*exc)
+
+        def write_event():
+            holding.set()
+            self.assertTrue(approaching.wait(5))
+            with (
+                closing(
+                    connect_existing_database(selected_database, busy_timeout_ms=250)
+                ) as connection,
+                SQLiteUnitOfWork(connection).transaction(),
+            ):
+                return SQLiteEventStore(connection).append(
+                    source="fixture.presenter",
+                    event_type="fixture.presenter.committed",
+                    actor_id=None,
+                    payload={},
+                )
+
+        def concurrent_tool():
+            with snapshot_imports.plugin_runtime_callback_gate():
+                return registry.run_while_tool_operation_session_active(
+                    job_id=job_id, binding=binding, operation=write_event
+                )
+
+        with (
+            ThreadPoolExecutor(1) as pool,
+            patch.object(registry, "_lock", ObservedLock(registry._lock)),
+            patch.object(
+                snapshot_imports,
+                "_PLUGIN_RUNTIME_IMPORT_LOCK",
+                ObservedLock(snapshot_imports._PLUGIN_RUNTIME_IMPORT_LOCK),
+            ),
+        ):
+            tool = pool.submit(concurrent_tool)
+            self.assertTrue(holding.wait(5))
+            try:
+                yield
+            finally:
+                approaching.set()
+            self.assertEqual(tool.result(5).event_type, "fixture.presenter.committed")
 
     def test_web_initial_writer_reads_committed_cancellation(self):
         _, inputs, _ = self.prepare()

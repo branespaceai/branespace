@@ -29,6 +29,9 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.activit
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.live_cancellation import (
     _SequentialAgentRunLiveCancellationControl,
 )
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
+    SequentialRunInitialChallengeStorageBusy,
+)
 from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
     report_run_failure,
 )
@@ -675,6 +678,8 @@ class FunctionToolWebTurn:
                         ),
                         context_storage_busy=stage == "context"
                         and type(error) is FunctionToolTurnContextStorageBusy,
+                        initial_storage_busy=stage == "initial"
+                        and type(error) is SequentialRunInitialChallengeStorageBusy,
                     )
                 except Exception:
                     unknown = True
@@ -849,6 +854,7 @@ class FunctionToolWebTurn:
         context_permission_required=False,
         context_storage_busy=False,
         initial_storage_check_failed=False,
+        initial_storage_busy=False,
     ):
         with self._condition:
             unapproved_expiry = (
@@ -870,6 +876,7 @@ class FunctionToolWebTurn:
             context_permission_required=context_permission_required,
             context_storage_busy=context_storage_busy,
             initial_storage_check_failed=initial_storage_check_failed,
+            initial_storage_busy=initial_storage_busy,
         )
 
     def _publish(self, state, *, prepare_result=None, turn_id=None):

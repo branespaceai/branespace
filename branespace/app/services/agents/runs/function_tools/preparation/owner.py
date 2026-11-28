@@ -32,6 +32,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.challeng
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceOutcomeUnknownError,
     SequentialRunInitialChallengePersistenceUnavailableError,
+    SequentialRunInitialChallengeStorageBusy,
     SequentialRunInitialChallengeStorageCheckFailed,
     access_durable_sequential_run_challenge,
     apply_cli_sequential_run_challenge_decision_with_receipt,
@@ -669,11 +670,16 @@ def _prepare_initial_run(prepared, *, command_origin):
         if owner is not None:
             owner.close()
         raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN) from None
-    except Exception:
+    except Exception as error:
         if owner is not None:
             owner.close()
             if owner._preparation_written:
                 raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN) from None
+            if (
+                command_origin == "local.http"
+                and type(error) is SequentialRunInitialChallengeStorageBusy
+            ):
+                raise
         raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE) from None
     except BaseException:
         if owner is not None:
