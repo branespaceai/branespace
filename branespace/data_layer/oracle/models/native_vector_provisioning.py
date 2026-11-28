@@ -9,9 +9,6 @@ from branespace.data_layer.oracle.database.locks import session_lock
 from branespace.data_layer.oracle.database.statements import execute
 from branespace.data_layer.oracle.database.statements import row as read_row
 from branespace.data_layer.oracle.database.statements import rows as read_rows
-from branespace.data_layer.oracle.models.native_vector_indexes import (
-    require_hnsw_resource_configuration,
-)
 from branespace.data_layer.oracle.models.native_vector_journal import LayoutJournal
 from branespace.data_layer.oracle.models.native_vector_layout import (
     layout_name,
@@ -365,8 +362,6 @@ def _step(
         if retained is None:
             if present:
                 raise NativeVectorLayoutUnavailable("Native vector object has no retained intent.")
-            if step == "index":
-                require_hnsw_resource_configuration(connection)
             journal.enter(step)
             entered_here = True
         elif retained["completion_event_id"] is not None:

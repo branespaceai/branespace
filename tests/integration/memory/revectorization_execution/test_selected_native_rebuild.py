@@ -7,7 +7,6 @@ from unittest.mock import patch
 from branespace.app.services.memory.revectorizations.execution.driver import (
     _MemoryRevectorizationDriver,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 from tests.integration.memory.revectorization_execution import (
     test_selected_actual_rebuild as selected,
 )
@@ -22,6 +21,7 @@ if ORACLE_AVAILABLE:
     )
     from branespace.data_layer.oracle.database.connection import open_connection
     from branespace.data_layer.oracle.database.statements import execute, row
+    from branespace.data_layer.oracle.models import native_vector_indexes
     from branespace.data_layer.oracle.models import native_vector_provisioning as steps
 
 from tests.integration.memory.revectorization_lifecycle import (
@@ -43,11 +43,11 @@ class OracleNativeActualRebuildTests(selected.OracleActualRebuildTests):
         with patch.object(type(self), "addClassCleanup", self.addCleanup):
             OracleVectorFixture.setUpClass.__func__(type(self))
         super().setUp()
-        revision = CoreStorageRevision(
-            self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest
-        )
         self.native = OracleMemoryNativeVectorLayoutProvisioner(
-            type(self).owner, self.runtime, revision
+            type(self).owner,
+            self.runtime,
+            self.provider.expected_revision,
+            expected_history=self.provider.expected_history,
         )
 
     def remount(self):
@@ -100,11 +100,17 @@ class OracleNativeActualRebuildTests(selected.OracleActualRebuildTests):
 
         with (
             self.target(),
+            patch.object(
+                native_vector_indexes,
+                "hnsw_resource_configuration_ready",
+                wraps=native_vector_indexes.hnsw_resource_configuration_ready,
+            ) as hnsw_check,
             patch.object(self.native, "build_rebuild_index", side_effect=build_index) as index,
             patch.object(self.native, "prepare_rebuild_layout", side_effect=prepare) as maintenance,
         ):
             result = driver.recover_startup()
         self.assertEqual(result.terminal_count, 1, result)
+        hnsw_check.assert_not_called()
         maintenance.assert_called_once()
         index.assert_called_once()
         with open_connection(type(self).owner) as connection:

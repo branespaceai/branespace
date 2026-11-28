@@ -328,28 +328,6 @@ class OracleLayoutPreflightTests(OraclePreconditionFixture, unittest.TestCase):
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
-class OracleRetainedIndexPreflightTests(OraclePreconditionFixture, unittest.TestCase):
-    fail_index = workflows.NativeIndexOutcomeContract.fail_index
-
-    def test_retained_index_completion_does_not_require_new_resource_admission(self):
-        service, authorization, record, failure = self.fail_index(lost_acknowledgement=True)
-        with (
-            patch.object(self.native, "require_hnsw_resource_configuration") as preflight,
-            patch.object(self.native, "execute_ddl") as ddl,
-        ):
-            preflight.side_effect = AssertionError("New resource admission entered")
-            ddl.side_effect = AssertionError("DDL repeated")
-            self.finish(service, authorization)
-        preflight.assert_not_called()
-        ddl.assert_not_called()
-        self.assertTrue(all(step["completion_event_id"] for step in self.steps(record)))
-        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
-        self.assertIsNone(
-            commands.read_active_failure(failure.problem_key, storage_provider=self.storage)
-        )
-
-
-@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleIndexPreflightTests(OraclePreconditionFixture, unittest.TestCase):
     def test_resource_loss_before_index_defers_its_intent_and_keeps_completed_embedding(self):
         self.addCleanup(self.pool, True)

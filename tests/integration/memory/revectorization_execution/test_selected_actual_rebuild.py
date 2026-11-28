@@ -37,7 +37,11 @@ from tests.integration.memory.revectorization_execution.test_selected_workflow i
 from tests.integration.memory.revectorization_lifecycle import (
     test_http_memory_revectorizations as http,
 )
-from tests.integration.relevance.storage.fixture import MySQLVectorFixture, OracleVectorFixture
+from tests.integration.relevance.storage.fixture import (
+    MySQLVectorFixture,
+    OracleVectorFixture,
+    select_initialized_native_provider,
+)
 from tests.integration.substrate.persistence import test_runtime_storage as storage
 from tests.support.memory.revectorization import start as source
 from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
@@ -593,7 +597,12 @@ class PostgreSQLActualRebuildTests(SelectedActualRebuildTests):
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleActualRebuildTests(OracleVectorFixture, SelectedActualRebuildTests):
     setUp = SelectedActualRebuildTests.setUp
-    setup_storage = OracleVectorFixture.setUp
+
+    def setup_storage(self):
+        OracleVectorFixture.setUp(self)
+        self.provider = select_initialized_native_provider(
+            self, self.provider, engine="oracle", identity=self.initialization_identity
+        )
 
     def reopen(self):
         return self.provider

@@ -19,31 +19,36 @@ if ORACLE_AVAILABLE:
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleNativeVectorIndexTests(NativeOracleVectorFixture, unittest.TestCase):
-    def space(self, suffix=""):
+    def space(self):
         return ModelEmbeddingVectorSpace.from_payload(
-            {**vector_space().payload, "model_id": self._testMethodName + suffix}
+            {**vector_space().payload, "model_id": self._testMethodName}
         )
 
     def test_lost_ddl_acknowledgement_reconciles_without_repeating_the_statement(self):
-        for prefix in ("CREATE TABLE", "GRANT SELECT,INSERT", "CREATE VECTOR INDEX"):
-            space = self.space(prefix)
-            calls = []
+        space = self.space()
+        steps = ("CREATE TABLE", "GRANT SELECT,INSERT", "CREATE VECTOR INDEX")
+        calls = []
 
-            def lose(connection, statement, *args, prefix=prefix, calls=calls, **kwargs):
-                result = execute(connection, statement, *args, **kwargs)
-                if statement.startswith(prefix):
-                    calls.append(prefix)
-                    raise RuntimeError("synthetic lost acknowledgement")
-                return result
+        def lose(connection, statement, *args, **kwargs):
+            result = execute(connection, statement, *args, **kwargs)
+            for step in steps:
+                if statement.startswith(step):
+                    calls.append(step)
+                    raise RuntimeError(f"Lost acknowledgement for {step}")
+            return result
 
-            with (
-                patch.object(setup, "execute", side_effect=lose),
-                self.assertRaisesRegex(RuntimeError, "synthetic"),
-            ):
+        with patch.object(setup, "execute", side_effect=lose):
+            for step in steps:
+                with self.assertRaisesRegex(RuntimeError, f"Lost acknowledgement for {step}"):
+                    self.provisioner.configure_message_space(space)
+            with patch.object(
+                setup,
+                "require_hnsw_resource_configuration",
+                wraps=setup.require_hnsw_resource_configuration,
+            ) as preflight:
                 self.provisioner.configure_message_space(space)
-            with patch.object(setup, "execute", side_effect=lose):
-                self.provisioner.configure_message_space(space)
-            self.assertEqual(calls, [prefix])
+        preflight.assert_not_called()
+        self.assertEqual(calls, list(steps))
 
     def test_interrupted_step_without_matching_object_is_not_replayed(self):
         space = self.space()
