@@ -744,6 +744,16 @@ class SummaryCandidateContract:
         self.assertIsNone(cursors[0])
         self.assertGreater(cursors[1], 0)
 
+    def _publish_candidate(self, units, derivations=()):
+        self.begin().publish(
+            units,
+            derivations,
+            self.measurement,
+            budget=self.budget,
+            validate_source=lambda session, scope, _: session.require_participants(scope),
+            require_authority=lambda session, **_: None,
+        )
+
     def test_metadata_incompatible_summaries_skip_source_and_summary_body_reads(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -755,7 +765,6 @@ class SummaryCandidateContract:
             other_message = _brane(session, scope, self.principal, "core.message", None)
             third_message = _brane(session, scope, self.principal, "core.message", None)
 
-        # Incompatible candidate 1: partial split span that does not end on a source boundary.
         split_span = ContextSourceSpan(
             self.message, self.source.source_revision, 0, len(self.text) // 2
         )
@@ -765,16 +774,10 @@ class SummaryCandidateContract:
         split_summary = ContextUnit(
             "split-summary", "Split facts.", "summary", (split_span,), True, False
         )
-        self.begin().publish(
-            (split_summary,),
-            (SummaryDerivation(split_summary, (split_original,)),),
-            self.measurement,
-            budget=self.budget,
-            validate_source=lambda session, scope, _: session.require_participants(scope),
-            require_authority=lambda session, **_: None,
+        self._publish_candidate(
+            (split_summary,), (SummaryDerivation(split_summary, (split_original,)),)
         )
 
-        # Incompatible candidate 2: disjoint source not present in current conversation prefix.
         other_source = ContextSourceSpan(
             other_message, self.source.source_revision, 0, len(self.text)
         )
@@ -782,13 +785,8 @@ class SummaryCandidateContract:
         other_summary = ContextUnit(
             "other-summary", "Other facts.", "summary", (other_source,), True, False
         )
-        self.begin().publish(
-            (other_summary,),
-            (SummaryDerivation(other_summary, (other_original,)),),
-            self.measurement,
-            budget=self.budget,
-            validate_source=lambda session, scope, _: session.require_participants(scope),
-            require_authority=lambda session, **_: None,
+        self._publish_candidate(
+            (other_summary,), (SummaryDerivation(other_summary, (other_original,)),)
         )
 
         read_spans = []
@@ -812,7 +810,6 @@ class SummaryCandidateContract:
             _selection=object(),
             require_in_session=lambda session, **_: owner.require_in_session(session),
         )
-
         with (
             patch.object(readback, "_summary_text", wraps=readback._summary_text) as summary_texts,
             patch.object(
@@ -832,7 +829,6 @@ class SummaryCandidateContract:
         self.assertEqual(summary_texts.call_count, 1)
         self.assertEqual(summary_covs.call_count, 1)
 
-        # Cache miss across all 3 saved summaries performs zero source/summary body reads.
         third_source = ContextSourceSpan(
             third_message, self.source.source_revision, 0, len(self.text)
         )
@@ -857,12 +853,13 @@ class SummaryCandidateContract:
         self.assertEqual(summary_covs.call_count, 0)
 
     def test_early_coverage_rejection_still_rejects_corrupt_candidates(self):
+        from types import SimpleNamespace
         from unittest.mock import patch
 
+        from branespace.app.services.models.context.cache import reusable_context
         from branespace.data_layer.common.agent_custody.context_journal import publication
 
         _, selected = self._publish_summary()
-        # 1. Reused candidate still enforces full summary-body & source-body integrity checks.
         with (
             patch.object(readback, "_summary_text", return_value="Tampered summary text."),
             self.assertRaisesRegex(ContextBudgetError, "does not match its publication"),
@@ -871,22 +868,14 @@ class SummaryCandidateContract:
 
         with self.provider.session() as session, session.transaction() as scope:
             tail_message = _brane(session, scope, self.principal, "core.message", None)
+            other_message = _brane(session, scope, self.principal, "core.message", None)
         tail_source = ContextSourceSpan(
             tail_message, self.source.source_revision, 0, len(self.text)
         )
         tail_unit = ContextUnit("tail", self.text, "user", (tail_source,), True, True)
-        with_tail = self.begin()
-        with_tail.publish(
-            (selected, tail_unit),
-            (SummaryDerivation(selected, (self.original,)),),
-            self.measurement,
-            budget=self.budget,
-            validate_source=lambda session, scope, _: session.require_participants(scope),
-            require_authority=lambda session, **_: None,
+        self._publish_candidate(
+            (selected, tail_unit), (SummaryDerivation(selected, (self.original,)),)
         )
-        from types import SimpleNamespace
-
-        from branespace.app.services.models.context.cache import reusable_context
 
         def tampered_tail_source(session, span):
             session.require_coherent_read()
@@ -915,9 +904,6 @@ class SummaryCandidateContract:
                 profile_revision="profile-r1",
             )
 
-        # 2. A newer non-matching summary candidate with corrupt record metadata still fails closed.
-        with self.provider.session() as session, session.transaction() as scope:
-            other_message = _brane(session, scope, self.principal, "core.message", None)
         other_source = ContextSourceSpan(
             other_message, self.source.source_revision, 0, len(self.text)
         )
@@ -926,18 +912,86 @@ class SummaryCandidateContract:
             "other-summary", "Other facts.", "summary", (other_source,), True, False
         )
         original_record = publication.publication_record
+        with patch.object(
+            publication,
+            "publication_record",
+            lambda *args: original_record(*args) | {"digest": "sha256:" + "0" * 64},
+        ):
+            self._publish_candidate(
+                (other_summary,), (SummaryDerivation(other_summary, (other_original,)),)
+            )
+        with self.assertRaises(ContextBudgetError):
+            self._reusable_summary()
 
-        def corrupt_digest(*args):
-            return original_record(*args) | {"digest": "sha256:" + "0" * 64}
+    def test_legacy_incompatible_summary_with_malformed_digest_is_rejected(self):
+        from branespace.app.services.models.context.journal import _append
+        from branespace.kernel.domain.model_context.persistence import (
+            CONTEXT_GENERATION_BRANE,
+            CONTEXT_SUMMARY_BRANE,
+            GENERATION_UNIT,
+            OPERATION_CONTEXT_GENERATION,
+        )
 
-        with patch.object(publication, "publication_record", corrupt_digest):
-            self.begin().publish(
-                (other_summary,),
-                (SummaryDerivation(other_summary, (other_original,)),),
-                self.measurement,
-                budget=self.budget,
-                validate_source=lambda session, scope, _: session.require_participants(scope),
-                require_authority=lambda session, **_: None,
+        self._publish_summary()
+        legacy = self.begin()
+        with self.provider.session() as session, session.transaction() as scope:
+            other_message = _brane(session, scope, self.principal, "core.message", None)
+            summary_id = _brane(
+                session, scope, self.principal, CONTEXT_SUMMARY_BRANE, "compaction.provider"
+            )
+            generation_id = _brane(
+                session, scope, self.principal, CONTEXT_GENERATION_BRANE, "compaction.provider"
+            )
+            _link(
+                session,
+                scope,
+                OPERATION_CONTEXT_GENERATION,
+                "compaction.provider",
+                ("operation", "brane", legacy.operation_id),
+                ("generation", "brane", generation_id),
+            )
+            unit_event = _append(
+                session,
+                scope,
+                CONTEXT_UNIT_RECORDED,
+                "compaction.provider",
+                {
+                    "operation_id": legacy.operation_id,
+                    "generation_id": generation_id,
+                    "position": 0,
+                    "source_position": 0,
+                    "handle": "legacy-bad-digest",
+                    "role": "summary",
+                    "compactable": True,
+                    "splittable": False,
+                    "content_digest": "not-a-sha256-digest",
+                    "summary_id": summary_id,
+                    "source_id": other_message,
+                    "source_revision": self.source.source_revision,
+                    "start": 0,
+                    "end": len(self.text),
+                },
+            )
+            _link(
+                session,
+                scope,
+                GENERATION_UNIT,
+                "compaction.provider",
+                ("generation", "brane", generation_id),
+                ("unit", "brane", summary_id),
+                ("position", "event", unit_event.id),
+            )
+            _append(
+                session,
+                scope,
+                CONTEXT_GENERATION_PUBLISHED,
+                "compaction.provider",
+                {
+                    "operation_id": legacy.operation_id,
+                    "generation_id": generation_id,
+                    "unit_count": 1,
+                    "summary_count": 1,
+                },
             )
         with self.assertRaises(ContextBudgetError):
             self._reusable_summary()
