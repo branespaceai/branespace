@@ -114,6 +114,7 @@ describe("Agentic workspace interaction boundary", () => {
   test.each([
     ["context_budget_unavailable", "Core couldn’t verify that this request fits the selected model’s input limit."],
     ["storage_busy", "Context preparation stopped while waiting for database access."],
+    ["context_progress_unavailable", "Core couldn’t record progress while preparing this turn’s context."],
   ])("explains %s when the turn is reopened", async (reason, explanation) => {
     const turn: AgentSessionTurn = {
       ...completedSessionTurn(["Continue."], completedSubmission()),

@@ -20,6 +20,7 @@ from branespace.kernel.ports.models.context_journal import ContextProgressAdmiss
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionCommittedCleanupError,
+    TransactionError,
     TransactionScopeError,
 )
 from tests.integration.models.context import test_journal
@@ -199,10 +200,12 @@ class SQLiteContextProgressAdmissionTests(unittest.TestCase):
         nested.assert_called_once()
         with (
             patch.object(adapter_progress, "_execute", side_effect=expired.exception) as body,
-            self.assertRaises(TransactionAdmissionBusy),
+            self.assertRaises(TransactionError) as postentry,
         ):
             write()
         body.assert_called_once()
+        self.assertIs(type(postentry.exception), TransactionError)
+        self.assertIs(postentry.exception.__cause__, expired.exception)
         self.assertEqual(self._events(), self.before)
 
         @contextmanager

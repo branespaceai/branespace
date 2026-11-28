@@ -521,7 +521,8 @@ class MountedRoutingInvocationTests(unittest.TestCase):
                 self.check_exhausted_progress_writer(cleanup_error=error)
 
     def check_exhausted_progress_writer(self, *, cleanup_error=None):
-        from contextvars import copy_context
+        from concurrent.futures import ThreadPoolExecutor
+        from contextvars import Context
 
         from branespace.app.services.governance.connection_context import ProviderInvocationContext
         from branespace.kernel.domain.model_context.compaction import CompactionPhase
@@ -544,20 +545,29 @@ class MountedRoutingInvocationTests(unittest.TestCase):
         def record_with_contention(provider, command, *, expected_history=None):
             if command.progress.phase is not CompactionPhase.MEASURING:
                 return record(provider, command, expected_history=expected_history)
-            # Keep the writer in its original logical context. A separate borrower
-            # holds the sole root across both genuine FIFO admission waits.
-            writer = copy_context()
             pool = provider.connection_owner._owner
+            ready, release = Event(), Event()
+
+            def hold_root():
+                with provider.phase_session(readonly=True, expected_history=expected_history):
+                    ready.set()
+                    self.assertTrue(release.wait(5))
+
             with (
                 patch.object(pool, "_root_capacity", 1),
                 patch.object(pool, "_wait_timeout", 0.01),
-                provider.phase_session(readonly=True, expected_history=expected_history),
+                ThreadPoolExecutor(max_workers=1) as workers,
             ):
+                holder = workers.submit(Context().run, hold_root)
                 try:
-                    return writer.run(record, provider, command, expected_history=expected_history)
+                    self.assertTrue(ready.wait(5))
+                    return record(provider, command, expected_history=expected_history)
                 except ContextProgressAdmissionBusy:
                     refused.append(command.progress.operation_id)
                     raise
+                finally:
+                    release.set()
+                    holder.result(timeout=5)
 
         with (
             patch.object(ProviderInvocationContext, "_invalidate_operation_scope", cleanup),

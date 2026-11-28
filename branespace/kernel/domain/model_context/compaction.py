@@ -256,6 +256,7 @@ class CompactionProgress:
             "process_interrupted",
             "provider_failed",
             "storage_busy",
+            "context_progress_unavailable",
             "invalid_compaction_result",
             "outcome_unknown",
         }:

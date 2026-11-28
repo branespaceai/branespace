@@ -266,7 +266,7 @@ class ContextPreparationTests(unittest.TestCase):
 
         def observe(value):
             progress.append(value.phase.value)
-            if observer_fails and value.phase.value == "completed":
+            if observer_fails:
                 raise RuntimeError("observer disconnected")
 
         arguments = dict(

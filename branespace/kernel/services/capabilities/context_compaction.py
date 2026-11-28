@@ -35,6 +35,7 @@ from branespace.kernel.domain.model_context.preparation import (
     TokenCountKind,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
+from branespace.kernel.ports.models.context_journal import ContextProgressAdmissionBusy
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionError,
@@ -103,7 +104,7 @@ class CompactionOperation:
         self._initial_measurement = None
         self._summaries = []
         self._effect_failure = None
-        self._initial_progress_refusal = None
+        self._progress_failure_reason = None
         self._measurement_failed = False
 
     def run(self, invoke_provider: Callable) -> tuple[ContextUnit, ...]:
@@ -139,7 +140,7 @@ class CompactionOperation:
             # publish includes the durable terminal fact. A lost live observer
             # after commit cannot relabel a committed generation as failed.
             with suppress(Exception):
-                self._progress(
+                self._report_progress(
                     CompactionProgress(
                         self.operation_id,
                         CompactionPhase.COMPLETED,
@@ -150,13 +151,13 @@ class CompactionOperation:
                 )
             return final
         except Exception as error:
-            if not isinstance(error, _UNCERTAIN_OUTCOMES):
-                error = self._effect_failure or error
+            if self._effect_failure is not None and not isinstance(error, _UNCERTAIN_OUTCOMES):
+                error = self._effect_failure
             phase, reason = CompactionPhase.FAILED, "provider_failed"
             if isinstance(error, _UNCERTAIN_OUTCOMES):
                 phase, reason = CompactionPhase.OUTCOME_UNKNOWN, "outcome_unknown"
-            elif error is self._initial_progress_refusal:
-                reason = "storage_busy"
+            elif self._progress_failure_reason is not None and error is self._effect_failure:
+                reason = self._progress_failure_reason
             elif isinstance(error, CompactionCancelled):
                 phase, reason = CompactionPhase.CANCELLED, "cancelled"
             elif type(error) is ContextBudgetError and str(error) in {
@@ -173,14 +174,14 @@ class CompactionOperation:
                 reason = "context_budget_unavailable"
             if (
                 isinstance(error, InitialContextProgressBusy)
-                and error is not self._initial_progress_refusal
+                and self._progress_failure_reason is None
             ):
                 # Other host callbacks can raise or rethrow the same public type.
                 # Only this operation's journal refusal grants the storage-busy classification.
                 error = ContextBudgetError(reason)
             # Failure reporting must not manufacture successful preparation.
             with suppress(Exception):
-                self._progress(
+                self._report_progress(
                     CompactionProgress(
                         self.operation_id,
                         phase,
@@ -197,7 +198,7 @@ class CompactionOperation:
             self._require_current = self._publish = self._progress = None
             self._policy_configured = None
             self._effect_failure = None
-            self._initial_progress_refusal = None
+            self._progress_failure_reason = None
             self._measurement_failed = False
 
     def configure_policy(self, policy):
@@ -221,7 +222,7 @@ class CompactionOperation:
         # sees historical content. Protected input still gets a native budget.
         initial = self._count(()) if self.mode == "recent" else self._count(self._live)
         self._initial_measurement = initial
-        self._progress(
+        self._report_progress(
             CompactionProgress(
                 self.operation_id,
                 CompactionPhase.MEASURING,
@@ -278,17 +279,32 @@ class CompactionOperation:
         """Only the exception retained by this host operation identifies a failed measurement."""
         return self._measurement_failed and error is self._effect_failure
 
-    def refuse_initial_progress(self):
-        """Called by the host journal adapter before any strategy or summary can proceed."""
-        self._initial_progress_refusal = self._effect_failure = InitialContextProgressBusy()
-        raise self._initial_progress_refusal
+    def _report_progress(self, value):
+        self._in_effect = True
+        try:
+            self._progress(value)
+        finally:
+            self._in_effect = False
 
-    def require_initial_progress(self, *, outer_error=None, during_cleanup=False):
-        if self._initial_progress_refusal is not None:
+    def refuse_progress(self, phase, cause):
+        """Only the host journal supplies this evidence for an active progress write."""
+        busy = type(cause) is ContextProgressAdmissionBusy
+        self._progress_failure_reason = "storage_busy" if busy else "context_progress_unavailable"
+        if isinstance(cause, _UNCERTAIN_OUTCOMES):
+            self._effect_failure = cause
+            raise cause
+        if busy and phase is CompactionPhase.MEASURING:
+            self._effect_failure = InitialContextProgressBusy()
+        else:
+            self._effect_failure = ContextBudgetError(self._progress_failure_reason)
+        raise self._effect_failure from None
+
+    def require_progress(self, *, outer_error=None, during_cleanup=False):
+        if self._progress_failure_reason is not None:
             if isinstance(outer_error, _UNCERTAIN_OUTCOMES):
                 raise outer_error
             if not during_cleanup:
-                raise self._initial_progress_refusal
+                raise self._effect_failure
 
     @contextmanager
     def _measuring(self):
@@ -332,7 +348,7 @@ class CompactionOperation:
         self._guard()
         if not self._started:
             self._started = True
-            self._progress(
+            self._report_progress(
                 CompactionProgress(
                     self.operation_id,
                     CompactionPhase.SELECTING

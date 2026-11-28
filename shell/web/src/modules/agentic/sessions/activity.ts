@@ -355,6 +355,9 @@ function compactionMessage(payload: Readonly<Record<string, unknown>>): string {
       if (payload.reason === "storage_busy") {
         return "Context preparation stopped while waiting for database access.";
       }
+      if (payload.reason === "context_progress_unavailable") {
+        return "Core couldn’t record progress while preparing this turn’s context.";
+      }
       if (payload.reason === "context_budget_unavailable") {
         return "Core couldn’t verify that this request fits the selected model’s input limit.";
       }
