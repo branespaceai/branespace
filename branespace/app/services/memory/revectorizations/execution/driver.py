@@ -43,6 +43,7 @@ from .runner import (
 __all__: tuple[str, ...] = ()
 
 _MAX_RUNNER_ATTEMPTS_PER_WAKE = 3
+_NATIVE_PREPARATION_RECONCILIATION_LIMIT = 1
 
 
 class _MemoryRevectorizationJobDriveState(StrEnum):
@@ -338,6 +339,7 @@ class _MemoryRevectorizationDriver:
 
         attempts = 0
         followed_monotonic_transition = False
+        native_reconciliation_count = 0
         while attempts < _MAX_RUNNER_ATTEMPTS_PER_WAKE:
             attempts += 1
             try:
@@ -469,11 +471,25 @@ class _MemoryRevectorizationDriver:
                         runner_attempt_count=attempts,
                     )
                 next_lane = reread.lane
-                if (
-                    type(next_lane) is not _MemoryRevectorizationJobAcquisitionLane
-                    or next_lane is lane
-                    or followed_monotonic_transition
-                    or not _is_monotonic_lane_successor(lane, next_lane)
+                if type(next_lane) is not _MemoryRevectorizationJobAcquisitionLane:
+                    return _drive_result(
+                        _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,
+                        runner_attempt_count=attempts,
+                    )
+                if next_lane is lane:
+                    if (
+                        lane is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
+                        and result.reconcile_native_preparation
+                        and native_reconciliation_count < _NATIVE_PREPARATION_RECONCILIATION_LIMIT
+                    ):
+                        native_reconciliation_count += 1
+                        continue
+                    return _drive_result(
+                        _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,
+                        runner_attempt_count=attempts,
+                    )
+                if followed_monotonic_transition or not _is_monotonic_lane_successor(
+                    lane, next_lane
                 ):
                     return _drive_result(
                         _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,

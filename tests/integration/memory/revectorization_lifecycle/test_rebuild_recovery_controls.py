@@ -629,5 +629,310 @@ class UserRecoveryPathTests(unittest.TestCase):
             self.assertIsNone(done_status.json()["paused_reason"])
 
 
+class _CatalogBackedNativeProvisioner:
+    """Minimal catalog-backed MemoryNativeVectorLayoutProvisioner double.
+
+    Mirrors PostgreSQL/Oracle _step semantics: durable intent precedes DDL,
+    reacquisition inspects catalog presence without replaying DDL, and absence
+    after recorded intent stays unresolved.
+    """
+
+    def __init__(self, *, create_index_succeeds: bool = True, lose_index_ack: bool = True) -> None:
+        self.create_index_succeeds = create_index_succeeds
+        self.lose_index_ack = lose_index_ack
+        self.layout_calls = 0
+        self.index_calls = 0
+        self.ddl_builds = 0
+        self.index_intent = False
+        self.index_present = False
+        self.acquisitions: list[int] = []
+
+    def prepare_initial_layout(self, request):
+        raise AssertionError("unexpected prepare_initial_layout call")
+
+    def prepare_rebuild_layout(self, request):
+        from branespace.kernel.ports.memory.native_vector_layouts import (
+            MemoryNativeVectorLayoutReceipt,
+        )
+
+        self.layout_calls += 1
+        return MemoryNativeVectorLayoutReceipt(
+            request.job_id,
+            "sha256:" + "1" * 64,
+            "layout-complete-event",
+        )
+
+    def build_rebuild_index(self, request):
+        from branespace.kernel.ports.memory.native_vector_layouts import (
+            MemoryNativeVectorIndexReceipt,
+        )
+
+        self.index_calls += 1
+        self.acquisitions.append(request.acquisition_generation)
+        if not self.index_intent:
+            self.index_intent = True
+            self.ddl_builds += 1
+            if self.create_index_succeeds:
+                self.index_present = True
+            if self.lose_index_ack or not self.create_index_succeeds:
+                raise TimeoutError("synthetic lost CREATE INDEX acknowledgement")
+        elif not self.index_present:
+            raise TimeoutError("index absent after recorded CREATE INDEX intent")
+        return MemoryNativeVectorIndexReceipt(
+            request.job_id,
+            "sha256:" + "2" * 64,
+            "index-complete-event",
+        )
+
+
+class NativeIndexLostAckReconciliationTests(unittest.TestCase):
+    """Catalog reconciliation for lost CREATE INDEX acks while blocking uncertain embeddings."""
+
+    facts = _rebuild.SelectedActualRebuildTests.facts
+    publish = _rebuild.SelectedActualRebuildTests.publish
+    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
+    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
+    work = _rebuild.SelectedActualRebuildTests.work
+    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
+    _client = _rebuild.SelectedActualRebuildTests._client
+    reopen = _rebuild.SelectedActualRebuildTests.reopen
+    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
+    setUp = _rebuild.SelectedActualRebuildTests.setUp
+    tearDown = _rebuild.SelectedActualRebuildTests.tearDown
+    target = _rebuild.SelectedActualRebuildTests.target
+    remount = _rebuild.SelectedActualRebuildTests.remount
+    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
+    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
+    _install_counting_embedding_provider = (
+        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
+    )
+    _operational_status = _invariants.SelectedRebuildInvariantsTests._operational_status
+    _queue_http_with_key = _invariants.SelectedRebuildInvariantsTests._queue_http_with_key
+
+    def _run_wake_worker(self, *, native: _CatalogBackedNativeProvisioner) -> int:
+        from branespace.app.services.memory.revectorizations.execution.wake_worker import (
+            MemoryRevectorizationWakeWorker,
+        )
+
+        async def _drive() -> int:
+            await self.fixture.mounted_runtime.start()
+            worker = MemoryRevectorizationWakeWorker(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=self.fixture.mounted_runtime,
+                native_vector_layouts=native,
+            )
+            await worker.start()
+            try:
+                await asyncio.wait_for(worker._queue.join(), timeout=15)
+                return worker._queue.qsize()
+            finally:
+                await worker.stop()
+                await self.fixture.mounted_runtime.stop()
+
+        return asyncio.run(_drive())
+
+    def test_lost_create_index_ack_reconciles_from_catalog_and_completes_on_single_wake(
+        self,
+    ) -> None:
+        job_id = self.queue_http()
+        self.remount()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        self._install_counting_embedding_provider(batches)
+        native = _CatalogBackedNativeProvisioner(create_index_succeeds=True, lose_index_ack=True)
+
+        with self.target():
+            remaining = self._run_wake_worker(native=native)
+
+        self.assertEqual(remaining, 0)
+        self.assert_terminal(job_id, "completed")
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "promoted")
+        self.assertEqual(snapshot.generation, state.target)
+        self.assertEqual([len(batch) for batch in batches], [8, 2])
+        self.assertEqual(len({item for batch in batches for item in batch}), 10)
+        self.assertEqual(self.model_calls(), 2)
+        self.assertEqual(native.ddl_builds, 1)
+        self.assertEqual(native.index_calls, 2)
+        self.assertEqual(native.acquisitions, [1, 2])
+        op_status = self._operational_status()
+        self.assertEqual(op_status["mode"], "normal")
+        self.assertEqual(op_status["unresolved_count"], 0)
+
+    def test_absent_create_index_never_replays_ddl_or_embeddings_and_keeps_source_active(
+        self,
+    ) -> None:
+        from branespace.app.services.memory.revectorizations.execution.driver import (
+            _MemoryRevectorizationDriver,
+        )
+
+        job_id = self.queue_http()
+        self.remount()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        self._install_counting_embedding_provider(batches)
+        native = _CatalogBackedNativeProvisioner(create_index_succeeds=False, lose_index_ack=True)
+        driver = _MemoryRevectorizationDriver(
+            app_home=self.home,
+            plugin_source_roots=(self.fixture.source_root,),
+            mounted_runtime=self.fixture.mounted_runtime,
+            native_vector_layouts=native,
+        )
+
+        with self.target():
+            first = driver.wake_job(job_id=job_id)
+            second = driver.wake_job(job_id=job_id)
+
+        self.assertEqual(first.state.value, "outcome_unknown")
+        self.assertEqual(second.state.value, "outcome_unknown")
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.state, "ready")
+        self.assertEqual(snapshot.generation, self.generation)
+        self.assertEqual([len(batch) for batch in batches], [8, 2])
+        self.assertEqual(self.model_calls(), 2)
+        self.assertEqual(native.ddl_builds, 1)
+
+    def test_uncertain_embedding_remains_blocked_even_with_native_provisioner_or_reconcile_flag(
+        self,
+    ) -> None:
+        from branespace.app.services.memory.provider_databases.rebuild_binding import (
+            SelectedMemoryRebuildController,
+        )
+        from branespace.app.services.memory.revectorizations.execution.driver import (
+            _MemoryRevectorizationDriver,
+        )
+        from branespace.app.services.memory.revectorizations.execution.runner import (
+            _MemoryRevectorizationRunnerResultState,
+            _result,
+        )
+
+        job_id = self.queue_http()
+        self.remount()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        self._install_counting_embedding_provider(batches)
+        native = _CatalogBackedNativeProvisioner(create_index_succeeds=True, lose_index_ack=True)
+        original_dispatch = SelectedMemoryRebuildController._dispatch
+        interrupted = False
+
+        def interrupt_before_commit(controller, session, scope, action, **kwargs):
+            nonlocal interrupted
+            if action == "commit_page" and not interrupted:
+                interrupted = True
+                raise RuntimeError("synthetic interruption before commit_page")
+            return original_dispatch(controller, session, scope, action, **kwargs)
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
+        ):
+            self._run_wake_worker(native=native)
+
+        self.assertTrue(interrupted)
+        self.assertEqual([len(batch) for batch in batches], [8])
+        self.assertEqual(self.model_calls(), 1)
+        self.assertEqual(native.index_calls, 0)
+        self.assertEqual(native.ddl_builds, 0)
+        op_status = self._operational_status()
+        self.assertEqual(op_status["mode"], "alternate")
+        self.assertEqual(op_status["unresolved_count"], 1)
+
+        # Even if a runner returned reconcile_native_preparation=True, durable Core
+        # dispatch-fence evidence blocks any reacquisition on an unsettled embedding.
+        runner_calls: list[object] = []
+
+        def fake_runner(**kwargs):
+            runner_calls.append(kwargs["lane"])
+            return _result(
+                _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN,
+                reconcile_native_preparation=True,
+            )
+
+        self.remount()
+        driver = _MemoryRevectorizationDriver(
+            app_home=self.home,
+            plugin_source_roots=(self.fixture.source_root,),
+            mounted_runtime=self.fixture.mounted_runtime,
+            native_vector_layouts=native,
+            _runner=fake_runner,
+        )
+        blocked = driver.wake_job(job_id=job_id)
+        self.assertEqual(blocked.state.value, "outcome_unknown")
+        self.assertEqual(blocked.runner_attempt_count, 0)
+        self.assertEqual(runner_calls, [])
+        self.assertEqual(self.model_calls(), 1)
+
+        # Also prove the post-runner reread refuses reconcile_native_preparation=True
+        # when attempt 1 leaves an unsettled embedding dispatch in Core.
+        with self.reopen().session() as session, session.transaction():
+            from branespace.kernel.domain.extensions.runtime import JobState
+            from branespace.kernel.domain.memory.revectorization_jobs import (
+                MemoryRevectorizeJobAuthorizationState,
+            )
+
+            auth = session.memory_authorizations.get(job_id)
+            assert auth is not None
+            session.memory_authorizations.transition(
+                job_id=job_id,
+                authorization_digest=auth.authorization_digest,
+                expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
+                expected_acquisition_generation=auth.acquisition_generation,
+                state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
+                now="2026-11-28T12:00:00Z",
+            )
+            session.runtime.update_job_state(job_id=job_id, state=JobState.CANCELLED)
+        self.remount()
+        second_job = self._queue_http_with_key("native-reconcile-flag-blocked-by-dispatch")
+        post_calls: list[object] = []
+
+        def runner_leaves_unsettled_dispatch(**kwargs):
+            post_calls.append(kwargs["lane"])
+            with self.reopen().session() as session, session.transaction() as scope:
+                auth = session.memory_authorizations.get(second_job)
+                assert auth is not None
+                acquired = session.memory_authorizations.acquire(
+                    job_id=second_job,
+                    authorization_digest=auth.authorization_digest,
+                    expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
+                    now="2026-11-28T12:00:01Z",
+                )
+                session.runtime.update_job_state(job_id=second_job, state=JobState.RUNNING)
+                dispatch_fence.record_dispatch_fence_armed_in_transaction(
+                    session=session,
+                    scope=scope,
+                    job_id=second_job,
+                    authorization_digest=acquired.authorization_digest,
+                    acquisition_generation=acquired.acquisition_generation,
+                )
+                session.events.append_in_current_transaction(
+                    scope=scope,
+                    event_type=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+                    actor_id=None,
+                    source=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
+                    payload={
+                        "schema_version": 1,
+                        "job_id": second_job,
+                        "parent_operation_id": second_job,
+                        "job_authorization_digest": acquired.authorization_digest,
+                        "acquisition_generation": acquired.acquisition_generation,
+                        "attempt_id": str(uuid4()),
+                    },
+                )
+            return _result(
+                _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN,
+                reconcile_native_preparation=True,
+            )
+
+        post_driver = _MemoryRevectorizationDriver(
+            app_home=self.home,
+            plugin_source_roots=(self.fixture.source_root,),
+            mounted_runtime=self.fixture.mounted_runtime,
+            native_vector_layouts=native,
+            _runner=runner_leaves_unsettled_dispatch,
+        )
+        post_result = post_driver.wake_job(job_id=second_job)
+        self.assertEqual(post_result.state.value, "outcome_unknown")
+        self.assertEqual(post_result.runner_attempt_count, 1)
+        self.assertEqual(len(post_calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -207,11 +207,14 @@ class _MemoryRevectorizationProviderContextSnapshot:
         repr=False,
         compare=False,
     )
+    native_preparation_outcome_unknown: bool = False
 
     def __post_init__(self) -> None:
         if (
             self.failure_state not in (None, "provider_failed", "unavailable")
             or type(self.outcome_unknown) is not bool
+            or type(self.native_preparation_outcome_unknown) is not bool
+            or (self.native_preparation_outcome_unknown and not self.outcome_unknown)
             or (self.known_private_outcome is None and self.private_outcome_proof is not None)
             or (
                 type(self.known_private_outcome) is _MemoryRevectorizationKnownPrivateOutcome

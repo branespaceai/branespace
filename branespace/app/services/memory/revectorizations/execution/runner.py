@@ -81,9 +81,15 @@ class _MemoryRevectorizationRunnerResult:
     reason: str
     next_lane: _MemoryRevectorizationJobAcquisitionLane | None = None
     terminal_job_state: JobState | None = None
+    reconcile_native_preparation: bool = False
 
     def __post_init__(self) -> None:
         if type(self.state) is not _MemoryRevectorizationRunnerResultState:
+            raise ValueError(_LIVE_UNAVAILABLE_REASON)
+        if type(self.reconcile_native_preparation) is not bool or (
+            self.reconcile_native_preparation
+            and self.state is not _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN
+        ):
             raise ValueError(_LIVE_UNAVAILABLE_REASON)
         expected_reason = {
             _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED: (
@@ -274,7 +280,18 @@ def _run_memory_revectorization_job_once(
             or database_close_failed
             or (database_snapshot is not None and database_snapshot.outcome_unknown)
         ):
-            return _result(_MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN)
+            reconcile_native = (
+                context_snapshot is not None
+                and context_snapshot.native_preparation_outcome_unknown
+                and not database_close_failed
+                and (database_snapshot is None or not database_snapshot.outcome_unknown)
+                and attempt.phase is _MemoryRevectorizationProviderContextPhase.BUILD
+                and (dispatch_fence is None or not dispatch_fence.has_pending)
+            )
+            return _result(
+                _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN,
+                reconcile_native_preparation=reconcile_native,
+            )
 
         next_lane = _monotonic_next_lane(
             app_home=exact_home,
@@ -595,6 +612,7 @@ def _result(
     *,
     next_lane: _MemoryRevectorizationJobAcquisitionLane | None = None,
     terminal_job_state: JobState | None = None,
+    reconcile_native_preparation: bool = False,
 ) -> _MemoryRevectorizationRunnerResult:
     reason = {
         _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED: (_TERMINAL_COMMITTED_REASON),
@@ -607,4 +625,5 @@ def _result(
         reason=reason,
         next_lane=next_lane,
         terminal_job_state=terminal_job_state,
+        reconcile_native_preparation=reconcile_native_preparation,
     )

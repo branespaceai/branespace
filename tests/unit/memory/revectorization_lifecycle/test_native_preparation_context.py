@@ -141,5 +141,33 @@ class NativePreparationContextTests(unittest.TestCase):
             harness.context.prepare_index()
         with self.assertRaises(Unavailable):
             harness.context.promote(harness.confirmation_work)
-        self.assertTrue(harness.controller.freeze().outcome_unknown)
+        snapshot = harness.controller.freeze()
+        self.assertTrue(snapshot.outcome_unknown)
+        self.assertTrue(snapshot.native_preparation_outcome_unknown)
         self.assertNotIn("reserve_cutover", harness.events)
+
+    def test_uncertain_embedding_does_not_mark_native_preparation_reconcilable(self):
+        from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_provider_context import (
+            _BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON,
+            _BoundModelEmbeddingInvocationResult,
+        )
+
+        harness = _Harness(prepare_generation=lambda: None, build_index=lambda: None)
+        self.confirm(harness)
+        harness.context.prepare_generation()
+        with (
+            patch.object(
+                provider_context,
+                "_invoke_presealed_model_embedding",
+                return_value=_BoundModelEmbeddingInvocationResult(
+                    invocation_state="outcome_unknown",
+                    invocation_reason=_BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON,
+                    response=None,
+                ),
+            ),
+            self.assertRaises(Unknown),
+        ):
+            harness.context.embed_documents(text_inputs=("Synthetic fact",))
+        snapshot = harness.controller.freeze()
+        self.assertTrue(snapshot.outcome_unknown)
+        self.assertFalse(snapshot.native_preparation_outcome_unknown)
