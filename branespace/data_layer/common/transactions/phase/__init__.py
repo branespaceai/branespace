@@ -1,6 +1,6 @@
 """Explicit selected-storage observation ownership, never cross-phase reuse."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from threading import get_ident
 
@@ -31,6 +31,7 @@ from branespace.data_layer.common.transactions.admission_rows import (
 from branespace.data_layer.common.transactions.admission_rows import (
     repository_write as repository_write,
 )
+from branespace.data_layer.common.transactions.connections.admission import closed_writer_checkout
 from branespace.data_layer.common.transactions.observations import TransactionObservations
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
@@ -41,6 +42,15 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from .deferred import (
     DeferredStorageSession as DeferredStorageSession,
 )
+
+
+@contextmanager
+def closed_writer_phase(phase):
+    """Mark only transport checkout for a command known to enter a write transaction."""
+    with ExitStack() as stack:
+        with closed_writer_checkout.set(True):
+            owner = stack.enter_context(phase)
+        yield owner
 
 
 @dataclass(frozen=True, slots=True)

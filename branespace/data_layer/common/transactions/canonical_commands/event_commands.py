@@ -12,6 +12,7 @@ from branespace.data_layer.common.transactions.observations import ContentDecode
 from branespace.data_layer.common.transactions.phase import (
     DeferredStorageSession,
     _ClosedCommandPhase,
+    closed_writer_phase,
     poison_failed_fragment,
     repository_write,
     require_observation,
@@ -411,7 +412,7 @@ def _writer(provider, *, wait_for_locks):
     # The closed command owns the phase and permits no caller callback. Reuse
     # its ordinary transport profile: extra timeout profiles would evict warm
     # readers from the selected owner's bounded pool.
-    with provider.phase_session(wait_for_locks=wait_for_locks) as owner:
+    with closed_writer_phase(provider.phase_session(wait_for_locks=wait_for_locks)) as owner:
         yield owner
 
 

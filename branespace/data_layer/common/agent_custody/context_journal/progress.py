@@ -13,7 +13,7 @@ from branespace.data_layer.common.transactions.fact_retention import (
     remember_event_prefix,
 )
 from branespace.data_layer.common.transactions.observations import detached, prompt_domain_command
-from branespace.data_layer.common.transactions.phase import _ClosedCommandPhase
+from branespace.data_layer.common.transactions.phase import _ClosedCommandPhase, closed_writer_phase
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_EVENT_SOURCE,
@@ -71,7 +71,8 @@ def _open_progress_phase(stack, provider, expected_history, pool):
     # statement execution, acknowledgement and cleanup outside this catch.
     for attempt in range(2):
         try:
-            return stack.enter_context(provider.phase_session(expected_history=expected_history))
+            phase = provider.phase_session(expected_history=expected_history)
+            return stack.enter_context(closed_writer_phase(phase))
         except TransactionAdmissionBusy as error:
             if not writer_connection_wait_expired(error, pool):
                 raise

@@ -406,6 +406,7 @@ class PostgreSQLConnectionOwner:
         self._resources = ConnectionOwner(
             binding=lambda: _runtime_binding(destination, selection),
             opener=self._open,
+            writer_root_limit=2,
             storage_identity=(
                 getattr(expected_revision, "identity", None)
                 or getattr(expected_history, "identity", None)

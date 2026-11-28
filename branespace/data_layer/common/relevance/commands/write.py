@@ -5,6 +5,7 @@ from branespace.data_layer.common.transactions.canonical_commands.event_commands
 from branespace.data_layer.common.transactions.observations import detached
 from branespace.data_layer.common.transactions.phase import (
     _ClosedCommandPhase,
+    closed_writer_phase,
     repository_write,
 )
 from branespace.kernel.domain.extensions.runtime import JobState
@@ -44,7 +45,7 @@ def execute_projection_command(provider, command, *, dialect):
     history = read_history_pin(provider.expected_history, command.expected_history)
     committed = False
     try:
-        with provider.phase_session(expected_history=history) as owner:
+        with closed_writer_phase(provider.phase_session(expected_history=history)) as owner:
             result = _execute(owner, command, dialect=dialect)
             committed = True
         cleanup = getattr(owner._session, "_fact_cleanup_receipt", None)

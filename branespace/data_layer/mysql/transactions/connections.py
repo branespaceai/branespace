@@ -61,6 +61,7 @@ class MySQLRuntimeConnections:
             ),
             binding=lambda: resolve_runtime_binding(destination),
             opener=self._open,
+            writer_root_limit=2,
         )
         self.fact_retention = self._owner.fact_retention
         self.changes = self._owner.changes

@@ -10,6 +10,7 @@ from branespace.data_layer.common.transactions.observations import detached, pro
 from branespace.data_layer.common.transactions.phase import (
     StorageObservationPhase,
     _ClosedCommandPhase,
+    closed_writer_phase,
 )
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
@@ -49,7 +50,9 @@ def begin_context_operation(provider, command, *, dialect, expected_history=None
     command.__post_init__()
     committed = False
     try:
-        with provider.phase_session(expected_history=expected_history) as owner:
+        with closed_writer_phase(
+            provider.phase_session(expected_history=expected_history)
+        ) as owner:
             result = _execute(owner, command, dialect=dialect)
             committed = True
         if owner.closed_cleanup_confirmed is not True:

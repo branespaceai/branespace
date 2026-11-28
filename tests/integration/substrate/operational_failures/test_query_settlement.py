@@ -520,7 +520,7 @@ class QuerySettlementTests(unittest.TestCase):
                     self.settle(record, succeeded=True)
             finally:
                 blocker.execute("ROLLBACK")
-        self.assertIn("database_errors=storage_unavailable", logs.records[0].getMessage())
+        self.assertIn("database_errors=storage_admission_busy", logs.records[0].getMessage())
         self.assertIn(f"operation={record.operation_id}", logs.records[0].getMessage())
         self.owner._runtime_generation = record.runtime_generation
         self.owner._recovery_lock = Lock()

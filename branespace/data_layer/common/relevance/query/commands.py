@@ -10,6 +10,7 @@ from branespace.data_layer.common.transactions.fact_readers import (
 from branespace.data_layer.common.transactions.observations import detached
 from branespace.data_layer.common.transactions.phase import (
     _ClosedCommandPhase,
+    closed_writer_phase,
     repository_write,
 )
 from branespace.kernel.domain.relevance.query_history import (
@@ -55,7 +56,7 @@ def execute_relevance_query_command(provider, command, *, dialect):
     components = QueryCommandComponents(dialect, common=common)
     committed = False
     try:
-        with provider.phase_session(expected_history=history) as owner:
+        with closed_writer_phase(provider.phase_session(expected_history=history)) as owner:
             result = _execute(owner, command, components)
             committed = True
         cleanup = getattr(owner._session, "_fact_cleanup_receipt", None)

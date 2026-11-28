@@ -8,14 +8,15 @@ ConnectionOpenCleanupError when a known open cannot be closed. Its context is
 never asked to interpret a caller transaction exception.
 
 The default profile reserves two root chains; an adapter may admit up to four.
-Each root reserves one additional readonly
-lease per root, and one independent confirmation for a live chain. A standalone
-confirmation reader uses root capacity and cannot borrow recursively. Only a
-dependent confirmation uses reserved capacity. Idle transports count against
-the profile's limit of twice its root capacity plus one (at most nine resources).
+Selected adapters bound writers before checkout and keep room for independent
+readers. When both regular roots can write, one extra read chain opens under
+writer pressure. Each root reserves one additional readonly lease. Live chains
+share one independent confirmation slot. Standalone confirmation readers use
+root capacity and cannot borrow recursively. Idle transports count against
+the physical limit of two leases per possible root plus one (at most nine).
 At most eighteen ordinary roots and two confirmations may be outstanding, counting
-both active and queued requests. Vacant slots do not let newer callers pass an
-older FIFO ticket, and queued requests cannot enter after their wait deadline.
+both active and queued requests. Vacant slots go to the oldest eligible ticket.
+Queued requests cannot enter after their wait deadline.
 Profiles and freshly resolved private bindings are compared only in memory;
 they must be immutable adapter values and are never included in diagnostics.
 
@@ -43,6 +44,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 
+from .admission import RootAdmission, RootTicket, closed_writer_checkout
 from .local_changes import (
     PROMPT_DEPENDENCIES as PROMPT_DEPENDENCIES,
 )
@@ -203,6 +205,8 @@ class _Reservation:
     active: bool = True
     operation: str = "unavailable"
     admitted_at: float = 0.0
+    ticket: RootTicket | None = None
+    reader_relief: bool = False
 
 
 @dataclass(eq=False, repr=False, slots=True)
@@ -280,6 +284,7 @@ class ConnectionOwner:
         opener,
         wait_timeout=2.0,
         root_capacity=2,
+        writer_root_limit=None,
         root_service_timeout=None,
         storage_identity=None,
         on_admission_timeout=None,
@@ -288,6 +293,11 @@ class ConnectionOwner:
             raise TypeError("Physical resource binding and opener must be callable.")
         if type(root_capacity) is not int or not 1 <= root_capacity <= 4:
             raise ValueError("Physical root capacity must be between one and four.")
+        if writer_root_limit is not None and (
+            type(writer_root_limit) is not int
+            or not 1 <= writer_root_limit <= min(root_capacity, 3)
+        ):
+            raise ValueError("Writer capacity must leave room for an independent reader.")
         if type(wait_timeout) not in (int, float) or not 0 < wait_timeout <= 2.0:
             raise ValueError(
                 "Physical resource wait timeout must be positive and at most two seconds."
@@ -301,7 +311,9 @@ class ConnectionOwner:
         self._wait_timeout = float(wait_timeout)
         self._root_service_timeout = root_service_timeout
         self._root_capacity = root_capacity
-        self._physical_capacity = 2 * root_capacity + 1
+        self._writer_root_limit = writer_root_limit
+        max_roots = root_capacity + (writer_root_limit == root_capacity)
+        self._physical_capacity = 2 * max_roots + 1
         self._on_admission_timeout = on_admission_timeout
         self._condition = Condition()
         self._context = ContextVar("selected_storage_physical_lease", default=None)
@@ -386,13 +398,23 @@ class ConnectionOwner:
                 return result
             queue = self._confirmation_waiters if dependent_confirmation else self._root_waiters
             maximum_outstanding = 2 if dependent_confirmation else 18
-            ticket = object()
+            ticket = RootTicket(readonly, not readonly and closed_writer_checkout.get())
+            policy = self._root_policy(dependent_confirmation)
             wait = self._wait_timeout
             if self._root_service_timeout is not None and not dependent_confirmation:
                 # Give this ticket time for the roots already ahead of it. Its
                 # deadline never slides when later requests arrive.
                 batches = 1 + len(queue) // self._root_capacity
                 wait = self._root_service_timeout * batches
+            if policy is not None:
+                maximum_outstanding = policy.outstanding_limit(ticket, queue, len(self._roots))
+            active = (
+                int(self._confirmation is not None) if dependent_confirmation else len(self._roots)
+            )
+            if active + len(queue) >= maximum_outstanding:
+                raise TransactionAdmissionBusy("Physical resource admission queue is full.")
+            if policy is not None:
+                wait = max(wait, policy.writer_wait(ticket, queue, self._root_service_timeout))
             started = monotonic()
             deadline = started + wait
             queued = False
@@ -401,34 +423,33 @@ class ConnectionOwner:
                     self._require_open()
                     if queued and monotonic() >= deadline:
                         break
-                    available = (
-                        self._confirmation is None
-                        if dependent_confirmation
-                        else len(self._roots) < self._root_capacity
-                    )
-                    if available and (not queue or queue[0] is ticket):
+                    if policy is None:
+                        available = (
+                            self._confirmation is None
+                            if dependent_confirmation
+                            else len(self._roots) < self._root_capacity
+                        )
+                        admitted = available and (not queue or queue[0] is ticket)
+                    else:
+                        admitted = policy.first_eligible(ticket, queue)
+                    if admitted:
                         if queued:
-                            queue.popleft()
+                            queue.remove(ticket)
                             queued = False
                         result = self._new_reservation(role, operation)
                         if dependent_confirmation:
                             self._confirmation = result
                         else:
+                            result.ticket = ticket
+                            result.reader_relief = (
+                                policy is not None and policy.regular >= self._root_capacity
+                            )
                             self._roots.add(result)
                         self._condition.notify_all()
                         return result
                     if nonblocking:
                         raise TransactionAdmissionBusy("Physical resource admission is busy.")
                     if not queued:
-                        active = (
-                            int(self._confirmation is not None)
-                            if dependent_confirmation
-                            else len(self._roots)
-                        )
-                        if active + len(queue) >= maximum_outstanding:
-                            raise TransactionAdmissionBusy(
-                                "Physical resource admission queue is full."
-                            )
                         queue.append(ticket)
                         queued = True
                         self._condition.notify_all()
@@ -436,6 +457,7 @@ class ConnectionOwner:
                     if remaining <= 0:
                         break
                     self._condition.wait(remaining)
+                    policy = self._root_policy(dependent_confirmation)
             finally:
                 if queued:
                     queue.remove(ticket)
@@ -454,6 +476,11 @@ class ConnectionOwner:
         if role == "root" and not readonly:
             raise error from _WriterConnectionWaitExpired(self)
         raise error
+
+    def _root_policy(self, dependent_confirmation):
+        if dependent_confirmation or self._writer_root_limit is None:
+            return None
+        return RootAdmission(self._roots, self._root_capacity, self._writer_root_limit)
 
     def _new_reservation(self, role, operation, *, root=None):
         return _Reservation(

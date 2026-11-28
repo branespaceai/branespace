@@ -310,6 +310,14 @@ and ordinary data transactions use the restricted runtime connection. Reopening
 storage for ordinary data access needs only the runtime reference. Service
 startup does not run migrations or depend on a human identity session.
 
+When sizing database connections, allow up to nine physical connections per
+Oracle runtime pool and seven per PostgreSQL, MySQL, SQL Server or SQLite
+runtime pool. Each pool admits at most two concurrent top-level operations that
+can write. Oracle admits up to four top-level operations in total. The other
+adapters normally admit two, with a third slot available for a read during
+writer contention. The physical connection budgets include one nested read per
+top-level operation and one independent confirmation read.
+
 Before replacing Core artifact bytes, explicitly drain the namespace, stop the
 service/supervisor and any other commands retaining this home, install the target
 artifact, and maintain:

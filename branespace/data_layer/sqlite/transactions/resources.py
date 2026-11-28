@@ -68,6 +68,7 @@ class SQLiteConnectionOwner:
         self._owner = ConnectionOwner(
             binding=self._binding,
             opener=self._open,
+            writer_root_limit=2,
             storage_identity=expected_identity
             or getattr(expected_revision, "identity", None)
             or getattr(expected_history, "identity", None),

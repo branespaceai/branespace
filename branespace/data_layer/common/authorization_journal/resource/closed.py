@@ -16,7 +16,10 @@ from branespace.data_layer.common.transactions.fact_readers import (
     closed_read_boundary,
     closed_read_phase,
 )
-from branespace.data_layer.common.transactions.phase import DeferredStorageSession
+from branespace.data_layer.common.transactions.phase import (
+    DeferredStorageSession,
+    closed_writer_phase,
+)
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -256,7 +259,7 @@ class LogicalResourceReadOwner:
                 native = self._provider.phase_session(
                     readonly=False, expected_history=self._history
                 )
-            with native as owner:
+            with closed_writer_phase(native) as owner:
                 if not owner._resource_only:
                     owner.restrict_to_oauth_resource()
                 result = execute_fixed_resource(

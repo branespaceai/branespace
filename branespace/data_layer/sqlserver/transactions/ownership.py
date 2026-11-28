@@ -46,7 +46,10 @@ class SQLServerRuntimeConnections:
             expected_history, "identity", None
         )
         self._owner = ConnectionOwner(
-            binding=self._binding, opener=self._open, storage_identity=identity
+            binding=self._binding,
+            opener=self._open,
+            writer_root_limit=2,
+            storage_identity=identity,
         )
         self.changes = self._owner.changes
         self._owner._physical_profile_owner = self

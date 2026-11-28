@@ -744,7 +744,7 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
                 with self.subTest(statement=statement), self.assertRaises(sqlite3.DatabaseError):
                     session._connection.execute(statement)
 
-    def test_eighteen_coordinated_requests_keep_five_physical_connections_and_drain(self):
+    def test_eighteen_requests_queue_behind_two_readers_and_drain_within_the_pool_budget(self):
         from tests.unit.substrate.storage.resources.test_connections import wait_state
 
         services = compose_core_storage(CoreStorageContext(self.revision, self.path, None))
@@ -813,7 +813,7 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
                 future.result(timeout=2)
         self.assertEqual(sorted(completed), list(range(16)))
         self.assertLess(max(waits), 2)
-        self.assertLessEqual(max(owned), 5)
+        self.assertLessEqual(max(owned), 7)
         self.assertEqual((owner.state().active, owner.state().root_waiters), (0, 0))
         self.burst_observation = dict(
             requests=18,

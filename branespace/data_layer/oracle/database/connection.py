@@ -479,6 +479,7 @@ class OracleConnectionOwner:
             binding=lambda: _resolve_binding(destination, (expected_revision, expected_history)),
             opener=self._open_transport,
             root_capacity=4,
+            writer_root_limit=2,
             root_service_timeout=_NATIVE_CALL_TIMEOUT_MS / 1000,
             on_admission_timeout=_log_admission_timeout,
             storage_identity=(
