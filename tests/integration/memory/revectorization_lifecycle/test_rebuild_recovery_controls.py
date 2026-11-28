@@ -354,5 +354,142 @@ class SelectedPrefixBatchRebuildTests(unittest.TestCase):
         self.assertEqual(self._operational_status()["unresolved_count"], 0)
 
 
+class OwnershipCheckErrorDeferralTests(unittest.TestCase):
+    """Transient scope-lock inspection errors defer diagnosis instead of warning falsely."""
+
+    facts = _rebuild.SelectedActualRebuildTests.facts
+    publish = _rebuild.SelectedActualRebuildTests.publish
+    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
+    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
+    work = _rebuild.SelectedActualRebuildTests.work
+    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
+    _client = _rebuild.SelectedActualRebuildTests._client
+    reopen = _rebuild.SelectedActualRebuildTests.reopen
+    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
+    setUp = _rebuild.SelectedActualRebuildTests.setUp
+    target = _rebuild.SelectedActualRebuildTests.target
+    remount = _rebuild.SelectedActualRebuildTests.remount
+    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
+    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
+    _install_counting_embedding_provider = (
+        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
+    )
+    _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
+    _operational_status = _invariants.SelectedRebuildInvariantsTests._operational_status
+    _cancel_http = _invariants.SelectedRebuildInvariantsTests._cancel_http
+
+    def test_observer_lock_error_during_healthy_embedding_defers_without_warning(self) -> None:
+        from branespace.app.services.memory.revectorizations.execution import driver as rev_driver
+        from branespace.data_layer.common.memory_corpus.coordination import (
+            MemoryActiveGenerationFenceUnavailable,
+        )
+
+        job_id = self.queue_http()
+        worker = self.remount()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        observed: list[tuple[str, int, str, int]] = []
+
+        def during_healthy_call(_submitted):
+            if observed:
+                return
+            observer = rev_driver._MemoryRevectorizationDriver(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=self.fixture.mounted_runtime,
+            )
+            with patch.object(
+                rev_driver,
+                "_try_acquire_memory_revectorization_shared_scope_fence",
+                side_effect=MemoryActiveGenerationFenceUnavailable(),
+            ):
+                wake = observer.wake_job(job_id=job_id)
+            status = self._operational_status()
+            observed.append(
+                (
+                    wake.state.value,
+                    wake.runner_attempt_count,
+                    status["mode"],
+                    status["unresolved_count"],
+                )
+            )
+
+        self._install_counting_embedding_provider(batches, on_call=during_healthy_call)
+        with self.target():
+            result = worker.wake_job(job_id=job_id)
+
+        self.assertEqual(observed, [("live_unavailable", 0, "normal", 0)])
+        self.assertEqual(result.state.value, "terminal")
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual([len(batch) for batch in batches], [8, 2])
+        self.assertEqual(self.model_calls(), 2)
+        self.assertEqual(self._operational_status()["unresolved_count"], 0)
+
+    def test_genuinely_interrupted_dispatch_stays_visible_after_transient_lock_error(
+        self,
+    ) -> None:
+        from branespace.app.services.memory.provider_databases.rebuild_binding import (
+            SelectedMemoryRebuildController,
+        )
+        from branespace.app.services.memory.revectorizations.execution import driver as rev_driver
+        from branespace.data_layer.common.memory_corpus.coordination import (
+            MemoryActiveGenerationFenceUnavailable,
+        )
+
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        original_dispatch = SelectedMemoryRebuildController._dispatch
+        interrupted = False
+
+        def fail_before_commit(controller, session, scope, action, **kwargs):
+            nonlocal interrupted
+            if action == "commit_page" and not interrupted:
+                interrupted = True
+                raise RuntimeError("synthetic interruption before commit_page")
+            return original_dispatch(controller, session, scope, action, **kwargs)
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "_dispatch", fail_before_commit),
+        ):
+            self._run_fresh_worker(batches=batches, job_id=job_id)
+
+        self.assertTrue(interrupted)
+        self.assertEqual([len(batch) for batch in batches], [8])
+        self.assertEqual(self.model_calls(), 1)
+
+        # Transient lock-inspection failure must defer without repeating the embedding call.
+        restarted = self.remount()
+        self._install_counting_embedding_provider(batches)
+        with (
+            self.target(),
+            patch.object(
+                rev_driver,
+                "_try_acquire_memory_revectorization_shared_scope_fence",
+                side_effect=MemoryActiveGenerationFenceUnavailable(),
+            ),
+        ):
+            deferred = restarted.wake_job(job_id=job_id)
+        self.assertEqual(deferred.state.value, "live_unavailable")
+        self.assertEqual(deferred.runner_attempt_count, 0)
+        self.assertEqual(self.model_calls(), 1)
+
+        # Once lock inspection works, the genuinely interrupted dispatch is diagnosed & recoverable.
+        with self.target():
+            diagnosed = restarted.wake_job(job_id=job_id)
+        self.assertEqual(diagnosed.state.value, "outcome_unknown")
+        self.assertEqual(self.model_calls(), 1)
+        status = self._operational_status()
+        self.assertEqual(status["mode"], "alternate")
+        self.assertEqual(status["unresolved_count"], 1)
+        self.assertEqual(status["failures"][0]["status"], "outcome_unknown")
+
+        self._cancel_http(job_id, "cancel-after-transient-lock-error")
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=job_id)
+        self.assert_terminal(job_id, "cancelled")
+        self.assertEqual(self.model_calls(), 1)
+        self.assertEqual(self._operational_status()["unresolved_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

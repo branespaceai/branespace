@@ -566,7 +566,12 @@ def _read_core_decision_with_failure(
                     memory_scope_id=record.memory_scope_id,
                 )
             except Exception:
-                fence = False
+                return (
+                    _MemoryRevectorizationCoreDecision(
+                        state=_MemoryRevectorizationCoreDecisionState.LIVE_BUSY
+                    ),
+                    None,
+                )
             if fence is None:
                 return (
                     _MemoryRevectorizationCoreDecision(
@@ -574,15 +579,14 @@ def _read_core_decision_with_failure(
                     ),
                     None,
                 )
-            if fence is not False:
-                try:
-                    decision, record, unresolved, unresolved_event = _read_snapshot_core_decision(
-                        storage_provider=storage_provider,
-                        job_id=job_id,
-                    )
-                finally:
-                    with suppress(BaseException):
-                        fence.release()
+            try:
+                decision, record, unresolved, unresolved_event = _read_snapshot_core_decision(
+                    storage_provider=storage_provider,
+                    job_id=job_id,
+                )
+            finally:
+                with suppress(BaseException):
+                    fence.release()
             if (
                 decision.state is _MemoryRevectorizationCoreDecisionState.LIVE
                 and decision.lane is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
