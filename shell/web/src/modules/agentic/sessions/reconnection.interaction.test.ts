@@ -583,6 +583,7 @@ describe("Agentic workspace interaction boundary", () => {
   test("rejects an Agentic browser view that is not bound to one exact Core session", async () => {
     const commands: AgenticHostOperations = {
       sessionWorkspace: {
+        readAgentSessionCreationReceipt: async () => null,
         waitForAgentSessionCorpusRevision: vi.fn(),
         listAgentSessions: vi.fn(),
         createAgentSession: vi.fn(),

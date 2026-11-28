@@ -489,15 +489,41 @@ describe("trusted Web Shell session expiry", () => {
   test("preserves an uncertain mutation response without replay after a successful probe", async () => {
     const fetchImpl = vi.fn<typeof fetch>(async input => {
       if (String(input).endsWith("/api/v1/status")) return statusResponse();
+      if (String(input).endsWith("/creation-receipt")) return jsonResponse({ session: null });
       throw new TypeError("Mutation acknowledgement lost");
     });
     const session = await trustedSession(fetchImpl);
-    await expect(session.commands.sessionWorkspace.createAgentSession()).rejects.toMatchObject({ kind: "network" });
+    const options = { idempotencyKey: crypto.randomUUID() };
+    const workspace = session.commands.sessionWorkspace;
+    await expect(workspace.createAgentSession(options)).rejects.toMatchObject({ kind: "network" });
+    await expect(workspace.readAgentSessionCreationReceipt(options)).resolves.toBeNull();
     expect(fetchImpl.mock.calls.map(([url]) => String(url))).toEqual([
-      "/api/v1/agent-sessions", "/api/v1/status",
+      "/api/v1/agent-sessions", "/api/v1/status", "/api/v1/agent-sessions/creation-receipt",
     ]);
     expect(fetchImpl.mock.calls[0]?.[1]?.method).toBe("POST");
+    const receipt = fetchImpl.mock.calls[2]![1]!;
+    expect(receipt.method ?? "GET").toBe("GET");
+    const headers = new Headers(receipt.headers);
+    expect(headers.get("Idempotency-Key")).toBe(options.idempotencyKey);
+    expect(headers.get("Authorization")).toBe("Bearer opaque-authority-token");
     expect(session.isActive()).toBe(true);
+    session.invalidate();
+    await expect(workspace.readAgentSessionCreationReceipt(options)).rejects.toThrow("Command authority unavailable");
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  test.each([
+    [410, "conversation_creation_deleted", "conversation_creation_deleted"],
+    [410, "unrelated_resource_deleted", undefined],
+    [404, "conversation_creation_deleted", undefined],
+  ] as const)("reads the deletion receipt code only for its exact status and detail (%s, %s)", async (status, detail, detailCode) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify({ detail }), { status, headers: { "Content-Type": "application/json" } }),
+    );
+    const session = await trustedSession(fetchImpl);
+    await expect(session.commands.sessionWorkspace.readAgentSessionCreationReceipt({ idempotencyKey: crypto.randomUUID() }))
+      .rejects.toMatchObject({ kind: "http", status, detailCode });
+    expect(fetchImpl).toHaveBeenCalledOnce();
     session.invalidate();
   });
 

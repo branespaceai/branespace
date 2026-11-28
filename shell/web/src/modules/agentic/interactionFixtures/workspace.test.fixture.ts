@@ -94,6 +94,7 @@ export function testHostOperations(
   if (fallback === undefined) throw new TypeError("Expected a test session.");
   return {
     sessionWorkspace: {
+      readAgentSessionCreationReceipt: async () => null,
       waitForAgentSessionCorpusRevision: async ({ afterRevision }) => ({
         revision: afterRevision,
         changed: false,
@@ -325,6 +326,7 @@ export function createWorkspaceFixture() {
     };
     const commands: AgenticHostOperations = {
       sessionWorkspace: {
+        readAgentSessionCreationReceipt: async () => null,
         waitForAgentSessionCorpusRevision: async ({ afterRevision }) => ({
           revision: afterRevision,
           changed: false,

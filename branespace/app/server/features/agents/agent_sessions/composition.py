@@ -32,6 +32,7 @@ from branespace.app.services.agents.sessions import (
 from branespace.app.services.agents.sessions.construction.review import (
     ConversationConstructionReviewError,
 )
+from branespace.app.services.agents.sessions.contracts.errors import AgentSessionCreationDeleted
 from branespace.app.services.agents.sessions.inputs.admission import _LinkedSubmission
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialControl,
@@ -65,6 +66,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionCreateProjection,
     AgentSessionDeletionProjection,
     AgentSessionEndpointBusy,
+    AgentSessionEndpointCreationDeleted,
     AgentSessionEndpointNotFound,
     AgentSessionEndpointOutcomeUnknown,
     AgentSessionEndpointRejected,
@@ -177,6 +179,22 @@ class AppAgentSessionEndpoint:
         except AgentSessionUnavailable as exc:
             raise AgentSessionEndpointUnavailable(str(exc)) from None
         return _create_projection(result)
+
+    def creation_receipt(
+        self, *, authority_scope: str, idempotency_key: str
+    ) -> AgentSessionSummaryProjection | None:
+        try:
+            summary = self._service.web_creation_receipt(
+                authority_scope=authority_scope,
+                idempotency_key=idempotency_key,
+            )
+        except AgentSessionCreationDeleted:
+            raise AgentSessionEndpointCreationDeleted() from None
+        except AgentSessionUnavailable:
+            raise AgentSessionEndpointUnavailable(
+                "Conversation creation receipt could not be confirmed."
+            ) from None
+        return None if summary is None else _summary_projection(summary)
 
     def list(
         self,

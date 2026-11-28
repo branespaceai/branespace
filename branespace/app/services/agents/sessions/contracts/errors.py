@@ -46,6 +46,10 @@ class AgentSessionError(RuntimeError):
     """Base error for the transport-neutral durable Agentic session service."""
 
 
+class AgentSessionCreationDeleted(AgentSessionError):
+    """An exact create receipt and its owner's tombstone prove permanent deletion."""
+
+
 class AgentSessionNotFound(AgentSessionError):
     pass
 

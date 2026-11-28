@@ -265,6 +265,7 @@ export function agenticHost(
   } as AgenticViewOperations;
   return {
     sessionWorkspace: {
+      readAgentSessionCreationReceipt: async () => null,
       waitForAgentSessionCorpusRevision: vi.fn(),
       listAgentSessions: vi.fn(),
       createAgentSession: vi.fn(),

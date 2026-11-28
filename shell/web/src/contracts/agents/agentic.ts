@@ -599,8 +599,13 @@ export interface AgentSessionWorkspaceOperations {
     signal?: AbortSignal;
   }): Promise<AgentSessionCatalog>;
   createAgentSession(options?: {
+    idempotencyKey?: string;
     signal?: AbortSignal;
   }): Promise<AgentSessionCreateOutcome>;
+  readAgentSessionCreationReceipt(options: {
+    idempotencyKey: string;
+    signal?: AbortSignal;
+  }): Promise<AgentSessionSummary | null>;
   renameAgentSession(options: {
     sessionId: string;
     title: string;
@@ -690,9 +695,7 @@ export interface AgenticViewOperations {
     includeArchived?: boolean;
     signal?: AbortSignal;
   }): Promise<AgentSessionCatalog>;
-  createAgentSession?(options?: {
-    signal?: AbortSignal;
-  }): Promise<AgentSessionCreateOutcome>;
+  createAgentSession?: AgentSessionWorkspaceOperations["createAgentSession"];
   getAgentSession?(options: {
     sessionId: string;
     limit?: number;

@@ -51,6 +51,7 @@ import {
   getAgentSession,
   getAgentSessionArtifactContent,
   getAgentSessionTurn,
+  readAgentSessionCreationReceipt,
   recoverAgentSessionTurnSubmission,
   listAgentSessions,
   renameAgentSession,
@@ -216,6 +217,9 @@ export function createAgenticHostOperations(
     },
     createAgentSession(options = {}) {
       return createAgentSession(client, options);
+    },
+    readAgentSessionCreationReceipt(options) {
+      return readAgentSessionCreationReceipt(client, options);
     },
     renameAgentSession(options) {
       return renameAgentSession(client, options);

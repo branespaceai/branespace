@@ -6,6 +6,7 @@ from pathlib import Path
 
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
+    AGENT_SESSION_ACTOR_ID,
     AGENT_SESSION_CREATE_COMMAND,
 )
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
@@ -68,6 +69,32 @@ def create_personal_session_summary(
             origin=origin,
         )
         return _summary(session, record), duplicate
+
+
+def read_personal_web_creation_receipt(provider, clock, authority_scope, key):
+    from branespace.app.services.agents.sessions.lifecycle.private_receipts import (
+        inspect_private_creation_receipt,
+    )
+    from branespace.app.services.agents.sessions.personal.storage import personal_operation
+
+    with (
+        personal_operation("Conversation creation receipt could not be read."),
+        provider.session(readonly=True) as session,
+        session.read_snapshot(),
+    ):
+        owner = require_personal_scope(session)
+        session.ownership.require_private_scope(owner)
+        current = inspect_private_creation_receipt(
+            session=session,
+            principal_scope=owner,
+            authority_scope=authority_scope,
+            origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            actor_id=AGENT_SESSION_ACTOR_ID,
+            key=key,
+            now=clock(),
+            inspect_deletion=True,
+        )
+        return None if current is None else _summary(session, current)
 
 
 def require_personal_session_creation(*, origin: str, actor_id: str | None) -> None:

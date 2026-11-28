@@ -412,6 +412,10 @@ class AgentSessionResponse(BaseModel):
         )
 
 
+class AgentSessionCreationReceiptResponse(BaseModel):
+    session: AgentSessionSummaryResponse | None
+
+
 class AgentSessionCreateResponse(BaseModel):
     session: AgentSessionSummaryResponse
     duplicate: bool

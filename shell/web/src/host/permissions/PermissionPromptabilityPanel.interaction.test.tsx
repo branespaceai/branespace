@@ -49,6 +49,7 @@ const commands: TrustedCommandOperations = {
   deletePluginRegistry: vi.fn(),
   listPluginRegistryCatalog: vi.fn(),
   sessionWorkspace: {
+    readAgentSessionCreationReceipt: async () => null,
     waitForAgentSessionCorpusRevision: vi.fn(),
     listAgentSessions: vi.fn(),
     createAgentSession: vi.fn(),

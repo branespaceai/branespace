@@ -38,6 +38,48 @@ import {
 } from "./agentSessionClient";
 
 describe("Agentic Core HTTP adapter", () => {
+  test("reads the exact creation receipt after a lost response without issuing another create", async () => {
+    const key = crypto.randomUUID();
+    const signal = new AbortController().signal;
+    const get = vi.fn<TrustedRouteClient["get"]>()
+      .mockResolvedValueOnce({ session: null })
+      .mockResolvedValueOnce({ session: sessionSummaryResponse() })
+      .mockResolvedValueOnce({ session: {} });
+    const post = vi.fn<TrustedRouteClient["post"]>()
+      .mockRejectedValue(new ApiClientError("Lost acknowledgement", "network"));
+    const host = createAgenticHostOperations(routeClient(get, post));
+    const workspace = host.operations.sessionWorkspace;
+    const options = { idempotencyKey: key, signal };
+
+    await expect(workspace.createAgentSession(options)).rejects.toMatchObject({ kind: "network" });
+    await expect(workspace.readAgentSessionCreationReceipt(options)).resolves.toBeNull();
+    await expect(workspace.readAgentSessionCreationReceipt(options)).resolves.toMatchObject({
+      sessionId: SESSION_ID,
+    });
+    await expect(workspace.readAgentSessionCreationReceipt(options)).rejects.toThrow(TypeError);
+    const request = expect.objectContaining({ headers: { "Idempotency-Key": key }, signal });
+    expect(post.mock.calls).toEqual([["/api/v1/agent-sessions", request]]);
+    for (const call of get.mock.calls) {
+      expect(call).toEqual(["/api/v1/agent-sessions/creation-receipt", request]);
+    }
+    host.clear();
+  });
+
+  test.each(["", " padded", "split\r\nheader", "x".repeat(129)])(
+    "rejects a malformed creation key before dispatch",
+    async (idempotencyKey) => {
+      const get = vi.fn<TrustedRouteClient["get"]>();
+      const post = vi.fn<TrustedRouteClient["post"]>();
+      const host = createAgenticHostOperations(routeClient(get, post));
+      const workspace = host.operations.sessionWorkspace;
+      await expect(workspace.createAgentSession({ idempotencyKey })).rejects.toThrow(TypeError);
+      await expect(workspace.readAgentSessionCreationReceipt({ idempotencyKey })).rejects.toThrow(TypeError);
+      expect(post).not.toHaveBeenCalled();
+      expect(get).not.toHaveBeenCalled();
+      host.clear();
+    },
+  );
+
   test("an app prompt cannot enter background dispatch even if the composer has stale state", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>();
     const get = vi.fn<TrustedRouteClient["get"]>();

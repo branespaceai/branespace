@@ -11,6 +11,10 @@ class AgentSessionEndpointError(RuntimeError):
     pass
 
 
+class AgentSessionEndpointCreationDeleted(AgentSessionEndpointError):
+    """This local create key refers to a proven, permanently deleted conversation."""
+
+
 class AgentSessionEndpointRejected(AgentSessionEndpointError):
     pass
 
@@ -231,6 +235,10 @@ class AgentSessionEndpoint(Protocol):
     def corpus_revision(self) -> AgentSessionCorpusRevisionProjection: ...
 
     def open_corpus_revision_wait(self) -> AgentSessionCorpusRevisionWait: ...
+
+    def creation_receipt(
+        self, *, authority_scope: str, idempotency_key: str
+    ) -> AgentSessionSummaryProjection | None: ...
 
     def create(
         self,

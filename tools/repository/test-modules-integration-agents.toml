@@ -184,6 +184,7 @@
 "tests.integration.agents.function_tools.write_ownership.test_submission_command" = "integration"
 "tests.integration.agents.function_tools.write_ownership.test_submission_owner" = "integration"
 "tests.integration.agents.inspection.test_profile_aware_agent_run_inspection" = "integration"
+"tests.integration.agents.inspection.test_session_creation_receipt" = "integration"
 "tests.integration.agents.memory_aware.test_cli_memory_aware_surfaces" = "integration"
 "tests.integration.agents.memory_aware.test_http_memory_aware_agent_runs" = "integration"
 "tests.integration.agents.memory_aware.test_memory_aware_agent_coordinator" = "integration"

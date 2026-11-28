@@ -76,23 +76,7 @@ def create_private_conversation_in_transaction(
     )
 
 
-def create_owned_conversation_in_transaction(
-    *,
-    session: ConversationStorageSession,
-    transaction_scope: TransactionScope,
-    principal_scope: PrincipalScope,
-    clock: Callable[[], datetime],
-    authority_scope: str,
-    idempotency_key: str,
-    origin: str,
-    actor_id: str | None,
-) -> tuple[AgentSessionRecord, bool]:
-    """Internal composition after the managed or personal command policy gate."""
-    session.require_participants(transaction_scope)
-    session.ownership.require_private_scope(principal_scope)
-    now_value = clock()
-    timestamp = _timestamp_milliseconds(now_value)
-    now, expires_at = _idempotency_timestamps(now_value)
+def creation_receipt_identity(principal_scope, authority_scope, origin):
     receipt_scope = CommandIdempotencyScope(
         command_name=AGENT_SESSION_CREATE_COMMAND,
         command_origin=origin,
@@ -110,6 +94,27 @@ def create_owned_conversation_in_transaction(
             "private_space_id": principal_scope.private_space_id,
         },
     )
+    return receipt_scope, digest
+
+
+def create_owned_conversation_in_transaction(
+    *,
+    session: ConversationStorageSession,
+    transaction_scope: TransactionScope,
+    principal_scope: PrincipalScope,
+    clock: Callable[[], datetime],
+    authority_scope: str,
+    idempotency_key: str,
+    origin: str,
+    actor_id: str | None,
+) -> tuple[AgentSessionRecord, bool]:
+    """Internal composition after the managed or personal command policy gate."""
+    session.require_participants(transaction_scope)
+    session.ownership.require_private_scope(principal_scope)
+    now_value = clock()
+    timestamp = _timestamp_milliseconds(now_value)
+    now, expires_at = _idempotency_timestamps(now_value)
+    receipt_scope, digest = creation_receipt_identity(principal_scope, authority_scope, origin)
     reservation = session.idempotency.reserve(
         scope=receipt_scope,
         idempotency_key=idempotency_key,
@@ -194,13 +199,18 @@ def get_private_conversation_in_transaction(
     conversation_id = validate_uuid("conversation_id", conversation_id)
     session.require_participants(transaction_scope)
     session.ownership.require_private_scope(principal_scope)
+    facts = read_owned_conversation_facts(session, principal_scope, conversation_id)
+    return facts[0] if facts is not None else None
+
+
+def read_owned_conversation_facts(session, principal_scope, conversation_id):
+    """Read live ownership and metadata on the caller's admitted snapshot or writer."""
     if session.ownership.get_owned(conversation_id, principal_scope) is None:
         return None
     record = session.conversations.get_private_session(conversation_id, principal_scope)
     if record is None:
         raise ResourceAuthorityError("Private conversation metadata is unavailable.")
-    _require_metadata(session, record)
-    return record
+    return record, _require_metadata(session, record)
 
 
 def list_private_conversations_in_transaction(
@@ -231,12 +241,14 @@ def list_private_conversations_in_transaction(
 
 def _require_metadata(session, record):
     try:
+        creation = session.events.get_event(record.source_event_id)
         require_conversation_metadata(
             record,
-            creation=session.events.get_event(record.source_event_id),
+            creation=creation,
             latest_field_events=session.conversations.latest_metadata_events(
                 record.conversation_id
             ),
         )
+        return creation
     except AgentSessionTurnValidationError:
         raise AgentSessionUnavailable("Private conversation metadata is inconsistent.") from None

@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+import tempfile
+from contextlib import closing, contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from starlette.datastructures import QueryParams
 
+from branespace.app.services.agents.runs.core import bindings
+from branespace.app.services.agents.sessions.personal import submission
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -24,6 +31,8 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionCorpusRevisionProjection,
     AgentSessionEndpointUnavailable,
 )
+from tests.support.agents.runs.session_facts import begin_canonical_agent_run
+from tests.support.agents.runs.session_service import configured_service
 from tests.support.http.fakes import StaticStatusService
 
 PATH = "/api/v1/agent-sessions"
@@ -36,6 +45,34 @@ PRESENTER_SESSION_ID = "00000000-0000-4000-8000-000000000a48"
 
 
 SHELL_ORIGIN = "http://127.0.0.1:5173"
+
+
+@contextmanager
+def managed_session_service():
+    with tempfile.TemporaryDirectory() as directory:
+        service, preset_id, revision = configured_service(Path(directory))
+        with closing(service):
+            yield service, preset_id, revision
+
+
+def submit_historical_artifact_turn(client, path, *, headers, json):
+    """Recreate a turn accepted by the former artifact-authoring profile."""
+    profile = AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE
+    with patch.multiple(
+        submission,
+        AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE=profile,
+        SELECTED_SINGLE_MOVE_PROFILES=(profile,),
+    ):
+        return client.post(path, headers=headers, json=json)
+
+
+def begin_historical_artifact_run(**kwargs):
+    with patch.object(
+        bindings,
+        "AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES",
+        {AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE},
+    ):
+        return begin_canonical_agent_run(**kwargs)
 
 
 def route_app(endpoint, *, verifier=None, request_drain_signal=None):

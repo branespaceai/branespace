@@ -18,6 +18,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
     AgentSessionEndpoint,
     AgentSessionEndpointBusy,
+    AgentSessionEndpointCreationDeleted,
     AgentSessionEndpointNotFound,
     AgentSessionEndpointOutcomeUnknown,
     AgentSessionEndpointRejected,
@@ -27,6 +28,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
     AgentSessionCorpusRevisionResponse,
     AgentSessionCreateRequest,
     AgentSessionCreateResponse,
+    AgentSessionCreationReceiptResponse,
     AgentSessionDeletionResponse,
     AgentSessionListResponse,
     AgentSessionMutationResponse,
@@ -143,6 +145,34 @@ async def wait_for_agent_session_corpus_revision(
         AgentSessionCorpusRevisionResponse.from_projection(
             projection,
             after_revision=after_revision,
+        )
+    )
+
+
+@router.get("/creation-receipt", response_model=AgentSessionCreationReceiptResponse)
+async def read_creation_receipt(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
+) -> JSONResponse:
+    authority_scope = require_authority(services, authorization)
+    require_supported_query_parameters(request, set())
+    key = require_exact_idempotency_key(services, idempotency_key)
+    endpoint = require_endpoint(services)
+    try:
+        summary = await run_in_threadpool(
+            endpoint.creation_receipt, authority_scope=authority_scope, idempotency_key=key
+        )
+    except AgentSessionEndpointCreationDeleted:
+        raise_error(410, "conversation_creation_deleted")
+    except AgentSessionEndpointUnavailable as exc:
+        raise_error(503, str(exc))
+    return json_response(
+        AgentSessionCreationReceiptResponse(
+            session=AgentSessionSummaryResponse.from_projection(summary)
+            if summary is not None
+            else None,
         )
     )
 

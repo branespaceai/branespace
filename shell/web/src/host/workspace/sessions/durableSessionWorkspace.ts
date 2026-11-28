@@ -1,4 +1,6 @@
 import { batch, createSignal, type Accessor } from "solid-js";
+import { isDefiniteCommandRejection } from "../../../bridge/governance/authority/stableCommandFacade";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { requestSessionAction } from "../presentation/sessionActionDialog";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
 import { withDeadline } from "../../../composition/lifecycle";
@@ -60,6 +62,11 @@ interface DurableSessionWorkspaceOptions {
   ) => Promise<boolean>;
 }
 
+// A queued local writer may legitimately need several seconds before it can commit.
+const SESSION_CREATE_DEADLINE_MS = 30_000;
+// Keep explicit same-key retries well inside Core's 24-hour receipt lifetime.
+const SESSION_CREATE_RETRY_WINDOW_MS = 10 * 60_000;
+const CONTINUE_CREATION = "Core hasn’t confirmed this conversation yet. Choose + View → Conversation again to continue the same request.";
 const SESSION_MUTATION_DEADLINE_MS = 3_000;
 const SESSION_RECONCILIATION_DEADLINE_MS = 3_000;
 
@@ -77,6 +84,13 @@ export function createDurableSessionWorkspace(
   const [archivedInventoryLoading, setArchivedInventoryLoading] =
     createSignal(false);
   let destroyed = false;
+  let pendingCreation: {
+    workspace: NonNullable<ReturnType<DurableSessionWorkspaceOptions["workspace"]>>;
+    key: string;
+    started: number;
+    confirmed: boolean;
+  } | undefined;
+  const creationLifetime = new AbortController();
   let actionDialogController: AbortController | undefined;
   let restorationController: AbortController | undefined;
 
@@ -84,11 +98,12 @@ export function createDurableSessionWorkspace(
     label: string,
     deadlineMs: number,
     operation: (signal: AbortSignal) => Promise<T>,
+    lifetime?: AbortSignal,
   ): Promise<T> {
     const controller = new AbortController();
     try {
       return await withDeadline(
-        operation(controller.signal),
+        operation(lifetime ? AbortSignal.any([controller.signal, lifetime]) : controller.signal),
         deadlineMs,
         label,
       );
@@ -129,53 +144,6 @@ export function createDurableSessionWorkspace(
     active.set(summary.sessionId, summary);
     publishActiveSessionSummaries(active);
     forgetArchivedSession(summary.sessionId);
-  }
-
-  async function reconcileCreatedSessionViews(
-    previousSessionIds: ReadonlySet<string>,
-  ): Promise<boolean> {
-    const workspace = options.workspace();
-    if (workspace === undefined || destroyed) return false;
-    try {
-      const catalog = await runBoundedSessionOperation(
-        "Agent session creation reconciliation",
-        SESSION_RECONCILIATION_DEADLINE_MS,
-        (signal) => workspace.listAgentSessions({
-          limit: 100,
-          signal,
-        }),
-      );
-      if (destroyed) return false;
-      setSessionSummaries(
-        new Map(catalog.sessions.map((session) => [session.sessionId, session])),
-      );
-      const represented = new Set(
-        [...options.projection.snapshots().values()]
-          .map((snapshot) => sessionIdForView(snapshot))
-          .filter((sessionId): sessionId is string => sessionId !== undefined),
-      );
-      const created = catalog.sessions.filter(
-        (session) =>
-          !previousSessionIds.has(session.sessionId) &&
-          !represented.has(session.sessionId),
-      );
-      for (const session of [...created].reverse()) {
-        options.projection.create(session.sessionId, session.title, false);
-      }
-      const newest = created[0];
-      if (newest === undefined) return false;
-      const newestView = [...options.projection.snapshots().values()].find(
-        (snapshot) => sessionIdForView(snapshot) === newest.sessionId,
-      );
-      if (newestView !== undefined) {
-        options.projection.activateAndFocus(newestView.instance.id);
-      }
-      setSelectedSessionUrl(newest.sessionId);
-      options.showToast("New view created after reconciling with Core.");
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   async function reconcileArchivedSessionView(
@@ -365,36 +333,87 @@ export function createDurableSessionWorkspace(
       }
       return;
     }
+    const previous = pendingCreation?.workspace === workspace ? pendingCreation : undefined;
+    const intent = previous ?? {
+      workspace, key: crypto.randomUUID(), started: Date.now(), confirmed: false,
+    };
+    pendingCreation = intent;
     setSessionChanging(true);
-    options.showToast("Creating a view…", { persistent: true });
-    const previousSessionIds = new Set(sessionSummaries().keys());
+    const current = () => !destroyed && options.workspace() === workspace;
+    const inspect = () => runBoundedSessionOperation(
+      "Conversation creation receipt", SESSION_CREATE_DEADLINE_MS,
+      signal => workspace.readAgentSessionCreationReceipt({ idempotencyKey: intent.key, signal }),
+      creationLifetime.signal,
+    );
     try {
-      const created = await runBoundedSessionOperation(
-        "Agent session creation",
-        SESSION_MUTATION_DEADLINE_MS,
-        (signal) => workspace.createAgentSession({ signal }),
-      );
-      if (destroyed) return;
-      setSessionSummaries((current) =>
-        mapWithSession(current, created.session),
-      );
-      const viewId = options.projection.create(
-        created.session.sessionId,
-        created.session.title,
-        focusTab,
-      );
-      if (viewId !== undefined) {
-        setSelectedSessionUrl(created.session.sessionId);
-        options.showToast("New view created.");
+      let summary: AgentSessionSummary | null = null;
+      if (previous) {
+        options.showToast("Checking your conversation…", { persistent: true });
+        summary = await inspect();
+        if (!current()) return;
+        const age = Date.now() - intent.started;
+        if (!summary && (intent.confirmed || age < 0 || age >= SESSION_CREATE_RETRY_WINDOW_MS)) {
+          pendingCreation = undefined;
+          options.showToast("This request can no longer be resumed. Check your conversations before starting another.");
+          return;
+        }
       }
-    } catch {
-      if (
-        !destroyed &&
-        !(await reconcileCreatedSessionViews(previousSessionIds))
-      ) {
-        options.showToast(
-          "The session creation response was uncertain. Reload the Shell to reconcile from Core before trying again.",
-        );
+      if (!summary) {
+        options.showToast("Creating a view…", { persistent: true });
+        try {
+          const result = await runBoundedSessionOperation(
+            "Conversation creation", SESSION_CREATE_DEADLINE_MS,
+            signal => workspace.createAgentSession({ idempotencyKey: intent.key, signal }),
+            creationLifetime.signal,
+          );
+          summary = result.session;
+        } catch (error) {
+          if (!current()) return;
+          if (isDefiniteCommandRejection(error) && !previous) {
+            pendingCreation = undefined;
+            options.showToast(options.authorityState() === "active"
+              ? "Core declined the request to create a conversation."
+              : "Reconnect to Core to create a conversation.");
+            return;
+          }
+          options.showToast("Checking whether Core created your conversation…", { persistent: true });
+          summary = await inspect();
+        }
+      }
+      if (!current()) return;
+      if (!summary) {
+        options.showToast(CONTINUE_CREATION);
+        return;
+      }
+      intent.confirmed = true;
+      if (summary.archived) {
+        pendingCreation = undefined;
+        applyArchivedSession(summary);
+        options.showToast("The conversation was created and has since been archived.");
+        return;
+      }
+      setSessionSummaries(previous => mapWithSession(previous, summary));
+      const existing = [...options.projection.snapshots().values()].find(
+        snapshot => sessionIdForView(snapshot) === summary.sessionId,
+      );
+      if (existing && focusTab) options.projection.activateAndFocus(existing.instance.id);
+      if (!existing && options.projection.create(summary.sessionId, summary.title, focusTab) === undefined) {
+        options.showToast("Your conversation was saved. Choose + View → Conversation again to open it.");
+        return;
+      }
+      setSelectedSessionUrl(summary.sessionId);
+      pendingCreation = undefined;
+      options.showToast("New view created.");
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof ApiClientError && error.status === 410 &&
+          error.detailCode === "conversation_creation_deleted") {
+        pendingCreation = undefined;
+        options.showToast("The conversation was created and has since been deleted.");
+      } else {
+        options.showToast(intent.confirmed
+          ? "Your conversation was saved. Choose + View → Conversation again to open it."
+          : CONTINUE_CREATION);
       }
     } finally {
       setSessionChanging(false);
@@ -445,6 +464,10 @@ export function createDurableSessionWorkspace(
       );
       let sessions = catalog.sessions.filter((session) => !session.archived);
       if (sessions.length === 0) {
+        if (pendingCreation?.workspace === workspace) {
+          options.showToast(CONTINUE_CREATION);
+          return;
+        }
         const created = await workspace.createAgentSession({
           signal: controller.signal,
         });
@@ -813,6 +836,7 @@ export function createDurableSessionWorkspace(
     deleteArchivedSessionPermanently,
     dispose(): void {
       destroyed = true;
+      creationLifetime.abort();
       actionDialogController?.abort();
       restorationController?.abort();
     },

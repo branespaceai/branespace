@@ -6,10 +6,12 @@ required except for the existing, exact prior-deletion tombstone authority.
 
 from datetime import datetime
 
-from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
+from branespace.app.services.agents.sessions.contracts.errors import (
+    AgentSessionCreationDeleted,
+    AgentSessionUnavailable,
+)
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_ARCHIVE_COMMAND,
-    AGENT_SESSION_CREATE_COMMAND,
     AGENT_SESSION_DELETE_COMMAND,
     AGENT_SESSION_DELETION_PROFILE_NAMESPACE,
     AGENT_SESSION_METADATA_PROFILE_NAMESPACE,
@@ -18,8 +20,9 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 )
 from branespace.app.services.agents.sessions.lifecycle.private_mutations import _require_trace
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
-    PRIVATE_CONVERSATION_NAMESPACE,
+    creation_receipt_identity,
     get_private_conversation_in_transaction,
+    read_owned_conversation_facts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
@@ -36,7 +39,6 @@ from branespace.kernel.domain.governance.command_idempotency import (
 from branespace.kernel.domain.substrate.branes import BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE
 
 _COMMANDS = {
-    "create": (AGENT_SESSION_CREATE_COMMAND, PRIVATE_CONVERSATION_NAMESPACE),
     "rename": (AGENT_SESSION_RENAME_COMMAND, AGENT_SESSION_METADATA_PROFILE_NAMESPACE),
     "archive": (AGENT_SESSION_ARCHIVE_COMMAND, AGENT_SESSION_METADATA_PROFILE_NAMESPACE),
     "restore": (AGENT_SESSION_RESTORE_COMMAND, AGENT_SESSION_METADATA_PROFILE_NAMESPACE),
@@ -58,6 +60,17 @@ def inspect_private_metadata_receipt(
     """Return a proven subject, or unresolved; caller owns fresh human admission."""
     session.require_participants(transaction_scope)
     session.ownership.require_private_scope(principal_scope)
+    if action == "create":
+        record = inspect_private_creation_receipt(
+            session=session,
+            principal_scope=principal_scope,
+            authority_scope=authority_scope,
+            origin="managed.http",
+            actor_id=principal_scope.principal_id,
+            key=operation_id,
+            now=now,
+        )
+        return None if record is None else record.conversation_id
     current = tombstone = None
     if action == "delete":
         tombstone = session.deletions.get_owned(conversation_id, principal_scope)
@@ -65,7 +78,7 @@ def inspect_private_metadata_receipt(
             return None
         if session.ownership.get_owned(conversation_id, principal_scope) is not None:
             raise AgentSessionUnavailable("Conversation deletion projections need repair.")
-    elif action != "create":
+    else:
         current = get_private_conversation_in_transaction(
             session=session,
             transaction_scope=transaction_scope,
@@ -84,7 +97,35 @@ def inspect_private_metadata_receipt(
         ),
         profile_namespace=namespace,
     )
-    receipt = session.idempotency.get(scope=scope, idempotency_key=operation_id)
+    receipt = _completed_receipt(session, scope, operation_id, now)
+    if receipt is None:
+        return None
+    if receipt.invocation_id != conversation_id:
+        return None
+    if action == "delete":
+        event = session.events.get_event(tombstone.deletion_event_id)
+        if (
+            event is None
+            or event.actor_id != principal_scope.principal_id
+            or event.source != AGENT_SESSION_TURN_EVENT_SOURCE
+            or event.event_type != AGENT_SESSION_DELETED_EVENT_TYPE
+            or event.payload != tombstone.payload()
+        ):
+            raise AgentSessionUnavailable("Conversation deletion proof is unavailable.")
+        expected = (event.id, event.sequence)
+    else:
+        # No-op receipts may refer to creation or another metadata action.
+        # This proves recorded completion, not the original rename payload.
+        _require_trace(session, current, receipt.trace_event_id, receipt.trace_event_sequence)
+        _require_managed_metadata_trace(session, current, receipt, principal_scope.principal_id)
+        return conversation_id
+    if (receipt.trace_event_id, receipt.trace_event_sequence) != expected:
+        raise AgentSessionUnavailable("Conversation receipt provenance is inconsistent.")
+    return receipt.invocation_id
+
+
+def _completed_receipt(session, scope, key, now):
+    receipt = session.idempotency.get(scope=scope, idempotency_key=key)
     if receipt is None or receipt.state is not CommandIdempotencyRecordState.COMPLETED:
         return None
     try:
@@ -95,61 +136,63 @@ def inspect_private_metadata_receipt(
         raise AgentSessionUnavailable("Conversation receipt expiry is inconsistent.") from None
     if expiry <= now:
         return None
-    if receipt.scope != scope or receipt.idempotency_key != operation_id:
+    if receipt.scope != scope or receipt.idempotency_key != key:
         raise AgentSessionUnavailable("Conversation receipt scope is inconsistent.")
     if receipt.invocation_id is None or receipt.selected_provider_id is not None:
         raise AgentSessionUnavailable("Conversation receipt subject is inconsistent.")
-    if action == "create":
-        current = get_private_conversation_in_transaction(
-            session=session,
-            transaction_scope=transaction_scope,
-            principal_scope=principal_scope,
-            conversation_id=receipt.invocation_id,
-        )
-        if current is None:
+    return receipt
+
+
+def inspect_private_creation_receipt(
+    *, session, principal_scope, authority_scope, origin, actor_id, key, now, inspect_deletion=False
+):
+    """Inspect exactly one create key on the caller's current, private snapshot."""
+    scope, digest = creation_receipt_identity(principal_scope, authority_scope, origin)
+    receipt = _completed_receipt(session, scope, key, now)
+    if receipt is None:
+        return None
+    if receipt.request_digest != digest:
+        raise AgentSessionUnavailable("Conversation creation receipt digest is inconsistent.")
+    facts = read_owned_conversation_facts(session, principal_scope, receipt.invocation_id)
+    if facts is None:
+        if not inspect_deletion:
             return None
-        event = session.events.get_event(current.source_event_id)
-        _require_managed_creation(event, current.conversation_id, principal_scope.principal_id)
-        expected = (event.id, event.sequence)
+        # The store checks canonical creation, ownership and deletion events, and
+        # its retention cutoff. A missing tombstone establishes no outcome.
+        tombstone = session.deletions.get_owned(receipt.invocation_id, principal_scope)
+        if tombstone is None:
+            return None
+        if (tombstone.conversation_id, tombstone.principal_id, tombstone.private_space_id) != (
+            receipt.invocation_id,
+            principal_scope.principal_id,
+            principal_scope.private_space_id,
+        ):
+            raise AgentSessionUnavailable("Conversation deletion receipt is inconsistent.")
+        event = session.events.get_event(tombstone.conversation_event_id)
     else:
-        if receipt.invocation_id != conversation_id:
-            return None
-        if action == "delete":
-            event = session.events.get_event(tombstone.deletion_event_id)
-            if (
-                event is None
-                or event.actor_id != principal_scope.principal_id
-                or event.source != AGENT_SESSION_TURN_EVENT_SOURCE
-                or event.event_type != AGENT_SESSION_DELETED_EVENT_TYPE
-                or event.payload != tombstone.payload()
-            ):
-                raise AgentSessionUnavailable("Conversation deletion proof is unavailable.")
-            expected = (event.id, event.sequence)
-        else:
-            # No-op receipts may refer to creation or another metadata action.
-            # This proves recorded completion, not the original rename payload.
-            _require_trace(session, current, receipt.trace_event_id, receipt.trace_event_sequence)
-            _require_managed_metadata_trace(session, current, receipt, principal_scope.principal_id)
-            return conversation_id
-    if (receipt.trace_event_id, receipt.trace_event_sequence) != expected:
+        _, event = facts
+    _require_creation(event, receipt.invocation_id, actor_id)
+    if (receipt.trace_event_id, receipt.trace_event_sequence) != (event.id, event.sequence):
         raise AgentSessionUnavailable("Conversation receipt provenance is inconsistent.")
-    return receipt.invocation_id
+    if facts is None:
+        raise AgentSessionCreationDeleted()
+    return facts[0]
 
 
-def _require_managed_creation(event, subject, principal_id):
+def _require_creation(event, subject, actor_id):
     if (
         event is None
-        or event.actor_id != principal_id
+        or event.actor_id != actor_id
         or event.source != BRANE_EVENT_SOURCE
         or event.event_type != BRANE_CREATED_EVENT_TYPE
         or event.payload != {"brane_id": subject, "brane_type": "core.conversation"}
     ):
-        raise AgentSessionUnavailable("Managed conversation creation proof is unavailable.")
+        raise AgentSessionUnavailable("Conversation creation proof is unavailable.")
 
 
 def _require_managed_metadata_trace(session, current, receipt, principal_id):
     creation = session.events.get_event(current.source_event_id)
-    _require_managed_creation(creation, current.conversation_id, principal_id)
+    _require_creation(creation, current.conversation_id, principal_id)
     event = session.events.get_event(receipt.trace_event_id)
     if event.id == creation.id:
         return

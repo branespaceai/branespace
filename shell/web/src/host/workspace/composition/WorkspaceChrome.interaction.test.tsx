@@ -357,61 +357,6 @@ describe("Shell contribution workspace", () => {
     expect(bindAgenticView).toHaveBeenCalledTimes(2);
   });
 
-  test("bounds a stalled create response and reconciles the durable view from Core", async () => {
-    vi.useFakeTimers();
-    try {
-      const original = spatialAgentSession().summary;
-      const reconciled = {
-        ...original,
-        sessionId: "9bbbbbbb-0000-4000-8000-000000000001",
-        title: "Reconciled session",
-        turnCount: 0,
-        latestTurnId: null,
-        latestTurnState: null,
-        activeTurnId: null,
-        activeTurnState: null,
-      };
-      let committed = false;
-      sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-        sessions: committed ? [reconciled, original] : [original],
-      }));
-      sessionWorkspace.createAgentSession = vi.fn<
-        AgentSessionWorkspaceOperations["createAgentSession"]
-      >(
-        ({ signal } = {}) =>
-          new Promise<never>((_resolve, reject) => {
-            committed = true;
-            signal?.addEventListener(
-              "abort",
-              () => reject(new Error("request aborted")),
-              { once: true },
-            );
-          }),
-      );
-      const { host } = renderWorkspace(agenticHost());
-      await vi.advanceTimersByTimeAsync(0);
-      await flushMicrotasks();
-      expect(host.querySelectorAll("[role='tab']")).toHaveLength(1);
-
-      chooseViewType(host, "Conversation");
-      expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
-        "Creating a view…",
-      );
-
-      await vi.advanceTimersByTimeAsync(3_000);
-      await flushMicrotasks();
-
-      expect(host.querySelectorAll("[role='tab']")).toHaveLength(2);
-      expect(host.textContent).toContain("Reconciled session");
-      expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
-        "reconciling with Core",
-      );
-      expect(sessionWorkspace.createAgentSession).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   test("bounds a stalled archive response and removes a Core-confirmed archived view", async () => {
     vi.useFakeTimers();
     try {

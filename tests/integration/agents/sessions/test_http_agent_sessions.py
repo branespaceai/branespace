@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -26,23 +25,23 @@ from tests.integration.agents.sessions.http_session_fixtures import (
     _RecordingTurnSubmitEndpoint,
     _SequentialControl,
     _Verifier,
+    begin_historical_artifact_run,
+    managed_session_service,
     route_app,
+    submit_historical_artifact_turn,
 )
 from tests.support.agents.runs.session_facts import (
-    begin_canonical_agent_run,
     finish_canonical_agent_run,
 )
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     TEST_COMPUTER_SELECTION_ID,
-    configured_service,
 )
 
 
 class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_read_only_submission_receipt_matches_exact_key_provider_and_session(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             client = TestClient(route_app(endpoint))
             created = client.post(
@@ -99,8 +98,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             self.assertEqual(service.get_session(session_id=session_id).summary.turn_count, 1)
 
     def test_generated_pdf_metadata_and_exact_content_are_served_from_core(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
             created = client.post(
                 PATH,
@@ -108,7 +106,8 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 json={},
             )
             session_id = created.json()["session"]["session_id"]
-            submitted = client.post(
+            submitted = submit_historical_artifact_turn(
+                client,
                 f"{PATH}/{session_id}/turns",
                 headers={**AUTHORIZATION, "Idempotency-Key": "pdf-http-submit"},
                 json={
@@ -133,7 +132,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 generation_id=generation_id,
                 authority_revalidator=lambda _permissions, _scope: None,
             )
-            fixture = begin_canonical_agent_run(
+            fixture = begin_historical_artifact_run(
                 app_home=service.app_home,
                 authority_scope=AUTHORITY_SCOPE,
                 idempotency_key=f"agent-session-turn-{turn_id}",
@@ -200,8 +199,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_contextual_turn_accepts_and_reopens_exact_confirmed_attachment_selectors(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             imported = import_artifact(
                 home=service.app_home,
                 plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
@@ -321,8 +319,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_permanent_deletion_is_archived_only_idempotent_and_absent_afterward(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, _, _ = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, _, _):
             client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
             created = client.post(
                 PATH,
@@ -366,8 +363,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 404, missing.text)
 
     def test_create_submit_list_and_reload_are_core_backed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
 
             created = client.post(
@@ -421,8 +417,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_sequential_turn_requires_and_forwards_exact_web_presenter_headers(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope=AUTHORITY_SCOPE,
@@ -470,8 +465,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_exact_sequential_retry_replays_before_fresh_presenter_preacceptance(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             sequential = create_sequential_agent_run_composition_preset_v5(
                 home=service.app_home,
                 display_name="Standard agent",
@@ -569,8 +563,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_sequential_turn_rejects_missing_duplicate_or_noncanonical_presenter_headers(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope=AUTHORITY_SCOPE,
@@ -637,8 +630,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_sequential_turn_rejects_missing_duplicate_remote_or_noncanonical_origin(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope=AUTHORITY_SCOPE,
@@ -709,8 +701,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_nonsequential_turn_ignores_normal_origin_but_rejects_presenter_selector(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope=AUTHORITY_SCOPE,
@@ -760,8 +751,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertIsNone(recording.submissions[0]["shell_origin"])
 
     def test_turn_sequential_challenge_is_scoped_to_an_existing_session_turn(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             control = _SequentialControl()
             endpoint = AppAgentSessionEndpoint(
                 service=service,
@@ -824,8 +814,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_nullable_provider_failure_code_is_projected_through_every_turn_shape(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(
                 service=service,
                 worker=None,
@@ -862,8 +851,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_invalid_or_unavailable_provider_failure_diagnostic_projects_null(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             created = AppAgentSessionEndpoint(service=service, worker=None).create(
                 authority_scope="test:agent-sessions",
                 idempotency_key="invalid-failure-code-create",
@@ -960,8 +948,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(endpoint.calls, 0)
 
     def test_each_read_route_rejects_irrelevant_or_duplicate_query_parameters(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, _, _ = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, _, _):
             client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
             created = client.post(
                 PATH,

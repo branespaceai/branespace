@@ -611,6 +611,7 @@ export function setupWorkspaceFixtures(): void {
     bindAgenticView = vi.fn(() => agenticViewOperations());
     let createdCount = 0;
     sessionWorkspace = {
+      readAgentSessionCreationReceipt: async () => null,
       waitForAgentSessionCorpusRevision: vi.fn(
         async ({ afterRevision, waitMilliseconds, signal }) => {
           if (waitMilliseconds === 0) {

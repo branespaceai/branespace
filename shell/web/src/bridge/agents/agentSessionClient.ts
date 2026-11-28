@@ -8,6 +8,7 @@ import type {
   AgentSessionCreateOutcome,
   AgentSessionDeletionOutcome,
   AgentSessionMutationOutcome,
+  AgentSessionSummary,
   AgentSessionTurn,
   AgentSessionTurnCancellationOutcome,
   AgentSessionTurnSubmissionOutcome,
@@ -114,11 +115,12 @@ export async function waitForAgentSessionCorpusRevision(
 
 export async function createAgentSession(
   client: TrustedRouteClient,
-  options: { signal?: AbortSignal } = {},
+  options: { idempotencyKey?: string; signal?: AbortSignal } = {},
 ): Promise<AgentSessionCreateOutcome> {
+  const { idempotencyKey = crypto.randomUUID(), signal } = options;
   const value = await client.post("/api/v1/agent-sessions", {
-    signal: options.signal,
-    headers: { "Idempotency-Key": crypto.randomUUID() },
+    signal,
+    headers: creationHeaders(idempotencyKey),
     maxResponseBytes: 262_144,
     body: {},
   });
@@ -127,6 +129,26 @@ export async function createAgentSession(
     session: parseSummary(record.session),
     duplicate: requireBoolean(record.duplicate, "Duplicate session result"),
   };
+}
+
+export async function readAgentSessionCreationReceipt(
+  client: TrustedRouteClient,
+  options: { idempotencyKey: string; signal?: AbortSignal },
+): Promise<AgentSessionSummary | null> {
+  const value = await client.get("/api/v1/agent-sessions/creation-receipt", {
+    headers: creationHeaders(options.idempotencyKey),
+    signal: options.signal,
+    maxResponseBytes: 262_144,
+    errorDetails: { 410: ["conversation_creation_deleted"] },
+  });
+  const record = requireExactRecord(value, ["session"]);
+  return record.session === null ? null : parseSummary(record.session);
+}
+
+function creationHeaders(key: string): Record<string, string> {
+  const value = requireString(key, 1, 128, "Conversation creation key");
+  if (/[\r\n]/.test(value)) throw new TypeError("Conversation creation key is invalid.");
+  return { "Idempotency-Key": value };
 }
 
 export async function getAgentSession(

@@ -167,6 +167,15 @@ class AgentSessionService:
             origin=origin,
         )
 
+    def web_creation_receipt(
+        self, *, authority_scope: str, idempotency_key: str
+    ) -> AgentSessionSummary | None:
+        from .personal_storage import read_personal_web_creation_receipt
+
+        return read_personal_web_creation_receipt(
+            self._execution.provider, self._clock, authority_scope, idempotency_key
+        )
+
     def rename_session(
         self,
         *,
