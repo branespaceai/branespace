@@ -8,6 +8,9 @@ from datetime import datetime
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    ToolDispatchStorageBusy,
+)
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolLeafScope,
@@ -22,7 +25,10 @@ from branespace.kernel.domain.tools.agent.authority.read_authority import (
     TypedToolReadAuthorityScope,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import RunToolLimits
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScopeError,
+)
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tools.admission import test_run_admission as authority
 from tests.integration.agents.function_tools.execution import test_local_execution as execution
@@ -468,16 +474,71 @@ class SelectedTypedContract(SelectedTypedFixture):
             self
         )
 
+    def test_confirmed_local_storage_refusal_reaches_receipt_worker_and_model(self):
+        self.arrange()
+        self.prepare_execution()
+        writer = self.journal._selected_writer
+        attempts = []
+
+        def refused_marker(operation, approval, *, settlement=False):
+            if operation == "tool_dispatch_marker":
+                attempts.append(approval)
+                raise ToolDispatchStorageBusy()
+            return writer(operation, approval, settlement=settlement)
+
+        with patch.object(self.journal, "_selected_writer", side_effect=refused_marker):
+            result = self.invoke()
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertEqual(self.provider_calls, [])
+        self.assertIsNone(self.record().dispatch)
+        self.assertIsNone(result.result)
+        for value in (result.observation.payload, self.record().settlement):
+            self.assertEqual(value["diagnostic_code"], "local_storage_busy_before_dispatch")
+            self.assertEqual(value["stage"], "dispatch")
+            self.assertEqual(value["effect_certainty"], "no_effect")
+            self.assertEqual(value["recovery"], "tool_disabled_for_run")
+        frame = self.release()[-1]
+        self.assertEqual(frame["diagnostic_code"], "dispatch_not_started")
+        self.assertEqual(frame["stage"], "dispatch")
+        self.assertEqual(frame["recovery"], "disable_tool")
+
+    def test_unproven_busy_exception_does_not_claim_a_local_storage_refusal(self):
+        self.arrange()
+        self.prepare_execution()
+        with patch.object(
+            self.journal, "mark_dispatch_started", side_effect=ToolDispatchStorageBusy
+        ):
+            result = self.invoke()
+        self.assertEqual(self.provider_calls, [])
+        self.assertEqual(result.observation.payload["diagnostic_code"], "dispatch_not_started")
+        self.assertEqual(result.observation.payload["stage"], "binding")
+
+    def test_unconfirmed_writer_cleanup_preserves_the_unsettled_invocation(self):
+        self.arrange()
+        self.prepare_execution()
+        with (
+            patch.object(
+                self.journal, "mark_dispatch_started", side_effect=TransactionOutcomeUnknownError
+            ),
+            self.assertRaises(execution.ToolInvocationOutcomeUnknown),
+        ):
+            self.invoke()
+        self.assertEqual(self.provider_calls, [])
+        self.assertIsNone(self.record().dispatch)
+        self.assertIsNone(self.record().settlement)
+        self.assertEqual(self.tool_move().state, execution.MoveState.RUNNING)
+
     def test_lost_dispatch_acknowledgement_cannot_use_cached_absence(self):
         self.arrange()
         self.prepare_execution()
         mark = self.journal.mark_dispatch_started
 
-        def lost_acknowledgement(seal):
+        def lost_acknowledgement(seal, *, retry_storage_admission):
             with patch.object(
                 self.journal, "_read_record", side_effect=RuntimeError(execution.PRIVATE_DIAGNOSTIC)
             ):
-                return mark(seal)
+                return mark(seal, retry_storage_admission=retry_storage_admission)
 
         with (
             patch.object(self.journal, "mark_dispatch_started", side_effect=lost_acknowledgement),

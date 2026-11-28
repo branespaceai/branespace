@@ -9,8 +9,9 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from threading import get_ident
 from typing import Any
 from uuid import uuid4
@@ -18,6 +19,7 @@ from uuid import uuid4
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.function_tools.execution.persistence import (
     RunStorage,
+    ToolDispatchStorageBusy,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
@@ -159,6 +161,7 @@ class FunctionToolInvocationJournal:
         self._thread = get_ident()
         self._closed = self._busy = self._consumed = self._stopped = False
         self._seal: _InvocationSeal | None = None
+        self._dispatch_refusal = None
         self._record: ToolInvocationRecord | None = None
         # Acknowledged metadata survives retirement of active effect custody.
         self._records: dict[str, ToolInvocationRecord] = {}
@@ -421,26 +424,54 @@ class FunctionToolInvocationJournal:
         binding_digest = record.reservation.approval.payload["saved_profile_tool_binding_digest"]
         return self._authority[binding_digest][0].payload["agent_provider_plugin_id"]
 
-    def mark_dispatch_started(
-        self, seal: _InvocationSeal, *, protected_resource_dispatch=None
-    ) -> ToolInvocationRecord:
-        return self._with_presenter(
-            self.inspect(seal).reservation.approval,
-            lambda: self._mark_dispatch_started(
-                seal, protected_resource_dispatch=protected_resource_dispatch
-            ),
+    def dispatch_storage_refused(self, seal, error) -> bool:
+        return (
+            type(error) is ToolDispatchStorageBusy
+            and seal is self._seal
+            and error is self._dispatch_refusal
         )
 
-    def _mark_dispatch_started(self, seal, *, protected_resource_dispatch=None):
+    def mark_dispatch_started(
+        self,
+        seal: _InvocationSeal,
+        *,
+        protected_resource_dispatch=None,
+        retry_storage_admission=False,
+    ) -> ToolInvocationRecord:
+        approval = self.inspect(seal).reservation.approval
+
+        def mark(previous=None):
+            return self._with_presenter(
+                approval,
+                partial(self._mark_dispatch_started, seal, protected_resource_dispatch, previous),
+            )
+
+        try:
+            return mark()
+        except ToolDispatchStorageBusy as refusal:
+            if not retry_storage_admission or not self.dispatch_storage_refused(seal, refusal):
+                raise
+            # The first presenter and writer have exited. Recheck the original
+            # deadline and reacquire both under the same approved reservation.
+            self.operation_deadline_ns(seal)
+            return mark(refusal)
+
+    def _mark_dispatch_started(self, seal, protected_resource_dispatch, previous):
         record = self.inspect(seal)
-        if self._consumed:
+        if self._consumed and not self.dispatch_storage_refused(seal, previous):
             raise ToolInvocationJournalError("tool_invocation_seal_consumed")
+        self._dispatch_refusal = None
         self._consumed = True
         self._busy = True
         try:
-            with self._selected_writer(
-                "tool_dispatch_marker", record.reservation.approval
-            ) as phase:
+            with ExitStack() as writer:
+                try:
+                    phase = writer.enter_context(
+                        self._selected_writer("tool_dispatch_marker", record.reservation.approval)
+                    )
+                except ToolDispatchStorageBusy as error:
+                    self._dispatch_refusal = error
+                    raise
                 scope = phase.scope
                 if (
                     self._require_current(scope, record.reservation.approval, phase=phase)
@@ -723,6 +754,7 @@ class FunctionToolInvocationJournal:
                 raise ToolInvocationJournalError("tool_journal_settlement_readback_uncertain")
             self._stopped = settled.settlement["recovery"] == "stop"
             self._records[record.reservation.payload["invocation_id"]] = settled
+            self._dispatch_refusal = None
             self._record = self._seal = None
             return settled
         except BaseException:
@@ -744,6 +776,7 @@ class FunctionToolInvocationJournal:
         if get_ident() != self._thread:
             raise ToolInvocationJournalError("tool_journal_unavailable")
         self._closed = True
+        self._dispatch_refusal = None
         self._record = self._seal = None
         self._seal_deadline_monotonic = None
 

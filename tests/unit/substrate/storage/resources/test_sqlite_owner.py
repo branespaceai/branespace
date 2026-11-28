@@ -621,6 +621,35 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
         self.assertEqual(changes, ["PRAGMA busy_timeout = 4750", "PRAGMA busy_timeout = 5000"])
         self.assertNotIn("PRAGMA database_list", statements)
 
+    def test_selected_writer_attests_its_own_file_queue_refusal_before_begin(self):
+        def wait_for_writer():
+            with self.provider.phase_session(wait_for_locks=False) as owner:
+                native = owner._session._connection.native_for_validation()
+                statements = []
+                native.set_trace_callback(statements.append)
+                try:
+                    with (
+                        self.assertRaises(TransactionAdmissionBusy) as refused,
+                        owner.admitted_transaction(),
+                    ):
+                        self.fail("The second writer entered its body.")
+                    self.assertTrue(owner.writer_admission_refused(refused.exception))
+                    self.assertFalse(owner.writer_admission_refused(TransactionAdmissionBusy()))
+                finally:
+                    native.set_trace_callback(None)
+                self.assertNotIn("BEGIN IMMEDIATE", statements)
+            self.assertTrue(owner.closed_cleanup_confirmed)
+
+        with (
+            self.provider.phase_session() as first,
+            first.admitted_transaction(),
+            ThreadPoolExecutor(max_workers=1) as executor,
+            self.assertLogs(
+                "branespace.data_layer.sqlite.transactions.write_queue", level="WARNING"
+            ),
+        ):
+            executor.submit(wait_for_writer).result(timeout=2)
+
     def test_selected_writer_restore_failure_rolls_back_and_discards_settings(self):
         from branespace.data_layer.common.transactions.connections.leased_handles import (
             LeaseConnection,

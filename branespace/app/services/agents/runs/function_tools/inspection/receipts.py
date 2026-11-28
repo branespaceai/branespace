@@ -32,6 +32,9 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
+    LOCAL_STORAGE_BUSY_BEFORE_DISPATCH,
+)
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_PROPOSALS,
@@ -329,6 +332,7 @@ def _receipt(
         next_action = (
             "inspect_run"
             if settlement["effect_certainty"] == "confirmed"
+            or settlement["diagnostic_code"] == LOCAL_STORAGE_BUSY_BEFORE_DISPATCH
             else {
                 "repair_arguments": "revise_request",
                 "engine_may_replan": "revise_request",

@@ -596,6 +596,11 @@ class ConversationStorageSession(
 class ToolReadbackPhase(Protocol):
     """Optional tool operations of the selected storage phase owner."""
 
+    def writer_admission_refused(self, error: BaseException) -> bool: ...
+
+    @property
+    def closed_cleanup_confirmed(self) -> bool: ...
+
     def select_tool_readback(
         self,
         *,

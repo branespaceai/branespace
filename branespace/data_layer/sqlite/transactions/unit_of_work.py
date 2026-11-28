@@ -14,6 +14,7 @@ from branespace.data_layer.sqlite.transactions.native import (
     native_sqlite_connection,
 )
 from branespace.data_layer.sqlite.transactions.write_queue import (
+    SQLiteWriterAdmissionTimeout,
     _queued_fixed_writer,
     _WriterAdmission,
     queued_writer,
@@ -338,8 +339,9 @@ class SQLiteUnitOfWork(AtomicCommands):
         if self._connection.in_transaction:
             raise TransactionError("Cannot start a nested SQLite transaction.")
 
-        native = native_sqlite_connection(self._connection) if defer_unstarted else None
+        native = native_sqlite_connection(self._connection)
         initial_changes = native.total_changes if type(native) is sqlite3.Connection else None
+        begin_attempted = False
         admission = None
         with ExitStack() as writer:
             try:
@@ -349,10 +351,16 @@ class SQLiteUnitOfWork(AtomicCommands):
                     )
                     if admission is not None:
                         admission.begin_timeout()
+                    begin_attempted = True
                     self._execute_owned_transaction("BEGIN IMMEDIATE")
                 except sqlite3.OperationalError as error:
-                    if initial_changes is not None and unchanged_contention(
-                        native, error, initial_changes
+                    if (
+                        (
+                            defer_unstarted
+                            or (not begin_attempted and type(error) is SQLiteWriterAdmissionTimeout)
+                        )
+                        and initial_changes is not None
+                        and unchanged_contention(native, error, initial_changes)
                     ):
                         self._unstarted_refusal = error
                     raise

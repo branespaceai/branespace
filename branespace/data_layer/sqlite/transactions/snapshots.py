@@ -13,8 +13,9 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionRollbackOutcomeUnknownError,
 )
 
-from .admission import SQLiteWriteAdmissionBusy, defer_unstarted_write
+from .admission import SQLiteWriteAdmissionBusy, defer_unstarted_write, translate_writer_refusal
 from .unit_of_work import rollback_active_transaction
+from .write_queue import SQLiteWriterAdmissionTimeout
 
 
 @contextmanager
@@ -94,11 +95,11 @@ def _admitted_writer(transactions, *, defer_unstarted, entry_clock=None):
                 finally:
                     transactions._pending_entry_clock = None
         except SQLiteWriteAdmissionBusy as error:
-            refusal = TransactionAdmissionBusy("Core write admission is busy.")
-            proof = getattr(getattr(transactions, "_prompt_session", None), "_idle_proof", None)
-            if proof is not None and error.__cause__ is not None:
-                proof.unstarted(refusal, previous=error.__cause__)
-            raise refusal from error
+            raise translate_writer_refusal(transactions, error.__cause__) from error
+        except SQLiteWriterAdmissionTimeout as error:
+            if getattr(transactions, "_unstarted_refusal", None) is not error:
+                raise
+            raise translate_writer_refusal(transactions, error) from error
         try:
             yield scope
         except TransactionAdmissionBusy as error:

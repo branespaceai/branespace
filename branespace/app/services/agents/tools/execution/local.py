@@ -36,6 +36,7 @@ from branespace.kernel.domain.tools.agent.authority.execution_authority import (
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.tools.agent.execution.exchange import ModelToolResultFrame
 from branespace.kernel.domain.tools.agent.execution.worker_values import (
+    LOCAL_STORAGE_BUSY_BEFORE_DISPATCH,
     ToolHandle,
     ToolInvocationResult,
     ToolObservation,
@@ -43,6 +44,10 @@ from branespace.kernel.domain.tools.agent.execution.worker_values import (
 )
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 from branespace.kernel.domain.tools.agent.values.primitives import MAX_RESULT_BYTES
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 
 
 class LocalToolExecutionError(RuntimeError):
@@ -249,19 +254,24 @@ class LocalFunctionToolExecutor:
                     context.require_bound_services(
                         item["service_id"] for item in binding.payload["host_service_bindings"]
                     )
-                    self._journal.mark_dispatch_started(seal)
+                    self._journal.mark_dispatch_started(seal, retry_storage_admission=True)
                 elif binding.payload["authentication_class"] == "oauth_bearer":
                     context = self._oauth_context_factory(binding, seal)
                     if type(context) is not TypedToolOAuthContext:
                         raise LocalToolExecutionError("local_tool_execution_binding_invalid")
                 else:
-                    self._journal.mark_dispatch_started(seal)
+                    self._journal.mark_dispatch_started(seal, retry_storage_admission=True)
             except Exception as error:
                 report_run_failure(run_id=self._journal._run_id, stage="execution", error=error)
+                if isinstance(
+                    error, (TransactionOutcomeUnknownError, TransactionCommittedCleanupError)
+                ):
+                    self._unknown()
                 try:
                     self._journal.require_not_dispatched(seal)
                 except Exception:
                     self._unknown()
+                storage_busy = self._journal.dispatch_storage_refused(seal, error)
                 return self._settle(
                     seal,
                     proposal,
@@ -275,9 +285,11 @@ class LocalFunctionToolExecutor:
                             "settlement": "failed",
                             "failure_kind": "unavailable",
                             "effect_certainty": "no_effect",
-                            "stage": "binding",
+                            "stage": "dispatch" if storage_busy else "binding",
                             "recovery": "tool_disabled_for_run",
-                            "diagnostic_code": "dispatch_not_started",
+                            "diagnostic_code": LOCAL_STORAGE_BUSY_BEFORE_DISPATCH
+                            if storage_busy
+                            else "dispatch_not_started",
                         }
                     ),
                     None,

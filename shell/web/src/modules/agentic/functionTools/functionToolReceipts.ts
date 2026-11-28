@@ -365,6 +365,10 @@ function receiptRow(receipt: FunctionToolReceipt): HTMLLIElement {
     next.textContent = "To try again, send a new prompt and approve the tool in this conversation.";
   } else if (refusal === "approval_denied") {
     details.textContent = "You declined this tool request. The tool did not run.";
+  } else if (receipt.reasonCode === "local_storage_busy_before_dispatch" && receipt.stage === "dispatch" &&
+      receipt.settlement === "failed" && receipt.effectCertainty === "no_effect") {
+    details.textContent = "Local storage was busy before Core could send the approved request. This tool call did not run.";
+    next.textContent = "Review any completed steps before submitting a new request.";
   } else {
     details.textContent = `${receipt.effectCertainty === "no_effect" ? "No effect" : "Effect confirmed"} · ${receipt.stage}${receipt.reasonCode ? ` · ${receipt.reasonCode}` : ""}`;
     next.textContent = NEXT_ACTION[receipt.nextAction];

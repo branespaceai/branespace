@@ -48,6 +48,10 @@ from branespace.kernel.ports.tools.native_start import (
 _UNSET_SCOPE = object()
 
 
+class ToolDispatchStorageBusy(RuntimeError):
+    """The selected marker writer refused admission and released its lease cleanly."""
+
+
 class RunStoragePhase:
     """One explicit coherent callback, never an authority transferable by a seal."""
 
@@ -347,6 +351,7 @@ class RunStorage:
         """One admitted writer owns every Run command and its raw facts."""
         self._require_available(operation)
         committed, completed, phase, session = False, False, None, None
+        refusal = adapter = None
         try:
             with (
                 plugin_runtime_callback_gate(),
@@ -371,7 +376,14 @@ class RunStorage:
                         finally:
                             phase._active = False
                     committed = True
-                except BaseException:
+                except BaseException as error:
+                    if (
+                        operation == "tool_dispatch_marker"
+                        and phase is None
+                        and adapter is not None
+                        and adapter.writer_admission_refused(error)
+                    ):
+                        refusal = error
                     if phase is not None:
                         try:
                             session.transactions.require_rolled_back(phase._scope)
@@ -379,14 +391,24 @@ class RunStorage:
                             pass
                         else:
                             phase._rollback_proven = True
-                    raise
-            cleanup = getattr(session, "_fact_cleanup_receipt", None)
-            if cleanup is None or cleanup.confirmed is not True:
-                raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
-            completed = True
+                    if refusal is None:
+                        raise
+            if refusal is None:
+                cleanup = getattr(session, "_fact_cleanup_receipt", None)
+                if cleanup is None or cleanup.confirmed is not True:
+                    raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
+                completed = True
+            elif not adapter.closed_cleanup_confirmed:
+                raise TransactionOutcomeUnknownError("Tool dispatch writer cleanup is unconfirmed.")
         except TransactionCommittedCleanupError:
             raise
         except BaseException as error:
+            if refusal is not None:
+                if isinstance(error, TransactionOutcomeUnknownError):
+                    raise
+                raise TransactionOutcomeUnknownError(
+                    "Tool dispatch writer cleanup is unconfirmed."
+                ) from error
             if committed:
                 raise TransactionCommittedCleanupError(
                     "Committed Run cleanup is unconfirmed."
@@ -396,6 +418,8 @@ class RunStorage:
             if not completed:
                 self._discard_prompt_observations()
             self._phase = None
+        if refusal is not None:
+            raise ToolDispatchStorageBusy("Tool dispatch writer admission was busy.") from refusal
 
     @contextmanager
     def read(self, operation):

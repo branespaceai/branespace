@@ -142,6 +142,20 @@ class SQLiteObservationConfirmationTests(unittest.TestCase):
             self.assertIsNone(self.transactions._storage_phase)
             self.transactions.require_rolled_back(self.scope)
 
+    def test_ordinary_writer_does_not_attest_a_timeout_raised_by_begin(self):
+        for error_type in (SQLiteWriterAdmissionTimeout, sqlite3.OperationalError):
+            error = error_type("BEGIN failed")
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            with (
+                self.subTest(error_type=error_type),
+                patch.object(self.transactions, "_execute_owned_transaction", side_effect=error),
+                self.assertRaises(error_type) as caught,
+            ):
+                self.run_phase(lambda cursor: self.fail("confirmation ran"), [])
+            self.assertIs(caught.exception, error)
+            self.assertIsNone(getattr(self.transactions, "_unstarted_refusal", None))
+            self.assertFalse(self.connection.in_transaction)
+
     def test_read_only_confirmation_commits_acknowledged_owner_writes(self):
         completed = []
 

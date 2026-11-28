@@ -2618,6 +2618,13 @@ recovery: repair_arguments | engine_may_replan | tool_disabled_for_run |
 diagnostic: closed sanitized reason code plus optional ADR-139 failure code
 ```
 
+When local storage refuses admission to the approved dispatch writer and Core
+verifies that no dispatch marker exists, the worker observation and receipt use
+`local_storage_busy_before_dispatch`, `stage=dispatch`, `effect_certainty=no_effect`
+and `recovery=tool_disabled_for_run`. The v1 model tool exchange represents this
+as `dispatch_not_started` at the same stage. The engine receives the precise
+diagnostic for its recovery instructions. An uncertain marker remains unresolved.
+
 `settlement=succeeded` requires `failure_kind=null` and a private
 result-material handle. Its effect certainty is `no_effect` for a proven
 read-only operation and `confirmed` for a proven effect. `settlement=failed`

@@ -20,7 +20,10 @@ from branespace.kernel.domain.tools.agent.authority.execution_authority import (
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.tools.agent.execution.exchange import MALFORMED_PROPOSAL_CODES
-from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
+    LOCAL_STORAGE_BUSY_BEFORE_DISPATCH,
+    ToolObservation,
+)
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     tool_value_digest,
@@ -553,7 +556,10 @@ def tool_invocation_settlement_fact(
         or not dispatched
         and (succeeded or value["effect_certainty"] != "no_effect" or value["stage"] == "response")
         or dispatched
-        and value["stage"] not in ("dispatch", "response")
+        and (
+            value["stage"] not in ("dispatch", "response")
+            or value["diagnostic_code"] == LOCAL_STORAGE_BUSY_BEFORE_DISPATCH
+        )
     ):
         _invalid()
     if (

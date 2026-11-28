@@ -414,6 +414,20 @@ test.each([
   expect(operations.decideOperation).not.toHaveBeenCalled();
 });
 
+test("explains a proven local dispatch storage refusal without suggesting connection repair", async () => {
+  const { controls, operations } = fixture();
+  operations.getTurnReceipts.mockResolvedValueOnce({ ...receiptPage, items: [{ ...receiptPage.items[0]!,
+    stage: "dispatch", reasonCode: "local_storage_busy_before_dispatch", effectCertainty: "no_effect",
+    nextAction: "inspect_run" }] });
+  controls.reconcile(receiptSession());
+  await settle();
+  const { root } = controls.activityFor(receiptTurn)!;
+  expect(root.textContent).toContain("Local storage was busy before Core could send the approved request");
+  expect(root.textContent).toContain("This tool call did not run");
+  expect(root.textContent).not.toContain("Profiles and Connections");
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+});
+
 test.each([
   [3, "Tools · 2 succeeded · 3 approvals expired"],
   [4, "Tools · 2 succeeded · 4 unsuccessful"],

@@ -326,9 +326,9 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
     def test_late_revocation_settles_without_calling_the_provider(self):
         mark = self.journal.mark_dispatch_started
 
-        def revoked(seal):
+        def revoked(seal, *, retry_storage_admission):
             self.revoke_leaf()
-            return mark(seal)
+            return mark(seal, retry_storage_admission=retry_storage_admission)
 
         with patch.object(self.journal, "mark_dispatch_started", side_effect=revoked):
             result = self.invoke()
@@ -347,11 +347,11 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
     def test_lost_dispatch_acknowledgement_cannot_use_cached_absence(self):
         mark = self.journal.mark_dispatch_started
 
-        def lost_acknowledgement(seal):
+        def lost_acknowledgement(seal, *, retry_storage_admission):
             with patch.object(
                 self.journal._store, "get", side_effect=RuntimeError(PRIVATE_DIAGNOSTIC)
             ):
-                return mark(seal)
+                return mark(seal, retry_storage_admission=retry_storage_admission)
 
         with (
             patch.object(self.journal, "mark_dispatch_started", side_effect=lost_acknowledgement),

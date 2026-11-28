@@ -37,6 +37,9 @@ from tests.integration.agents.function_tools.admission import test_invocation_jo
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as approvals,
 )
+from tests.integration.agents.function_tools.authority_contracts.invocation_dispatch import (
+    DispatchAdmissionChecks,
+)
 from tests.integration.substrate.persistence import test_conversation_storage as native
 
 
@@ -357,7 +360,7 @@ class SelectedJournalContract(SelectedJournalFixture):
             patch.object(RunStorage, "write", lost_ack),
             self.assertRaises(TransactionCommitOutcomeUnknownError),
         ):
-            self.journal.mark_dispatch_started(seal)
+            self.journal.mark_dispatch_started(seal, retry_storage_admission=True)
         (persisted,) = self.records()
         self.assertIsNotNone(persisted.dispatch)
         self.assertIsNone(persisted.settlement)
@@ -672,7 +675,7 @@ class SelectedJournalContract(SelectedJournalFixture):
         self.assertEqual(len(self.move_rows()), 1)
 
 
-class SQLiteJournalTests(SelectedJournalContract, unittest.TestCase):
+class SQLiteJournalTests(DispatchAdmissionChecks, SelectedJournalContract, unittest.TestCase):
     def setUp(self):
         import sqlite3
 

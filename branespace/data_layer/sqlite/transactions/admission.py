@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
 _CONTENTION_CODES = frozenset(
     getattr(sqlite3, name)
@@ -23,6 +24,16 @@ _CONTENTION_CODES = frozenset(
 
 class SQLiteWriteAdmissionBusy(RuntimeError):
     """A host-only admission body changed nothing before SQLite contention."""
+
+
+def translate_writer_refusal(transactions, original):
+    refusal = TransactionAdmissionBusy("Core write admission is busy.")
+    if original is not None and getattr(transactions, "_unstarted_refusal", None) is original:
+        transactions._unstarted_refusal = refusal
+        proof = getattr(getattr(transactions, "_prompt_session", None), "_idle_proof", None)
+        if proof is not None:
+            proof.unstarted(refusal, previous=original)
+    return refusal
 
 
 def unchanged_contention(connection, error, initial_changes):

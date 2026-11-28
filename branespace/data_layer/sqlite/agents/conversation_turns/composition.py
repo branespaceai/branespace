@@ -226,6 +226,7 @@ from branespace.data_layer.sqlite.substrate.work.queries import SQLiteBackground
 from branespace.data_layer.sqlite.transactions.admission import (
     SQLiteWriteAdmissionBusy,
     defer_unstarted_write,
+    translate_writer_refusal,
 )
 from branespace.data_layer.sqlite.transactions.snapshots import (
     sqlite_observation_phase,
@@ -589,7 +590,7 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
                 except SQLiteWriterAdmissionTimeout as error:
                     if type(error) is not SQLiteWriterAdmissionTimeout:
                         raise
-                    raise TransactionAdmissionBusy("Core write admission is busy.") from error
+                    raise translate_writer_refusal(self.transactions, error) from error
                 with participant_admission(self, scope):
                     yield scope
         except BaseException:
@@ -604,7 +605,7 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
                 with defer_unstarted_write(self._connection):
                     scope = lifetime.enter_context(self._transaction(defer_unstarted=True))
             except SQLiteWriteAdmissionBusy as error:
-                raise TransactionAdmissionBusy("Core write admission is busy.") from error
+                raise translate_writer_refusal(self.transactions, error.__cause__) from error
             try:
                 yield scope
             except TransactionAdmissionBusy as error:

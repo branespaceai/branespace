@@ -27,6 +27,8 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 )
 
 TOOL_OBSERVATION_SCHEMA_ID = "agent.run.sequential.tool_observation.v1"
+LOCAL_STORAGE_BUSY_BEFORE_DISPATCH = "local_storage_busy_before_dispatch"
+_WORKER_DIAGNOSTIC_CODES = TOOL_DIAGNOSTIC_CODES | {LOCAL_STORAGE_BUSY_BEFORE_DISPATCH}
 _OBSERVATION_FIELDS = frozenset(
     {
         "schema_id",
@@ -168,8 +170,15 @@ class ToolObservation:
                 not isinstance(value["failure_kind"], str)
                 or value["failure_kind"] not in _FAILURES
                 or not isinstance(value["diagnostic_code"], str)
-                or value["diagnostic_code"] not in TOOL_DIAGNOSTIC_CODES
+                or value["diagnostic_code"] not in _WORKER_DIAGNOSTIC_CODES
             ):
+                raise AgentToolContractValidationError("invalid_worker_tool_observation")
+            if value["diagnostic_code"] == LOCAL_STORAGE_BUSY_BEFORE_DISPATCH and (
+                value["failure_kind"],
+                value["effect_certainty"],
+                value["stage"],
+                value["recovery"],
+            ) != ("unavailable", "no_effect", "dispatch", "tool_disabled_for_run"):
                 raise AgentToolContractValidationError("invalid_worker_tool_observation")
             self._model_frame(value)
         object.__setattr__(self, "payload", value)
@@ -188,7 +197,10 @@ class ToolObservation:
                 else "no_effect",
                 "stage": _STAGES[value["stage"]],
                 "recovery": _RECOVERIES[value["recovery"]],
-                "diagnostic_code": value["diagnostic_code"],
+                # The model exchange's v1 vocabulary is pinned by installed model providers.
+                "diagnostic_code": "dispatch_not_started"
+                if value["diagnostic_code"] == LOCAL_STORAGE_BUSY_BEFORE_DISPATCH
+                else value["diagnostic_code"],
             }
         )
 

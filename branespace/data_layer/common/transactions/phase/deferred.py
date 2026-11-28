@@ -8,7 +8,10 @@ from branespace.data_layer.common.transactions.admission import (
     _storage_admission_pin,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionScopeError,
+)
 
 
 class _AdmittedReadCompletion:
@@ -487,6 +490,17 @@ class DeferredStorageSession:
                     )
         finally:
             self._entered = False
+
+    def writer_admission_refused(self, error: BaseException) -> bool:
+        """Identify this native manager's pre-body refusal before releasing its lease."""
+        return (
+            type(error) is TransactionAdmissionBusy
+            and self._thread == get_ident()
+            and self._used
+            and not self._entered
+            and not self._closed
+            and getattr(self._session.transactions, "_unstarted_refusal", None) is error
+        )
 
     @property
     def closed_cleanup_confirmed(self) -> bool:
