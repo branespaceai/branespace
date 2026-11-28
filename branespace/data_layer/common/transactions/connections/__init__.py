@@ -29,7 +29,7 @@ failed; retrying its exhausted generator cannot establish a successful close.
 
 import sys
 from collections import Counter, deque
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from threading import TIMEOUT_MAX, Condition, Lock, get_ident
@@ -69,6 +69,7 @@ from .local_changes import (
 from .local_changes import (
     publishes_storage_changes as publishes_storage_changes,
 )
+from .operation import acquisition_site
 
 
 class StorageVisitCounter:
@@ -181,6 +182,8 @@ class _Reservation:
     root: object = None
     nested: object = None
     active: bool = True
+    operation: str = "unavailable"
+    admitted_at: float = 0.0
 
 
 @dataclass(eq=False, repr=False, slots=True)
@@ -260,6 +263,7 @@ class ConnectionOwner:
         root_capacity=2,
         root_service_timeout=None,
         storage_identity=None,
+        on_admission_timeout=None,
     ):
         if not callable(binding) or not callable(opener):
             raise TypeError("Physical resource binding and opener must be callable.")
@@ -279,6 +283,7 @@ class ConnectionOwner:
         self._root_service_timeout = root_service_timeout
         self._root_capacity = root_capacity
         self._physical_capacity = 2 * root_capacity + 1
+        self._on_admission_timeout = on_admission_timeout
         self._condition = Condition()
         self._context = ContextVar("selected_storage_physical_lease", default=None)
         self._roots = set()
@@ -341,6 +346,15 @@ class ConnectionOwner:
         # Reserving the dependent lane for them can strand both live roots when
         # they reach the fresh confirmation needed to release their own leases.
         dependent_confirmation = confirmation and parent is not None
+        role = (
+            "confirmation"
+            if dependent_confirmation
+            else "standalone_confirmation"
+            if confirmation
+            else "root"
+        )
+        report = self._on_admission_timeout
+        operation = acquisition_site() if report is not None else "unavailable"
         with self._condition:
             self._require_open()
             if parent is not None and not confirmation:
@@ -348,7 +362,7 @@ class ConnectionOwner:
                     raise TransactionScopeError(
                         "The root already owns its additional readonly resource."
                     )
-                result = _Reservation("nested", get_ident(), root=parent)
+                result = self._new_reservation("nested", operation, root=parent)
                 parent.nested = result
                 return result
             queue = self._confirmation_waiters if dependent_confirmation else self._root_waiters
@@ -360,13 +374,14 @@ class ConnectionOwner:
                 # deadline never slides when later requests arrive.
                 batches = 1 + len(queue) // self._root_capacity
                 wait = self._root_service_timeout * batches
-            deadline = monotonic() + wait
+            started = monotonic()
+            deadline = started + wait
             queued = False
             try:
                 while True:
                     self._require_open()
                     if queued and monotonic() >= deadline:
-                        raise TransactionAdmissionBusy("Physical resource admission wait expired.")
+                        break
                     available = (
                         self._confirmation is None
                         if dependent_confirmation
@@ -376,14 +391,7 @@ class ConnectionOwner:
                         if queued:
                             queue.popleft()
                             queued = False
-                        role = (
-                            "confirmation"
-                            if dependent_confirmation
-                            else "standalone_confirmation"
-                            if confirmation
-                            else "root"
-                        )
-                        result = _Reservation(role, get_ident())
+                        result = self._new_reservation(role, operation)
                         if dependent_confirmation:
                             self._confirmation = result
                         else:
@@ -407,12 +415,46 @@ class ConnectionOwner:
                         self._condition.notify_all()
                     remaining = deadline - monotonic()
                     if remaining <= 0:
-                        raise TransactionAdmissionBusy("Physical resource admission wait expired.")
+                        break
                     self._condition.wait(remaining)
             finally:
                 if queued:
                     queue.remove(ticket)
                     self._condition.notify_all()
+            evidence = None
+            if report is not None:
+                with suppress(BaseException):
+                    now = monotonic()
+                    evidence = (int((now - started) * 1000), self._holder_snapshot(now))
+        if evidence is not None:
+            # A slow or broken log handler must not block other borrowers or
+            # replace the admission failure used by prompt recovery.
+            with suppress(BaseException):
+                report(operation, role, *evidence)
+        raise TransactionAdmissionBusy("Physical resource admission wait expired.")
+
+    def _new_reservation(self, role, operation, *, root=None):
+        return _Reservation(
+            role,
+            get_ident(),
+            root=root,
+            operation=operation,
+            admitted_at=monotonic() if self._on_admission_timeout is not None else 0.0,
+        )
+
+    def _holder_snapshot(self, now):
+        # Slot residency includes native checkout and return cleanup. Pooled
+        # idle transports occupy no reservation and are never reported.
+        active = list(self._roots)
+        active.extend(root.nested for root in self._roots if root.nested is not None)
+        if self._confirmation is not None:
+            active.append(self._confirmation)
+        return tuple(
+            (item.role, item.operation, int((now - item.admitted_at) * 1000))
+            for item in sorted(
+                active, key=lambda item: (item.admitted_at, item.role, item.operation)
+            )
+        )
 
     def _release(self, reservation):
         with self._condition:

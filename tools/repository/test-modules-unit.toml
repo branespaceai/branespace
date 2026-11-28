@@ -451,6 +451,8 @@
 "tests.unit.substrate.storage.authorization.test_resource_current" = "unit"
 "tests.unit.substrate.storage.authorization.test_resource_observation" = "unit"
 "tests.unit.substrate.storage.authorization.test_sqlserver_closed_reads" = "unit"
+"tests.unit.substrate.storage.diagnostics.test_acquisition_site" = "unit"
+"tests.unit.substrate.storage.diagnostics.test_admission_timeout" = "unit"
 "tests.unit.substrate.storage.native.test_clock_parts" = "unit"
 "tests.unit.substrate.storage.native.test_lock_cleanup" = "unit"
 "tests.unit.substrate.storage.native.test_mysql_iteration" = "unit"

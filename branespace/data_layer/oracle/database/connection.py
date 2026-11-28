@@ -416,6 +416,19 @@ def _log_driver_code(error):
         )
 
 
+def _log_admission_timeout(operation, role, wait_ms, holders):
+    logging.getLogger(__name__).warning(
+        "oracle_connection_admission_timeout operation=%s role=%s wait_ms=%d holders=[%s]",
+        operation,
+        role,
+        wait_ms,
+        ", ".join(
+            f"(role={holder_role} operation={site} held_ms={held_ms})"
+            for holder_role, site, held_ms in holders
+        ),
+    )
+
+
 class OracleConnectionOwner:
     """One lazy selected-runtime owner; every borrower renews private binding and guards."""
 
@@ -439,6 +452,7 @@ class OracleConnectionOwner:
             opener=self._open_transport,
             root_capacity=4,
             root_service_timeout=_NATIVE_CALL_TIMEOUT_MS / 1000,
+            on_admission_timeout=_log_admission_timeout,
             storage_identity=(
                 getattr(expected_revision, "identity", None)
                 or getattr(expected_history, "identity", None)

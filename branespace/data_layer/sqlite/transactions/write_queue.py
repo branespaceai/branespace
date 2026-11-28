@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import sqlite3
 import sys
 from collections import deque
@@ -19,13 +18,11 @@ from math import ceil
 from pathlib import Path
 from threading import Condition, get_ident
 from time import monotonic
-from types import ModuleType
 
+from branespace.data_layer.common.transactions.connections.operation import host_site as _host_site
 from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 
 _LOGGER = logging.getLogger(__name__)
-_CORE_ROOT = Path(__file__).resolve().parents[3]
-_HOST_MODULE = re.compile(r"branespace(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 
 
 class SQLiteWriterAdmissionTimeout(sqlite3.OperationalError):
@@ -138,32 +135,6 @@ def _remove_ticket(registry: _Registry, key: str, entry: _Entry, ticket: _Ticket
     if not entry.tickets and registry.entries.get(key) is entry:
         del registry.entries[key]
     registry.condition.notify_all()
-
-
-def _host_site(frame) -> str | None:
-    """Use the same loaded-host provenance rule as failure diagnostics.
-
-    Read code coordinates only: no locals, source text, function names or
-    arbitrary filenames can become diagnostic output.
-    """
-    namespace = frame.f_globals
-    name = namespace.get("__name__")
-    if type(name) is not str or len(name) > 256 or _HOST_MODULE.fullmatch(name) is None:
-        return None
-    module = sys.modules.get(name)
-    if type(module) is not ModuleType or vars(module) is not namespace:
-        return None
-    filename = frame.f_code.co_filename
-    if namespace.get("__file__") != filename:
-        return None
-    relative_name = name.removeprefix("branespace.")
-    source = _CORE_ROOT.joinpath(*relative_name.split("."))
-    if Path(filename) not in {source.with_suffix(".py"), source / "__init__.py"}:
-        return None
-    line = frame.f_lineno
-    if type(line) is not int or not 1 <= line <= 1_000_000:
-        return None
-    return f"{relative_name}:{line}"
 
 
 def _holder_sites(thread_id: int) -> str:
