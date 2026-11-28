@@ -496,7 +496,16 @@ def record_embedding_dispatch_not_dispatched_if_started(
 class _MemoryRevectorizationEmbeddingDispatchFence:
     """Host-only coordinator coupling embedding dispatch fences with commit_page."""
 
-    __slots__ = ("_storage_provider", "_attempt", "_pending", "_settled_in_tx")
+    __slots__ = (
+        "_storage_provider",
+        "_attempt",
+        "_last_read_page",
+        "_inflight_attempt",
+        "_pending",
+        "_pending_items",
+        "_staged_commit_items",
+        "_settled_in_tx",
+    )
 
     def __init__(
         self,
@@ -506,12 +515,43 @@ class _MemoryRevectorizationEmbeddingDispatchFence:
     ) -> None:
         self._storage_provider = storage_provider
         self._attempt = attempt
+        self._last_read_page: tuple[tuple[str, str, int], ...] | None = None
+        self._inflight_attempt: tuple[str, tuple[tuple[str, int], ...] | None] | None = None
         self._pending: str | None = None
+        self._pending_items: tuple[tuple[str, int], ...] | None = None
+        self._staged_commit_items: tuple[tuple[str, int], ...] | None = None
         self._settled_in_tx: str | None = None
 
     @property
     def has_pending(self) -> bool:
         return self._pending is not None
+
+    def observe_read_page(self, page: object) -> None:
+        from branespace.kernel.ports.memory.rebuild import MemoryRebuildCandidate
+
+        if type(page) is not tuple or any(
+            type(item) is not MemoryRebuildCandidate for item in page
+        ):
+            self._last_read_page = None
+            return
+        self._last_read_page = tuple(
+            (item.proposition, item.memory_id, item.revision) for item in page
+        )
+
+    def bind_dispatch(self, attempt_id: str, text_inputs: tuple[str, ...]) -> None:
+        last_page = self._last_read_page
+        self._last_read_page = None
+        if (
+            last_page is not None
+            and len(last_page) == len(text_inputs)
+            and tuple(proposition for proposition, _, _ in last_page) == text_inputs
+        ):
+            bound_items: tuple[tuple[str, int], ...] | None = tuple(
+                (memory_id, revision) for _, memory_id, revision in last_page
+            )
+        else:
+            bound_items = None
+        self._inflight_attempt = (attempt_id, bound_items)
 
     def start(self, attempt_id: str) -> str | None:
         return record_embedding_dispatch_started(
@@ -521,6 +561,7 @@ class _MemoryRevectorizationEmbeddingDispatchFence:
         )
 
     def settle(self, attempt_id: str, outcome: str) -> None:
+        self._inflight_attempt = None
         record_embedding_dispatch_settled(
             storage_provider=self._storage_provider,
             attempt=self._attempt,
@@ -529,6 +570,7 @@ class _MemoryRevectorizationEmbeddingDispatchFence:
         )
 
     def settle_non_dispatched_if_started(self, attempt_id: str) -> bool:
+        self._inflight_attempt = None
         return record_embedding_dispatch_not_dispatched_if_started(
             storage_provider=self._storage_provider,
             attempt=self._attempt,
@@ -536,8 +578,16 @@ class _MemoryRevectorizationEmbeddingDispatchFence:
         )
 
     def hold_for_commit(self, attempt_id: str) -> None:
+        inflight = self._inflight_attempt
+        self._inflight_attempt = None
         self._pending = attempt_id
+        self._pending_items = (
+            inflight[1] if inflight is not None and inflight[0] == attempt_id else None
+        )
         self._settled_in_tx = None
+
+    def stage_commit_page(self, items: tuple[tuple[str, int], ...] | None) -> None:
+        self._staged_commit_items = items
 
     def settle_in_commit_transaction(
         self,
@@ -545,7 +595,11 @@ class _MemoryRevectorizationEmbeddingDispatchFence:
         scope: TransactionScope,
     ) -> None:
         pending = self._pending
-        if pending is None:
+        if (
+            pending is None
+            or self._pending_items is None
+            or self._staged_commit_items != self._pending_items
+        ):
             return
         record_embedding_dispatch_settled_in_transaction(
             session=session,
@@ -558,12 +612,15 @@ class _MemoryRevectorizationEmbeddingDispatchFence:
 
     def clear_in_tx(self) -> None:
         self._settled_in_tx = None
+        self._staged_commit_items = None
 
     def confirm_committed(self) -> bool:
         if self._pending is None:
             return True
         if self._settled_in_tx == self._pending:
             self._pending = None
+            self._pending_items = None
             self._settled_in_tx = None
+            self._staged_commit_items = None
             return True
         return False

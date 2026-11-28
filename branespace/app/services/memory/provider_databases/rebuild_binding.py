@@ -8,7 +8,7 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.ports.memory.corpus import MemoryCorpusGeneration, MemoryCorpusOwner
-from branespace.kernel.ports.memory.rebuild import MemoryRebuildRecord
+from branespace.kernel.ports.memory.rebuild import MemoryRebuildCandidate, MemoryRebuildRecord
 
 from .corpus_controller import _SelectedMemoryTransactionController
 from .corpus_view import unavailable
@@ -65,6 +65,8 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
             binding.attempt.target_vector_space.payload
         )
         self._read_batch = None
+        self._on_read_page = binding.on_read_page
+        self._on_stage_commit_page = binding.on_stage_commit_page
         self._on_commit_page = binding.on_commit_page
         super().__init__(
             storage_provider=storage_provider,
@@ -147,13 +149,28 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
         if action == "read_page":
             page = store.read_rebuild_page(**arguments, **kwargs)
             self._read_batch = (expected, page)
+            if self._on_read_page is not None:
+                self._on_read_page(page)
             return page
         if action == "commit_page":
             if self._read_batch != (expected, kwargs["page"]):
                 raise unavailable()
             result = store.commit_rebuild_page(**arguments, **kwargs)
             if self._on_commit_page is not None:
-                self._on_commit_page(session, scope)
+                page = kwargs["page"]
+                committed_items = (
+                    tuple((item.memory_id, item.revision) for item in page)
+                    if type(page) is tuple
+                    and all(type(item) is MemoryRebuildCandidate for item in page)
+                    else None
+                )
+                if self._on_stage_commit_page is not None:
+                    self._on_stage_commit_page(committed_items)
+                try:
+                    self._on_commit_page(session, scope)
+                finally:
+                    if self._on_stage_commit_page is not None:
+                        self._on_stage_commit_page(None)
             self._read_batch = None
             return result
         if action == "ready":
@@ -175,6 +192,8 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
 class MemoryRebuildOperationBinding:
     attempt: object
     on_commit_page: object = None
+    on_read_page: object = None
+    on_stage_commit_page: object = None
 
     def open(self, prepared, *, require_authority, require_session_authority=None):
         from ..revectorizations.execution.reacquisition import (

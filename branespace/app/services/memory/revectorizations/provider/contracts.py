@@ -362,6 +362,7 @@ def _rejects_embedding_dispatch_fence(value: object) -> bool:
     return value is not None and any(
         _rejects_async_or_generator_callable(getattr(value, name, None))
         for name in (
+            "bind_dispatch",
             "start",
             "settle",
             "settle_non_dispatched_if_started",

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import struct
+import tempfile
 import threading
 import unittest
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import patch
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -679,6 +683,285 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         self.assert_terminal(job_id, "cancelled")
         self.assertEqual(self.model_calls(), 1)
         self.assertEqual(self._operational_status()["unresolved_count"], 0)
+
+    def _dispatch_event_counts(self) -> tuple[int, int]:
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            started = session.events.list_events_by_type(
+                event_types=(
+                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+                ),
+            )
+            settled = session.events.list_events_by_type(
+                event_types=(
+                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
+                ),
+            )
+            return len(started), len(settled)
+
+    def _assert_operational_history_content_free(self) -> None:
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            events = session.events.list_events_by_type(
+                event_types=(
+                    dispatch_fence.MEMORY_REVECTORIZATION_DISPATCH_FENCE_ARMED_EVENT_TYPE,
+                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
+                ),
+            )
+        propositions = tuple(self.record_by_proposition)
+        memory_ids = tuple(memory_id for memory_id, _rev in self.record_by_proposition.values())
+        for event in events:
+            serialized = repr(dict(event.payload))
+            for forbidden in (*propositions, *memory_ids):
+                self.assertNotIn(forbidden, serialized)
+
+    def test_commit_page_atomic_rollback_keeps_dispatch_unsettled_and_never_replays(self) -> None:
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        original_settle = (
+            dispatch_fence._MemoryRevectorizationEmbeddingDispatchFence.settle_in_commit_transaction
+        )
+
+        def fail_inside_commit_tx(fence, session, scope):
+            original_settle(fence, session, scope)
+            raise RuntimeError("injected rollback inside commit_page transaction")
+
+        with (
+            self.target(),
+            patch.object(
+                dispatch_fence._MemoryRevectorizationEmbeddingDispatchFence,
+                "settle_in_commit_transaction",
+                fail_inside_commit_tx,
+            ),
+        ):
+            self._run_fresh_worker(batches=batches, job_id=job_id)
+
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=job_id)
+
+        state, snapshot = self.corpus_state(job_id)
+        self.assertEqual(state.checkpoint_sequence, 0)
+        self.assertEqual(snapshot.generation, self.generation)
+        self.assertEqual(self._dispatch_event_counts(), (1, 0))
+        self.assertEqual(batches, [self.expected_first_batch])
+        self.assertEqual(self.model_calls(), 1)
+        status = self._operational_status()
+        self.assertEqual(status["mode"], "alternate")
+        self.assertEqual(status["unresolved_count"], 1)
+        self.assertEqual(status["failures"][0]["status"], "outcome_unknown")
+        self._assert_operational_history_content_free()
+
+    def test_valid_full_page_commit_and_restart_embeds_exact_remaining_two(self) -> None:
+        class SyntheticCrash(BaseException):
+            pass
+
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        first = self.remount()
+        self._install_counting_embedding_provider(batches)
+        original_tx = SelectedMemoryRebuildController.with_transaction
+
+        def interrupt_after_full_commit(controller, work):
+            result = original_tx(controller, work)
+            if isinstance(result, MemoryRebuildRecord) and result.checkpoint_sequence == 1:
+                raise SyntheticCrash("crash immediately after full 8-record page commit")
+            return result
+
+        with (
+            self.target(),
+            patch.object(
+                SelectedMemoryRebuildController,
+                "with_transaction",
+                interrupt_after_full_commit,
+            ),
+            self.assertRaises(SyntheticCrash),
+        ):
+            first.recover_startup()
+
+        state, _ = self.corpus_state(job_id)
+        self.assertEqual(state.checkpoint_sequence, 1)
+        self.assertEqual(self._dispatch_event_counts(), (1, 1))
+        self.assertEqual(batches, [self.expected_first_batch])
+
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=job_id)
+
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(batches, [self.expected_first_batch, self.expected_second_batch])
+        self.assertEqual([len(batch) for batch in batches], [8, 2])
+        self.assertEqual(set(batches[0]).intersection(batches[1]), set())
+        self.assertEqual(self.model_calls(), 2)
+        self.assertEqual(self._dispatch_event_counts(), (2, 2))
+        self.assertEqual(self._operational_status()["unresolved_count"], 0)
+        self._assert_operational_history_content_free()
+
+    def test_dispatch_settlement_rejects_reordered_or_mismatched_revision_page(self) -> None:
+        from unittest.mock import MagicMock
+
+        from branespace.kernel.ports.memory.rebuild import MemoryRebuildCandidate
+
+        fence = dispatch_fence._MemoryRevectorizationEmbeddingDispatchFence(
+            storage_provider=MagicMock(),
+            attempt=MagicMock(),
+        )
+        c1 = MemoryRebuildCandidate(1, "mem-1", 1, "first proposition")
+        c2 = MemoryRebuildCandidate(2, "mem-2", 2, "second proposition")
+        attempt_id = str(uuid4())
+        fence.observe_read_page((c1, c2))
+        fence.bind_dispatch(attempt_id, (c1.proposition, c2.proposition))
+        fence.hold_for_commit(attempt_id)
+
+        with patch.object(
+            dispatch_fence, "record_embedding_dispatch_settled_in_transaction"
+        ) as settle:
+            for mismatched in (
+                ((c1.memory_id, c1.revision),),
+                ((c2.memory_id, c2.revision), (c1.memory_id, c1.revision)),
+                ((c1.memory_id, c1.revision), (c2.memory_id, c2.revision + 1)),
+            ):
+                fence.stage_commit_page(mismatched)
+                fence.settle_in_commit_transaction(MagicMock(), MagicMock())
+                self.assertFalse(fence.confirm_committed())
+                self.assertTrue(fence.has_pending)
+            settle.assert_not_called()
+
+            fence.stage_commit_page(((c1.memory_id, c1.revision), (c2.memory_id, c2.revision)))
+            fence.settle_in_commit_transaction(MagicMock(), MagicMock())
+            self.assertTrue(fence.confirm_committed())
+            self.assertFalse(fence.has_pending)
+            settle.assert_called_once()
+
+
+class SelectedNarrowCommitRebuildTests(unittest.TestCase):
+    """Compatible Memory plugin variant that embeds 8 records and commits only 4."""
+
+    facts = _rebuild.SelectedActualRebuildTests.facts
+    publish = _rebuild.SelectedActualRebuildTests.publish
+    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
+    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
+    work = _rebuild.SelectedActualRebuildTests.work
+    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
+    _client = _rebuild.SelectedActualRebuildTests._client
+    reopen = _rebuild.SelectedActualRebuildTests.reopen
+    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
+    target = _rebuild.SelectedActualRebuildTests.target
+    remount = _rebuild.SelectedActualRebuildTests.remount
+    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
+    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
+    _install_counting_embedding_provider = (
+        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
+    )
+    _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
+    _operational_status = SelectedRebuildInvariantsTests._operational_status
+    _cancel_http = SelectedRebuildInvariantsTests._cancel_http
+    _dispatch_event_counts = SelectedRebuildInvariantsTests._dispatch_event_counts
+    _assert_operational_history_content_free = (
+        SelectedRebuildInvariantsTests._assert_operational_history_content_free
+    )
+
+    def setUp(self) -> None:
+        configured = os.environ.get("BRANESPACE_MEMORY_PLUGIN_SOURCE")
+        if not configured:
+            self.skipTest("Memory plugin source not configured")
+        staged = tempfile.TemporaryDirectory()
+        self.addCleanup(staged.cleanup)
+        staged_root = Path(staged.name) / "memory_plugin"
+        shutil.copytree(Path(configured) / "memory_runtime", staged_root / "memory_runtime")
+        target = staged_root / "memory_runtime" / "revectorization.py"
+        original = target.read_text()
+        anchor = "            _require_active_checkpoint(context, inputs)\n"
+        needle = anchor + "            state = _check_state(\n"
+        self.assertIn(needle, original)
+        narrow = (
+            anchor
+            + "            if state.checkpoint_sequence == 0 and len(page) == 8:\n"
+            + "                page = transaction(\n"
+            + "                    lambda database, expected=state: database.read_page(\n"
+            + "                        expected=expected, limit=4\n"
+            + "                    )\n"
+            + "                )\n"
+            + "                vectors = vectors[:len(page)]\n"
+            + "            state = _check_state(\n"
+        )
+        target.write_text(original.replace(needle, narrow, 1))
+        with patch.dict(os.environ, BRANESPACE_MEMORY_PLUGIN_SOURCE=str(staged_root)):
+            _rebuild.SelectedActualRebuildTests.setUp(self)
+
+    def test_partial_page_commit_never_settles_or_repeats_after_restart(self) -> None:
+        class SyntheticCrash(BaseException):
+            pass
+
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        first = self.remount()
+        self._install_counting_embedding_provider(batches)
+        original_tx = SelectedMemoryRebuildController.with_transaction
+
+        def interrupt_after_narrow_commit(controller, work):
+            result = original_tx(controller, work)
+            if isinstance(result, MemoryRebuildRecord) and result.checkpoint_sequence > 0:
+                raise SyntheticCrash("crash immediately after narrow 4-of-8 page commit")
+            return result
+
+        with (
+            self.target(),
+            patch.object(
+                SelectedMemoryRebuildController,
+                "with_transaction",
+                interrupt_after_narrow_commit,
+            ),
+            self.assertRaises(SyntheticCrash),
+        ):
+            first.recover_startup()
+
+        state, snapshot = self.corpus_state(job_id)
+        # Plugin kept private checkpoint ownership (checkpoint 1), but dispatch is NOT settled.
+        self.assertEqual(state.checkpoint_sequence, 1)
+        self.assertEqual(snapshot.generation, self.generation)
+        self.assertEqual(self._dispatch_event_counts(), (1, 0))
+        self.assertEqual(len(batches), 1)
+        self.assertEqual(batches[0], self.expected_first_batch)
+
+        # Restart must refuse to re-embed the 4 uncommitted records from the 8-record dispatch.
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=job_id, extra_wakes=1)
+
+        self.assertEqual(len(batches), 1)
+        self.assertEqual(batches, [self.expected_first_batch])
+        self.assertEqual(self.model_calls(), 1)
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            job = session.runtime.get_job(job_id)
+            auth = session.memory_authorizations.get(job_id)
+        assert job is not None and auth is not None
+        self.assertIs(job.state, JobState.RUNNING)
+        self.assertIs(auth.state, MemoryRevectorizeJobAuthorizationState.ACTIVE)
+        status = self._operational_status()
+        self.assertEqual(status["mode"], "alternate")
+        self.assertEqual(status["unresolved_count"], 1)
+        self.assertEqual(status["failures"][0]["status"], "outcome_unknown")
+        self._assert_operational_history_content_free()
+
+        # User can recover by cancelling through HTTP.
+        self._cancel_http(job_id, "cancel-narrow-commit")
+        with self.target():
+            self._run_fresh_worker(batches=batches)
+        self.assert_terminal(job_id, "cancelled")
+        self.assertEqual(self.model_calls(), 1)
+        self.assertEqual(self._operational_status()["unresolved_count"], 0)
+
+    def test_partial_page_commit_blocks_same_run_repeat_without_crash(self) -> None:
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=job_id)
+
+        self.assertEqual(batches, [self.expected_first_batch])
+        self.assertEqual(self.model_calls(), 1)
+        self.assertEqual(self._dispatch_event_counts(), (1, 0))
+        status = self._operational_status()
+        self.assertEqual(status["mode"], "alternate")
+        self.assertEqual(status["unresolved_count"], 1)
+        self.assertEqual(status["failures"][0]["status"], "outcome_unknown")
+        self._assert_operational_history_content_free()
 
 
 if __name__ == "__main__":

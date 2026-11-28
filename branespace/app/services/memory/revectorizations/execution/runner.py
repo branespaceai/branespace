@@ -198,6 +198,10 @@ def _run_memory_revectorization_job_once(
             attempt.prepared_database,
             corpus_binding=MemoryRebuildOperationBinding(
                 attempt,
+                on_read_page=(None if dispatch_fence is None else dispatch_fence.observe_read_page),
+                on_stage_commit_page=(
+                    None if dispatch_fence is None else dispatch_fence.stage_commit_page
+                ),
                 on_commit_page=(
                     None if dispatch_fence is None else dispatch_fence.settle_in_commit_transaction
                 ),

@@ -515,6 +515,7 @@ class _MemoryRevectorizationProviderContextController:
 
             def before_dispatch() -> str | None:
                 nonlocal dispatch_recorded, dispatch_uncertain
+                dispatch.bind_dispatch(attempt_id, text_inputs)
                 try:
                     state = dispatch.start(attempt_id)
                 except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
