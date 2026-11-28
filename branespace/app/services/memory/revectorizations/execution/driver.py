@@ -501,6 +501,7 @@ def _read_core_decision_with_failure(
                     session,
                     job_id=job_id,
                     authorization_digest=record.authorization_digest,
+                    acquisition_generation=record.acquisition_generation,
                 )
                 if unresolved:
                     return (

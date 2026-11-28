@@ -25,6 +25,9 @@ from .reacquisition import _MemoryRevectorizationReacquiredProviderAttempt
 __all__: tuple[str, ...] = ()
 
 MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE = "kernel.memory.revectorization"
+MEMORY_REVECTORIZATION_DISPATCH_FENCE_ARMED_EVENT_TYPE = (
+    "kernel.memory_revectorization.dispatch_fence.armed"
+)
 MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE = (
     "kernel.memory_revectorization.embedding_dispatch.started"
 )
@@ -32,16 +35,16 @@ MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE = (
     "kernel.memory_revectorization.embedding_dispatch.settled"
 )
 
-_STARTED_FIELDS = frozenset(
+_ARMED_FIELDS = frozenset(
     {
         "schema_version",
         "job_id",
         "parent_operation_id",
         "job_authorization_digest",
         "acquisition_generation",
-        "attempt_id",
     }
 )
+_STARTED_FIELDS = _ARMED_FIELDS | {"attempt_id"}
 _SETTLED_FIELDS = _STARTED_FIELDS | {"outcome"}
 _SETTLED_OUTCOMES = frozenset(
     ("succeeded", "not_dispatched", "provider_failed", "response_invalid")
@@ -58,6 +61,40 @@ def _require_canonical_uuid(value: object) -> str | None:
     return value if str(parsed) == value else None
 
 
+def _payload_keys(payload: object) -> frozenset[str] | None:
+    if isinstance(payload, dict):
+        return frozenset(payload)
+    try:
+        return frozenset(payload)  # type: ignore[arg-type]
+    except Exception:
+        return None
+
+
+def _parse_armed_event(
+    event: Event,
+    *,
+    job_id: str,
+    authorization_digest: str,
+) -> int | None:
+    if event.source != MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE:
+        return None
+    payload = event.payload
+    if _payload_keys(payload) != _ARMED_FIELDS:
+        return None
+    generation = payload["acquisition_generation"]
+    if (
+        type(payload["schema_version"]) is not int
+        or payload["schema_version"] != 1
+        or payload["job_id"] != job_id
+        or payload["parent_operation_id"] != job_id
+        or payload["job_authorization_digest"] != authorization_digest
+        or type(generation) is not int
+        or generation < 1
+    ):
+        return None
+    return generation
+
+
 def _parse_dispatch_event(
     event: Event,
     *,
@@ -68,13 +105,7 @@ def _parse_dispatch_event(
     if event.source != MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE:
         return None
     payload = event.payload
-    if isinstance(payload, dict):
-        keys = frozenset(payload)
-    else:
-        try:
-            keys = frozenset(payload)
-        except Exception:
-            return None
+    keys = _payload_keys(payload)
     expected_fields = _STARTED_FIELDS if is_started else _SETTLED_FIELDS
     if keys != expected_fields:
         return None
@@ -117,13 +148,80 @@ def _read_tail_events(
     return tuple(reversed(events[-limit:]))
 
 
+def record_dispatch_fence_armed_in_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    job_id: str,
+    authorization_digest: str,
+    acquisition_generation: int,
+) -> None:
+    """Atomically record that this ACTIVE_BATCH acquisition runs under a dispatch fence."""
+    if type(acquisition_generation) is not int or acquisition_generation < 1:
+        raise ValueError("Memory revectorization dispatch fence generation is invalid.")
+    session.events.append_in_current_transaction(
+        scope=scope,
+        event_type=MEMORY_REVECTORIZATION_DISPATCH_FENCE_ARMED_EVENT_TYPE,
+        actor_id=None,
+        source=MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
+        payload={
+            "schema_version": 1,
+            "job_id": job_id,
+            "parent_operation_id": job_id,
+            "job_authorization_digest": authorization_digest,
+            "acquisition_generation": acquisition_generation,
+        },
+    )
+
+
+def _resolve_effective_generation(
+    session: ConversationStorageSession,
+    *,
+    job_id: str,
+    authorization_digest: str,
+    acquisition_generation: int | None,
+) -> int | None:
+    if acquisition_generation is not None:
+        return acquisition_generation
+    store = getattr(session, "memory_authorizations", None)
+    if store is None:
+        return None
+    record = store.get(job_id)
+    if record is None or record.authorization_digest != authorization_digest:
+        return None
+    return record.acquisition_generation
+
+
 def find_unresolved_embedding_dispatch(
     session: ConversationStorageSession,
     *,
     job_id: str,
     authorization_digest: str,
+    acquisition_generation: int | None = None,
 ) -> tuple[bool, Event | None]:
-    """Check only the bounded tail (<= 4 rows) for an unsettled or corrupt dispatch."""
+    """Check the bounded tail (<= 5 rows) for an unfenced, unsettled, or corrupt dispatch."""
+    effective_generation = _resolve_effective_generation(
+        session,
+        job_id=job_id,
+        authorization_digest=authorization_digest,
+        acquisition_generation=acquisition_generation,
+    )
+    if effective_generation is not None and effective_generation >= 1:
+        armed = _read_tail_events(
+            session,
+            job_id=job_id,
+            event_type=MEMORY_REVECTORIZATION_DISPATCH_FENCE_ARMED_EVENT_TYPE,
+            limit=1,
+        )
+        if not armed:
+            return True, None
+        armed_generation = _parse_armed_event(
+            armed[0],
+            job_id=job_id,
+            authorization_digest=authorization_digest,
+        )
+        if armed_generation is None or armed_generation != effective_generation:
+            return True, armed[0]
     starts = _read_tail_events(
         session,
         job_id=job_id,
@@ -164,6 +262,12 @@ def find_unresolved_embedding_dispatch(
         return True, settles[0]
     if not settles:
         return True, starts[0]
+    if (
+        effective_generation is not None
+        and effective_generation >= 1
+        and start_keys[0][0] > effective_generation
+    ):
+        return True, starts[0]
     latest_start, latest_settle = starts[0], settles[0]
     if latest_settle.sequence <= latest_start.sequence or settle_keys[0] != start_keys[0]:
         return True, latest_start
@@ -190,12 +294,14 @@ def has_unresolved_embedding_dispatch(
     *,
     job_id: str,
     authorization_digest: str,
+    acquisition_generation: int | None = None,
 ) -> bool:
-    """Return True if any rebuild embedding dispatch is unsettled or unreadable."""
+    """Return True if any rebuild embedding dispatch is unfenced, unsettled, or unreadable."""
     unresolved, _ = find_unresolved_embedding_dispatch(
         session,
         job_id=job_id,
         authorization_digest=authorization_digest,
+        acquisition_generation=acquisition_generation,
     )
     return unresolved
 
@@ -243,7 +349,10 @@ def record_embedding_dispatch_started(
             if record is None or record.state is not MemoryRevectorizeJobAuthorizationState.ACTIVE:
                 return "authority_denied"
             if has_unresolved_embedding_dispatch(
-                session, job_id=job_id, authorization_digest=auth_digest
+                session,
+                job_id=job_id,
+                authorization_digest=auth_digest,
+                acquisition_generation=record.acquisition_generation,
             ):
                 raise TransactionOutcomeUnknownError(
                     "Memory revectorization embedding dispatch is unresolved."
@@ -380,6 +489,7 @@ def record_embedding_dispatch_not_dispatched_if_started(
             session,
             job_id=job_id,
             authorization_digest=auth_digest,
+            acquisition_generation=acquisition.acquisition_generation,
         )
 
 
