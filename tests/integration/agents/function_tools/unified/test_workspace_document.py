@@ -5,7 +5,7 @@ import hmac
 import json
 import shutil
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
@@ -15,11 +15,16 @@ from branespace.app.server.features.agents.agent_sessions.function_tools import 
     AppFunctionToolWebEndpoint,
 )
 from branespace.app.server.features.extensions.plugin_views.composition import AppPluginViewEndpoint
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_web_turn,
 )
+from branespace.app.services.extensions.views.live_document import APP_DOCUMENT_OPERATION_EVENT
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.extensions.runtime import JobState, RunState
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointUnavailable,
     WorkspaceConversationUnavailable,
@@ -190,6 +195,220 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
 
     def test_rejected_model_call_after_a_preview_can_replan_and_finish(self):
         self.exercise(reject_after_preview=True)
+
+    def test_preview_cleanup_failure_preserves_outcome_unknown_and_preview(self):
+        observed = self._exercise_failure(mode="cleanup_after_preview")
+        self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
+        self.assertIs(observed["job"].state, JobState.RUNNING)
+        self.assertIs(observed["run"].state, RunState.RUNNING)
+        self.assertEqual(
+            observed["app_events"], ["dispatched", "described", "dispatched", "previewed"]
+        )
+        self.assertEqual(observed["grant_preview"], observed["preview_id"])
+        self.assertFalse(observed["grant_closed"])
+        self.assertIsNone(observed["grant_run"])
+
+    def test_preview_journal_failure_after_preview_preserves_outcome_unknown_and_preview(self):
+        observed = self._exercise_failure(mode="journal_error_after_preview")
+        self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
+        self.assertIs(observed["job"].state, JobState.RUNNING)
+        self.assertIs(observed["run"].state, RunState.RUNNING)
+        self.assertEqual(observed["app_events"], ["dispatched", "described", "dispatched"])
+        self.assertEqual(observed["grant_preview"], observed["preview_id"])
+        self.assertFalse(observed["grant_closed"])
+        self.assertIsNone(observed["grant_run"])
+
+    def test_unknown_preview_stays_outcome_unknown_when_journal_fails(self):
+        observed = self._exercise_failure(mode="unknown_preview_journal_error")
+        self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
+        self.assertIs(observed["job"].state, JobState.RUNNING)
+        self.assertIs(observed["run"].state, RunState.RUNNING)
+        self.assertEqual(observed["app_events"], ["dispatched", "described", "dispatched"])
+        self.assertIsNone(observed["grant_preview"])
+        self.assertTrue(observed["grant_closed"])
+
+    def test_pre_dispatch_journal_failure_still_reports_definite_failure(self):
+        observed = self._exercise_failure(mode="pre_dispatch_never_ran")
+        self.assertIs(observed["turn"].state, AgentSessionTurnState.FAILED)
+        self.assertEqual(observed["turn"].reason_code, "function_tool_run_failed")
+        self.assertIs(observed["job"].state, JobState.FAILED)
+        self.assertIs(observed["run"].state, RunState.FAILED)
+        self.assertEqual(observed["app_events"], ["dispatched", "described"])
+        self.assertIsNone(observed["grant_preview"])
+        self.assertFalse(observed["grant_closed"])
+
+    def _exercise_failure(self, *, mode):
+        fixture = coordinator.FunctionToolWebCoordinatorTests()
+        self.addCleanup(fixture.doCleanups)
+        case = profile.FunctionToolProfilePreparationTests
+        FunctionToolSubmissionTests = submission.FunctionToolSubmissionTests
+        original_harness = case.harness
+        install = case.install_native
+
+        def install_before_mount(owner, harness):
+            from tools.repository.repository_paths import REPOSITORY_ROOT
+
+            for name in ("core.conversations", "core.artifacts"):
+                if not (harness.root / name).exists():
+                    shutil.copytree(REPOSITORY_ROOT / "plugins" / name, harness.root / name)
+            spec = json.loads((BOARD_FIXTURE / "plugin.json").read_text())
+            shutil.copytree(
+                BOARD_FIXTURE,
+                harness.root / BOARD_FIXTURE.name,
+                ignore=shutil.ignore_patterns("node_modules", "ui", ".git", "scripts"),
+            )
+            self.assertTrue(_activate(harness.home, harness.root, plugin_id=spec["id"]).activated)
+            return install(owner, harness)
+
+        submit = FunctionToolSubmissionTests.submit_web
+        roles_factory = FunctionToolSubmissionTests.web_roles
+        attached = {}
+
+        def web_roles(owner):
+            roles, registry = roles_factory(owner)
+            attached["registry"] = registry
+            return roles, registry
+
+        def prepare(owner, roles):
+            grant, action = reviewed_window(self, owner, roles, BOARD_FIXTURE, attached["registry"])
+            attached.update(grant=grant, action=action)
+            return submit(owner, roles, text_blocks=("Inspect the board and preview a card.",))
+
+        with ExitStack() as overrides:
+            overrides.enter_context(
+                patch.object(
+                    case,
+                    "harness",
+                    lambda obj, **kw: original_harness(
+                        obj, **(kw | {"profile": UNIFIED_FUNCTION_TOOLS_PROFILE, "native": True})
+                    ),
+                )
+            )
+            overrides.enter_context(patch.object(case, "install_native", install_before_mount))
+            overrides.enter_context(
+                patch.object(FunctionToolSubmissionTests, "web_roles", web_roles)
+            )
+            overrides.enter_context(
+                patch.object(FunctionToolSubmissionTests, "submit_web", prepare)
+            )
+            overrides.enter_context(patch.object(worker, "WORKER_SOURCE", WORKER))
+            fixture.setUp()
+
+        grant, action = attached["grant"], attached["action"]
+        first_app = 1 + len(
+            fixture.f.prepared.profile.record.document.function_tool_bindings.bindings
+        )
+        fixture.h.set_response(
+            [
+                {
+                    "schema_version": 2,
+                    "response_kind": "tool_proposal",
+                    "proposal": {
+                        "tool_alias": f"tool_{first_app:04}",
+                        "arguments_json": '{"page":"selection"}',
+                    },
+                },
+                {
+                    "schema_version": 2,
+                    "response_kind": "tool_proposal",
+                    "proposal": {
+                        "tool_alias": f"tool_{first_app + 1:04}",
+                        "arguments_json": '{"change":"Amber"}',
+                    },
+                },
+                dict(worker.FINAL, schema_version=2),
+            ]
+        )
+
+        orig_write = RunStorage.write
+        op_write_count = {"n": 0}
+
+        @contextmanager
+        def failing_write(storage, operation, *, tool_inputs=None):
+            if operation == "app_document_operation":
+                op_write_count["n"] += 1
+                # 1=describe dispatched, 2=describe described, 3=propose dispatched, 4=propose final
+                if mode == "pre_dispatch_never_ran" and op_write_count["n"] == 3:
+                    raise CoreStorageUnavailable("Simulated pre-dispatch journal outage.")
+                if mode == "cleanup_after_preview" and op_write_count["n"] == 4:
+                    with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
+                        yield phase
+                    raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
+                if (
+                    mode in ("journal_error_after_preview", "unknown_preview_journal_error")
+                    and op_write_count["n"] == 4
+                ):
+                    raise CoreStorageUnavailable("Simulated post-preview journal outage.")
+            with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
+                yield phase
+
+        preview_ids, stopped = [], Event()
+
+        def pump():
+            try:
+                while not stopped.is_set():
+                    call = action("poll", grant=grant.id)["call"]
+                    if call is None:
+                        continue
+                    if call["operation"] == "describe":
+                        response = dict(
+                            status="described",
+                            revision="one",
+                            preview_id=None,
+                            payload='{"cards":["private unsaved card"]}',
+                        )
+                    elif mode == "unknown_preview_journal_error":
+                        action("close", grant=grant.id)
+                        return
+                    else:
+                        preview_ids.append(call["id"])
+                        response = dict(status="previewed", revision="one", preview_id=call["id"])
+                    action("reply", grant=grant.id, call_id=call["id"], reply=response)
+            except Exception:
+                pass
+
+        browser = Thread(target=pump, daemon=True)
+        browser.start()
+        try:
+            with patch.object(RunStorage, "write", failing_write):
+                turn = execute_function_tool_web_turn(
+                    fixture.initialized.custody,
+                    presenter_ready=lambda **_: None,
+                    app_document=grant,
+                )
+            grant_preview = grant._preview
+            grant_closed = grant._closed
+            grant_run = grant._run
+        finally:
+            stopped.set()
+            grant.close()
+            browser.join(10)
+
+        with (
+            select_core_storage(fixture.h.home) as st,
+            st.conversation_storage().session(readonly=True) as db,
+            db.read_snapshot(),
+        ):
+            job = db.runtime.get_job(turn.job_id)
+            run = db.runtime.get_run(turn.run_id)
+            app_events = [
+                event.payload["state"]
+                for event in db.events.list_events()
+                if event.event_type == APP_DOCUMENT_OPERATION_EVENT
+            ]
+        return {
+            "turn": turn,
+            "job": job,
+            "run": run,
+            "app_events": app_events,
+            "preview_id": preview_ids[0] if preview_ids else None,
+            "grant_preview": grant_preview,
+            "grant_closed": grant_closed,
+            "grant_run": grant_run,
+        }
 
     def exercise(
         self,
