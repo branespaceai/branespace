@@ -25,7 +25,6 @@ interface PerspectiveInteractions {
   readonly scheduleLayout: () => void;
   readonly hideReaderSemanticFallback: () => void;
 }
-type SpatialLayout = "helix" | "sphere";
 interface ReaderRestoreState {
   readonly readerHidden: string | null;
   readonly readerInert: boolean;
@@ -37,7 +36,6 @@ interface ReaderRestoreState {
 }
 /** Owns renderer setup/teardown and reversible reader-to-spatial mode custody. */
 export class SpatialPerspective {
-  #layoutMode: SpatialLayout = "sphere";
   #fullSpatial = false;
   #readerRestore: ReaderRestoreState | undefined;
   #rotation = 0;
@@ -154,7 +152,7 @@ export class SpatialPerspective {
       this.#threeRenderer = renderer;
       if (this.#projection !== undefined)
         this.syncProjection(this.#projection);
-      renderer?.setMode(this.#fullSpatial ? this.#layoutMode : "reader");
+      renderer?.setMode(this.#fullSpatial ? "sphere" : "reader");
       this.#threeRenderer?.setInteraction(this.#interaction);
       if (this.#instrument !== undefined) this.#threeRenderer?.setInstrument(this.#instrument);
       this.updateFieldTransform();
@@ -181,8 +179,6 @@ export class SpatialPerspective {
       this.callbacks.scheduleLayout();
     });
     this.chrome.mode.addEventListener("click", () => this.toggleMode(), { signal });
-    this.chrome.layout.addEventListener("click", () => this.toggleLayout(), { signal });
-    this.chrome.table.addEventListener("click", () => this.frameTable(), { signal });
     this.chrome.rotateLeft.addEventListener("click", () => this.rotateBy(-18), { signal });
     this.chrome.rotateRight.addEventListener("click", () => this.rotateBy(18), { signal });
     this.chrome.zoomOut.addEventListener("click", () => this.zoomBy(-0.1), { signal });
@@ -221,7 +217,7 @@ export class SpatialPerspective {
     this.#projection = projection;
     this.#source.update(projection);
     this.projectPage();
-    this.#threeRenderer?.setMode(this.#fullSpatial ? this.#layoutMode : "reader");
+    this.#threeRenderer?.setMode(this.#fullSpatial ? "sphere" : "reader");
   }
 
   private projectPage(): void {
@@ -339,17 +335,15 @@ export class SpatialPerspective {
     // under the pointer must not arrive as a hovered particle. A selection
     // is a deliberate act and stays.
     this.callbacks.clearHover();
-    renderer.setMode(this.#layoutMode);
+    renderer.setMode("sphere");
     this.callbacks.setCardsHidden(false);
     this.callbacks.renderInspector();
     this.updateModeControl(true);
-    this.chrome.layout.hidden = false;
-    this.chrome.table.hidden = false;
     this.chrome.rotateLeft.hidden = true;
     this.chrome.rotateRight.hidden = true;
     this.chrome.zoomOut.hidden = true;
     this.chrome.zoomIn.hidden = true;
-    this.chrome.announce(`Full spatial ${this.#layoutMode} layout active.`);
+    this.chrome.announce("Full spatial sphere layout active.");
     this.callbacks.updateStatus();
     this.callbacks.scheduleLayout();
     queueMicrotask(() => this.chrome.heading.focus());
@@ -379,8 +373,6 @@ export class SpatialPerspective {
     this.callbacks.clearHover();
     this.callbacks.renderInspector();
     this.updateModeControl(false);
-    this.chrome.layout.hidden = true;
-    this.chrome.table.hidden = true;
     this.chrome.rotateLeft.hidden = true;
     this.chrome.rotateRight.hidden = true;
     this.chrome.zoomOut.hidden = true;
@@ -397,16 +389,6 @@ export class SpatialPerspective {
         }
       });
     }
-  }
-
-  private toggleLayout(): void {
-    this.#layoutMode = this.#layoutMode === "helix" ? "sphere" : "helix";
-    this.chrome.layout.textContent = `Layout: ${this.#layoutMode}`;
-    if (this.#fullSpatial) {
-      this.#threeRenderer?.setMode(this.#layoutMode);
-    }
-    this.chrome.announce(`${this.#layoutMode} layout active.`);
-    this.callbacks.scheduleLayout();
   }
 
   updateModeControl(fullSpatial: boolean): void {
@@ -456,7 +438,7 @@ export class SpatialPerspective {
       return;
     }
     const label = fullSpatial ? "Exit spatial" : "Enter spatial";
-    this.chrome.setModeLabel(label);
+    this.chrome.setModeLabel(label, fullSpatial);
     this.chrome.mode.setAttribute("aria-pressed", fullSpatial ? "true" : "false");
     this.chrome.mode.removeAttribute("aria-description");
     this.chrome.mode.disabled = false;
@@ -507,9 +489,7 @@ export class SpatialPerspective {
       if (card === undefined) {
         return;
       }
-      const position = this.#layoutMode === "helix"
-        ? helixPosition(index, count, this.#rotation)
-        : spherePosition(index, count, this.#rotation);
+      const position = spherePosition(index, count, this.#rotation);
       card.style.setProperty("--spatial-x", `${position.x}%`);
       card.style.setProperty("--spatial-y", `${position.y}%`);
       card.style.setProperty("--spatial-scale", String(position.scale));
@@ -665,11 +645,6 @@ export class SpatialPerspective {
       this.chrome.announce(`Target ${nextIndex + 1} of ${ids.length}: ${next.title}.`);
       return true;
     }
-    if (event.key === "t" || event.key === "T") {
-      event.preventDefault();
-      this.frameTable();
-      return true;
-    }
     if (event.key === "Enter" && targeted !== undefined) {
       event.preventDefault();
       void this.callbacks.selectSatellite(targeted);
@@ -684,12 +659,6 @@ export class SpatialPerspective {
     return false;
   }
 
-  private frameTable(): void {
-    if (!this.#fullSpatial) return;
-    this.#threeRenderer?.frameTable();
-    this.chrome.announce("Table view.");
-  }
-
   private isVisible(): boolean {
     const pane = this.chrome.root.closest<HTMLElement>(".workspace-pane");
     return pane?.hidden !== true && this.chrome.root.isConnected;
@@ -699,20 +668,6 @@ export class SpatialPerspective {
 function isEditable(target: EventTarget | null): boolean {
   return target instanceof HTMLElement &&
     (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/u.test(target.tagName));
-}
-function helixPosition(index: number, count: number, rotationDegrees: number) {
-  const angle = index * 0.82 + Math.PI / 2 + degreesToRadians(rotationDegrees);
-  const progress = count === 1 ? 0.5 : index / (count - 1);
-  const normalizedDepth = (Math.cos(angle) + 1) / 2;
-  return {
-    x: 50 + Math.sin(angle) * 35,
-    y: 16 + progress * 68,
-    z: (normalizedDepth - 0.5) * 520,
-    yaw: Math.sin(angle) * -7,
-    scale: 0.9 + normalizedDepth * 0.12,
-    opacity: 0.56 + normalizedDepth * 0.44,
-    depth: Math.round(normalizedDepth * 100) + 1,
-  };
 }
 function spherePosition(index: number, count: number, rotationDegrees: number) {
   const y = 1 - (2 * (index + 0.5)) / count;

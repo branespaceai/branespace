@@ -131,10 +131,16 @@ describe("reader cosine filtering", () => {
     await flushMicrotasks();
     expect(mode.getAttribute("aria-pressed")).toBe("true");
     expect(mode.dataset.uiTooltip).toBe("Exit spatial");
+    expect(mode.getAttribute("aria-label")).toBe("Exit spatial");
+    const exitIcon = mode.querySelector("svg");
+    expect(exitIcon?.getAttribute("aria-hidden")).toBe("true");
+    expect(view.container.querySelector(".spatial-toolbar")?.textContent).not.toMatch(/Layout:|Table view/i);
     expect(filter.hidden).toBe(true);
     mode.click();
     await flushMicrotasks();
     expect(mode.dataset.uiTooltip).toBe("Enter spatial");
+    expect(mode.getAttribute("aria-label")).toBe("Enter spatial");
+    expect(mode.querySelector("svg")).not.toBe(exitIcon);
     expect(filter.hidden).toBe(false);
     expect(filter.querySelector('[role="slider"]')).toBe(view.thumb);
     expect(view.thumb.getAttribute("aria-valuenow")).toBe("0.63");

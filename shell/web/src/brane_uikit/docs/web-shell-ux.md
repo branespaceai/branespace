@@ -714,10 +714,10 @@ results, secrets or context selection cross it.
   one ring from its card that grows and dies away. It answers only a real
   arrival, a primary the projection did not hold a moment ago; the first
   projection is the baseline, and nothing spreads without animation.
-- **The table view.** The `T` key or the toolbar's Table view flies the
-  camera high above the pivot, looking down over the grid at the home
-  distance and keeping the current bearing: the war-table framing, with the
-  globe rising from the console.
+- **Scene controls.** The scene opens in the sphere layout. The upper-right
+  toolbar has an exit icon to return to the conversation and a plus icon
+  to open New record when record creation is available. Both buttons have
+  accessible names and show their labels on hover or keyboard focus.
 - **Interactive previews.** Selecting a message or record opens its available
   plugin card in the lower-right inspector. The card stays mounted in its
   original host, preserving chart filters and the camera position in 3D scenes.

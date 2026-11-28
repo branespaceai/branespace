@@ -590,12 +590,6 @@ export async function mountThreeSpatialRenderer(
     particles.setInteraction({ ...interaction, instrumentSatelliteId: instrument?.satelliteId });
   }
 
-  function frameTable(): void {
-    if (disposed || mode === "reader") return;
-    conversation.frameTable(reducedMotion?.matches === true);
-    invalidate();
-  }
-
   function setInstrument(next: SpatialRendererInstrument | undefined): void {
     if (disposed) return;
     instrument = next;
@@ -956,7 +950,6 @@ export async function mountThreeSpatialRenderer(
     setMode,
     setInteraction,
     setInstrument,
-    frameTable,
     focus(objectId) {
       if (mode === "reader") return false;
       const primary = conversation.hasPrimary(objectId);

@@ -372,6 +372,7 @@
 
 .spatial-enhancement--full .spatial-toolbar {
   top: 18px;
+  left: auto;
 }
 
 .spatial-enhancement--full .spatial-alternative {
@@ -627,7 +628,7 @@
   white-space: nowrap;
 }
 
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__trigger {
+.spatial-toolbar > .domain-record-create-menu .domain-record-create-menu__trigger {
   width: 36px;
   min-width: 36px;
   height: 36px;
@@ -636,7 +637,7 @@
   padding: 0;
 }
 
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .domain-record-create-menu__label {
+.spatial-toolbar > .domain-record-create-menu .domain-record-create-menu__label {
   display: none;
 }
 
@@ -656,6 +657,7 @@
   opacity: 1;
 }
 
+.spatial-enhancement--full .spatial-control--primary,
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control--primary {
   width: 36px;
   height: 36px;
@@ -664,10 +666,12 @@
   padding: 0;
 }
 
+.spatial-enhancement--full .spatial-control__label,
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control__label {
   display: none;
 }
 
+.spatial-enhancement--full .spatial-control__glyph,
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control__glyph {
   display: block;
   width: 18px;

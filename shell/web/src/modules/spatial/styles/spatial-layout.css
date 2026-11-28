@@ -373,7 +373,7 @@
 .spatial-source-navigation button:focus-visible { outline: 2px solid var(--br-focus); outline-offset: -2px; }
 .spatial-enhancement--full:has(.spatial-source-navigation:not([hidden])) .spatial-alternative { display: none; }
 
-/* The toolbar can span the viewport here. Give it its own row above the HUD. */
+/* Keep the controls in their own row above the open source navigator. */
 @media (max-width: 900px) {
   .spatial-enhancement--full:has(.spatial-source-navigation:not([hidden])) {
     display: grid;

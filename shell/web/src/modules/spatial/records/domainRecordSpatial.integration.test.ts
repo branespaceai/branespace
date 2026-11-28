@@ -26,7 +26,6 @@ vi.mock("../scene/renderer/host/threeRenderer", () => ({
     setMode() {},
     setInteraction() {},
     setInstrument() {},
-    frameTable() {},
     focus: () => true,
     clearFocus() {
       return false;

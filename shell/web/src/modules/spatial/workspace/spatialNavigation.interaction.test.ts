@@ -57,7 +57,7 @@ describe("Spatial semantic surface interaction", () => {
         expect(mode?.textContent).toBe("Checking spatial");
         expect(mode?.disabled).toBe(true);
         expect(mode?.getAttribute("aria-label")).toBe(
-          "Semantic 3D spatial perspective",
+          "Checking spatial",
         );
         expect(mode?.getAttribute("data-ui-tooltip")).toBe(
           "Checking spatial",
@@ -175,7 +175,7 @@ describe("Spatial semantic surface interaction", () => {
       expect(mode?.textContent).toBe("Spatial unavailable");
       expect(mode?.disabled).toBe(true);
       expect(mode?.getAttribute("aria-label")).toBe(
-        "Semantic 3D spatial perspective",
+        "Spatial unavailable",
       );
       mode?.click();
       expect(
@@ -193,7 +193,7 @@ describe("Spatial semantic surface interaction", () => {
           ".spatial-toolbar .spatial-control:not(.spatial-control--primary):not(.spatial-feedback-hidden):not(.spatial-reader-toggle)",
         ),
       ];
-      expect(fullSpatialControls).toHaveLength(6);
+      expect(fullSpatialControls).toHaveLength(4);
       expect(document.body.querySelector(".spatial-retrieval-retry")).toBeNull();
       expect(fullSpatialControls.every((control) => control.hidden)).toBe(true);
       const cards = [
@@ -867,7 +867,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(mode.disabled).toBe(true);
     expect(mode.textContent).toBe("Spatial unavailable");
     expect(mode.getAttribute("aria-label")).toBe(
-      "Semantic 3D spatial perspective",
+      "Spatial unavailable",
     );
     mode.click();
     expect(root.classList.contains("spatial-enhancement--full")).toBe(false);

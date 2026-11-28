@@ -56,8 +56,6 @@ const CONTROL_MIN_POLAR_ANGLE = 0.24;
 const CONTROL_MAX_POLAR_ANGLE = Math.PI - CONTROL_MIN_POLAR_ANGLE;
 const CONTROL_SETTLE_QUIET_FRAMES = 4;
 const IDLE_ORBIT_DELAY_MS = 10_000;
-/** The table view looks down at this elevation above the pivot. */
-const TABLE_ELEVATION_DEGREES = 58;
 const IDLE_ORBIT_SPEED = 0.5;
 // The home view looks slightly down onto the topology: rings read in
 // perspective and the read conversation's console sits below the globe.
@@ -844,28 +842,6 @@ export class SpatialConversation {
     } else {
       this.#focusTransition = true;
     }
-  }
-
-  /**
-   * The table framing: high above the pivot looking down over the grid, at
-   * the home distance, keeping the current bearing so the globe rises from
-   * the console the way a war table does.
-   */
-  frameTable(immediate = false): void {
-    if (this.#mode === "reader") return;
-    const target = this.#homeTarget;
-    const offset = this.camera.position.clone().sub(target);
-    const azimuth = Math.atan2(offset.x, offset.z);
-    const distance = Math.max(this.#homeCameraPosition.distanceTo(target), 1);
-    const elevation = THREE.MathUtils.degToRad(TABLE_ELEVATION_DEGREES);
-    const position = new THREE.Vector3(
-      Math.sin(azimuth) * Math.cos(elevation),
-      Math.sin(elevation),
-      Math.cos(azimuth) * Math.cos(elevation),
-    ).multiplyScalar(distance).add(target);
-    this.#clearFocusedPoints();
-    this.#beginCameraTransition(target, position, "manual", immediate, this.#homeCameraZoom);
-    this.#idleOrbit.restart();
   }
 
   #fitScene(immediate: boolean): void {

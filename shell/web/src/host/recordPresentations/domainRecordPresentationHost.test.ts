@@ -10,6 +10,7 @@ import {
   type DomainRecordTypeCatalog,
 } from "../../contracts/records/domainRecords";
 import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
+import { bindUiTooltips } from "../ui/tooltipOverlay";
 
 const ACTION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const RETRY_ACTION_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -76,6 +77,25 @@ describe("host-owned domain-record presentations", () => {
     expect(operations.listDomainRecordTypes).toHaveBeenCalledTimes(1);
     expect(operations.createDomainRecord).not.toHaveBeenCalled();
     host.dispose();
+  });
+
+  test.each(["hover", "focus"])("exposes the New record icon tooltip on %s", async interaction => {
+    const { host, toolbar } = mountedHost(operationsFixture());
+    const binding = bindUiTooltips(toolbar, { enterDelayMs: 0 });
+    try {
+      await host.refreshCatalog();
+      const trigger = toolbar.querySelector<HTMLButtonElement>('[aria-label="New record"]')!;
+      expect(trigger.querySelector("svg")).not.toBeNull();
+      if (interaction === "focus") trigger.focus();
+      else trigger.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+      const tooltip = document.getElementById(binding.descriptionId)!;
+      await waitFor(() => tooltip.getAttribute("aria-hidden") === "false");
+      expect(tooltip.textContent).toBe("Create a record from an installed module");
+      expect(trigger.getAttribute("aria-describedby")).toContain(binding.descriptionId);
+    } finally {
+      binding.dispose();
+      host.dispose();
+    }
   });
 
   test("renders an inert create component and sends only the typed intent", async () => {

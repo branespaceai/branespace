@@ -351,7 +351,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(mode?.textContent).toBe("Spatial unavailable");
     expect(mode?.getAttribute("aria-pressed")).toBe("false");
     expect(mode?.getAttribute("aria-label")).toBe(
-      "Semantic 3D spatial perspective",
+      "Spatial unavailable",
     );
     expect(mode?.getAttribute("aria-description")).toContain(
       "WebGL or WebGPU acceleration is unavailable",
@@ -369,7 +369,6 @@ describe("Spatial semantic surface interaction", () => {
     expect(readerRoot.hidden).toBe(false);
     expect(composerRoot.hidden).toBe(false);
     for (const label of [
-      "Layout: sphere",
       "Rotate left",
       "Rotate right",
       "Zoom out",

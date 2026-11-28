@@ -27,14 +27,14 @@ export class SpatialChrome {
   readonly readerToggle = button("Show particles", "spatial-control spatial-reader-toggle");
   readonly mode = button("Enter spatial", "spatial-control spatial-control--primary");
   readonly #modeLabel = element("span", "spatial-control__label", "Enter spatial");
+  readonly #enterIcon = createIconElement("orbit", "spatial-control__glyph");
+  readonly #exitIcon = createIconElement("exit", "spatial-control__glyph");
   readonly rendererLoading = loadingIndicator(
     "Checking 3D spatial mode availability…",
     "spatial-renderer-loading"
   );
   readonly semanticLoading = particleSkeletons();
   readonly relevanceLoading = loadingIndicator("Calculating relevance…", "spatial-relevance-loading");
-  readonly layout = button("Layout: sphere", "spatial-control");
-  readonly table = button("Table view", "spatial-control");
   readonly rotateLeft = button("Rotate left", "spatial-control spatial-control--icon");
   readonly rotateRight = button("Rotate right", "spatial-control spatial-control--icon");
   readonly zoomOut = button("Zoom out", "spatial-control spatial-control--icon");
@@ -127,11 +127,7 @@ export class SpatialChrome {
     this.relevanceLoading.tabIndex = 0;
     this.relevanceLoading.querySelector(".ui-loading-indicator__label")!.classList.add("br-sr-only");
     setUiTooltip(this.relevanceLoading, "Calculating relevance…");
-    this.mode.replaceChildren(createIconElement("orbit", "spatial-control__glyph"), this.#modeLabel);
-    this.mode.setAttribute("aria-label", SPATIAL_PERSPECTIVE_LABEL);
-    setUiTooltip(this.mode, "Enter spatial");
-    this.layout.hidden = true;
-    this.table.hidden = true;
+    this.setModeLabel("Enter spatial");
     this.rotateLeft.hidden = true;
     this.rotateRight.hidden = true;
     this.zoomOut.hidden = true;
@@ -147,8 +143,6 @@ export class SpatialChrome {
       this.readerToggle,
       this.mode,
       this.rendererLoading,
-      this.layout,
-      this.table,
       this.rotateLeft,
       this.rotateRight,
       this.zoomOut,
@@ -263,8 +257,11 @@ export class SpatialChrome {
 
   private get relatedReads() { return (this.recoveryNotice ?? this.#localNotice)?.relatedReads; }
 
-  setModeLabel(label: string): void {
+  setModeLabel(label: string, fullSpatial = false): void {
+    const glyph = fullSpatial ? this.#exitIcon : this.#enterIcon;
+    if (this.mode.firstElementChild !== glyph) this.mode.replaceChildren(glyph, this.#modeLabel);
     this.#modeLabel.textContent = label;
+    this.mode.setAttribute("aria-label", label);
     setUiTooltip(this.mode, label);
   }
 

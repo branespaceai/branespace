@@ -597,7 +597,7 @@ describe("Shell contribution workspace", () => {
     const unavailable = queryButton(document.body, "Spatial unavailable");
     expect(unavailable?.disabled).toBe(true);
     expect(unavailable?.getAttribute("aria-label")).toBe(
-      "Semantic 3D spatial perspective",
+      "Spatial unavailable",
     );
     expect(unavailable?.getAttribute("data-ui-tooltip")).toBe(
       "Spatial unavailable",

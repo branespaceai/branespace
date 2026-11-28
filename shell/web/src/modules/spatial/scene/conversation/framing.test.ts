@@ -43,24 +43,6 @@ describe("card pose", () => {
   });
 });
 
-describe("spatial conversation table view", () => {
-  test("frames the pivot from high above at the home distance, keeping the bearing", () => {
-    const { camera, conversation } = mountConversation(3, 1_000, 640);
-    conversation.setMode("sphere");
-    conversation.update(1 / 60, true);
-    const target = conversation.controls.target.clone();
-    const before = camera.position.clone().sub(target);
-    conversation.frameTable(true);
-    conversation.update(1 / 60, true);
-    const after = camera.position.clone().sub(target);
-    const elevation = THREE.MathUtils.radToDeg(Math.atan2(after.y, Math.hypot(after.x, after.z)));
-    expect(elevation).toBeCloseTo(58, 0);
-    expect(Math.atan2(after.x, after.z)).toBeCloseTo(Math.atan2(before.x, before.z), 3);
-    expect(after.length()).toBeCloseTo(before.length(), 1);
-    conversation.dispose();
-  });
-});
-
 describe("spatial conversation framing", () => {
   test("keeps the source camera still when a new card already fits its frame", () => {
     const { camera, conversation } = mountConversation(2, 1_000, 640);

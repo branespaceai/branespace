@@ -9,6 +9,13 @@ const CSS = readCssSource("../modules/spatial/styles/spatial.css");
 
 
 describe("spatial reader CSS contract", () => {
+  test("uses an icon-only New record trigger in both spatial toolbar modes", () => {
+    const menu = ".spatial-toolbar > .domain-record-create-menu";
+    const trigger = ruleBody(`${menu} .domain-record-create-menu__trigger`);
+    expect(trigger).toContain("width: 36px");
+    expect(trigger).toContain("height: 36px");
+    expect(ruleBody(`${menu} .domain-record-create-menu__label`)).toContain("display: none");
+  });
   test("keeps the reversible feedback control available in the reader toolbar", () => {
     expect(CSS).toContain(":not(.domain-record-create-menu):not(.spatial-feedback-hidden)");
     expect(ruleBody(".spatial-feedback-hidden[hidden]")).toContain("display: none !important");
@@ -409,6 +416,10 @@ describe("spatial reader CSS contract", () => {
 });
 
 describe("spatial scene CSS contract", () => {
+  test("keeps the full-scene toolbar compact on narrow screens", () => {
+    expect(ruleBody(".spatial-enhancement--full .spatial-toolbar")).toContain("left: auto");
+  });
+
   test("hides idle plugin cards only in the full scene and leaves inspected and expanded cards accessible", () => {
     expect(ruleBody('.spatial-enhancement--full .contextual-view-cards > .contextual-view:not([data-spatial-instrument="inspected"]):not(.contextual-view--expanded)'))
       .toContain("display: none");

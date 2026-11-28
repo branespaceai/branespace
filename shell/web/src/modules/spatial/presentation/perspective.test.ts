@@ -16,7 +16,7 @@ function deferred<T>() {
 function renderer(): ThreeSpatialRenderer {
   return {
     backend: "webgl", syncProjection: vi.fn(), captureReaderTransition: vi.fn(),
-    setMode: vi.fn(), setInteraction: vi.fn(), setInstrument: vi.fn(), frameTable: vi.fn(), focus: vi.fn(() => true),
+    setMode: vi.fn(), setInteraction: vi.fn(), setInstrument: vi.fn(), focus: vi.fn(() => true),
     clearFocus: vi.fn(() => false), pick: vi.fn(() => undefined),
     refreshAnchors: vi.fn(), resize: vi.fn(), setTransform: vi.fn(), dispose: vi.fn(),
   };
@@ -126,8 +126,8 @@ describe("perspective targeting keys", () => {
     expect(callbacks.previewSatellite).toHaveBeenCalledTimes(3);
     key("Enter");
     expect(callbacks.selectSatellite).toHaveBeenCalledWith("s1");
-    key("t");
-    expect(fake.frameTable).toHaveBeenCalledOnce();
+    expect(key("t")).toBe(true);
+    expect(key("T")).toBe(true);
     key("Escape");
     expect(callbacks.previewSatellite).toHaveBeenLastCalledWith(undefined);
     owner.dispose();

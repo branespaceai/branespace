@@ -198,8 +198,6 @@ export interface ThreeSpatialRenderer {
   setInteraction(interaction: SpatialRendererInteraction): void;
   /** Attaches the scene to a projected view's particle, or lets it go. */
   setInstrument(instrument: SpatialRendererInstrument | undefined): void;
-  /** Flies to the table framing: high above the pivot, looking down over the grid. */
-  frameTable(): void;
   focus(objectId: string): boolean;
   /** Goes back one level. A member-only return leaves a source or overview in place. */
   clearFocus(memberOnly?: boolean): boolean;
