@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+import threading
 import unittest
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -12,15 +13,26 @@ from branespace.app.server.features.operational_status.composition import AppOpe
 from branespace.app.services.memory.provider_databases.rebuild_binding import (
     SelectedMemoryRebuildController,
 )
-from branespace.app.services.memory.revectorizations.execution import dispatch_fence
+from branespace.app.services.memory.revectorizations.execution import (
+    dispatch_fence,
+    terminal_reconciliation,
+)
+from branespace.app.services.memory.revectorizations.execution import (
+    driver as revectorization_driver,
+)
 from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _acquire_memory_revectorization_job,
     _MemoryRevectorizationJobAcquisitionLane,
     _MemoryRevectorizationJobAcquisitionResultState,
 )
 from branespace.app.services.memory.revectorizations.execution.driver import (
+    _MemoryRevectorizationDriver,
     _MemoryRevectorizationJobDriveState,
 )
+from branespace.app.services.memory.revectorizations.execution.wake_worker import (
+    MemoryRevectorizationWakeWorker,
+)
+from branespace.app.services.operational_failures.commands import read_active_failure
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
@@ -391,6 +403,282 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
                 )
             )
         self.assertEqual(rows_read, 5)
+
+    def test_healthy_overlapping_wake_emits_no_warning_and_single_provider_call_per_batch(
+        self,
+    ) -> None:
+        import asyncio
+
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        entered, release = threading.Event(), threading.Event()
+        overlap_results: list[object] = []
+        status_during_call: list[dict[str, object]] = []
+        publish_calls: list[dict[str, object]] = []
+        original_publish = revectorization_driver._publish_unresolved_observation
+
+        def record_publish(**kwargs):
+            publish_calls.append(kwargs)
+            return original_publish(**kwargs)
+
+        def pause_first_embed(_submitted):
+            if not entered.is_set():
+                entered.set()
+                release.wait(10)
+
+        self.remount()
+        self._install_counting_embedding_provider(batches, on_call=pause_first_embed)
+
+        def compete():
+            entered.wait(10)
+            competitor = _MemoryRevectorizationDriver(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=self.fixture.mounted_runtime,
+            )
+            overlap_results.append(competitor.wake_job(job_id=job_id))
+            status_during_call.append(self._operational_status())
+            release.set()
+
+        async def exercise():
+            mounted = self.fixture.mounted_runtime
+            await mounted.start()
+            worker = MemoryRevectorizationWakeWorker(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=mounted,
+            )
+            thread = threading.Thread(target=compete)
+            try:
+                await worker.start()
+                thread.start()
+                await asyncio.to_thread(entered.wait, 10)
+                worker.submit_wake(job_id=job_id)
+                await asyncio.wait_for(worker._queue.join(), 15)
+            finally:
+                release.set()
+                thread.join(timeout=10)
+                await worker.stop()
+                await mounted.stop()
+
+        with (
+            self.target(),
+            patch.object(
+                revectorization_driver,
+                "_publish_unresolved_observation",
+                side_effect=record_publish,
+            ),
+        ):
+            asyncio.run(exercise())
+
+        self.assertEqual(len(overlap_results), 1)
+        self.assertIs(
+            overlap_results[0].state, _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE
+        )
+        self.assertEqual(overlap_results[0].runner_attempt_count, 0)
+        self.assertEqual(publish_calls, [])
+        self.assertEqual(status_during_call[0]["mode"], "normal")
+        self.assertEqual(status_during_call[0]["unresolved_count"], 0)
+        self.assertEqual(status_during_call[0]["failures"], [])
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(batches, [self.expected_first_batch, self.expected_second_batch])
+        self.assertEqual(self.model_calls(), 2)
+        self.assertEqual(self._operational_status()["unresolved_count"], 0)
+
+    def test_delayed_observation_after_terminal_completion_never_reopens_issue(self) -> None:
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        captured_observations: list[object] = []
+
+        def capture_in_flight(_submitted):
+            if captured_observations:
+                return
+            with self.reopen().session(readonly=True) as session, session.read_snapshot():
+                record = session.memory_authorizations.get(job_id)
+                assert record is not None
+                unresolved, event = dispatch_fence.find_unresolved_embedding_dispatch(
+                    session,
+                    job_id=job_id,
+                    authorization_digest=record.authorization_digest,
+                    acquisition_generation=record.acquisition_generation,
+                )
+                self.assertTrue(unresolved)
+                captured_observations.append(
+                    revectorization_driver._unresolved_failure_observation(
+                        record=record,
+                        unresolved_event=event,
+                    )
+                )
+
+        with self.target():
+            self._run_fresh_worker(batches=batches, on_embed=capture_in_flight)
+
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(len(captured_observations), 1)
+        self.assertEqual(batches, [self.expected_first_batch, self.expected_second_batch])
+        self.assertEqual(self.model_calls(), 2)
+        self.assertIsNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+
+        # Deliver the delayed warning after terminal completion.
+        revectorization_driver._publish_unresolved_observation(
+            app_home=self.home,
+            storage_provider=self.reopen(),
+            observation=captured_observations[0],
+        )
+
+        self.assertIsNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+        status = self._operational_status()
+        self.assertEqual(status["mode"], "normal")
+        self.assertEqual(status["unresolved_count"], 0)
+        self.assertEqual(status["failures"], [])
+
+    def test_missed_terminal_resolution_resolves_across_restart_and_status_startup(self) -> None:
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        original_dispatch = SelectedMemoryRebuildController._dispatch
+        interrupted = False
+
+        def interrupt_before_commit(controller, session, scope, action, **kwargs):
+            nonlocal interrupted
+            if action == "commit_page" and not interrupted:
+                interrupted = True
+                raise RuntimeError("synthetic interrupt before commit_page")
+            return original_dispatch(controller, session, scope, action, **kwargs)
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
+        ):
+            self._run_fresh_worker(batches=batches)
+
+        self.assertTrue(interrupted)
+        self.assertEqual(batches, [self.expected_first_batch])
+        self.assertIsNotNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+
+        # Cancel and reconcile terminal state, but drop post-commit failure resolution.
+        self._cancel_http(job_id, "cancel-missed-resolution")
+        with (
+            self.target(),
+            patch.object(
+                terminal_reconciliation,
+                "_resolve_revectorization_operational_failure",
+                return_value=None,
+            ),
+        ):
+            self._run_fresh_worker(batches=batches)
+
+        self.assert_terminal(job_id, "cancelled")
+        self.assertEqual(self.model_calls(), 1)
+        # Failure is stale right after the missed terminal resolution.
+        self.assertIsNotNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+
+        # Startup Operational Status reconciliation resolves it from durable terminal evidence.
+        status = self._operational_status()
+        self.assertEqual(status["mode"], "normal")
+        self.assertEqual(status["unresolved_count"], 0)
+        self.assertIsNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+
+    def test_missed_terminal_resolution_also_resolves_on_driver_startup_recovery(self) -> None:
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        original_dispatch = SelectedMemoryRebuildController._dispatch
+        interrupted = False
+
+        def interrupt_before_commit(controller, session, scope, action, **kwargs):
+            nonlocal interrupted
+            if action == "commit_page" and not interrupted:
+                interrupted = True
+                raise RuntimeError("synthetic interrupt before commit_page")
+            return original_dispatch(controller, session, scope, action, **kwargs)
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
+        ):
+            self._run_fresh_worker(batches=batches)
+
+        self._cancel_http(job_id, "cancel-missed-resolution-driver")
+        with (
+            self.target(),
+            patch.object(
+                terminal_reconciliation,
+                "_resolve_revectorization_operational_failure",
+                return_value=None,
+            ),
+        ):
+            self._run_fresh_worker(batches=batches)
+
+        self.assert_terminal(job_id, "cancelled")
+        self.assertIsNotNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+
+        driver = self.remount()
+        with self.target():
+            scan = driver.recover_startup()
+        self.assertEqual(scan.candidate_count, 0)
+        self.assertIsNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+        status = self._operational_status()
+        self.assertEqual(status["mode"], "normal")
+        self.assertEqual(status["unresolved_count"], 0)
+
+    def test_genuinely_interrupted_dispatch_stays_visible_across_restarts_until_cancelled(
+        self,
+    ) -> None:
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        original_dispatch = SelectedMemoryRebuildController._dispatch
+        interrupted = False
+
+        def interrupt_before_commit(controller, session, scope, action, **kwargs):
+            nonlocal interrupted
+            if action == "commit_page" and not interrupted:
+                interrupted = True
+                raise RuntimeError("synthetic interrupt before commit_page")
+            return original_dispatch(controller, session, scope, action, **kwargs)
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
+        ):
+            self._run_fresh_worker(batches=batches)
+
+        # Fresh restart recovery + Operational Status startup reconciliation must NOT clear it.
+        restarted = self.remount()
+        self._install_counting_embedding_provider(batches)
+        with self.target():
+            scan = restarted.recover_startup()
+            wake = restarted.wake_job(job_id=job_id)
+        self.assertEqual(scan.outcome_unknown_count, 1)
+        self.assertIs(wake.state, _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN)
+        self.assertEqual(batches, [self.expected_first_batch])
+        self.assertEqual(self.model_calls(), 1)
+
+        status = self._operational_status()
+        self.assertEqual(status["mode"], "alternate")
+        self.assertEqual(status["unresolved_count"], 1)
+        self.assertEqual(status["failures"][0]["status"], "outcome_unknown")
+        self.assertEqual(status["failures"][0]["operation"], "memory.revectorize.v1")
+
+        # User cancellation cleanly resolves the genuinely interrupted dispatch.
+        self._cancel_http(job_id, "cancel-genuine-interrupt")
+        with self.target():
+            self._run_fresh_worker(batches=batches)
+        self.assert_terminal(job_id, "cancelled")
+        self.assertEqual(self.model_calls(), 1)
+        self.assertEqual(self._operational_status()["unresolved_count"], 0)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from branespace.app.services.memory.provider_databases.rebuild_binding import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.common.memory_corpus.coordination import (
     acquire_memory_active_generation_exclusive_scope_fence,
+    try_acquire_memory_active_generation_shared_scope_fence,
 )
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.memory_operations import MemoryRevectorizeRequest
@@ -300,6 +301,19 @@ def _run_memory_revectorization_job_once(
         if generation_fence is not None:
             with suppress(BaseException):
                 generation_fence.release()
+
+
+def _try_acquire_memory_revectorization_shared_scope_fence(
+    *,
+    app_home: Path,
+    provider_plugin_id: str,
+    memory_scope_id: str,
+):
+    return try_acquire_memory_active_generation_shared_scope_fence(
+        app_home=app_home,
+        provider_plugin_id=provider_plugin_id,
+        memory_scope_id=memory_scope_id,
+    )
 
 
 def _embedding_dispatch_fence(

@@ -193,32 +193,17 @@ def _resolve_revectorization_operational_failure(
 ) -> None:
     from contextlib import suppress
 
-    from branespace.app.services.operational_failures.commands import (
-        read_active_failure,
-        resolve_observation,
+    from branespace.app.services.operational_failures.memory_revectorization import (
+        resolve_memory_revectorization_failure_if_terminal,
     )
-    from branespace.kernel.domain.substrate.branes import RelationTargetType
-    from branespace.kernel.domain.substrate.operational_failures import FailureEvidence
 
+    del terminal_state, acquisition_generation
     with suppress(Exception):
-        active = read_active_failure(
-            f"memory_revectorization:{job_id}",
+        resolve_memory_revectorization_failure_if_terminal(
+            app_home=app_home,
             storage_provider=storage_provider,
+            job_id=job_id,
         )
-        if active is not None:
-            resolve_observation(
-                app_home,
-                active.failure_id,
-                active.revision,
-                (
-                    FailureEvidence(
-                        RelationTargetType.JOB,
-                        job_id,
-                        f"{terminal_state}:{acquisition_generation}",
-                    ),
-                ),
-                storage_provider=storage_provider,
-            )
 
 
 def _revalidate_exact_acquisition(

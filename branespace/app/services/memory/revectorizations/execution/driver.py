@@ -37,6 +37,7 @@ from .runner import (
     _MemoryRevectorizationRunnerResult,
     _MemoryRevectorizationRunnerResultState,
     _run_memory_revectorization_job_once,
+    _try_acquire_memory_revectorization_shared_scope_fence,
 )
 
 __all__: tuple[str, ...] = ()
@@ -157,6 +158,7 @@ class _MemoryRevectorizationStartupDiscoveryResult:
 
 class _MemoryRevectorizationCoreDecisionState(StrEnum):
     LIVE = "live"
+    LIVE_BUSY = "live_busy"
     TERMINAL = "terminal"
     OUTCOME_UNKNOWN = "outcome_unknown"
     UNAVAILABLE = "unavailable"
@@ -264,6 +266,7 @@ class _MemoryRevectorizationDriver:
         for job_id in discovery.job_ids:
             result = self.wake_job(job_id=job_id)
             counts[result.state] += 1
+        _reconcile_stale_operational_failures(storage_provider=self._storage_provider)
         return _MemoryRevectorizationStartupRecoveryResult(
             state=_MemoryRevectorizationStartupRecoveryState.COMPLETED,
             candidate_count=len(discovery.job_ids),
@@ -308,10 +311,17 @@ class _MemoryRevectorizationDriver:
             job_id=exact_job_id,
         )
         if decision.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+            _resolve_terminal_operational_failure(
+                app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                job_id=exact_job_id,
+            )
             return _terminal_drive_result(
                 runner_attempt_count=0,
                 terminal_job_state=decision.terminal_job_state,
             )
+        if decision.state is _MemoryRevectorizationCoreDecisionState.LIVE_BUSY:
+            return _drive_result(_MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE)
         if decision.state is _MemoryRevectorizationCoreDecisionState.OUTCOME_UNKNOWN:
             if unresolved_observation is not None:
                 _publish_unresolved_observation(
@@ -376,6 +386,11 @@ class _MemoryRevectorizationDriver:
                     job_id=exact_job_id,
                 )
                 if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+                    _resolve_terminal_operational_failure(
+                        app_home=self._app_home,
+                        storage_provider=self._storage_provider,
+                        job_id=exact_job_id,
+                    )
                     return _terminal_drive_result(
                         runner_attempt_count=attempts,
                         terminal_job_state=reread.terminal_job_state,
@@ -400,6 +415,11 @@ class _MemoryRevectorizationDriver:
                     job_id=exact_job_id,
                 )
                 if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+                    _resolve_terminal_operational_failure(
+                        app_home=self._app_home,
+                        storage_provider=self._storage_provider,
+                        job_id=exact_job_id,
+                    )
                     return _terminal_drive_result(
                         runner_attempt_count=attempts,
                         terminal_job_state=reread.terminal_job_state,
@@ -423,9 +443,19 @@ class _MemoryRevectorizationDriver:
                     job_id=exact_job_id,
                 )
                 if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+                    _resolve_terminal_operational_failure(
+                        app_home=self._app_home,
+                        storage_provider=self._storage_provider,
+                        job_id=exact_job_id,
+                    )
                     return _terminal_drive_result(
                         runner_attempt_count=attempts,
                         terminal_job_state=reread.terminal_job_state,
+                    )
+                if reread.state is _MemoryRevectorizationCoreDecisionState.LIVE_BUSY:
+                    return _drive_result(
+                        _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
+                        runner_attempt_count=attempts,
                     )
                 if reread.state is not _MemoryRevectorizationCoreDecisionState.LIVE:
                     if unresolved_observation is not None:
@@ -478,42 +508,99 @@ def _read_memory_revectorization_core_decision(
     return decision
 
 
+def _read_snapshot_core_decision(
+    *,
+    storage_provider: ConversationStorageProvider,
+    job_id: str,
+) -> tuple[
+    _MemoryRevectorizationCoreDecision,
+    MemoryRevectorizeJobAuthorizationRecord | None,
+    bool,
+    object | None,
+]:
+    with (
+        storage_provider.session(readonly=True) as session,
+        session.read_snapshot(),
+    ):
+        job = session.runtime.get_job(job_id)
+        record = session.memory_authorizations.get(job_id)
+        decision = _decision_from_records(job=job, record=record)
+        if (
+            decision.state is _MemoryRevectorizationCoreDecisionState.LIVE
+            and decision.lane is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
+            and record is not None
+        ):
+            unresolved, unresolved_event = find_unresolved_embedding_dispatch(
+                session,
+                job_id=job_id,
+                authorization_digest=record.authorization_digest,
+                acquisition_generation=record.acquisition_generation,
+            )
+            return decision, record, unresolved, unresolved_event
+        return decision, record, False, None
+
+
 def _read_core_decision_with_failure(
     *,
     storage_provider: ConversationStorageProvider,
     app_home: Path,
     job_id: str,
 ) -> tuple[_MemoryRevectorizationCoreDecision, object | None]:
+    from contextlib import suppress
+
     try:
-        with (
-            storage_provider.session(readonly=True) as session,
-            session.read_snapshot(),
+        decision, record, unresolved, unresolved_event = _read_snapshot_core_decision(
+            storage_provider=storage_provider,
+            job_id=job_id,
+        )
+        if (
+            decision.state is _MemoryRevectorizationCoreDecisionState.LIVE
+            and decision.lane is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
+            and record is not None
         ):
-            job = session.runtime.get_job(job_id)
-            record = session.memory_authorizations.get(job_id)
-            decision = _decision_from_records(job=job, record=record)
+            try:
+                fence = _try_acquire_memory_revectorization_shared_scope_fence(
+                    app_home=app_home,
+                    provider_plugin_id=record.provider_plugin_id,
+                    memory_scope_id=record.memory_scope_id,
+                )
+            except Exception:
+                fence = False
+            if fence is None:
+                return (
+                    _MemoryRevectorizationCoreDecision(
+                        state=_MemoryRevectorizationCoreDecisionState.LIVE_BUSY
+                    ),
+                    None,
+                )
+            if fence is not False:
+                try:
+                    if unresolved:
+                        decision, record, unresolved, unresolved_event = (
+                            _read_snapshot_core_decision(
+                                storage_provider=storage_provider,
+                                job_id=job_id,
+                            )
+                        )
+                finally:
+                    with suppress(BaseException):
+                        fence.release()
             if (
                 decision.state is _MemoryRevectorizationCoreDecisionState.LIVE
                 and decision.lane is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
                 and record is not None
+                and unresolved
             ):
-                unresolved, unresolved_event = find_unresolved_embedding_dispatch(
-                    session,
-                    job_id=job_id,
-                    authorization_digest=record.authorization_digest,
-                    acquisition_generation=record.acquisition_generation,
+                return (
+                    _MemoryRevectorizationCoreDecision(
+                        state=_MemoryRevectorizationCoreDecisionState.OUTCOME_UNKNOWN
+                    ),
+                    _unresolved_failure_observation(
+                        record=record,
+                        unresolved_event=unresolved_event,
+                    ),
                 )
-                if unresolved:
-                    return (
-                        _MemoryRevectorizationCoreDecision(
-                            state=_MemoryRevectorizationCoreDecisionState.OUTCOME_UNKNOWN
-                        ),
-                        _unresolved_failure_observation(
-                            record=record,
-                            unresolved_event=unresolved_event,
-                        ),
-                    )
-            return decision, None
+        return decision, None
     except Exception:
         return (
             _MemoryRevectorizationCoreDecision(
@@ -572,10 +659,52 @@ def _publish_unresolved_observation(
 ) -> None:
     from contextlib import suppress
 
-    from branespace.app.services.operational_failures.commands import record_observation
+    from branespace.app.services.operational_failures.memory_revectorization import (
+        publish_memory_revectorization_unresolved_observation,
+    )
 
     with suppress(Exception):
-        record_observation(app_home, observation, storage_provider=storage_provider)
+        publish_memory_revectorization_unresolved_observation(
+            app_home=app_home,
+            storage_provider=storage_provider,
+            observation=observation,
+        )
+
+
+def _resolve_terminal_operational_failure(
+    *,
+    app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    job_id: str,
+) -> None:
+    from contextlib import suppress
+
+    from branespace.app.services.operational_failures.memory_revectorization import (
+        resolve_memory_revectorization_failure_if_terminal,
+    )
+
+    with suppress(Exception):
+        resolve_memory_revectorization_failure_if_terminal(
+            app_home=app_home,
+            storage_provider=storage_provider,
+            job_id=job_id,
+        )
+
+
+def _reconcile_stale_operational_failures(
+    *,
+    storage_provider: ConversationStorageProvider,
+) -> None:
+    from contextlib import suppress
+
+    from branespace.app.services.operational_failures.memory_revectorization import (
+        reconcile_existing_memory_revectorization_failures,
+    )
+
+    with suppress(Exception):
+        reconcile_existing_memory_revectorization_failures(
+            storage_provider=storage_provider,
+        )
 
 
 def _decision_from_records(

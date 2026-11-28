@@ -8,6 +8,9 @@ from branespace.app.services.agents.tools.native.check_reporting import (
     is_cleared_check_warning,
     reconcile_compatibility_check_warnings,
 )
+from branespace.app.services.operational_failures.memory_revectorization import (
+    reconcile_existing_memory_revectorization_failures,
+)
 from branespace.app.services.operational_failures.native_cleanup import (
     ACTIONS as CLEANUP_ACTIONS,
 )
@@ -316,6 +319,7 @@ def _reconcile_existing_failures(provider, history):
         reconcile_existing_tool_failures,
         reconcile_existing_query_failures,
         reconcile_compatibility_check_warnings,
+        reconcile_existing_memory_revectorization_failures,
     ):
         reconcile(storage_provider=provider, expected_history=history)
 
