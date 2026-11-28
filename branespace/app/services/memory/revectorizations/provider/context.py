@@ -101,6 +101,7 @@ class _MemoryRevectorizationProviderContextController:
         "_host_embedding_dispatch",
         "_index_prepared",
         "_native_preparation_outcome_unknown",
+        "_native_preparation_readiness_unavailable",
         "_preparation_in_flight",
         "_generation_prepared",
         "_host_reserve_cutover",
@@ -229,6 +230,7 @@ class _MemoryRevectorizationProviderContextController:
         self._host_embedding_dispatch = host_embedding_dispatch
         self._index_prepared = host_build_index is None
         self._native_preparation_outcome_unknown = False
+        self._native_preparation_readiness_unavailable = False
         self._preparation_in_flight = False
         self._generation_prepared = host_prepare_generation is None
         self._host_reserve_cutover = host_reserve_cutover
@@ -300,6 +302,9 @@ class _MemoryRevectorizationProviderContextController:
                 and not self._terminal_invoked
                 and self._known_private_outcome is None
             )
+            native_preparation_readiness = (
+                native_preparation_unknown and self._native_preparation_readiness_unavailable
+            )
             self._active = False
             if self._snapshot is None:
                 self._snapshot = _MemoryRevectorizationProviderContextSnapshot(
@@ -309,6 +314,7 @@ class _MemoryRevectorizationProviderContextController:
                     private_outcome_proof=self._private_outcome_proof,
                     fatal_base_exception=self._fatal_base_exception,
                     native_preparation_outcome_unknown=native_preparation_unknown,
+                    native_preparation_readiness_unavailable=native_preparation_readiness,
                 )
             snapshot = self._snapshot
         self._revoke_pin_no_raise()
@@ -468,6 +474,11 @@ class _MemoryRevectorizationProviderContextController:
         try:
             self._require_checkpoint_state(MemoryRevectorizeJobAuthorizationState.ACTIVE)
             if callback is not None:
+                from branespace.kernel.ports.memory.native_vector_layouts import (
+                    MemoryNativeVectorPreconditionUnavailable,
+                    MemoryNativeVectorReadinessUnavailable,
+                )
+
                 try:
                     result = callback()
                     if _is_escaped_async_or_generator(result):
@@ -475,9 +486,21 @@ class _MemoryRevectorizationProviderContextController:
                         raise _context_unavailable()
                     if result is not None:
                         raise _context_unavailable()
+                except MemoryNativeVectorPreconditionUnavailable:
+                    # The owner proved a prerequisite failed before any DDL intent.
+                    with self._lock:
+                        self._mark_failure_locked("unavailable")
+                    raise _context_unavailable() from None
+                except MemoryNativeVectorReadinessUnavailable as exc:
+                    with self._lock:
+                        if not self._outcome_unknown:
+                            self._native_preparation_outcome_unknown = True
+                            self._native_preparation_readiness_unavailable = True
+                        self._mark_outcome_unknown_locked(exc)
+                    raise _context_outcome_unknown() from None
                 except BaseException as exc:
-                    # The adapter may have committed DDL before acknowledgement.
-                    # Its canonical intent remains the recovery authority.
+                    # The adapter may have committed DDL before acknowledgement,
+                    # or evidence may be incomplete. Keep uncertainty intact.
                     with self._lock:
                         if isinstance(exc, Exception) and not self._outcome_unknown:
                             self._native_preparation_outcome_unknown = True

@@ -171,6 +171,140 @@ class PostgreSQLNativeMemoryRebuildTests(
                 self.assertEqual(self.model_calls(), 2)
         self.assertEqual(len(attempts), 1)
 
+    def test_two_lost_ddl_replies_complete_in_single_wake_without_replay(self):
+        job_id = self.queue_http()
+        driver = self.remount()
+        counts = []
+        lost = []
+        original = steps.execute_ddl
+
+        def lose_table_and_index(connection, statement):
+            rendered = statement.as_string(connection)
+            counts.append(rendered)
+            original(connection, statement)
+            if "CREATE TABLE " in rendered:
+                lost.append("table")
+                raise TimeoutError("synthetic lost reply for table")
+            if rendered.startswith("CREATE INDEX"):
+                lost.append("index")
+                raise TimeoutError("synthetic lost reply for index")
+
+        with self.target(), patch.object(steps, "execute_ddl", side_effect=lose_table_and_index):
+            result = driver.recover_startup()
+
+        self.assertEqual(result.terminal_count, 1, result)
+        self.assertEqual(lost, ["table", "index"])
+        self.assertEqual(len(counts), 3)
+        self.assertEqual(sum("CREATE TABLE " in v for v in counts), 1)
+        self.assertEqual(sum(v.startswith("GRANT ") for v in counts), 1)
+        self.assertEqual(sum(v.startswith("CREATE INDEX") for v in counts), 1)
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(self.model_calls(), 2)
+
+    def test_absent_index_check_again_reconciles_without_ddl_or_reembedding(self):
+        from uuid import uuid4
+
+        from branespace.app.server.features.operational_status.composition import (
+            AppOperationalEndpoint,
+        )
+        from branespace.data_layer.postgresql.agents.memory.native_indexes import create_index_sql
+        from branespace.data_layer.postgresql.models.native_vector_catalog import extension_profile
+
+        job_id = self.queue_http()
+        driver = self.remount()
+        ddl_log: list[str] = []
+        original = steps.execute_ddl
+
+        def absent_index(connection, statement):
+            rendered = statement.as_string(connection)
+            ddl_log.append(rendered)
+            if rendered.startswith("CREATE INDEX"):
+                raise TimeoutError("synthetic unresolved index")
+            original(connection, statement)
+
+        with self.target(), patch.object(steps, "execute_ddl", side_effect=absent_index):
+            result = driver.recover_startup()
+
+        self.assertEqual(result.outcome_unknown_count, 1)
+        self.assertEqual(sum(v.startswith("CREATE INDEX") for v in ddl_log), 1)
+        self.assertEqual(self.model_calls(), 2)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            auth_before = session.memory_authorizations.get(job_id)
+            assert auth_before is not None
+            gen_before = auth_before.acquisition_generation
+
+        op = AppOperationalEndpoint(
+            app_home=self.home,
+            mounted_runtime=self.fixture.mounted_runtime,
+            plugin_source_roots=(self.fixture.source_root,),
+            memory_native_vector_layouts=self.provisioner,
+            storage_provider=self.provider,
+        )
+        [failure] = op.status()["failures"]
+        self.assertEqual(
+            failure["detail"],
+            "The new index hasn’t been confirmed. Your current index is still in use.",
+        )
+
+        # Check again while index is still absent -> zero DDL, inconclusive, same acquisition.
+        with patch.object(steps, "execute_ddl", side_effect=AssertionError("DDL repeated")):
+            absent_res = op.recover(
+                failure_id=failure["id"],
+                action_id="check_memory_native_step",
+                expected_revision=failure["revision"],
+                request_id=str(uuid4()),
+            )
+        self.assertFalse(absent_res["resolved"])
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.memory_authorizations.get(job_id).acquisition_generation, gen_before
+            )
+
+        # Finish the index externally (simulating a slow background CREATE INDEX finishing).
+        with open_connection(self.operator) as connection:
+            ext = extension_profile(connection)
+            original(connection, create_index_sql(layout_name(job_id), ext["schema"]))
+
+        # Check again reconciles exact catalog with zero DDL, resolves warning, and startup promotes.
+        with patch.object(steps, "execute_ddl", side_effect=AssertionError("DDL repeated")):
+            ok_res = op.recover(
+                failure_id=failure["id"],
+                action_id="check_memory_native_step",
+                expected_revision=absent_res["failure"]["revision"],
+                request_id=str(uuid4()),
+            )
+            self.assertTrue(ok_res["resolved"])
+            self.assertEqual(op.status()["unresolved_count"], 0)
+            with self.target():
+                done = driver.recover_startup()
+        self.assertEqual(done.terminal_count, 1, done)
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(self.model_calls(), 2)
+
+    def test_definite_pre_ddl_refusal_stops_in_single_acquisition_without_embeddings(self):
+        from branespace.kernel.ports.memory.native_vector_layouts import (
+            MemoryNativeVectorPreconditionUnavailable,
+        )
+
+        job_id = self.queue_http()
+        driver = self.remount()
+        with (
+            self.target(),
+            patch.object(
+                self.provisioner,
+                "prepare_rebuild_layout",
+                side_effect=MemoryNativeVectorPreconditionUnavailable("definite refusal"),
+            ) as prepare_mock,
+        ):
+            drive = driver.wake_job(job_id=job_id)
+
+        self.assertEqual(drive.state.value, "live_unavailable")
+        self.assertEqual(drive.runner_attempt_count, 1)
+        prepare_mock.assert_called_once()
+        self.assertEqual(self.model_calls(), 0)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.memory_authorizations.get(job_id).acquisition_generation, 1)
+
     def test_promoted_native_rebuild_survives_closed_database_replacement(self):
         from tests.integration.substrate.restore.native_vectors.fixture import NativeRecoveryFixture
 

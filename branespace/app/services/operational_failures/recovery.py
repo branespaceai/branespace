@@ -20,6 +20,16 @@ from branespace.kernel.services.capabilities.registry import (
 )
 
 from .dtos import RecoveryOutcome
+from .memory_revectorization import (
+    MEMORY_NATIVE_CHECK_ACTION_ID,
+    execute_memory_native_step_check,
+    inspect_memory_native_step_recovery,
+    is_memory_native_check_inflight,
+    memory_native_step_resolution_is_current,
+    preflight_memory_native_step_check,
+    resolve_memory_revectorization_failure_if_terminal,
+    track_inflight_memory_native_check,
+)
 from .native_cleanup import ACTIONS as CLEANUP_ACTIONS
 from .native_cleanup import CAPABILITY as CLEANUP_CAPABILITY
 from .storage import operational_storage
@@ -35,6 +45,7 @@ _ACTIONS = {
     "rebuild_index": (_INDEX, "abandon"),
     "check_indexing_outcome": (_INSPECT, "reconcile"),
     "check_request_outcome": (_INSPECT, "reconcile"),
+    MEMORY_NATIVE_CHECK_ACTION_ID: (_INSPECT, "reconcile"),
 }
 
 
@@ -46,6 +57,8 @@ class OperationalRecovery:
         mounted_runtime,
         plugin_source_roots=(),
         maintenance_service=None,
+        memory_native_vector_layouts=None,
+        memory_wake_worker=None,
         storage_provider,
         expected_history=None,
     ):
@@ -53,6 +66,8 @@ class OperationalRecovery:
         self.mounted = mounted_runtime
         self.roots = tuple(plugin_source_roots)
         self.maintenance = maintenance_service
+        self.memory_native_vector_layouts = memory_native_vector_layouts
+        self.memory_wake_worker = memory_wake_worker
         self.provider = storage_provider
         self.history = expected_history
         self.registry = ActiveCapabilityRegistry.from_descriptors(
@@ -126,6 +141,12 @@ class OperationalRecovery:
             preflight_indexing_action(self.maintenance, action)
             if action.capability_id == _INDEX:
                 grants = (PermissionGrant(_CALLER, _INDEX, descriptor.risk_class),)
+        elif action.action_id == MEMORY_NATIVE_CHECK_ACTION_ID and action.capability_id == _INSPECT:
+            preflight_memory_native_step_check(
+                owner,
+                action,
+                native_vector_layouts=self.memory_native_vector_layouts,
+            )
         elif action.action_id == "check_request_outcome" and action.capability_id == _INSPECT:
             from .uncertainty import tool_recovery_binding
 
@@ -207,8 +228,30 @@ class OperationalRecovery:
             from .relevance import execute_indexing_action
 
             return execute_indexing_action(self.maintenance, failure, action)
+        if action.action_id == MEMORY_NATIVE_CHECK_ACTION_ID:
+            return execute_memory_native_step_check(
+                app_home=self.home,
+                storage_provider=self.provider,
+                expected_history=history,
+                native_vector_layouts=self.memory_native_vector_layouts,
+                failure=failure,
+                action=action,
+            )
         resolved, evidence = self._inspect(history, failure, action)
         return ("succeeded" if resolved else "inconclusive", resolved, evidence)
+
+    def _wake_memory_revectorization(self, job_id):
+        worker = self.memory_wake_worker
+        if worker is None:
+            return
+        submit = getattr(worker, "submit_wake_threadsafe", None) or getattr(
+            worker, "submit_wake", None
+        )
+        if callable(submit):
+            try:
+                submit(job_id=job_id)
+            except Exception:
+                return
 
     def recover(self, *, failure_id, action_id, expected_revision, request_id):
         with operational_storage(provider=self.provider, expected_history=self.history) as owner:
@@ -250,6 +293,69 @@ class OperationalRecovery:
         if not claim.claimed:
             if claim.request.status not in ("pending", "outcome_unknown"):
                 return self._current_outcome(history, failure_id)
+            if claim.request.action.action_id == MEMORY_NATIVE_CHECK_ACTION_ID:
+                if is_memory_native_check_inflight(claim.request.request_id):
+                    return self._current_outcome(history, failure_id)
+                try:
+                    with (
+                        operational_storage(
+                            provider=self.provider,
+                            readonly=True,
+                            expected_history=history,
+                        ) as selected,
+                        selected.snapshot(),
+                    ):
+                        self._require_registered_action(claim.request.action)
+                        self.require_current_plugin(selected, claim.request.action.plugin_id)
+                        decision = decide_registered_permission(
+                            active_capabilities=self.registry,
+                            request=PermissionRequest(_CALLER, _INSPECT),
+                        )
+                        if not decision.allowed:
+                            raise OperationalStatusUnavailable("recovery inspection is unavailable")
+                    status, resolves, evidence = inspect_memory_native_step_recovery(
+                        app_home=self.home,
+                        storage_provider=self.provider,
+                        expected_history=history,
+                        native_vector_layouts=self.memory_native_vector_layouts,
+                        failure=failure,
+                        action=claim.request.action,
+                        request_status=claim.request.status,
+                    )
+                except Exception:
+                    return self._current_outcome(history, failure_id)
+                if resolves:
+                    outcome = self._save_result(
+                        history,
+                        claim.request,
+                        status="succeeded",
+                        resolves=True,
+                        evidence=evidence,
+                        reconciles=True,
+                    )
+                    if outcome.resolved:
+                        self._wake_memory_revectorization(claim.request.action.target_id)
+                    return outcome
+                if status == "terminal" and claim.request.status in (
+                    "pending",
+                    "outcome_unknown",
+                ):
+                    resolve_memory_revectorization_failure_if_terminal(
+                        app_home=self.home,
+                        storage_provider=self.provider,
+                        job_id=claim.request.action.target_id,
+                        expected_history=history,
+                    )
+                    return self._current_outcome(history, failure_id)
+                if claim.request.status == "pending" and status in ("inconclusive", "failed"):
+                    return self._save_result(
+                        history,
+                        claim.request,
+                        status=status,
+                        resolves=False,
+                        evidence=failure.evidence,
+                    )
+                return self._current_outcome(history, failure_id)
             try:
                 resolves, evidence = self._inspect(history, failure, claim.request.action)
             except Exception:
@@ -266,6 +372,39 @@ class OperationalRecovery:
                 evidence=evidence,
                 reconciles=True,
             )
+        if action.action_id == MEMORY_NATIVE_CHECK_ACTION_ID:
+            with track_inflight_memory_native_check(claim.request.request_id):
+                dispatched = False
+                try:
+                    with (
+                        operational_storage(
+                            provider=self.provider,
+                            readonly=True,
+                            expected_history=history,
+                        ) as selected,
+                        selected.snapshot(),
+                    ):
+                        self._admit(selected, action)
+                    dispatched = True
+                    status, resolves, evidence = self._execute(history, failure, action)
+                except Exception:
+                    status = "outcome_unknown" if dispatched else "failed"
+                    resolves, evidence = False, failure.evidence
+                outcome = self._save_result(
+                    history, claim.request, status=status, resolves=resolves, evidence=evidence
+                )
+            if outcome.resolved:
+                self._wake_memory_revectorization(action.target_id)
+                return outcome
+            resolved_terminal = resolve_memory_revectorization_failure_if_terminal(
+                app_home=self.home,
+                storage_provider=self.provider,
+                job_id=action.target_id,
+                expected_history=history,
+            )
+            if resolved_terminal is not None:
+                return self._current_outcome(history, failure_id)
+            return outcome
         dispatched = False
         try:
             with (
@@ -340,6 +479,14 @@ class OperationalRecovery:
 
                 resolves = native_cleanup_resolution_is_current(
                     request.action, evidence, storage=owner.relevance_storage(scope=scope)
+                )
+            elif resolves and request.action.action_id == MEMORY_NATIVE_CHECK_ACTION_ID:
+                resolves = memory_native_step_resolution_is_current(
+                    request.action,
+                    evidence,
+                    failure=failure,
+                    session=owner.session,
+                    expected_history_payload=owner.history.to_payload(),
                 )
             elif resolves and request.action.action_id == "check_request_outcome":
                 try:

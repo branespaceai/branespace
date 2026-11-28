@@ -30,6 +30,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIG
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.surfaces.http.features.memory.contracts import (
     MemoryRevectorizationCancelProjection,
+    MemoryRevectorizationPendingRecoveryProjection,
     MemoryRevectorizationStartProjection,
     MemoryRevectorizationStatusProjection,
 )
@@ -274,6 +275,7 @@ def cancel_projection_from_result(
 def status_projection_from_result(
     result: MemoryRevectorizationStatusResult,
 ) -> MemoryRevectorizationStatusProjection:
+    pending = result.operational_pending_recovery
     return MemoryRevectorizationStatusProjection(
         result_state=result.result_state,
         result_reason=result.result_reason,
@@ -291,4 +293,18 @@ def status_projection_from_result(
         created_at=result.created_at,
         updated_at=result.updated_at,
         paused_reason=result.paused_reason,
+        verification_state=result.verification_state,
+        operational_failure_id=result.operational_failure_id,
+        operational_failure_revision=result.operational_failure_revision,
+        operational_recovery_action_id=result.operational_recovery_action_id,
+        operational_pending_recovery=(
+            None
+            if pending is None
+            else MemoryRevectorizationPendingRecoveryProjection(
+                request_id=pending.request_id,
+                action_id=pending.action_id,
+                expected_revision=pending.expected_revision,
+            )
+        ),
+        operational_last_check_status=result.operational_last_check_status,
     )

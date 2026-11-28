@@ -39,6 +39,9 @@ DIAGNOSTIC_CODES = CAPABILITY_PROVIDER_FAILURE_CODES | {
     "recovery_failed",
     "recovery_unavailable",
     "outcome_unconfirmed",
+    "memory_index_unconfirmed",
+    "memory_layout_table_unconfirmed",
+    "memory_layout_grant_unconfirmed",
 }
 RECOVERY_LABEL_KEYS = frozenset(
     {
@@ -48,6 +51,7 @@ RECOVERY_LABEL_KEYS = frozenset(
         "rebuild_index",
         "check_indexing_outcome",
         "check_request_outcome",
+        "check_memory_native_step",
         "finish_connection_setup",
         "open_settings",
         "disable_plugin",

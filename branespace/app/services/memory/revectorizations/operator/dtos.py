@@ -11,6 +11,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 )
 
 __all__ = (
+    "MemoryRevectorizationPendingRecovery",
     "MemoryRevectorizationStartResult",
     "MemoryRevectorizationStatusResult",
 )
@@ -61,7 +62,31 @@ _STATUS_RESULT_REASONS = {
     "unavailable": "Memory revectorization status is unavailable.",
 }
 _AUTHORIZATION_STATES = frozenset(("active", "cancel_requested", "cutover_reserved", "invalidated"))
-_PAUSED_REASONS = frozenset(("outcome_unconfirmed",))
+_NATIVE_PAUSED_REASONS = frozenset(
+    (
+        "memory_index_unconfirmed",
+        "memory_layout_table_unconfirmed",
+        "memory_layout_grant_unconfirmed",
+    )
+)
+_PAUSED_REASONS = frozenset(("outcome_unconfirmed",)) | _NATIVE_PAUSED_REASONS
+_VERIFICATION_STATES = frozenset(("waiting", "verifying"))
+_LAST_CHECK_STATUSES = frozenset(("failed", "inconclusive", "outcome_unknown"))
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryRevectorizationPendingRecovery:
+    """Bounded durable recovery-request identity for Check recovery outcome."""
+
+    request_id: str
+    action_id: str
+    expected_revision: int
+
+    def __post_init__(self) -> None:
+        _require_identifier("request_id", self.request_id)
+        _require_identifier("action_id", self.action_id)
+        if type(self.expected_revision) is not int or not 1 <= self.expected_revision < 2**53:
+            raise ValueError("expected_revision is invalid.")
 
 
 class _MemoryRevectorizationTargetInspectionUnavailable(RuntimeError):
@@ -160,6 +185,12 @@ class MemoryRevectorizationStatusResult:
     created_at: str | None = None
     updated_at: str | None = None
     paused_reason: str | None = None
+    verification_state: str | None = None
+    operational_failure_id: str | None = None
+    operational_failure_revision: int | None = None
+    operational_recovery_action_id: str | None = None
+    operational_pending_recovery: MemoryRevectorizationPendingRecovery | None = None
+    operational_last_check_status: str | None = None
 
     def __post_init__(self) -> None:
         if self.result_state not in _STATUS_RESULT_REASONS:
@@ -182,6 +213,14 @@ class MemoryRevectorizationStatusResult:
             self.created_at,
             self.updated_at,
         )
+        operational_fields = (
+            self.verification_state,
+            self.operational_failure_id,
+            self.operational_failure_revision,
+            self.operational_recovery_action_id,
+            self.operational_pending_recovery,
+            self.operational_last_check_status,
+        )
         if self.result_state == "found":
             if self.job_id is None or any(value is None for value in projection):
                 raise ValueError("found status requires its complete projection.")
@@ -197,6 +236,37 @@ class MemoryRevectorizationStatusResult:
                 or self.authorization_state != "active"
             ):
                 raise ValueError("paused_reason is inconsistent with job status.")
+            if self.paused_reason in _NATIVE_PAUSED_REASONS:
+                if self.verification_state not in _VERIFICATION_STATES:
+                    raise ValueError("verification_state is inconsistent with paused_reason.")
+                if self.operational_failure_id is not None:
+                    _require_identifier("operational_failure_id", self.operational_failure_id)
+                if self.operational_failure_revision is not None and (
+                    type(self.operational_failure_revision) is not int
+                    or not 1 <= self.operational_failure_revision < 2**53
+                ):
+                    raise ValueError("operational_failure_revision is invalid.")
+                if (self.operational_failure_id is None) != (
+                    self.operational_failure_revision is None
+                ):
+                    raise ValueError("operational failure identity and revision must pair.")
+                if self.operational_recovery_action_id is not None:
+                    _require_identifier(
+                        "operational_recovery_action_id", self.operational_recovery_action_id
+                    )
+                if (
+                    self.operational_pending_recovery is not None
+                    and type(self.operational_pending_recovery)
+                    is not MemoryRevectorizationPendingRecovery
+                ):
+                    raise ValueError("operational_pending_recovery is invalid.")
+                if (
+                    self.operational_last_check_status is not None
+                    and self.operational_last_check_status not in _LAST_CHECK_STATUSES
+                ):
+                    raise ValueError("operational_last_check_status is invalid.")
+            elif any(value is not None for value in operational_fields):
+                raise ValueError("verification fields require a native unconfirmed pause reason.")
             _require_identifier("memory_provider_id", self.memory_provider_id)
             _require_identifier(
                 "memory_provider_plugin_id",
@@ -220,7 +290,11 @@ class MemoryRevectorizationStatusResult:
             _require_bounded_text("updated_at", self.updated_at)
             return
 
-        if any(value is not None for value in projection) or self.paused_reason is not None:
+        if (
+            any(value is not None for value in projection)
+            or self.paused_reason is not None
+            or any(value is not None for value in operational_fields)
+        ):
             raise ValueError("non-found status cannot expose a Job projection.")
         if self.result_state == "input_invalid":
             if self.job_id is not None:

@@ -676,6 +676,8 @@ def create_server_app(
                     if production_relevance is None
                     else production_relevance.maintenance_runtime.service
                 ),
+                memory_native_vector_layouts=memory_native_layouts,
+                memory_wake_worker=memory_wake_worker,
             ),
             skill_management_endpoint=AppSkillManagementEndpoint(
                 home=app_home, roots=source_roots, storage_provider=conversation_storage

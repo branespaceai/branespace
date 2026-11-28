@@ -171,3 +171,68 @@ class NativePreparationContextTests(unittest.TestCase):
         snapshot = harness.controller.freeze()
         self.assertTrue(snapshot.outcome_unknown)
         self.assertFalse(snapshot.native_preparation_outcome_unknown)
+
+    def test_precondition_refusal_stays_unavailable_without_outcome_unknown(self):
+        from branespace.kernel.ports.memory.native_vector_layouts import (
+            MemoryNativeVectorPreconditionUnavailable,
+        )
+
+        for method, hook in (
+            ("prepare_generation", "prepare_generation"),
+            ("prepare_index", "build_index"),
+        ):
+            with self.subTest(method=method):
+                kwargs = {
+                    "prepare_generation": lambda: None,
+                    "build_index": lambda: None,
+                }
+                kwargs[hook] = Mock(
+                    side_effect=MemoryNativeVectorPreconditionUnavailable("definite pre-DDL refusal")
+                )
+                harness = _Harness(**kwargs)
+                self.confirm(harness)
+                if method == "prepare_index":
+                    harness.context.prepare_generation()
+                with self.assertRaises(Unavailable):
+                    getattr(harness.context, method)()
+                snapshot = harness.controller.freeze()
+                self.assertEqual(snapshot.failure_state, "unavailable")
+                self.assertFalse(snapshot.outcome_unknown)
+                self.assertFalse(snapshot.native_preparation_outcome_unknown)
+                self.assertFalse(snapshot.native_preparation_readiness_unavailable)
+
+    def test_readiness_unavailable_preserves_outcome_unknown_and_flags_readiness(self):
+        from branespace.kernel.ports.memory.native_vector_layouts import (
+            MemoryNativeVectorOutcomeUnknown,
+            MemoryNativeVectorReadinessUnavailable,
+        )
+
+        harness = _Harness(
+            prepare_generation=lambda: None,
+            build_index=Mock(
+                side_effect=MemoryNativeVectorReadinessUnavailable("readability check timed out")
+            ),
+        )
+        self.confirm(harness)
+        harness.context.prepare_generation()
+        with self.assertRaises(Unknown):
+            harness.context.prepare_index()
+        snapshot = harness.controller.freeze()
+        self.assertTrue(snapshot.outcome_unknown)
+        self.assertTrue(snapshot.native_preparation_outcome_unknown)
+        self.assertTrue(snapshot.native_preparation_readiness_unavailable)
+
+        unknown_harness = _Harness(
+            prepare_generation=lambda: None,
+            build_index=Mock(
+                side_effect=MemoryNativeVectorOutcomeUnknown("lost reply", reason="unconfirmed")
+            ),
+        )
+        self.confirm(unknown_harness)
+        unknown_harness.context.prepare_generation()
+        with self.assertRaises(Unknown):
+            unknown_harness.context.prepare_index()
+        unknown_snapshot = unknown_harness.controller.freeze()
+        self.assertTrue(unknown_snapshot.outcome_unknown)
+        self.assertTrue(unknown_snapshot.native_preparation_outcome_unknown)
+        self.assertFalse(unknown_snapshot.native_preparation_readiness_unavailable)

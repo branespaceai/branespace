@@ -47,6 +47,13 @@ class MemoryRevectorizationCancelProjection:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryRevectorizationPendingRecoveryProjection:
+    request_id: str
+    action_id: str
+    expected_revision: int
+
+
+@dataclass(frozen=True, slots=True)
 class MemoryRevectorizationStatusProjection:
     result_state: str
     result_reason: str
@@ -64,6 +71,12 @@ class MemoryRevectorizationStatusProjection:
     created_at: str | None
     updated_at: str | None
     paused_reason: str | None = None
+    verification_state: str | None = None
+    operational_failure_id: str | None = None
+    operational_failure_revision: int | None = None
+    operational_recovery_action_id: str | None = None
+    operational_pending_recovery: MemoryRevectorizationPendingRecoveryProjection | None = None
+    operational_last_check_status: str | None = None
 
 
 class MemoryRevectorizationEndpoint(Protocol):

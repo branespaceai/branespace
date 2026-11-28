@@ -82,13 +82,19 @@ class _MemoryRevectorizationRunnerResult:
     next_lane: _MemoryRevectorizationJobAcquisitionLane | None = None
     terminal_job_state: JobState | None = None
     reconcile_native_preparation: bool = False
+    reconcile_native_readiness: bool = False
 
     def __post_init__(self) -> None:
         if type(self.state) is not _MemoryRevectorizationRunnerResultState:
             raise ValueError(_LIVE_UNAVAILABLE_REASON)
-        if type(self.reconcile_native_preparation) is not bool or (
-            self.reconcile_native_preparation
-            and self.state is not _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN
+        if (
+            type(self.reconcile_native_preparation) is not bool
+            or type(self.reconcile_native_readiness) is not bool
+            or (
+                self.reconcile_native_preparation
+                and self.state is not _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN
+            )
+            or (self.reconcile_native_readiness and not self.reconcile_native_preparation)
         ):
             raise ValueError(_LIVE_UNAVAILABLE_REASON)
         expected_reason = {
@@ -288,9 +294,15 @@ def _run_memory_revectorization_job_once(
                 and attempt.phase is _MemoryRevectorizationProviderContextPhase.BUILD
                 and (dispatch_fence is None or not dispatch_fence.has_pending)
             )
+            reconcile_readiness = bool(
+                reconcile_native
+                and context_snapshot is not None
+                and context_snapshot.native_preparation_readiness_unavailable
+            )
             return _result(
                 _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN,
                 reconcile_native_preparation=reconcile_native,
+                reconcile_native_readiness=reconcile_readiness,
             )
 
         next_lane = _monotonic_next_lane(
@@ -613,6 +625,7 @@ def _result(
     next_lane: _MemoryRevectorizationJobAcquisitionLane | None = None,
     terminal_job_state: JobState | None = None,
     reconcile_native_preparation: bool = False,
+    reconcile_native_readiness: bool = False,
 ) -> _MemoryRevectorizationRunnerResult:
     reason = {
         _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED: (_TERMINAL_COMMITTED_REASON),
@@ -626,4 +639,5 @@ def _result(
         next_lane=next_lane,
         terminal_job_state=terminal_job_state,
         reconcile_native_preparation=reconcile_native_preparation,
+        reconcile_native_readiness=reconcile_native_readiness,
     )

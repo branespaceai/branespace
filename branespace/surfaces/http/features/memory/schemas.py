@@ -75,6 +75,12 @@ class MemoryRevectorizationCancelResponse(BaseModel):
         return cls(**asdict(projection))
 
 
+class MemoryRevectorizationPendingRecoveryResponse(BaseModel):
+    request_id: str
+    action_id: str
+    expected_revision: int
+
+
 class MemoryRevectorizationStatusResponse(BaseModel):
     result_state: str
     result_reason: str
@@ -91,7 +97,23 @@ class MemoryRevectorizationStatusResponse(BaseModel):
     authorization_state: str | None
     created_at: str | None
     updated_at: str | None
-    paused_reason: Literal["outcome_unconfirmed"] | None = None
+    paused_reason: (
+        Literal[
+            "outcome_unconfirmed",
+            "memory_index_unconfirmed",
+            "memory_layout_table_unconfirmed",
+            "memory_layout_grant_unconfirmed",
+        ]
+        | None
+    ) = None
+    verification_state: Literal["waiting", "verifying"] | None = None
+    operational_failure_id: str | None = None
+    operational_failure_revision: int | None = None
+    operational_recovery_action_id: str | None = None
+    operational_pending_recovery: MemoryRevectorizationPendingRecoveryResponse | None = None
+    operational_last_check_status: Literal["failed", "inconclusive", "outcome_unknown"] | None = (
+        None
+    )
 
     @classmethod
     def from_projection(
