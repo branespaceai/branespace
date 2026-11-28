@@ -552,6 +552,9 @@ def create_server_app(
             if trusted_shell_origin is not None and web_shell_presenter_registry is not None
             else None
         )
+        relevance_maintenance = (
+            None if production_relevance is None else production_relevance.maintenance_runtime
+        )
         agent_session_worker, agent_work_polling, session_endpoints, routing_close = (
             compose_session_endpoints(
                 app_home=app_home,
@@ -568,9 +571,7 @@ def create_server_app(
                 presenter_registry=web_shell_presenter_registry,
                 shell_origin=trusted_shell_origin,
                 storage_provider=conversation_storage,
-                relevance_maintenance=None
-                if production_relevance is None
-                else production_relevance.maintenance_runtime,
+                relevance_maintenance=relevance_maintenance,
             )
         )
 
@@ -775,11 +776,7 @@ def create_server_app(
                 storage_provider=conversation_storage,
             ),
             relevance_federation_endpoint=AppRelevanceFederationEndpoint(
-                maintenance_runtime=(
-                    None
-                    if production_relevance is None
-                    else production_relevance.maintenance_runtime
-                ),
+                maintenance_runtime=relevance_maintenance,
                 query_service=(
                     relevance_federation_query_service
                     if production_relevance is None

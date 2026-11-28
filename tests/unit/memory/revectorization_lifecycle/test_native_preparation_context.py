@@ -187,7 +187,9 @@ class NativePreparationContextTests(unittest.TestCase):
                     "build_index": lambda: None,
                 }
                 kwargs[hook] = Mock(
-                    side_effect=MemoryNativeVectorPreconditionUnavailable("definite pre-DDL refusal")
+                    side_effect=MemoryNativeVectorPreconditionUnavailable(
+                        "definite pre-DDL refusal"
+                    )
                 )
                 harness = _Harness(**kwargs)
                 self.confirm(harness)

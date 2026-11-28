@@ -521,7 +521,9 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
         ):
             self.provisioner.build_rebuild_index(request)
 
-        journal_steps = {item.step: item for item in self.provisioner.inspect_rebuild_journal(request)}
+        journal_steps = {
+            item.step: item for item in self.provisioner.inspect_rebuild_journal(request)
+        }
         self.assertIn("index", journal_steps)
         self.assertIsNone(journal_steps["index"].completion_event_id)
 
@@ -530,7 +532,9 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
             reconciled = self.provisioner.reconcile_rebuild_step(request, step="index")
         self.assertEqual(reconciled.step, "index")
         self.assertIsNotNone(reconciled.completion_event_id)
-        journal_after = {item.step: item for item in self.provisioner.inspect_rebuild_journal(request)}
+        journal_after = {
+            item.step: item for item in self.provisioner.inspect_rebuild_journal(request)
+        }
         self.assertEqual(journal_after["index"].completion_event_id, reconciled.completion_event_id)
 
         # 2) Older already-settled record: rechecks readability under custody, reuses receipt
@@ -581,7 +585,9 @@ class OracleMemoryNativeProvisioningTests(OracleVectorFixture, unittest.TestCase
         req_bad, _, _ = self.ready_index_request()
         with (
             patch.object(steps, "execute", side_effect=TimeoutError("synthetic lost reply")),
-            self.assertRaises((TimeoutError, ConversationStorageError, MemoryNativeVectorOutcomeUnknown)),
+            self.assertRaises(
+                (TimeoutError, ConversationStorageError, MemoryNativeVectorOutcomeUnknown)
+            ),
         ):
             self.provisioner.build_rebuild_index(req_bad)
         with open_connection(self.owner) as connection:

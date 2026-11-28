@@ -45,6 +45,7 @@ from branespace.kernel.ports.memory.native_vector_layouts import (
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .commands import report_publication_failure, service_for_session
+from .memory_native_evidence import _native_event_matches, _native_step_evidence
 
 MEMORY_REVECTORIZATION_OPERATION = "memory.revectorize.v1"
 MEMORY_NATIVE_CHECK_ACTION_ID = "check_memory_native_step"
@@ -58,10 +59,6 @@ DIAGNOSTIC_CODE_TO_NATIVE_STEP: dict[str, MemoryNativeVectorStep] = {
     code: step for step, code in MEMORY_NATIVE_STEP_DIAGNOSTIC_CODES.items()
 }
 NATIVE_STEP_DIAGNOSTIC_CODE_SET = frozenset(DIAGNOSTIC_CODE_TO_NATIVE_STEP)
-_NATIVE_LAYOUT_EVENT_SOURCE = "kernel.storage.native_vector_layout"
-_NATIVE_LAYOUT_ACTOR_ID = "local.node.operator"
-_NATIVE_LAYOUT_ENTERED_EVENT_TYPE = "kernel.storage.native_vector_layout.entered.v1"
-_NATIVE_LAYOUT_SETTLED_EVENT_TYPE = "kernel.storage.native_vector_layout.settled.v1"
 _RECONCILIATION_PAGE_SIZE = 100
 
 _INFLIGHT_CHECK_LOCK = Lock()
@@ -158,56 +155,6 @@ def _terminal_evidence(
             RelationTargetType.JOB,
             job.id,
             f"{job.state.value}:{record.acquisition_generation}",
-        ),
-    )
-
-
-def _native_event_matches(
-    *,
-    event: Event | None,
-    job_id: str,
-    authorization_digest: str,
-    step: MemoryNativeVectorStep,
-    phase: str,
-    expected_history_payload: dict | None = None,
-) -> bool:
-    if type(event) is not Event:
-        return False
-    expected_type = (
-        _NATIVE_LAYOUT_ENTERED_EVENT_TYPE
-        if phase == "entered"
-        else _NATIVE_LAYOUT_SETTLED_EVENT_TYPE
-    )
-    payload = event.payload
-    if (
-        event.source != _NATIVE_LAYOUT_EVENT_SOURCE
-        or event.actor_id != _NATIVE_LAYOUT_ACTOR_ID
-        or event.event_type != expected_type
-        or payload.get("job_id") != job_id
-        or payload.get("authorization_digest") != authorization_digest
-        or payload.get("step") != step
-    ):
-        return False
-    if expected_history_payload is not None and "history" in payload:
-        return payload.get("history") == expected_history_payload
-    return True
-
-
-def _native_step_evidence(
-    *,
-    record: MemoryRevectorizeJobAuthorizationRecord,
-    event: Event,
-) -> tuple[FailureEvidence, ...]:
-    return (
-        FailureEvidence(
-            RelationTargetType.JOB,
-            record.job_id,
-            record.authorization_digest,
-        ),
-        FailureEvidence(
-            RelationTargetType.EVENT,
-            event.id,
-            str(event.sequence),
         ),
     )
 
@@ -616,9 +563,7 @@ def memory_native_step_action_is_current(action: RecoveryAction, *, session, fai
     """Side-effect-free projection check for Operational Status action availability."""
     try:
         expected_step = (
-            None
-            if failure is None
-            else DIAGNOSTIC_CODE_TO_NATIVE_STEP.get(failure.diagnostic_code)
+            None if failure is None else DIAGNOSTIC_CODE_TO_NATIVE_STEP.get(failure.diagnostic_code)
         )
         if failure is not None and expected_step is None:
             return False

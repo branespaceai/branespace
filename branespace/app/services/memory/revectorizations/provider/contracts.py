@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -290,6 +290,47 @@ def _validate_embedding_child(
         or binding.vector_space_digest != target.digest
         or binding.vector_space.payload != target.payload
     ):
+        raise ValueError
+
+
+def _invoke_host_checkpoint_callback(
+    callback: Callable[[], _MemoryRevectorizationContextCheckpoint] | None,
+) -> _MemoryRevectorizationContextCheckpoint:
+    if _rejects_async_or_generator_callable(callback):
+        raise _context_unavailable() from None
+    result = callback()
+    if _is_escaped_async_or_generator(result):
+        _close_escaped_callable_result(result)
+        raise _context_unavailable() from None
+    if type(result) is not _MemoryRevectorizationContextCheckpoint:
+        raise _context_unavailable() from None
+    return result
+
+
+def _validate_host_callbacks(
+    phase: _MemoryRevectorizationProviderContextPhase,
+    host_checkpoint: object,
+    host_reserve_cutover: object,
+    host_prepare_generation: object,
+    host_build_index: object,
+    host_embedding_dispatch: object,
+) -> None:
+    if _rejects_async_or_generator_callable(host_checkpoint):
+        raise ValueError
+    if phase in (
+        _MemoryRevectorizationProviderContextPhase.BUILD,
+        _MemoryRevectorizationProviderContextPhase.CUTOVER_RECONCILIATION,
+    ):
+        if _rejects_async_or_generator_callable(host_reserve_cutover):
+            raise ValueError
+    elif host_reserve_cutover is not None:
+        raise ValueError
+    if (host_prepare_generation is None) != (host_build_index is None):
+        raise ValueError
+    if any(
+        callback is not None and _rejects_async_or_generator_callable(callback)
+        for callback in (host_prepare_generation, host_build_index)
+    ) or _rejects_embedding_dispatch_fence(host_embedding_dispatch):
         raise ValueError
 
 

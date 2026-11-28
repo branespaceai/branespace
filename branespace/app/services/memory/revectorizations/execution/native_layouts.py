@@ -71,7 +71,9 @@ def prepare_rebuild_generation(
         receipt = provisioner.prepare_rebuild_layout(request)
         expected = MemoryNativeVectorLayoutReceipt
     if type(receipt) is not expected or receipt.job_id != acquired.job_id:
-        raise MemoryNativeVectorPreconditionUnavailable("Memory preparation receipt is unavailable.")
+        raise MemoryNativeVectorPreconditionUnavailable(
+            "Memory preparation receipt is unavailable."
+        )
 
 
 def build_active_rebuild_native_request(

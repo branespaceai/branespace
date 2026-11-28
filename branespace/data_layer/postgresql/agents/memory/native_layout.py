@@ -34,7 +34,9 @@ def require_target(connection, transactions, request, authorizations, *, buildin
         or record.acquisition_generation != request.acquisition_generation
         or (record.state is not MemoryRevectorizeJobAuthorizationState.ACTIVE)
     ):
-        raise MemoryNativeVectorPreconditionUnavailable("Memory native layout Job authority changed.")
+        raise MemoryNativeVectorPreconditionUnavailable(
+            "Memory native layout Job authority changed."
+        )
     job = connection.execute(
         "SELECT job_type,state,payload_json FROM jobs WHERE id=%(id)s", {"id": request.job_id}
     ).fetchone()
@@ -58,15 +60,19 @@ def require_target(connection, transactions, request, authorizations, *, buildin
             "authority_scope",
         )
     ):
-        raise MemoryNativeVectorPreconditionUnavailable("Memory native layout Job metadata differs.")
+        raise MemoryNativeVectorPreconditionUnavailable(
+            "Memory native layout Job metadata differs."
+        )
     owner = MemoryCorpusOwner(record.provider_plugin_id, record.memory_scope_id)
     store = PostgreSQLMemoryCorpusStore(
         connection, transactions, require_readable=lambda: require_snapshot(connection)
     )
     rebuild = store.read_rebuild(owner=owner, job_id=request.job_id)
     target = facts["target_embedding"]
-    expected_states = ("building", "ready") if building_index is None else (
-        ("ready",) if building_index else ("building",)
+    expected_states = (
+        ("building", "ready")
+        if building_index is None
+        else (("ready",) if building_index else ("building",))
     )
     if (
         rebuild is None

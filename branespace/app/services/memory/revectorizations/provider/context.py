@@ -51,6 +51,7 @@ from .contracts import (
     _context_unavailable,
     _expected_state_for_phase,
     _finalize_embedding_dispatch,
+    _invoke_host_checkpoint_callback,
     _is_escaped_async_or_generator,
     _MemoryRevectorizationActiveGenerationRole,
     _MemoryRevectorizationContextCheckpoint,
@@ -63,12 +64,12 @@ from .contracts import (
     _MemoryRevectorizationTargetVectorSpace,
     _MemoryRevectorizationVectorSpaceIdentity,
     _rejects_async_or_generator_callable,
-    _rejects_embedding_dispatch_fence,
     _require_identifier,
     _require_sha256_digest,
     _require_source_roots,
     _require_uuid,
     _validate_embedding_child,
+    _validate_host_callbacks,
     _validate_phase_role,
 )
 
@@ -178,28 +179,17 @@ class _MemoryRevectorizationProviderContextController:
                 or type(mounted_runtime) is not MountedPluginRuntime
                 or type(command_origin) is not str
                 or command_origin not in _COMMAND_ORIGINS
-                or _rejects_async_or_generator_callable(host_checkpoint)
             ):
                 raise ValueError
-            if phase in (
-                _MemoryRevectorizationProviderContextPhase.BUILD,
-                _MemoryRevectorizationProviderContextPhase.CUTOVER_RECONCILIATION,
-            ):
-                if _rejects_async_or_generator_callable(host_reserve_cutover):
-                    raise ValueError
-            elif host_reserve_cutover is not None:
-                raise ValueError
-            _validate_phase_role(
-                phase=phase,
-                role=active_generation_role,
+            _validate_phase_role(phase=phase, role=active_generation_role)
+            _validate_host_callbacks(
+                phase,
+                host_checkpoint,
+                host_reserve_cutover,
+                host_prepare_generation,
+                host_build_index,
+                host_embedding_dispatch,
             )
-            if (host_prepare_generation is None) != (host_build_index is None):
-                raise ValueError
-            if any(
-                callback is not None and _rejects_async_or_generator_callable(callback)
-                for callback in (host_prepare_generation, host_build_index)
-            ) or _rejects_embedding_dispatch_fence(host_embedding_dispatch):
-                raise ValueError
             _validate_embedding_child(
                 phase=phase,
                 child=document_embedding_child,
@@ -635,7 +625,7 @@ class _MemoryRevectorizationProviderContextController:
         try:
             if self._phase is _MemoryRevectorizationProviderContextPhase.BUILD:
                 self._require_checkpoint_state(MemoryRevectorizeJobAuthorizationState.ACTIVE)
-            reserved = self._invoke_host_checkpoint_callback(self._host_reserve_cutover)
+            reserved = _invoke_host_checkpoint_callback(self._host_reserve_cutover)
             self._validate_checkpoint(reserved)
             if reserved.authorization_state is not (
                 MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED
@@ -891,7 +881,7 @@ class _MemoryRevectorizationProviderContextController:
 
     def _read_host_checkpoint(self) -> _MemoryRevectorizationContextCheckpoint:
         try:
-            checkpoint = self._invoke_host_checkpoint_callback(self._host_checkpoint)
+            checkpoint = _invoke_host_checkpoint_callback(self._host_checkpoint)
             self._validate_checkpoint(checkpoint)
             return checkpoint
         except TransactionOutcomeUnknownError as exc:
@@ -912,20 +902,6 @@ class _MemoryRevectorizationProviderContextController:
             with self._lock:
                 self._mark_outcome_unknown_locked(exc)
             raise
-
-    def _invoke_host_checkpoint_callback(
-        self,
-        callback: Callable[[], _MemoryRevectorizationContextCheckpoint] | None,
-    ) -> _MemoryRevectorizationContextCheckpoint:
-        if _rejects_async_or_generator_callable(callback):
-            raise _context_unavailable() from None
-        result = callback()
-        if _is_escaped_async_or_generator(result):
-            _close_escaped_callable_result(result)
-            raise _context_unavailable() from None
-        if type(result) is not _MemoryRevectorizationContextCheckpoint:
-            raise _context_unavailable() from None
-        return result
 
     def _validate_checkpoint(
         self,

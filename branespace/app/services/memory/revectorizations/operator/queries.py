@@ -244,7 +244,8 @@ def _read_operational_projection(
         )
         last_check_status = (
             request.status
-            if request is not None and request.status in ("failed", "inconclusive", "outcome_unknown")
+            if request is not None
+            and request.status in ("failed", "inconclusive", "outcome_unknown")
             else None
         )
         return {

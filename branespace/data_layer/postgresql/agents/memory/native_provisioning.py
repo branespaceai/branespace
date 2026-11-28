@@ -143,11 +143,17 @@ class PostgreSQLMemoryNativeVectorLayoutProvisioner:
         require_intent: bool = False,
     ):
         retained_index = journal.read("index")
-        unsettled_index = retained_index is not None and retained_index["completion_event_id"] is None
+        unsettled_index = (
+            retained_index is not None and retained_index["completion_event_id"] is None
+        )
         if require_intent and retained_index is None:
-            raise MemoryNativeVectorPreconditionUnavailable("Memory native index intent is missing.")
+            raise MemoryNativeVectorPreconditionUnavailable(
+                "Memory native index intent is missing."
+            )
 
-        def fail_prereq(message: str, *, reason: str = "unconfirmed", cause: Exception | None = None):
+        def fail_prereq(
+            message: str, *, reason: str = "unconfirmed", cause: Exception | None = None
+        ):
             if unsettled_index:
                 raise MemoryNativeVectorOutcomeUnknown(message, reason=reason) from cause
             raise MemoryNativeVectorPreconditionUnavailable(message) from cause
@@ -195,9 +201,7 @@ class PostgreSQLMemoryNativeVectorLayoutProvisioner:
         if missing is not None:
             fail_prereq("Memory native vector coverage is incomplete.", reason="mismatched")
         if (populated is not None) != (rebuild.checkpoint_sequence > 0):
-            fail_prereq(
-                "Memory index coverage differs from its checkpoint.", reason="mismatched"
-            )
+            fail_prereq("Memory index coverage differs from its checkpoint.", reason="mismatched")
         return retained_index
 
     def build_rebuild_index(self, request):
