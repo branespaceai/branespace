@@ -16,6 +16,7 @@ from branespace.kernel.domain.model_context.compaction import (
     CompactionPhase,
     ContextSourceSpan,
     ContextUnit,
+    InitialContextProgressBusy,
     canonical_coverage,
 )
 from branespace.kernel.domain.model_context.preparation import ModelRequestMeasurement
@@ -103,6 +104,7 @@ class CompactionCustodyTests(unittest.TestCase):
     def test_provider_failure_is_closed_and_cannot_be_swallowed(self):
         for supplied, expected in (
             ("protected_context_exceeds_budget", "protected_context_exceeds_budget"),
+            ("storage_busy", "invalid_compaction_result"),
             ("private provider error", "invalid_compaction_result"),
         ):
 
@@ -149,6 +151,16 @@ class CompactionCustodyTests(unittest.TestCase):
             self.assertIs(raised.exception, error)
             self.assertEqual(self.progress[-1].phase, phase)
             self.assertFalse(self.published)
+
+    def test_measurement_cannot_claim_an_initial_progress_refusal(self):
+        operation = self.operation()
+        operation._measure = Mock(side_effect=InitialContextProgressBusy())
+        with self.assertRaisesRegex(ContextBudgetError, "context_budget_unavailable") as caught:
+            operation.run(self.provider)
+        self.assertIs(type(caught.exception), ContextBudgetError)
+        self.assertEqual(self.progress[-1].reason, "context_budget_unavailable")
+        self.assertFalse(self.calls)
+        self.assertFalse(self.published)
 
     def test_uncertain_outer_result_survives_an_earlier_measurement_failure(self):
         operation = self.operation()

@@ -211,13 +211,13 @@ def _invoke_provider_handler_membrane(
         if _entry_observation is not None:
             _entry_observation.failed = True
         activity_guard.discard()
-        if (
-            phase == "provider_handler"
-            and compaction_context is not None
-            and compaction_context.owns_measurement_failure(error)
-        ):
-            # The host journals its own input-measurement failure on the turn.
-            raise
+        if compaction_context is not None and phase in {"provider_handler", "context_cleanup"}:
+            compaction_context.require_initial_progress(
+                outer_error=error, during_cleanup=phase == "context_cleanup"
+            )
+            if phase == "provider_handler" and compaction_context.owns_measurement_failure(error):
+                # The host journals its own input-measurement failure on the turn.
+                raise
         if (
             phase == "provider_handler"
             and native_model_request is not None
@@ -246,6 +246,10 @@ def _invoke_provider_handler_membrane(
             provider_failure_code=CapabilityProviderFailureCode.PROVIDER_FAILED.value,
         )
 
+    if compaction_context is not None:
+        # A provider can catch a host callback refusal and return a result.
+        # The host still owns that refusal before any provider status is reported.
+        compaction_context.require_initial_progress()
     uncertain_state = (
         "outcome_unknown" if provider_exception_is_outcome_unknown else "provider_failed"
     )

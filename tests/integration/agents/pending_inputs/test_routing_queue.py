@@ -665,7 +665,9 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         self.check_generic_hold("failed", "routing_catalog_unavailable")
 
     def test_old_router_unavailable_hold_shows_which_stage_stopped(self):
-        self.check_generic_hold("failed", "routing_unavailable")
+        for reason in ("routing_unavailable", "routing_classifier_unavailable"):
+            with self.subTest(reason=reason):
+                self.check_generic_hold("failed", reason)
 
     def test_old_unknown_hold_projects_the_exact_catalog_outcome_without_rewriting_it(self):
         self.check_generic_hold("outcome_unknown", "routing_catalog_outcome_unknown")
@@ -694,6 +696,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
                 dict(session_id=str(uuid4())),
                 dict(request_key_digest="sha256:" + "1" * 64),
                 dict(state="cancelled"),
+                dict(router_profile_id="preset_" + "f" * 32),
                 dict(router_profile_revision="rev_" + "1" * 32),
             ):
                 with self.subTest(changes=changes):
@@ -716,6 +719,8 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
             ("outcome_unknown", "routing_target_storage_busy", "routing_outcome_unknown"),
             ("failed", "routing_storage_busy", "routing_storage_busy"),
             ("outcome_unknown", "routing_storage_busy", "routing_outcome_unknown"),
+            ("failed", "routing_classifier_unavailable", "routing_classifier_unavailable"),
+            ("outcome_unknown", "routing_classifier_unavailable", "routing_outcome_unknown"),
             (
                 "failed",
                 "routing_catalog_preparation_expired",

@@ -1,11 +1,13 @@
 """One callback-free progress writer, with canonical ownership and native cleanup."""
 
+from contextlib import ExitStack
 from dataclasses import asdict, replace
 
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
 )
 from branespace.data_layer.common.transactions.canonical_commands.event_commands import _enter
+from branespace.data_layer.common.transactions.connections import writer_connection_wait_expired
 from branespace.data_layer.common.transactions.fact_retention import (
     initial_event_admission,
     remember_event_prefix,
@@ -22,8 +24,12 @@ from branespace.kernel.domain.model_context.persistence import (
     context_progress_needs_append,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.ports.models.context_journal import ContextProgressCommand
+from branespace.kernel.ports.models.context_journal import (
+    ContextProgressAdmissionBusy,
+    ContextProgressCommand,
+)
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
     TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
@@ -35,7 +41,7 @@ from .publication_graph import classify_context_commit, preserved_context_domain
 _READ_PROGRESS_EVENTS = read_progress_events
 
 
-def record_context_progress(provider, command, *, dialect, expected_history=None):
+def record_context_progress(provider, command, *, dialect, pool, expected_history=None):
     if type(command) is not ContextProgressCommand:
         raise ValueError("Context progress requires its exact command.")
     command.__post_init__()
@@ -43,7 +49,8 @@ def record_context_progress(provider, command, *, dialect, expected_history=None
     command.__post_init__()
     committed = False
     try:
-        with provider.phase_session(expected_history=expected_history) as owner:
+        with ExitStack() as stack:
+            owner = _open_progress_phase(stack, provider, expected_history, pool)
             result = _execute(owner, command, dialect=dialect)
             committed = True
         cleanup = getattr(owner._session, "_fact_cleanup_receipt", None)
@@ -58,6 +65,21 @@ def record_context_progress(provider, command, *, dialect, expected_history=None
                 "Committed Context progress cleanup is unconfirmed."
             ) from error
         raise
+
+
+def _open_progress_phase(stack, provider, expected_history, pool):
+    # Only the physical owner's expired FIFO ticket is safe to requeue. Keep
+    # statement execution, acknowledgement and cleanup outside this catch.
+    for attempt in range(2):
+        try:
+            return stack.enter_context(provider.phase_session(expected_history=expected_history))
+        except TransactionAdmissionBusy as error:
+            if not writer_connection_wait_expired(error, pool):
+                raise
+            if attempt == 1:
+                raise ContextProgressAdmissionBusy(
+                    "Storage was busy before recording context progress."
+                ) from error
 
 
 def _native_witness(transactions, dialect):

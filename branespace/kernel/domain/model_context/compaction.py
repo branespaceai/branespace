@@ -27,6 +27,10 @@ class CompactionOutcomeUnknown(ContextBudgetError):
     """A summary effect or publication may have happened; never replay it."""
 
 
+class InitialContextProgressBusy(ContextBudgetError):
+    """The host could not acquire storage for the initial progress record."""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class ContextTextReference:
     """Host-owned immutable text metadata and a current-authority reader.
@@ -251,6 +255,7 @@ class CompactionProgress:
             "cancelled",
             "process_interrupted",
             "provider_failed",
+            "storage_busy",
             "invalid_compaction_result",
             "outcome_unknown",
         }:

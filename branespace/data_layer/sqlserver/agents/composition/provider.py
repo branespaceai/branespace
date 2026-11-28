@@ -259,6 +259,7 @@ class SQLServerConversationProofProvider:
             self,
             command,
             dialect="sqlserver",
+            pool=getattr(self.connections, "_owner", None),
             expected_history=expected_history,
         )
 

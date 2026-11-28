@@ -482,6 +482,7 @@
 "tests.integration.models.context.test_source_observation" = "integration"
 "tests.integration.models.context.test_standard_agent" = "integration"
 "tests.integration.models.context.test_tool_retention" = "integration"
+"tests.integration.models.context_storage.test_progress_admission" = "integration"
 "tests.integration.models.embedding.test_bound_model_embedding_invocations" = "integration"
 "tests.integration.models.embedding.test_cli_model_embedding_target_presets" = "integration"
 "tests.integration.models.embedding.test_embedding_dispatch_checkpoint" = "integration"

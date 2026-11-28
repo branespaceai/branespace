@@ -26,6 +26,7 @@ from branespace.kernel.domain.model_context.compaction import (
     ContextSourceSpan,
     ContextUnit,
     DeferredContextMeasurement,
+    InitialContextProgressBusy,
     SummaryDerivation,
     canonical_coverage,
 )
@@ -35,8 +36,15 @@ from branespace.kernel.domain.model_context.preparation import (
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
     TransactionError,
     TransactionOutcomeUnknownError,
+)
+
+_UNCERTAIN_OUTCOMES = (
+    CompactionOutcomeUnknown,
+    TransactionOutcomeUnknownError,
+    TransactionCommittedCleanupError,
 )
 
 
@@ -95,6 +103,7 @@ class CompactionOperation:
         self._initial_measurement = None
         self._summaries = []
         self._effect_failure = None
+        self._initial_progress_refusal = None
         self._measurement_failed = False
 
     def run(self, invoke_provider: Callable) -> tuple[ContextUnit, ...]:
@@ -141,11 +150,13 @@ class CompactionOperation:
                 )
             return final
         except Exception as error:
-            if not isinstance(error, (CompactionOutcomeUnknown, TransactionOutcomeUnknownError)):
+            if not isinstance(error, _UNCERTAIN_OUTCOMES):
                 error = self._effect_failure or error
             phase, reason = CompactionPhase.FAILED, "provider_failed"
-            if isinstance(error, (CompactionOutcomeUnknown, TransactionOutcomeUnknownError)):
+            if isinstance(error, _UNCERTAIN_OUTCOMES):
                 phase, reason = CompactionPhase.OUTCOME_UNKNOWN, "outcome_unknown"
+            elif error is self._initial_progress_refusal:
+                reason = "storage_busy"
             elif isinstance(error, CompactionCancelled):
                 phase, reason = CompactionPhase.CANCELLED, "cancelled"
             elif type(error) is ContextBudgetError and str(error) in {
@@ -160,6 +171,13 @@ class CompactionOperation:
                 reason = str(error)
             elif self.owns_measurement_failure(error):
                 reason = "context_budget_unavailable"
+            if (
+                isinstance(error, InitialContextProgressBusy)
+                and error is not self._initial_progress_refusal
+            ):
+                # Other host callbacks can raise or rethrow the same public type.
+                # Only this operation's journal refusal grants the storage-busy classification.
+                error = ContextBudgetError(reason)
             # Failure reporting must not manufacture successful preparation.
             with suppress(Exception):
                 self._progress(
@@ -179,6 +197,7 @@ class CompactionOperation:
             self._require_current = self._publish = self._progress = None
             self._policy_configured = None
             self._effect_failure = None
+            self._initial_progress_refusal = None
             self._measurement_failed = False
 
     def configure_policy(self, policy):
@@ -258,6 +277,18 @@ class CompactionOperation:
     def owns_measurement_failure(self, error):
         """Only the exception retained by this host operation identifies a failed measurement."""
         return self._measurement_failed and error is self._effect_failure
+
+    def refuse_initial_progress(self):
+        """Called by the host journal adapter before any strategy or summary can proceed."""
+        self._initial_progress_refusal = self._effect_failure = InitialContextProgressBusy()
+        raise self._initial_progress_refusal
+
+    def require_initial_progress(self, *, outer_error=None, during_cleanup=False):
+        if self._initial_progress_refusal is not None:
+            if isinstance(outer_error, _UNCERTAIN_OUTCOMES):
+                raise outer_error
+            if not during_cleanup:
+                raise self._initial_progress_refusal
 
     @contextmanager
     def _measuring(self):

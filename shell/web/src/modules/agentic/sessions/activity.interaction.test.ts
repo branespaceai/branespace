@@ -2,7 +2,7 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, sessionActivity, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgentSessionTurn, AgentSessionView, AgentSessionActivity, AgenticViewOperations } from "../../../contracts/agents/agentic";
-import { parseAgentSessionActivity } from "../../../bridge/agents/agentSessionProjections";
+import { parseAgentSessionActivity, parseDurableCompaction } from "../../../bridge/agents/agentSessionProjections";
 import { waitForAbort, waitFor, flushMicrotasks } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
@@ -75,6 +75,7 @@ describe("Agentic workspace interaction boundary", () => {
     emit(2, { operation_id: "operation", phase: "completed", input_tokens: 32000, prepared_tokens: 12000, count_kind: "estimated" });
     await waitFor(() => host.textContent?.includes("estimated tokens") === true);
     expect(() => emit(3, { operation_id: "operation", phase: "completed", summary: "private" })).toThrow();
+    expect(() => emit(3, { operation_id: "operation", phase: "failed", reason: "private" })).toThrow();
     expect(host.textContent).not.toContain("private");
     emit(4, { operation_id: "next-operation", phase: "measuring", input_tokens: 1500, count_kind: "estimated" });
     emit(5, { operation_id: "next-operation", phase: "completed", input_tokens: 1500, prepared_tokens: 1500, count_kind: "estimated" });
@@ -110,17 +111,20 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).not.toContain("Checking context size…");
   });
 
-  test("explains a model input measurement failure when the turn is reopened", async () => {
+  test.each([
+    ["context_budget_unavailable", "Core couldn’t verify that this request fits the selected model’s input limit."],
+    ["storage_busy", "Context preparation stopped while waiting for database access."],
+  ])("explains %s when the turn is reopened", async (reason, explanation) => {
     const turn: AgentSessionTurn = {
       ...completedSessionTurn(["Continue."], completedSubmission()),
       state: "failed",
-      contextCompaction: {
+      contextCompaction: parseDurableCompaction({
         timestamp: "2026-10-25T10:00:00Z",
-        progress: { operation_id: "operation", phase: "failed", reason: "context_budget_unavailable" },
-      },
+        progress: { operation_id: "operation", phase: "failed", reason },
+      }),
     };
     const { host } = await renderAgentic({ durableSession: sessionWithTurn(emptySession(), turn) });
-    expect(host.textContent).toContain("Core couldn’t verify that this request fits the selected model’s input limit.");
+    expect(host.textContent).toContain(explanation);
   });
 
   test.each([

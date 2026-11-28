@@ -462,8 +462,14 @@ class _RoutingContext:
     def _prepare_context(self, prepared, instructions, handles):
         from branespace.app.services.agents.routing.layout import RoutingContextLayout
         from branespace.app.services.models.context.composition import prepare_conversation_request
-        from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
-        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+        from branespace.kernel.domain.model_context.compaction import (
+            CompactionOutcomeUnknown,
+            InitialContextProgressBusy,
+        )
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommittedCleanupError,
+            TransactionOutcomeUnknownError,
+        )
 
         try:
             layout = RoutingContextLayout.capture(
@@ -485,8 +491,14 @@ class _RoutingContext:
                 read_model_context_dispatch=self._read_context_current,
                 vault=self.vault,
             )
-        except CompactionOutcomeUnknown, TransactionOutcomeUnknownError:
+        except (
+            CompactionOutcomeUnknown,
+            TransactionOutcomeUnknownError,
+            TransactionCommittedCleanupError,
+        ):
             self._fail("outcome_unknown", "routing_context_outcome_unknown")
+        except InitialContextProgressBusy:
+            self._fail("failed", "routing_storage_busy")
 
     def _read_context_current(self, request):
         from branespace.app.services.agents.routing.context import read_routing_context_current

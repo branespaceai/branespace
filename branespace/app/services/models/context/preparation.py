@@ -20,6 +20,7 @@ from branespace.kernel.domain.model_context.compaction import (
 )
 from branespace.kernel.domain.model_context.native_request import native_request_bytes
 from branespace.kernel.domain.model_context.preparation import ModelContextPreparation
+from branespace.kernel.ports.models.context_journal import ContextProgressAdmissionBusy
 from branespace.kernel.services.capabilities.context_compaction import CompactionOperation
 
 from .journal import ContextPublication
@@ -277,7 +278,15 @@ def prepare_context_request(
                 raise ContextBudgetError("context completion differs from publication")
             recorded = publication.completion
         else:
-            recorded = journal.record_progress(value)
+            try:
+                recorded = journal.record_progress(value)
+            except ContextProgressAdmissionBusy as error:
+                if (
+                    type(error) is ContextProgressAdmissionBusy
+                    and value.phase is CompactionPhase.MEASURING
+                ):
+                    operation.refuse_initial_progress()
+                raise
         if progress_sink is not None:
             progress_sink(recorded)
 

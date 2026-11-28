@@ -197,6 +197,7 @@ class PostgreSQLConversationProofProvider:
             self,
             command,
             dialect="postgresql",
+            pool=getattr(self.connection_owner, "_resources", None),
             expected_history=expected_history,
         )
 

@@ -10,6 +10,7 @@ from time import monotonic_ns
 from unittest.mock import patch
 
 from branespace.app.services.agents.routing import invocation
+from branespace.app.services.governance.capabilities.invocations import diagnostics
 from branespace.app.services.models.inference.bound_invocations import _bound_result
 
 from .runtime_fixture import MODEL_ID, ROUTER_AVAILABLE, RuntimeFixture
@@ -507,6 +508,123 @@ class MountedRoutingInvocationTests(unittest.TestCase):
                 ),
                 0,
             )
+
+    def test_exhausted_measuring_progress_writer_reports_storage_busy_before_classifier(self):
+        self.check_exhausted_progress_writer()
+
+    def test_uncertain_context_cleanup_takes_precedence_over_progress_refusal(self):
+        from branespace.kernel.domain.model_context.compaction import CompactionOutcomeUnknown
+        from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
+
+        for error in (CompactionOutcomeUnknown(), TransactionCommittedCleanupError()):
+            with self.subTest(error=type(error).__name__):
+                self.check_exhausted_progress_writer(cleanup_error=error)
+
+    def check_exhausted_progress_writer(self, *, cleanup_error=None):
+        from contextvars import copy_context
+
+        from branespace.app.services.governance.connection_context import ProviderInvocationContext
+        from branespace.kernel.domain.model_context.compaction import CompactionPhase
+        from branespace.kernel.domain.substrate.operational_failures import OBSERVED
+        from branespace.kernel.ports.models.context_journal import ContextProgressAdmissionBusy
+
+        fixture = self.fixture(summary_contract=True)
+        provider_type = type(fixture.storage_provider)
+        record = provider_type.record_context_progress
+        refused = []
+        invalidate = ProviderInvocationContext._invalidate_operation_scope
+
+        def cleanup(context):
+            is_compactor = context._compaction_context is not None
+            invalidate(context)
+            if is_compactor and cleanup_error is not None:
+                self.assertEqual(len(refused), 1)
+                raise cleanup_error
+
+        def record_with_contention(provider, command, *, expected_history=None):
+            if command.progress.phase is not CompactionPhase.MEASURING:
+                return record(provider, command, expected_history=expected_history)
+            # Keep the writer in its original logical context. A separate borrower
+            # holds the sole root across both genuine FIFO admission waits.
+            writer = copy_context()
+            pool = provider.connection_owner._owner
+            with (
+                patch.object(pool, "_root_capacity", 1),
+                patch.object(pool, "_wait_timeout", 0.01),
+                provider.phase_session(readonly=True, expected_history=expected_history),
+            ):
+                try:
+                    return writer.run(record, provider, command, expected_history=expected_history)
+                except ContextProgressAdmissionBusy:
+                    refused.append(command.progress.operation_id)
+                    raise
+
+        with (
+            patch.object(ProviderInvocationContext, "_invalidate_operation_scope", cleanup),
+            patch.object(provider_type, "record_context_progress", record_with_contention),
+            self.assertNoLogs(diagnostics.__name__, level="WARNING"),
+        ):
+            result = fixture.invoke(context_text_blocks=("Important earlier facts. " * 4000,))
+
+        self.assertEqual(len(refused), 1)
+        expected = (
+            ("failed", "routing_storage_busy")
+            if cleanup_error is None
+            else ("outcome_unknown", "routing_context_outcome_unknown")
+        )
+        self.assertEqual((result.state, result.reason_code), expected)
+        self.assertIsNone(result.target_alias)
+        self.assertEqual(fixture.model_calls(), [])
+        self.assertEqual(fixture.model_events(), ())
+        with fixture.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            (status,) = session.events.list_events_by_type(
+                event_types=("kernel.context.operation.status",)
+            )
+            self.assertEqual(
+                (status.payload["operation_id"], status.payload["phase"], status.payload["reason"]),
+                (
+                    refused[0],
+                    expected[0],
+                    "storage_busy" if cleanup_error is None else "outcome_unknown",
+                ),
+            )
+            self.assertEqual(
+                session.events.list_events_by_type(
+                    event_types=(OBSERVED, "kernel.context.summary.requested")
+                ),
+                (),
+            )
+
+    def test_provider_raised_storage_signals_do_not_impersonate_host_progress_refusal(self):
+        from unittest.mock import Mock
+
+        from branespace.app.services.models.context.provider import BoundCompactionProvider
+        from branespace.kernel.domain.model_context.compaction import InitialContextProgressBusy
+        from branespace.kernel.domain.substrate.operational_failures import OBSERVED
+        from branespace.kernel.ports.models.context_journal import ContextProgressAdmissionBusy
+
+        fixture = self.fixture()
+        dispatch = BoundCompactionProvider.invoke
+        for error_type in (InitialContextProgressBusy, ContextProgressAdmissionBusy):
+            with self.subTest(error=error_type.__name__):
+                handler = Mock(side_effect=error_type())
+
+                def dispatch_with_provider_error(compactor, payload, operation, handler=handler):
+                    compactor.handler = replace(compactor.handler, handler=handler)
+                    return dispatch(compactor, payload, operation)
+
+                with (
+                    patch.object(BoundCompactionProvider, "invoke", dispatch_with_provider_error),
+                    self.assertLogs(diagnostics.__name__, level="WARNING"),
+                ):
+                    result = fixture.invoke()
+                handler.assert_called_once()
+                self.assertEqual(
+                    (result.state, result.reason_code), ("failed", "routing_classifier_unavailable")
+                )
+        self.assertEqual(fixture.model_calls(), [])
+        with fixture.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(len(session.events.list_events_by_type(event_types=(OBSERVED,))), 2)
 
     def test_classifier_receives_configured_memory_only_on_its_pinned_candidate(self):
         fixture = self.fixture()

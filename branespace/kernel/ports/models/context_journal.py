@@ -23,7 +23,14 @@ from branespace.kernel.ports.models.currentness import (
     ContextCurrentnessFacts,
     ContextCurrentnessRequest,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionScope,
+)
+
+
+class ContextProgressAdmissionBusy(TransactionAdmissionBusy):
+    """The progress command could not obtain a connection before executing."""
 
 
 @dataclass(frozen=True, slots=True)

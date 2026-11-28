@@ -133,19 +133,23 @@ describe("Core-owned prompt queue", () => {
   });
   it.each([
     ["routing_unavailable", "Router unavailable", "before choosing a destination"],
+    ["routing_classifier_unavailable", "Routing stopped", "could not get a decision"],
     ["profile_preparation_storage_busy", "Storage busy", "before starting this turn"],
     ["function_tool_initial_storage_busy", "Storage busy", "before the Agent could start"],
     ["routing_target_storage_busy", "Storage busy", "It did not start a turn"],
     ["routing_storage_busy", "Storage busy", "waiting for database access"],
   ])("shows the routing hold %s with a way to reuse the prompt", async (reason, label, explanation) => {
-    const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
+    const { elements, ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
       items: [{ ...item, state: "held", reason }] });
     await tick();
     expect(queue!.panel.textContent).toContain(label);
     const dialog = await details();
     expect(dialog.textContent).toContain(explanation);
-    expect(button(dialog, "Copy to composer")).toBeDefined();
+    button(dialog, "Copy to composer").click();
+    expect(elements.goal.value).toBe(item.text);
+    expect(queue!.paused).toBe(true);
     expect(ops.enqueue).not.toHaveBeenCalled();
+    expect(ops.control).not.toHaveBeenCalled();
   });
   it.each([
     ["computer_operation_approval_expired", "Approval expired", "before this computer action started"],

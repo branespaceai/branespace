@@ -265,6 +265,7 @@ class SQLiteConversationStorageProvider:
             self,
             command,
             dialect="sqlite",
+            pool=getattr(self.connection_owner, "_owner", None),
             expected_history=expected_history,
         )
 

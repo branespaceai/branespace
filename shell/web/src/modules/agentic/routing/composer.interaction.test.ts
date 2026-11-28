@@ -564,6 +564,7 @@ describe("routing in the existing Composer", () => {
     ["routing_target_storage_busy", "It did not start a turn"],
     ["routing_storage_busy", "waiting for database access"],
     ["routing_unavailable", "before choosing a destination"],
+    ["routing_classifier_unavailable", "could not get a decision"],
   ])("explains %s while keeping the routed draft available to send", async (reasonCode, message) => {
     const operations = routing();
     operations.submit.mockResolvedValue({ ...receipt("failed"), reasonCode });

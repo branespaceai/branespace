@@ -34,6 +34,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from threading import TIMEOUT_MAX, Condition, Lock, get_ident
 from time import monotonic
+from weakref import ref
 
 from branespace.data_layer.common.transactions.fact_retention import SelectedFactRetention
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -159,6 +160,24 @@ class ConnectionOpenCleanupError(CoreStorageUnavailable):
     owner. A driver connect failure with no returned handle remains the driver's
     cleanup contract; it is not evidence that a physical resource was opened.
     """
+
+
+class _WriterConnectionWaitExpired(TimeoutError):
+    """A blocking root ticket expired before checkout of a writer-capable connection."""
+
+    def __init__(self, pool):
+        super().__init__()
+        self.pool = ref(pool)
+
+
+def writer_connection_wait_expired(error, pool):
+    evidence = error.__cause__
+    return (
+        type(error) is TransactionAdmissionBusy
+        and type(evidence) is _WriterConnectionWaitExpired
+        and pool is not None
+        and evidence.pool() is pool
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,7 +450,10 @@ class ConnectionOwner:
             # replace the admission failure used by prompt recovery.
             with suppress(BaseException):
                 report(operation, role, *evidence)
-        raise TransactionAdmissionBusy("Physical resource admission wait expired.")
+        error = TransactionAdmissionBusy("Physical resource admission wait expired.")
+        if role == "root" and not readonly:
+            raise error from _WriterConnectionWaitExpired(self)
+        raise error
 
     def _new_reservation(self, role, operation, *, root=None):
         return _Reservation(

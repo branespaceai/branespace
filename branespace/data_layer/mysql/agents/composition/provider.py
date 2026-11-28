@@ -249,6 +249,7 @@ class MySQLConversationProofProvider:
             self,
             command,
             dialect="mysql",
+            pool=getattr(self.resources, "_owner", None),
             expected_history=expected_history,
         )
 

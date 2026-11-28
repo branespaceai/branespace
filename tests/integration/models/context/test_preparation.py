@@ -19,14 +19,20 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.common.agent_custody.context_journal import begin, publication_graph
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError, ModelContextFacts
 from branespace.kernel.domain.model_context.compaction import (
+    CompactionOutcomeUnknown,
     CompactionProgress,
     ContextTextReference,
     ContextUnit,
+    InitialContextProgressBusy,
     SummaryDerivation,
 )
 from branespace.kernel.domain.model_context.native_request import prepared_native_model_request
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.models.context_journal import ContextProgressAdmissionBusy
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionScopeError,
+)
 from tests.support.models import context_begin
 
 from . import test_journal as journal_fixture
@@ -309,6 +315,47 @@ class ContextPreparationTests(unittest.TestCase):
         self.assertEqual(len(effects), 1)
         self.assertEqual(journal.read_status().phase, "failed")
         self.assertIsNone(read_generation(journal, read_source=self.fixture.read_source))
+
+    def test_initial_journal_refusal_survives_provider_handling_and_preserves_uncertainty(self):
+        for provider_error, expected_type, reason in (
+            (None, InitialContextProgressBusy, "storage_busy"),
+            (RuntimeError(), InitialContextProgressBusy, "storage_busy"),
+            (CompactionOutcomeUnknown(), CompactionOutcomeUnknown, "outcome_unknown"),
+            (
+                TransactionCommittedCleanupError(),
+                TransactionCommittedCleanupError,
+                "outcome_unknown",
+            ),
+        ):
+            with self.subTest(provider_error=provider_error):
+                arguments, journal, _, effects, _ = self.pipeline()
+                invoke, record = arguments["invoke_compactor"], journal.record_progress
+
+                def refuse_first(value, record=record):
+                    if value.phase == "measuring":
+                        raise ContextProgressAdmissionBusy()
+                    return record(value)
+
+                def handle_refusal(request, context, invoke=invoke, provider_error=provider_error):
+                    try:
+                        return invoke(request, context)
+                    except InitialContextProgressBusy as error:
+                        if provider_error is not None:
+                            raise provider_error from error
+                        return request
+
+                with (
+                    patch.object(journal, "record_progress", side_effect=refuse_first) as recorded,
+                    self.assertRaises(expected_type),
+                ):
+                    prepare_context_request(**(arguments | {"invoke_compactor": handle_refusal}))
+                self.assertEqual(
+                    [call.args[0].phase for call in recorded.call_args_list],
+                    ["measuring", "outcome_unknown" if reason == "outcome_unknown" else "failed"],
+                )
+                self.assertEqual(journal.read_status().reason, reason)
+                self.assertEqual(effects, [])
+                self.assertIsNone(read_generation(journal, read_source=self.fixture.read_source))
 
     def test_fitting_request_never_constructs_or_measures_a_summary_child(self):
         from unittest.mock import Mock

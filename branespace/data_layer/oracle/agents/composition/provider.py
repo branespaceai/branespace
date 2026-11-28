@@ -258,6 +258,7 @@ class OracleConversationProofProvider:
             self,
             command,
             dialect="oracle",
+            pool=getattr(self.connection_owner, "_owner", None),
             expected_history=expected_history,
         )
 

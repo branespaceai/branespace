@@ -211,7 +211,7 @@ export function parseCompactionProgress(value: unknown): Readonly<Record<string,
   if (payload.reason !== undefined && (typeof payload.reason !== "string" || ![
     "context_budget_unavailable", "protected_context_exceeds_budget", "source_unit_exceeds_summary_budget",
     "summary_did_not_reduce_context", "summary_failed", "authority_changed", "cancelled",
-    "process_interrupted", "provider_failed", "invalid_compaction_result", "outcome_unknown",
+    "process_interrupted", "provider_failed", "invalid_compaction_result", "outcome_unknown", "storage_busy",
   ].includes(payload.reason))) {
     throw new TypeError("Context compaction reason is invalid.");
   }
