@@ -485,6 +485,8 @@ class _MemoryRevectorizationProviderContextController:
         args: tuple[object, ...],
         kwargs: dict[str, object],
     ) -> ModelEmbeddingResponse:
+        attempt_id, dispatch_recorded, dispatch_uncertain = str(uuid4()), False, False
+        dispatch = self._host_embedding_dispatch
         with self._lock:
             self._require_live_owner_locked()
             text_inputs = kwargs.get("text_inputs") if not args else None
@@ -502,20 +504,18 @@ class _MemoryRevectorizationProviderContextController:
                 or not self._source_confirmation_committed
                 or not self._generation_prepared
                 or self._embedding_requires_private_commit
+                or (dispatch is not None and not dispatch.bind_dispatch(attempt_id, text_inputs))
             ):
                 self._mark_failure_locked("provider_failed")
                 raise _context_unavailable() from None
             self._source_confirmation_committed = False
             self._embedding_in_flight = True
 
-        attempt_id, dispatch_recorded, dispatch_uncertain = str(uuid4()), False, False
-        dispatch = self._host_embedding_dispatch
         before_dispatch: Callable[[], str | None] | None = None
         if dispatch is not None:
 
             def before_dispatch() -> str | None:
                 nonlocal dispatch_recorded, dispatch_uncertain
-                dispatch.bind_dispatch(attempt_id, text_inputs)
                 try:
                     state = dispatch.start(attempt_id)
                 except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:

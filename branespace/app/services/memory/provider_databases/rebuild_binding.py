@@ -150,7 +150,7 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
             page = store.read_rebuild_page(**arguments, **kwargs)
             self._read_batch = (expected, page)
             if self._on_read_page is not None:
-                self._on_read_page(page)
+                self._on_read_page(page, expected_cursor=expected.cursor)
             return page
         if action == "commit_page":
             if self._read_batch != (expected, kwargs["page"]):
@@ -165,12 +165,12 @@ class SelectedMemoryRebuildController(_SelectedMemoryTransactionController):
                     else None
                 )
                 if self._on_stage_commit_page is not None:
-                    self._on_stage_commit_page(committed_items)
+                    self._on_stage_commit_page(committed_items, expected_cursor=expected.cursor)
                 try:
                     self._on_commit_page(session, scope)
                 finally:
                     if self._on_stage_commit_page is not None:
-                        self._on_stage_commit_page(None)
+                        self._on_stage_commit_page(None, expected_cursor=None)
             self._read_batch = None
             return result
         if action == "ready":
