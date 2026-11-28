@@ -5,13 +5,18 @@ from collections import defaultdict
 from contextlib import contextmanager, nullcontext
 
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-from branespace.kernel.domain.model_context.compaction import ContextSourceSpan, ContextUnit
+from branespace.kernel.domain.model_context.compaction import (
+    ContextSourceSpan,
+    ContextUnit,
+    canonical_coverage,
+)
 from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_COVERAGE_RECORDED,
     CONTEXT_GENERATION_BRANE,
     CONTEXT_GENERATION_PUBLISHED,
     CONTEXT_SUMMARY_BRANE,
     CONTEXT_UNIT_RECORDED,
+    GENERATION_UNIT,
     OPERATION_CONTEXT_GENERATION,
     SUMMARY_CONTENT,
     SUMMARY_CONTENT_SCHEMA,
@@ -232,7 +237,14 @@ def _generation_metadata(events, publication, *, has_legacy_units=None, window=N
     return generation_rows(publication, window=window)
 
 
-def _read_generation_in_session(journal, session, *, read_source, summaries_only=False):
+def _read_generation_in_session(
+    journal,
+    session,
+    *,
+    read_source,
+    summaries_only=False,
+    accept_coverage=None,
+):
     """Use the caller's exact snapshot; source authorization stays in that scope."""
     session.require_coherent_read()
     journal._require_owned(session)
@@ -277,18 +289,30 @@ def _read_generation_in_session(journal, session, *, read_source, summaries_only
     # Metadata-only lookup skips original bodies when no summary can be reused.
     if summaries_only and not any(rows[0][0]["summary_id"] for rows in grouped.values()):
         return None
-    units, summaries = [], {}
+    identity_fields = (
+        "handle",
+        "role",
+        "compactable",
+        "splittable",
+        "content_digest",
+        "summary_id",
+    )
+    validated = []
     for position in range(count):
         entries = grouped[position]
         first = entries[0][0]
-        identity_fields = (
-            "handle",
-            "role",
-            "compactable",
-            "splittable",
-            "content_digest",
-            "summary_id",
-        )
+        if (
+            type(first["handle"]) is not str
+            or not first["handle"]
+            or first["role"] not in {"user", "assistant", "summary", "tool_exchange"}
+            or type(first["compactable"]) is not bool
+            or type(first["splittable"]) is not bool
+            or (
+                first["splittable"]
+                and (not first["compactable"] or first["role"] == "tool_exchange")
+            )
+        ):
+            raise ContextBudgetError("invalid context unit")
         spans, links = [], []
         for source_position, (row, event_id) in enumerate(entries):
             if row["source_position"] != source_position or any(
@@ -299,8 +323,6 @@ def _read_generation_in_session(journal, session, *, read_source, summaries_only
                 *(row[key] for key in ("source_id", "source_revision", "start", "end"))
             )
             spans.append(span)
-            from branespace.kernel.domain.model_context.persistence import GENERATION_UNIT
-
             if modern:
                 continue
             links.append(
@@ -315,11 +337,23 @@ def _read_generation_in_session(journal, session, *, read_source, summaries_only
             )
         if not modern:
             _require_links(session, tuple(links))
-        # Read/authorize original coverage even when a summary supplies text;
-        # deletion or changed source evidence invalidates cached derivation.
         if first["summary_id"] is not None:
             if first["role"] != "summary":
                 raise ContextBudgetError("context unit role invalid")
+        elif first["role"] == "summary":
+            raise ContextBudgetError("summary content missing")
+        span_tuple = tuple(spans)
+        canonical_coverage(span_tuple)
+        validated.append((first, span_tuple))
+    if accept_coverage is not None:
+        coverage = canonical_coverage(span for _, spans in validated for span in spans)
+        if not accept_coverage(coverage):
+            return None
+    units, summaries = [], {}
+    for first, spans in validated:
+        # Read/authorize original coverage even when a summary supplies text;
+        # deletion or changed source evidence invalidates cached derivation.
+        if first["summary_id"] is not None:
             # Validate source bodies one at a time. Retaining them together
             # here would duplicate the entire coverage behind one summary.
             for span in spans:
@@ -327,14 +361,12 @@ def _read_generation_in_session(journal, session, *, read_source, summaries_only
             text = _summary_text(session, journal.principal, first["summary_id"])
             summaries[first["handle"]] = first["summary_id"]
         else:
-            if first["role"] == "summary":
-                raise ContextBudgetError("summary content missing")
             text = "".join(read_source(session, span) for span in spans)
         unit = ContextUnit(
             first["handle"],
             text,
             first["role"],
-            tuple(spans),
+            spans,
             first["compactable"],
             first["splittable"],
         )

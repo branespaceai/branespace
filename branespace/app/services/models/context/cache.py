@@ -76,6 +76,37 @@ def start_context_journal(owner, units, *, target, compactor, profile, actor_id,
     return selected, summaries, journal
 
 
+def _reusable_prefix_end(units, current, coverage):
+    """Return the unit boundary matching `coverage`, or None when not a reusable prefix."""
+    if current[: len(coverage)] != coverage:
+        return None
+    # Fresh consumers provide one whole canonical source per unit.
+    # A prior generation must end at a complete source boundary.
+    last = coverage[-1] if coverage else None
+    position = 0
+    if last is not None:
+        end = next(
+            (
+                i
+                for i, unit in enumerate(units)
+                if unit.sources
+                and (
+                    unit.sources[-1].source_id,
+                    unit.sources[-1].source_revision,
+                    unit.sources[-1].end,
+                )
+                == (last.source_id, last.source_revision, last.end)
+            ),
+            None,
+        )
+        if end is None:
+            return None
+        position = end + 1
+    if canonical_coverage(span for unit in units[:position] for span in unit.sources) != coverage:
+        return None
+    return position
+
+
 def reusable_context(owner, units, *, target, compactor, profile_revision, inspect_cache=True):
     """A cache miss changes cost, never coverage. Corrupt evidence is an error."""
     if not units and compactor._selection is not None:
@@ -126,40 +157,20 @@ def reusable_context(owner, units, *, target, compactor, profile_revision, inspe
                     actor_id=None,
                 )
                 cached = readback._read_generation_in_session(
-                    journal, session, read_source=owner.read_source, summaries_only=True
+                    journal,
+                    session,
+                    read_source=owner.read_source,
+                    summaries_only=True,
+                    accept_coverage=lambda coverage: (
+                        _reusable_prefix_end(units, current, coverage) is not None
+                    ),
                 )
                 if cached is None or not cached[2]:
                     continue
                 _, previous, summaries = cached
                 coverage = canonical_coverage(span for unit in previous for span in unit.sources)
-                if current[: len(coverage)] != coverage:
-                    continue
-                # Fresh consumers provide one whole canonical source per unit.
-                # A prior generation must end at a complete source boundary.
-                last = coverage[-1] if coverage else None
-                position = 0
-                if last is not None:
-                    end = next(
-                        (
-                            i
-                            for i, unit in enumerate(units)
-                            if unit.sources
-                            and (
-                                unit.sources[-1].source_id,
-                                unit.sources[-1].source_revision,
-                                unit.sources[-1].end,
-                            )
-                            == (last.source_id, last.source_revision, last.end)
-                        ),
-                        None,
-                    )
-                    if end is None:
-                        continue
-                    position = end + 1
-                if (
-                    canonical_coverage(span for unit in units[:position] for span in unit.sources)
-                    != coverage
-                ):
+                position = _reusable_prefix_end(units, current, coverage)
+                if position is None:
                     continue
                 originals = {unit.sources: unit for unit in units[:position]}
                 restored = tuple(
