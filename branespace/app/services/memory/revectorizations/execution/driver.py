@@ -557,6 +557,7 @@ def _read_core_decision_with_failure(
             decision.state is _MemoryRevectorizationCoreDecisionState.LIVE
             and decision.lane is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
             and record is not None
+            and unresolved
         ):
             try:
                 fence = _try_acquire_memory_revectorization_shared_scope_fence(
@@ -575,13 +576,10 @@ def _read_core_decision_with_failure(
                 )
             if fence is not False:
                 try:
-                    if unresolved:
-                        decision, record, unresolved, unresolved_event = (
-                            _read_snapshot_core_decision(
-                                storage_provider=storage_provider,
-                                job_id=job_id,
-                            )
-                        )
+                    decision, record, unresolved, unresolved_event = _read_snapshot_core_decision(
+                        storage_provider=storage_provider,
+                        job_id=job_id,
+                    )
                 finally:
                     with suppress(BaseException):
                         fence.release()
