@@ -46,6 +46,7 @@ class PostgreSQLMemoryFixture(NativePostgreSQLVectorFixture):
         vault = Mock()
         vault.read_secret.side_effect = AssertionError("Credentials read during inert composition")
         services = compose_core_storage(CoreStorageContext(self.revision, target.to_bytes(), vault))
+        self.addCleanup(services.close)
         vault.read_secret.assert_not_called()
         vault.read_secret.side_effect = lambda ref: SecretValue(
             self.runtime.password() if ref.name == "runtime" else self.operator.password()
