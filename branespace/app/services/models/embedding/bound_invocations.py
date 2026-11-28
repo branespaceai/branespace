@@ -25,6 +25,9 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
+from branespace.app.services.governance.capabilities.invocations.prepared_checks import (
+    _ProviderEntryObservation,
+)
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_typed_model_embedding_provider,
 )
@@ -417,6 +420,10 @@ def _invoke_current_model_embedding(
                 return state if state is not None else child_current()
 
             before_provider_dispatch = dispatch_current
+    entry_observation = _ProviderEntryObservation(
+        event_context.invocation_id,
+        prepared.operation_binding_context,
+    )
     try:
         provider_result = _invoke_typed_model_embedding_provider(
             _replace_runtime(prepared, runtime=current.runtime),
@@ -432,6 +439,7 @@ def _invoke_current_model_embedding(
             ),
             before_provider_dispatch=before_provider_dispatch,
             _after_dispatch_child_check=dispatch_child_check,
+            _entry_observation=entry_observation,
         )
     except Exception:
         result_state, response, generic_trace_state = (
@@ -451,6 +459,15 @@ def _invoke_current_model_embedding(
             if result_state in {"provider_failed", "outcome_unknown"}
             else None
         )
+    proven_no_entry = not entry_observation.entered and (
+        entry_observation.refused or entry_observation.failed
+    )
+    if proven_no_entry and result_state == "provider_failed":
+        result_state, generic_trace_state, provider_failure_code = (
+            "unavailable",
+            "unavailable",
+            None,
+        )
     terminal = _terminal_metadata(result_state)
     try:
         embedding_invocation_events.record_model_embedding_terminal_event(
@@ -468,13 +485,18 @@ def _invoke_current_model_embedding(
             provider_failure_code=provider_failure_code,
         )
     except Exception:
-        failed_state = "unavailable" if result_state == "unavailable" else "outcome_unknown"
-        report_failure(failed_state, provider_failure_code)
+        failed_state = (
+            "unavailable"
+            if (result_state == "unavailable" or proven_no_entry)
+            else "outcome_unknown"
+        )
+        failed_code = None if failed_state == "unavailable" else provider_failure_code
+        report_failure(failed_state, failed_code)
         return _bound_result_with_trace(
             prepared=prepared,
             state=failed_state,
-            trace_state=generic_trace_state,
-            provider_failure_code=provider_failure_code,
+            trace_state=("unavailable" if failed_state == "unavailable" else generic_trace_state),
+            provider_failure_code=failed_code,
         )
     report_failure(result_state, provider_failure_code)
     return _bound_result_with_trace(

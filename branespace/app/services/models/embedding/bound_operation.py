@@ -448,12 +448,25 @@ def invoke_owned_embedding(
         if operation.state != "claimed":
             return _bound_result(operation.failure or "unavailable")
         state, response, trace_state, code = "outcome_unknown", None, "outcome_unknown", None
+    proven_no_entry = not operation.entry.entered and (
+        operation.entry.refused or operation.entry.failed
+    )
+    if proven_no_entry and state == "provider_failed":
+        state, trace_state, code = "unavailable", "unavailable", None
     try:
         release = operation.settle(state=state, trace_state=trace_state, provider_failure_code=code)
-    except Exception as error:
+    except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError) as error:
         _report_preflight_failure("owned_embedding_settlement", error=error)
         operation.report("outcome_unknown", code)
         return _bound_result("outcome_unknown")
+    except Exception as error:
+        _report_preflight_failure("owned_embedding_settlement", error=error)
+        failed_state = (
+            "unavailable" if (state == "unavailable" or proven_no_entry) else "outcome_unknown"
+        )
+        failed_code = None if failed_state == "unavailable" else code
+        operation.report(failed_state, failed_code)
+        return _bound_result(failed_state)
     operation.report(state, code)
     if (
         state == "unavailable"
