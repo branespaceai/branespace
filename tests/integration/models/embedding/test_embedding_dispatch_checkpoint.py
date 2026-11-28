@@ -486,6 +486,60 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
         claim.assert_not_called()
         self.assertEqual(self.fixture.provider_call_count, 1)
 
+    def test_owned_provider_outcome_unknown_preserves_failure_code(self):
+        from branespace.app.services.models.embedding import bound_operation
+
+        runtime = self.mounted.loading_result_for_host(
+            app_home=self.fixture.app_home, source_roots=(self.fixture.plugin_source_root,)
+        )
+        provider, history = bound_storage.embedding_storage_binding(self.fixture.app_home, runtime)
+
+        @contextmanager
+        def acquire_writer():
+            with (
+                provider.phase_session(expected_history=history) as owner,
+                owner.admitted_transaction() as (session, scope, _),
+            ):
+                yield session, scope, lambda: None
+
+        parent = replace(self.parent_read(), acquire_writer=acquire_writer)
+        real_invoke = bound_invocations._invoke_typed_model_embedding_provider
+
+        def timeout_unknown(prepared, **kwargs):
+            res = real_invoke(prepared, **kwargs)
+            return replace(
+                res,
+                invocation_state="outcome_unknown",
+                response_envelope=None,
+                provider_error_type="provider_error",
+                provider_error_reason="timeout",
+            )
+
+        with (
+            patch(
+                "branespace.app.services.governance.capabilities.invocations.queries._invoke_typed_model_embedding_provider",
+                side_effect=timeout_unknown,
+            ),
+            patch.object(
+                bound_operation._BoundEmbeddingOperation,
+                "settle",
+                autospec=True,
+                side_effect=bound_operation._BoundEmbeddingOperation.settle,
+            ) as settle,
+        ):
+            owned = self.invoke(revalidate=parent)
+        self.assertEqual(owned.invocation_state, "outcome_unknown")
+        settle.assert_called_once()
+        self.assertEqual(settle.call_args.kwargs["provider_failure_code"], "timeout")
+        from tests.support.models.embedding_invocations import all_events
+
+        trace = [
+            event
+            for event in all_events(self.fixture)
+            if event.event_type == "kernel.capability.invocation.traced"
+        ][-1]
+        self.assertEqual(trace.payload["provider_error_reason"], "timeout")
+
 
 class MultimodalParentFallbackTests(unittest.TestCase):
     def test_real_multimodal_parent_keeps_legacy_authority_and_dispatch_bracketing(self):

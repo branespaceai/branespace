@@ -448,7 +448,7 @@ def _invoke_current_model_embedding(
         )
         provider_failure_code = (
             provider_failure_code_or_default(provider_result.provider_error_reason)
-            if result_state in {"provider_failed", "provider_outcome_unknown"}
+            if result_state in {"provider_failed", "outcome_unknown"}
             else None
         )
     terminal = _terminal_metadata(result_state)
@@ -468,10 +468,11 @@ def _invoke_current_model_embedding(
             provider_failure_code=provider_failure_code,
         )
     except Exception:
-        report_failure("outcome_unknown", provider_failure_code)
+        failed_state = "unavailable" if result_state == "unavailable" else "outcome_unknown"
+        report_failure(failed_state, provider_failure_code)
         return _bound_result_with_trace(
             prepared=prepared,
-            state="unavailable",
+            state=failed_state,
             trace_state=generic_trace_state,
             provider_failure_code=provider_failure_code,
         )

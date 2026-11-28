@@ -441,7 +441,7 @@ def invoke_owned_embedding(
         )
         code = (
             provider_failure_code_or_default(result.provider_error_reason)
-            if state in {"provider_failed", "provider_outcome_unknown"}
+            if state in {"provider_failed", "outcome_unknown"}
             else None
         )
     except Exception:
