@@ -26,6 +26,9 @@ from tests.integration.memory.revectorization_execution import (
 from tests.integration.memory.revectorization_execution import (
     test_selected_rebuild_invariants as _invariants,
 )
+from tests.integration.memory.revectorization_lifecycle import (
+    test_http_memory_revectorizations as http,
+)
 from tests.support.memory.revectorization import start as source
 
 
@@ -489,6 +492,141 @@ class OwnershipCheckErrorDeferralTests(unittest.TestCase):
         self.assert_terminal(job_id, "cancelled")
         self.assertEqual(self.model_calls(), 1)
         self.assertEqual(self._operational_status()["unresolved_count"], 0)
+
+
+class UserRecoveryPathTests(unittest.TestCase):
+    """End-to-end Core recovery projection from Operational Status through fresh rebuild."""
+
+    facts = _rebuild.SelectedActualRebuildTests.facts
+    publish = _rebuild.SelectedActualRebuildTests.publish
+    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
+    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
+    work = _rebuild.SelectedActualRebuildTests.work
+    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
+    _client = _rebuild.SelectedActualRebuildTests._client
+    reopen = _rebuild.SelectedActualRebuildTests.reopen
+    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
+    setUp = _rebuild.SelectedActualRebuildTests.setUp
+    tearDown = _rebuild.SelectedActualRebuildTests.tearDown
+    target = _rebuild.SelectedActualRebuildTests.target
+    remount = _rebuild.SelectedActualRebuildTests.remount
+    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
+    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
+    _install_counting_embedding_provider = (
+        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
+    )
+    _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
+    _operational_status = _invariants.SelectedRebuildInvariantsTests._operational_status
+    _queue_http_with_key = _invariants.SelectedRebuildInvariantsTests._queue_http_with_key
+    _cancel_http = _invariants.SelectedRebuildInvariantsTests._cancel_http
+
+    def test_interrupted_rebuild_projects_target_pause_reason_cancel_and_fresh_rebuild(
+        self,
+    ) -> None:
+        from branespace.app.services.memory.provider_databases.rebuild_binding import (
+            SelectedMemoryRebuildController,
+        )
+
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        original_dispatch = SelectedMemoryRebuildController._dispatch
+        interrupted = False
+
+        def fail_before_commit(controller, session, scope, action, **kwargs):
+            nonlocal interrupted
+            if action == "commit_page" and not interrupted:
+                interrupted = True
+                raise RuntimeError("synthetic interruption before commit_page")
+            return original_dispatch(controller, session, scope, action, **kwargs)
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "_dispatch", fail_before_commit),
+        ):
+            self._run_fresh_worker(batches=batches, job_id=job_id)
+
+        self.assertTrue(interrupted)
+        self.assertEqual([len(batch) for batch in batches], [8])
+        self.assertEqual(self.model_calls(), 1)
+
+        # Wake after interruption pauses the job and surfaces the actionable warning.
+        with self.target():
+            paused_drive = self.remount().wake_job(job_id=job_id)
+        self.assertEqual(paused_drive.state.value, "outcome_unknown")
+        self.assertEqual(self.model_calls(), 1)
+
+        op_status = self._operational_status()
+        self.assertEqual(op_status["mode"], "alternate")
+        self.assertEqual(op_status["unresolved_count"], 1)
+        [failure] = op_status["failures"]
+        self.assertEqual(failure["status"], "outcome_unknown")
+        self.assertEqual(failure["title"], "Memory collection rebuild paused")
+        self.assertEqual(failure["scope_label"], f"Memory collection · {source.MEMORY_SCOPE_ID}")
+        self.assertIn("paused to avoid repeating model work", failure["detail"])
+        self.assertEqual(
+            failure["navigation_target"],
+            {
+                "kind": "memory_collection",
+                "provider_id": source.MEMORY_PROVIDER_ID,
+                "scope_id": source.MEMORY_SCOPE_ID,
+                "job_id": job_id,
+            },
+        )
+        self.assertEqual(failure["actions"][0]["id"], "open_memory_collection")
+        self.assertEqual(failure["actions"][0]["label"], "Open Memory collection")
+        self.assertEqual(failure["actions"][0]["kind"], "settings")
+        self.assertTrue(failure["actions"][0]["available"])
+
+        # Preview points to the paused job, and status explicitly reports why it is paused.
+        preview_body = {
+            "memory_provider_id": source.MEMORY_PROVIDER_ID,
+            "memory_scope_id": source.MEMORY_SCOPE_ID,
+            "expected_settings_revision": self.fixture.settings_revision,
+        }
+        with self._client(self.endpoint()) as client, self.target():
+            paused_preview = client.post(
+                http.PATH + "/preview",
+                headers=http.AUTHORIZATION,
+                json=preview_body,
+            )
+            self.assertEqual(paused_preview.status_code, 200, paused_preview.text)
+            self.assertEqual(paused_preview.json()["latest_job_id"], job_id)
+            paused_status = client.get(f"{http.PATH}/{job_id}", headers=http.AUTHORIZATION)
+            self.assertEqual(paused_status.status_code, 200, paused_status.text)
+            self.assertEqual(paused_status.json()["job_state"], "running")
+            self.assertEqual(paused_status.json()["authorization_state"], "active")
+            self.assertEqual(paused_status.json()["paused_reason"], "outcome_unconfirmed")
+
+        # User cancels the paused rebuild; cancellation clears the warning without repeating work.
+        self._cancel_http(job_id, "user-recovery-cancel-1")
+        with self._client(self.endpoint()) as client:
+            cancelling = client.get(f"{http.PATH}/{job_id}", headers=http.AUTHORIZATION)
+            self.assertEqual(cancelling.status_code, 200, cancelling.text)
+            self.assertEqual(cancelling.json()["authorization_state"], "cancel_requested")
+            self.assertIsNone(cancelling.json()["paused_reason"])
+
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=job_id)
+        self.assert_terminal(job_id, "cancelled")
+        self.assertEqual(self.model_calls(), 1)
+        self.assertEqual(self._operational_status()["unresolved_count"], 0)
+        self.assertEqual(self._operational_status()["mode"], "normal")
+
+        # Fresh preview is ready; user starts a fresh rebuild and it completes cleanly as [8, 2].
+        self.remount()
+        fresh_job_id = self._queue_http_with_key("user-recovery-fresh-start-1")
+        self.assertNotEqual(fresh_job_id, job_id)
+        with self.target():
+            self._run_fresh_worker(batches=batches, job_id=fresh_job_id)
+        self.assert_terminal(fresh_job_id, "completed")
+        self.assertEqual([len(batch) for batch in batches], [8, 8, 2])
+        self.assertEqual(self.model_calls(), 3)
+        self.assertEqual(self._operational_status()["unresolved_count"], 0)
+        with self._client(self.endpoint()) as client, self.target():
+            done_status = client.get(f"{http.PATH}/{fresh_job_id}", headers=http.AUTHORIZATION)
+            self.assertEqual(done_status.status_code, 200, done_status.text)
+            self.assertEqual(done_status.json()["job_state"], "completed")
+            self.assertIsNone(done_status.json()["paused_reason"])
 
 
 if __name__ == "__main__":

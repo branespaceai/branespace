@@ -10,6 +10,7 @@ import {
   type JSX,
 } from "solid-js";
 import type {
+  MemoryCollectionNavigationTarget,
   MemoryRebuildOperations,
   MemoryRebuildPreview,
   MemoryRebuildRequest,
@@ -32,6 +33,7 @@ export interface MemoryCollectionChoice {
 
 export function SystemMemoryCollectionsPanel(props: {
   readonly collections: readonly MemoryCollectionChoice[];
+  readonly collectionRequest?: { readonly id: number; readonly target: MemoryCollectionNavigationTarget };
   readonly operations?: MemoryRebuildOperations;
   readonly settings?: PluginSettingsOperations;
   readonly settingsCatalog?: ActivatedSettingsCatalog;
@@ -53,6 +55,7 @@ export function SystemMemoryCollectionsPanel(props: {
   let generation = 0;
   let poll: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
+  let lastRefreshedSignature = "";
   const key = (value: MemoryCollectionChoice) =>
     JSON.stringify([value.providerId, value.scopeId]);
   const collection = createMemo(
@@ -61,6 +64,10 @@ export function SystemMemoryCollectionsPanel(props: {
       props.collections[0],
   );
   const live = () => ["queued", "running"].includes(status()?.jobState ?? "");
+  const paused = () =>
+    live() &&
+    status()?.pausedReason === "outcome_unconfirmed" &&
+    status()?.authorizationState === "active";
   const request = (): MemoryRebuildRequest | undefined => {
     const item = collection();
     const settings = snapshot();
@@ -85,8 +92,31 @@ export function SystemMemoryCollectionsPanel(props: {
     clearTimeout(poll);
   });
   createEffect(() => {
+    const request = props.collectionRequest;
+    if (!request) return;
+    const { target } = request;
+    if (target.providerId && target.scopeId) {
+      setSelection(JSON.stringify([target.providerId, target.scopeId]));
+      setEmbeddingProfile("");
+      return;
+    }
+    const byPlugin = props.collections.find((item) => item.pluginId === target.pluginId);
+    if (byPlugin) {
+      setSelection(key(byPlugin));
+      setEmbeddingProfile("");
+    }
+  });
+  createEffect(() => {
     const current = collection();
-    if (current) void refresh(current);
+    const requestId = props.collectionRequest?.id ?? 0;
+    if (!current) {
+      lastRefreshedSignature = "";
+      return;
+    }
+    const signature = `${key(current)}|${current.pluginId}|${requestId}`;
+    if (signature === lastRefreshedSignature) return;
+    lastRefreshedSignature = signature;
+    void refresh(current);
   });
 
   async function refresh(item = collection()) {
@@ -127,6 +157,7 @@ export function SystemMemoryCollectionsPanel(props: {
     jobId: string,
     ticket = generation,
     settlesStart = false,
+    refreshOnTerminal = false,
   ) {
     try {
       const result = await props.operations!.memoryRebuildStatus(jobId);
@@ -137,8 +168,11 @@ export function SystemMemoryCollectionsPanel(props: {
         startAttempt = undefined;
       }
       if (["queued", "running"].includes(result.jobState)) {
-        poll = setTimeout(() => void watch(jobId, ticket), 1500);
-      } else if (result.jobState === "completed") {
+        poll = setTimeout(() => void watch(jobId, ticket, false, true), 1500);
+      } else if (
+        result.jobState === "completed" ||
+        (refreshOnTerminal && ["cancelled", "failed"].includes(result.jobState))
+      ) {
         props.onChanged?.();
         const input = request();
         if (input) {
@@ -181,7 +215,7 @@ export function SystemMemoryCollectionsPanel(props: {
       const result = await props.operations.startMemoryRebuild(startAttempt);
       if (disposed || ticket !== generation) return;
       setPreview(result);
-      if (result.jobId) await watch(result.jobId, ticket, true);
+      if (result.jobId) await watch(result.jobId, ticket, true, true);
       else if (result.resultState === "outcome_unknown") {
         setUncertain(true);
         setError(
@@ -215,7 +249,8 @@ export function SystemMemoryCollectionsPanel(props: {
         job.jobId,
         crypto.randomUUID(),
       );
-      await watch(job.jobId, ticket);
+      clearTimeout(poll);
+      await watch(job.jobId, ticket, false, true);
     } catch {
       if (ticket === generation)
         setError(
@@ -342,13 +377,25 @@ export function SystemMemoryCollectionsPanel(props: {
               Rebuild:{" "}
               {job().authorizationState === "cancel_requested"
                 ? "cancellation requested"
-                : job().jobState}
+                : paused()
+                  ? "paused (embedding outcome unconfirmed)"
+                  : job().jobState}
               .
             </p>
           )}
         </Show>
+        <Show when={paused()}>
+          <UiAlert severity="warning" role="alert">
+            This rebuild is paused because an embedding step ended without a
+            confirmed result. Branespace will not repeat model work
+            automatically. Cancel this rebuild to discard the unfinished index,
+            then start a fresh rebuild.
+          </UiAlert>
+        </Show>
         <Show when={live()}>
-          <IndexProgress entry={{ state: "indexing", jobId: status()?.jobId ?? null, completed: null, total: null }} />
+          <Show when={!paused()}>
+            <IndexProgress entry={{ state: "indexing", jobId: status()?.jobId ?? null, completed: null, total: null }} />
+          </Show>
           <UiAsyncButton variant="quiet"
             class="system-action profile-danger-action"
             type="button"

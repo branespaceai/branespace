@@ -292,7 +292,9 @@ async function memoryProgress(memory: MemoryRebuildOperations | undefined, previ
     if (!memory || !item.jobId || !indexRunning(item)) return item;
     try {
       const status = await memory.memoryRebuildStatus(item.jobId, { signal });
-      return { ...item, state: ["queued", "running"].includes(status.jobState) ? "indexing" : status.jobState,
+      const live = ["queued", "running"].includes(status.jobState);
+      const paused = live && status.pausedReason === "outcome_unconfirmed" && status.authorizationState === "active";
+      return { ...item, state: paused ? "outcome_unknown" : live ? "indexing" : status.jobState,
         canStart: false, inspectionUnavailable: false };
     } catch {
       return { ...item, state: "unavailable", canStart: false, inspectionUnavailable: true };
@@ -329,14 +331,15 @@ async function memoryEntries(options: Parameters<typeof createIndexingController
       }
       const jobId = preview.jobId ?? preview.latestJobId;
       const status = jobId ? await memory.memoryRebuildStatus(jobId, { signal }) : undefined;
-      const running = status && ["queued", "running"].includes(status.jobState);
+      const live = Boolean(status && ["queued", "running"].includes(status.jobState));
+      const paused = Boolean(live && status?.pausedReason === "outcome_unconfirmed" && status?.authorizationState === "active");
       const needed = preview.resultState === "ready";
       return { id, ownerPluginId: pluginId, source: `Memory · ${request.memoryScopeId}`,
         embeddingPluginId: providers.find(provider => provider.capabilityName === "model.embed" && provider.providerId === preview.targetProviderId)?.providerPluginId,
         model: preview.targetModelId, provider: preview.targetProviderId, external: preview.externalEgress,
-        state: running ? "indexing" : needed ? "needs_reindex" : preview.resultState === "compatible" ? "ready" :
+        state: paused ? "outcome_unknown" : live ? "indexing" : needed ? "needs_reindex" : preview.resultState === "compatible" ? "ready" :
           preview.resultState === "no_generation" ? "not_indexed" : preview.resultState,
-        needsReindex: needed && !running, canStart: needed && !running,
+        needsReindex: needed && !live, canStart: needed && !live,
         targetKey: JSON.stringify([preview.targetProviderId, preview.targetModelId]),
         jobId, completed: null, total: null, memory: { request, preview } };
     } catch {

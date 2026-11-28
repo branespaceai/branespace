@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -90,6 +91,7 @@ class MemoryRevectorizationStatusResponse(BaseModel):
     authorization_state: str | None
     created_at: str | None
     updated_at: str | None
+    paused_reason: Literal["outcome_unconfirmed"] | None = None
 
     @classmethod
     def from_projection(

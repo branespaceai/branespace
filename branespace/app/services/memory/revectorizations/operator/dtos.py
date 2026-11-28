@@ -61,6 +61,7 @@ _STATUS_RESULT_REASONS = {
     "unavailable": "Memory revectorization status is unavailable.",
 }
 _AUTHORIZATION_STATES = frozenset(("active", "cancel_requested", "cutover_reserved", "invalidated"))
+_PAUSED_REASONS = frozenset(("outcome_unconfirmed",))
 
 
 class _MemoryRevectorizationTargetInspectionUnavailable(RuntimeError):
@@ -158,6 +159,7 @@ class MemoryRevectorizationStatusResult:
     authorization_state: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+    paused_reason: str | None = None
 
     def __post_init__(self) -> None:
         if self.result_state not in _STATUS_RESULT_REASONS:
@@ -189,6 +191,12 @@ class MemoryRevectorizationStatusResult:
                 raise ValueError("job_state is unsupported.")
             if self.authorization_state not in _AUTHORIZATION_STATES:
                 raise ValueError("authorization_state is unsupported.")
+            if self.paused_reason is not None and (
+                self.paused_reason not in _PAUSED_REASONS
+                or self.job_state not in ("queued", "running")
+                or self.authorization_state != "active"
+            ):
+                raise ValueError("paused_reason is inconsistent with job status.")
             _require_identifier("memory_provider_id", self.memory_provider_id)
             _require_identifier(
                 "memory_provider_plugin_id",
@@ -212,7 +220,7 @@ class MemoryRevectorizationStatusResult:
             _require_bounded_text("updated_at", self.updated_at)
             return
 
-        if any(value is not None for value in projection):
+        if any(value is not None for value in projection) or self.paused_reason is not None:
             raise ValueError("non-found status cannot expose a Job projection.")
         if self.result_state == "input_invalid":
             if self.job_id is not None:

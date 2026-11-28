@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.kernel.domain.extensions.runtime import Job
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
+    MemoryRevectorizeJobMetadata,
+)
+from branespace.kernel.domain.memory.revectorization_primitives import (
+    MEMORY_REVECTORIZE_JOB_TYPE,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.events import Event
@@ -27,8 +32,42 @@ MEMORY_REVECTORIZATION_OPERATION = "memory.revectorize.v1"
 _RECONCILIATION_PAGE_SIZE = 100
 
 
+@dataclass(frozen=True, slots=True)
+class MemoryRevectorizationFailureContext:
+    """Content-free collection target projected from durable rebuild owner state."""
+
+    job_id: str
+    provider_id: str
+    plugin_id: str
+    scope_id: str
+
+
 def memory_revectorization_problem_key(job_id: str) -> str:
     return f"memory_revectorization:{job_id}"
+
+
+def memory_revectorization_status_context(
+    session,
+    failure,
+) -> MemoryRevectorizationFailureContext | None:
+    """Return collection target facts for a Memory rebuild operational warning."""
+    if getattr(failure, "operation", None) != MEMORY_REVECTORIZATION_OPERATION:
+        return None
+    try:
+        job = session.runtime.get_job(failure.scope_id)
+        if type(job) is not Job or job.job_type != MEMORY_REVECTORIZE_JOB_TYPE:
+            return None
+        metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
+        payload = metadata.payload
+        return MemoryRevectorizationFailureContext(
+            job_id=job.id,
+            provider_id=payload["provider"]["provider_id"],
+            plugin_id=payload["provider"]["provider_plugin_id"],
+            scope_id=payload["memory_scope"]["memory_scope_id"],
+        )
+    except Exception:
+        # Optional context cannot hide the recorded issue.
+        return None
 
 
 def _terminal_evidence(

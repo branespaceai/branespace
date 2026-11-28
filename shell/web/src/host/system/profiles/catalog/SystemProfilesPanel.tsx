@@ -4,7 +4,7 @@ import type { ProfileRunType } from "../configuration/ProfileWizard";
 import { createRoutingProfiles } from "../routing/RoutingProfiles";
 import { Tabs } from "@brane-uikit";
 import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
-import type { MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
+import type { MemoryCollectionNavigationTarget, MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
 import type { PluginSettingsOperations } from "../../../../contracts/plugins/pluginSettings";
 import type { ActivatedSettingsCatalog, PluginInventory } from "../../../../contracts/plugins/pluginSystem";
 import { localPluginUpdates } from "../../composition/pluginUpdateBatch";
@@ -51,7 +51,8 @@ export function SystemProfilesPanel(
     readonly onProfileDetailsClose?: () => void;
     readonly runControls?: RunRequestControlsSource;
     readonly runControlOperations?: RunControlsOperations;
-    readonly categoryRequest?: { readonly category: "run" | "contracts" };
+    readonly categoryRequest?: { readonly id?: number; readonly category: "run" | "contracts" | "memory" };
+    readonly memoryCollectionRequest?: { readonly id: number; readonly target: MemoryCollectionNavigationTarget };
     readonly onOpenRunControls?: () => void;
     readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
     readonly refreshRevision?: number;
@@ -181,6 +182,18 @@ export function SystemProfilesPanel(
         profileNames: [...(existing?.profileNames ?? []), profile.displayName],
       });
     }
+    const requested = props.memoryCollectionRequest?.target;
+    if (requested?.providerId && requested.scopeId) {
+      const requestedKey = JSON.stringify([requested.providerId, requested.scopeId]);
+      if (!values.has(requestedKey)) {
+        values.set(requestedKey, {
+          providerId: requested.providerId,
+          pluginId: requested.pluginId,
+          scopeId: requested.scopeId,
+          profileNames: [],
+        });
+      }
+    }
     return [...values.values()];
   });
   const [toolbarActionMount, setToolbarActionMount] =
@@ -280,6 +293,7 @@ export function SystemProfilesPanel(
         <Tabs.Content class="profile-category" value="memory">
           <SystemMemoryCollectionsPanel
            collections={collections()}
+           collectionRequest={props.memoryCollectionRequest}
            operations={props.memoryRebuilds}
            settings={props.pluginSettings}
            settingsCatalog={props.settingsCatalog}

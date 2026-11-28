@@ -1,7 +1,7 @@
 import { requireExactRecord, requireRecord, requireString } from "../agents/agenticProjectionValidation";
 import type {
   OperationalAction, OperationalActionResult, OperationalFailure,
-  OperationalHistoryPage, OperationalStatusSnapshot, ReportingCoverage,
+  OperationalHistoryPage, OperationalMemoryCollectionTarget, OperationalStatusSnapshot, ReportingCoverage,
 } from "./types";
 
 function integer(value: unknown, minimum = 0): number {
@@ -43,9 +43,25 @@ function action(value: unknown): OperationalAction {
   };
 }
 
+function parseNavigationTarget(value: unknown): OperationalMemoryCollectionTarget {
+  const target = requireExactRecord(value, ["kind", "provider_id", "scope_id", "job_id"]);
+  if (target.kind !== "memory_collection") {
+    throw new TypeError("Operational navigation target is invalid.");
+  }
+  return {
+    kind: "memory_collection",
+    providerId: text(target.provider_id, 255),
+    scopeId: text(target.scope_id, 255),
+    jobId: text(target.job_id, 255),
+  };
+}
+
 export function parseOperationalFailure(value: unknown): OperationalFailure {
+  const record = requireRecord(value, "Operational failure");
+  const hasNavigationTarget = Object.hasOwn(record, "navigation_target");
   const item = requireExactRecord(value, ["id", "revision", "status", "plugin_id", "operation",
-    "scope_label", "title", "detail", "first_observed_at", "last_observed_at", "actions", "pending_recovery"]);
+    "scope_label", "title", "detail", "first_observed_at", "last_observed_at", "actions", "pending_recovery",
+    ...(hasNavigationTarget ? ["navigation_target"] : [])]);
   if (item.status !== "unresolved" && item.status !== "recovering" &&
       item.status !== "outcome_unknown" && item.status !== "resolved") {
     throw new TypeError("Operational failure state is invalid.");
@@ -70,12 +86,14 @@ export function parseOperationalFailure(value: unknown): OperationalFailure {
   if (item.status === "recovering" && pendingRecovery === null) {
     throw new TypeError("Operational recovery reference is missing.");
   }
+  const navigationTarget = hasNavigationTarget ? parseNavigationTarget(item.navigation_target) : undefined;
   return {
     id: text(item.id, 255), revision, status: item.status,
     pluginId: text(item.plugin_id, 255), operation: text(item.operation, 255),
     scopeLabel: text(item.scope_label), title: text(item.title, 255), detail: text(item.detail, 2048),
     firstObservedAt: timestamp(item.first_observed_at), lastObservedAt: timestamp(item.last_observed_at), actions,
     pendingRecovery,
+    ...(navigationTarget ? { navigationTarget } : {}),
   };
 }
 

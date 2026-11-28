@@ -6,6 +6,13 @@ export interface OperationalAction {
   readonly unavailableReason: string | null;
 }
 
+export interface OperationalMemoryCollectionTarget {
+  readonly kind: "memory_collection";
+  readonly providerId: string;
+  readonly scopeId: string;
+  readonly jobId: string;
+}
+
 export interface OperationalFailure {
   readonly id: string;
   readonly revision: number;
@@ -23,6 +30,7 @@ export interface OperationalFailure {
     readonly actionId: string;
     readonly expectedRevision: number;
   } | null;
+  readonly navigationTarget?: OperationalMemoryCollectionTarget;
 }
 
 export interface OperationalStatusSnapshot {

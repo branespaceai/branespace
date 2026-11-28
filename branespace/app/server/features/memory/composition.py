@@ -290,4 +290,5 @@ def status_projection_from_result(
         authorization_state=result.authorization_state,
         created_at=result.created_at,
         updated_at=result.updated_at,
+        paused_reason=result.paused_reason,
     )

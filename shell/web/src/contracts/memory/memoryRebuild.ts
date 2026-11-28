@@ -16,10 +16,20 @@ export interface MemoryRebuildPreview {
   readonly jobState: string | null;
 }
 
+export type MemoryRebuildPausedReason = "outcome_unconfirmed";
+
 export interface MemoryRebuildStatus {
   readonly jobId: string;
   readonly jobState: string;
   readonly authorizationState: string;
+  readonly pausedReason?: MemoryRebuildPausedReason | null;
+}
+
+export interface MemoryCollectionNavigationTarget {
+  readonly pluginId: string;
+  readonly providerId?: string;
+  readonly scopeId?: string;
+  readonly jobId?: string;
 }
 
 /** Host Settings operations; never exposed through a plugin view facade. */

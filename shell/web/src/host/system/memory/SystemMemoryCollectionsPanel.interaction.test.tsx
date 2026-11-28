@@ -240,3 +240,124 @@ test("ambiguous embedding selector schemas do not allow a guessed settings write
     }),
   ).toBeUndefined();
 });
+
+test("paused rebuild explains why it stopped, refreshes after cancel, and allows starting a fresh rebuild", async () => {
+  const FRESH_JOB = "11111111-2222-4333-8444-555555555555";
+  const onChanged = vi.fn();
+  const operations: MemoryRebuildOperations = {
+    previewMemoryRebuild: vi.fn().mockResolvedValue({ ...preview, latestJobId: JOB }),
+    startMemoryRebuild: vi.fn().mockResolvedValue({
+      ...preview,
+      resultState: "queued",
+      jobId: FRESH_JOB,
+      jobState: "queued",
+    }),
+    memoryRebuildStatus: vi.fn().mockResolvedValue({
+      jobId: JOB,
+      jobState: "running",
+      authorizationState: "active",
+      pausedReason: "outcome_unconfirmed",
+    }),
+    cancelMemoryRebuild: vi.fn().mockResolvedValue(undefined),
+  };
+  const settings: PluginSettingsOperations = {
+    listPluginSettings: vi
+      .fn()
+      .mockResolvedValue({ limit: 100, returnedCount: 1, snapshots: [saved] }),
+    replacePluginSettings: vi.fn().mockResolvedValue(saved),
+  };
+  const container = document.createElement("div");
+  document.body.append(container);
+  dispose = render(
+    () => (
+      <SystemMemoryCollectionsPanel
+        collections={[
+          {
+            pluginId: "memory.plugin",
+            providerId: "memory.rebuild",
+            scopeId: "default",
+            profileNames: ["Default agent"],
+          },
+          {
+            pluginId: "memory.plugin",
+            providerId: "memory.rebuild",
+            scopeId: "research",
+            profileNames: ["Research agent"],
+          },
+        ]}
+        collectionRequest={{
+          id: 1,
+          target: {
+            pluginId: "memory.plugin",
+            providerId: "memory.rebuild",
+            scopeId: "research",
+            jobId: JOB,
+          },
+        }}
+        operations={operations}
+        settings={settings}
+        embeddingProfiles={[]}
+        onChanged={onChanged}
+      />
+    ),
+    container,
+  );
+
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Rebuild: paused (embedding outcome unconfirmed)."),
+  );
+  expect(operations.previewMemoryRebuild).toHaveBeenCalledWith({
+    memoryProviderId: "memory.rebuild",
+    memoryScopeId: "research",
+    expectedSettingsRevision: "revision-1",
+  });
+  expect(container.textContent).toContain("will not repeat model work automatically");
+  expect(container.querySelector('[role="progressbar"]')).toBeNull();
+  expect(container.textContent).not.toContain("Approve and rebuild collection");
+
+  vi.mocked(operations.memoryRebuildStatus).mockResolvedValueOnce({
+    jobId: JOB,
+    jobState: "cancelled",
+    authorizationState: "invalidated",
+    pausedReason: null,
+  });
+  vi.mocked(operations.previewMemoryRebuild).mockResolvedValueOnce({
+    ...preview,
+    latestJobId: JOB,
+  });
+
+  button("Cancel rebuild").click();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Approve and rebuild collection"),
+  );
+  expect(operations.cancelMemoryRebuild).toHaveBeenCalledWith(JOB, expect.any(String));
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain("Rebuild: cancelled.");
+
+  vi.mocked(operations.memoryRebuildStatus).mockResolvedValueOnce({
+    jobId: FRESH_JOB,
+    jobState: "completed",
+    authorizationState: "invalidated",
+    pausedReason: null,
+  });
+  vi.mocked(operations.previewMemoryRebuild).mockResolvedValueOnce({
+    ...preview,
+    resultState: "compatible",
+    sourceModelId: "new",
+    latestJobId: FRESH_JOB,
+  });
+
+  button("Approve and rebuild collection").click();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("no rebuild is needed"),
+  );
+  expect(operations.startMemoryRebuild).toHaveBeenCalledWith({
+    memoryProviderId: "memory.rebuild",
+    memoryScopeId: "research",
+    expectedSettingsRevision: "revision-1",
+    approvalDigest: DIGEST,
+    actionId: expect.any(String),
+  });
+  expect(container.textContent).toContain("Rebuild: completed.");
+  expect(onChanged).toHaveBeenCalledTimes(2);
+});

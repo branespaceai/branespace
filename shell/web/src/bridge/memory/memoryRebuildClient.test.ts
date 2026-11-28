@@ -90,3 +90,29 @@ test("start carries exact approval and the caller's retry identity", async () =>
     }),
   );
 });
+
+test("status reads paused_reason and rejects unknown pause codes", async () => {
+  const jobId = "a3ece614-f3eb-4321-a8be-291de06771d9";
+  const get = vi.fn().mockResolvedValue({
+    result_state: "found",
+    job_id: jobId,
+    job_state: "running",
+    authorization_state: "active",
+    paused_reason: "outcome_unconfirmed",
+  });
+  const client = createMemoryRebuildOperations({ get } as unknown as TrustedRouteClient);
+  expect(await client.memoryRebuildStatus(jobId)).toEqual({
+    jobId,
+    jobState: "running",
+    authorizationState: "active",
+    pausedReason: "outcome_unconfirmed",
+  });
+  get.mockResolvedValue({
+    result_state: "found",
+    job_id: jobId,
+    job_state: "running",
+    authorization_state: "active",
+    paused_reason: "raw_private_reason",
+  });
+  await expect(client.memoryRebuildStatus(jobId)).rejects.toThrow("unavailable");
+});

@@ -132,4 +132,36 @@ describe("operational status transport", () => {
     await expect(operations.requestOperationalRecovery({ failureId: failure.id, actionId: "retry",
       requestId: "saved-request", expectedRevision: 1 })).rejects.toBeInstanceOf(TypeError);
   });
+
+  test("admits an exact memory collection navigation target and rejects malformed targets", async () => {
+    const { get, operations } = setup();
+    const target = {
+      kind: "memory_collection",
+      provider_id: "memory.rebuild",
+      scope_id: "research",
+      job_id: "d2712d08-83bb-4c7e-92a4-b22d04b495c9",
+    };
+    get.mockResolvedValue({
+      ...status,
+      failures: [{ ...failure, status: "outcome_unknown", navigation_target: target }],
+    });
+    const result = await operations.readOperationalStatus();
+    expect(result.failures[0]?.navigationTarget).toEqual({
+      kind: "memory_collection",
+      providerId: "memory.rebuild",
+      scopeId: "research",
+      jobId: "d2712d08-83bb-4c7e-92a4-b22d04b495c9",
+    });
+    for (const invalid of [
+      { ...target, kind: "other" },
+      { ...target, extra: true },
+      { kind: "memory_collection", provider_id: "memory.rebuild" },
+    ]) {
+      get.mockResolvedValue({
+        ...status,
+        failures: [{ ...failure, status: "outcome_unknown", navigation_target: invalid }],
+      });
+      await expect(operations.readOperationalStatus()).rejects.toBeInstanceOf(TypeError);
+    }
+  });
 });

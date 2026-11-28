@@ -57,7 +57,7 @@ export function FailureRow(props: {
           />
         </Show>
         <For each={props.failure.actions}>{(action) => {
-          if (action.kind === "settings" && action.id === "open_profiles") {
+          if (action.kind === "settings" && (action.id === "open_profiles" || action.id === "open_memory_collection")) {
             return <Button variant="quiet" size="small" disabled={props.unavailable || !action.available}
               onClick={() => props.onAction(action)}>{action.label}</Button>;
           }

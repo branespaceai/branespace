@@ -14,6 +14,10 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     ResolvedConnectionType,
     resolve_activated_connection_type,
 )
+from branespace.app.services.operational_failures.memory_revectorization import (
+    MEMORY_REVECTORIZATION_OPERATION,
+    memory_revectorization_problem_key,
+)
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -104,7 +108,16 @@ def get_memory_revectorization_status(
                     job_id=exact_job_id,
                 )
             authorization_record = session.memory_authorizations.get(exact_job_id)
-            return project_memory_revectorization_status(job, authorization_record)
+            paused_reason = _read_paused_reason(
+                session,
+                job=job,
+                authorization_record=authorization_record,
+            )
+            return project_memory_revectorization_status(
+                job,
+                authorization_record,
+                paused_reason=paused_reason,
+            )
 
     except (
         MemoryRevectorizationValidationError,
@@ -129,6 +142,8 @@ def get_memory_revectorization_status(
 def project_memory_revectorization_status(
     job: Job,
     authorization_record: MemoryRevectorizeJobAuthorizationRecord | None,
+    *,
+    paused_reason: str | None = None,
 ) -> MemoryRevectorizationStatusResult:
     """Project exact owner evidence supplied by a caller's coherent read snapshot."""
     metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
@@ -155,7 +170,34 @@ def project_memory_revectorization_status(
         authorization_state=authorization_record.state.value,
         created_at=job.created_at,
         updated_at=job.updated_at,
+        paused_reason=paused_reason,
     )
+
+
+def _read_paused_reason(
+    session,
+    *,
+    job: Job,
+    authorization_record: MemoryRevectorizeJobAuthorizationRecord | None,
+) -> str | None:
+    if (
+        job.state not in _LIVE_JOB_STATES
+        or authorization_record is None
+        or authorization_record.state is not MemoryRevectorizeJobAuthorizationState.ACTIVE
+    ):
+        return None
+    operational_failures = getattr(session, "operational_failures", None)
+    if operational_failures is None:
+        return None
+    active = operational_failures.get_active(memory_revectorization_problem_key(job.id))
+    if (
+        active is not None
+        and active.active
+        and active.operation == MEMORY_REVECTORIZATION_OPERATION
+        and active.outcome == "outcome_unknown"
+    ):
+        return "outcome_unconfirmed"
+    return None
 
 
 def _require_exact_status_evidence(

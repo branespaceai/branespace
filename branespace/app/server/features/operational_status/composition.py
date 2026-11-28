@@ -9,6 +9,8 @@ from branespace.app.services.agents.tools.native.check_reporting import (
     reconcile_compatibility_check_warnings,
 )
 from branespace.app.services.operational_failures.memory_revectorization import (
+    MEMORY_REVECTORIZATION_OPERATION,
+    memory_revectorization_status_context,
     reconcile_existing_memory_revectorization_failures,
 )
 from branespace.app.services.operational_failures.native_cleanup import (
@@ -136,6 +138,17 @@ def _binding_unavailable(action, owner, runtime):
 
 
 def _observation_detail(operation, diagnostic_code, outcome):
+    if operation == MEMORY_REVECTORIZATION_OPERATION:
+        if outcome == "outcome_unknown":
+            return (
+                "An embedding step ended without a confirmed result, so this rebuild is paused "
+                "to avoid repeating model work. Open the affected collection to cancel it and "
+                "start a fresh rebuild."
+            )
+        return (
+            "A Memory collection rebuild could not complete. Open the affected collection to "
+            "review its status."
+        )
     if diagnostic_code == "operation_failed" and outcome == "outcome_unknown":
         if operation == "model.embed":
             return (
@@ -189,6 +202,8 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         else _observation_detail(failure.operation, failure.diagnostic_code, failure.outcome)
     )
     check = check_status_context(owner.session, failure)
+    memory_rebuild = memory_revectorization_status_context(owner.session, failure)
+    is_memory_rebuild = failure.operation == MEMORY_REVECTORIZATION_OPERATION
     choose_model = (
         check is not None and failure.diagnostic_code == "resource_unavailable" and not unknown
     )
@@ -237,6 +252,11 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
             navigation = (("view_plugin", "View plugin", "plugin"),)
     if choose_model:
         navigation = (("open_profiles", "Open profiles", "settings"), *navigation[:1])
+    elif memory_rebuild is not None and unavailable is None:
+        navigation = (
+            ("open_memory_collection", "Open Memory collection", "settings"),
+            *navigation,
+        )
     actions.extend(
         {
             "id": action_id,
@@ -249,7 +269,7 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
     )
     cleanup = failure.operation == CLEANUP_OPERATION
     indexing = failure.operation == "relevance.projection.host_local.v1"
-    return {
+    view = {
         "id": failure.failure_id,
         "revision": failure.revision,
         "status": "resolved"
@@ -259,6 +279,10 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         "operation": failure.operation,
         "scope_label": check[1]
         if check
+        else f"Memory collection · {memory_rebuild.scope_id}"
+        if memory_rebuild
+        else "Memory collection"
+        if is_memory_rebuild
         else "Index storage"
         if cleanup
         else "Related items"
@@ -266,6 +290,10 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         else "Affected operation",
         "title": f"{check[0]} compatibility check"
         if check
+        else "Memory collection rebuild paused"
+        if is_memory_rebuild and unknown
+        else "Memory collection rebuild unavailable"
+        if is_memory_rebuild
         else "Unused index cleanup needs attention"
         if cleanup
         else "Related-item query outcome unconfirmed"
@@ -283,6 +311,14 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         "actions": actions if failure.active else [],
         "pending_recovery": pending_recovery,
     }
+    if memory_rebuild is not None:
+        view["navigation_target"] = {
+            "kind": "memory_collection",
+            "provider_id": memory_rebuild.provider_id,
+            "scope_id": memory_rebuild.scope_id,
+            "job_id": memory_rebuild.job_id,
+        }
+    return view
 
 
 def _history_item(event, session):

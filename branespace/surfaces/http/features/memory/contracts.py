@@ -63,6 +63,7 @@ class MemoryRevectorizationStatusProjection:
     authorization_state: str | None
     created_at: str | None
     updated_at: str | None
+    paused_reason: str | None = None
 
 
 class MemoryRevectorizationEndpoint(Protocol):

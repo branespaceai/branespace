@@ -85,10 +85,19 @@ export function createMemoryRebuildOperations(
       ) {
         throw new TypeError("Memory rebuild status is unavailable.");
       }
+      const pausedReason = value.paused_reason;
+      if (
+        pausedReason !== undefined &&
+        pausedReason !== null &&
+        pausedReason !== "outcome_unconfirmed"
+      ) {
+        throw new TypeError("Memory rebuild status is unavailable.");
+      }
       return {
         jobId: id,
         jobState: String(value.job_state),
         authorizationState: String(value.authorization_state),
+        pausedReason: pausedReason === "outcome_unconfirmed" ? "outcome_unconfirmed" : null,
       };
     },
     async cancelMemoryRebuild(jobId, actionId) {
