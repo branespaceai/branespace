@@ -27,6 +27,7 @@ import {
 } from "../../../../contracts/functionTools/functionTools";
 import { FunctionToolProfileEditor } from "./FunctionToolProfileEditor";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
+import type { ModelCheckOperations } from "../modelCheck/FunctionModelCheck";
 
 export const COMPACTION_PROVIDER = {
   providerId: "fixture.compaction.default", providerPluginId: "fixture.compaction",
@@ -44,7 +45,7 @@ export const COMPACTION_SELECTION = {
 
 export const disposers: (() => void)[] = [];
 
-export function fixture(preset?: FunctionToolProfile, oauth = false, fromConnection = false) {
+export function fixture(preset?: FunctionToolProfile, oauth = false, fromConnection = false, modelCheck?: ModelCheckOperations) {
   const profiles = {
     listFunctionToolLeafDependents: vi.fn(),
     listFunctionToolProfiles: vi.fn(),
@@ -188,7 +189,9 @@ export function fixture(preset?: FunctionToolProfile, oauth = false, fromConnect
           toolConnection={fromConnection ? { sourceId: SOURCE, connectionId: CONNECTION } : undefined}
           reviewPermissionsAfterSave={fromConnection}
           services={services()}
-          providers={COMPACTION_CATALOG}
+          nativeToolOperations={modelCheck}
+          providers={modelCheck ? { ...COMPACTION_CATALOG, modelProviders: CHOICES.modelOptions.map(p =>
+            ({ providerId: p.providerId, providerPluginId: p.providerPluginId, capabilityName: "model.infer", riskClass: "high" })) } : COMPACTION_CATALOG}
           onSaved={saved}
           onInspectSaved={inspect}
           onBusyChange={busy}

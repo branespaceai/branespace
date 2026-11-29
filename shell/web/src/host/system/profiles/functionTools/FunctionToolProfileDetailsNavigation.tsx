@@ -25,7 +25,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
   readonly operations: FunctionToolProfileOperations | undefined;
   readonly grants: FunctionToolGrantOperations | undefined;
   readonly services?: FunctionToolProfileServices;
-  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility" | "profileReasoning">;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility" | "reviewFunctionModel" | "checkFunctionModel" | "profileReasoning">;
   readonly providers?: AgenticProviderCatalog;
   readonly memoryManagement?: ProfileMemoryManagement;
   readonly onSaved?: (profile: FunctionToolProfile) => void;

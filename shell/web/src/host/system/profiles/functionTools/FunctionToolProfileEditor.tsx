@@ -47,13 +47,14 @@ import { UiAlert } from "../../../ui/UiPrimitives";
 import { ProfileToolRow } from "../configuration/ProfileToolRow";
 import { NativeToolFields, nativeToolBindings, nativeToolLabel } from "../nativeTools/NativeToolFields";
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
+import { FunctionModelCheck, type ModelCheckOperations } from "../modelCheck/FunctionModelCheck";
 import { FunctionToolChangeReview } from "./FunctionToolChangeReview";
 import { defaultToolInputModes, functionToolInputLabel, functionToolInputOptions, toolModelsForAgent } from "../configuration/functionToolInputSupport";
 
 export function FunctionToolProfileEditor(props: {
   readonly preset?: FunctionToolProfile;
   readonly services: FunctionToolProfileServices | undefined;
-  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility"> & ModelCheckOperations;
   readonly providers: AgenticProviderCatalog | undefined;
   readonly onSaved: (profile: FunctionToolProfile) => void;
   readonly onInspectSaved: () => void;
@@ -78,6 +79,7 @@ export function FunctionToolProfileEditor(props: {
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
   const [nativeBusy, setNativeBusy] = createSignal(false);
   const [nativeWorking, setNativeWorking] = createSignal(false);
+  const [modelCheckWorking, setModelCheckWorking] = createSignal(false);
   const [nativeIssue, setNativeIssue] = createSignal<{ message: string; open(): void }>();
   const nativeRequestBusy = nativeWorking;
   const savedMode = props.preset?.executionProfile;
@@ -221,7 +223,7 @@ export function FunctionToolProfileEditor(props: {
       memoryReady() &&
       selected().every((item) => item.current),
   );
-  createEffect(() => props.onBusyChange?.(busy() || catalogBusy() || nativeRequestBusy()));
+  createEffect(() => props.onBusyChange?.(busy() || catalogBusy() || nativeRequestBusy() || modelCheckWorking()));
   createEffect(() => {
     if (!catalogBusy()) return;
     toolsRead?.abort();
@@ -551,7 +553,7 @@ export function FunctionToolProfileEditor(props: {
         if (value === "tools" && appsVisited() && !options()) void loadTools();
       }}
       editing={!!props.preset}
-      busy={busy() || catalogBusy() || nativeRequestBusy() || choicesLoading() || toolsLoading()}
+      busy={busy() || catalogBusy() || nativeRequestBusy() || modelCheckWorking() || choicesLoading() || toolsLoading()}
       canFinish={canSave()}
       finishLabel={props.reviewPermissionsAfterSave ? "Save and review permissions" : undefined}
       onFinish={() => void save()}
@@ -628,6 +630,10 @@ export function FunctionToolProfileEditor(props: {
         </div>
         <ProfileFetchButton label="Refresh compatible choices" busy={choicesLoading()} disabled={disabled() || catalogBusy() || !modesToRead().length}
           onClick={() => void loadChoices()} />
+        <Show when={step() === "model" && props.nativeToolOperations?.reviewFunctionModel && props.nativeToolOperations?.checkFunctionModel && props.providers?.modelProviders.length}>
+          <FunctionModelCheck operations={props.nativeToolOperations!} providers={props.providers!.modelProviders} profile={profile()}
+            disabled={disabled() || catalogBusy() || choicesLoading()} onWorking={setModelCheckWorking} onSupported={() => void loadChoices()} />
+        </Show>
         <Show when={!setupFileInput}><p class="profile-wizard__hint">Remote models receive the context needed for your request. Manage saved provider credentials in Connections.</p></Show>
       </section>
       <section hidden={step() !== "memory"}>

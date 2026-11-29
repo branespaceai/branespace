@@ -304,6 +304,18 @@ export type NativeToolSelection = Pick<NativeToolOption, "capabilityName" | "pro
 
 export type NativeToolCompatibilityState = "supported" | "not_confirmed" | "outcome_unknown" | "unavailable" | "access_denied";
 
+export interface FunctionModelTarget {
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly modelId: string;
+  readonly contractId: import("../functionTools/functionTools").FunctionToolOptions["modelContractId"];
+}
+
+export interface FunctionModelReview extends FunctionModelTarget {
+  readonly connectionId: string;
+  readonly scopeDigest: string;
+}
+
 export const reasoningLevels = ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ReasoningEffort = typeof reasoningLevels[number];
 export interface ProfileReasoningScope {
@@ -317,6 +329,13 @@ export interface ProfileReasoningOperations {
 }
 
 export interface OnboardingOperations {
+  reviewFunctionModel?(input: FunctionModelTarget & { signal?: AbortSignal }): Promise<FunctionModelReview>;
+  checkFunctionModel?(input: FunctionModelTarget & {
+    readonly operationId: string;
+    readonly expectedScopeDigest: string;
+    readonly allowBillableCheck: true;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly operationId: string; readonly state: NativeToolCompatibilityState }>;
   readonly profileReasoning?: ProfileReasoningOperations;
   readonly runtimeSetup?: RuntimeSetupOperations;
   listNativeToolOptions?(options?: { signal?: AbortSignal; cursor?: string | null; selections?: readonly NativeToolSelection[] }): Promise<NativeToolOptionsPage>;

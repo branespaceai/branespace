@@ -24,6 +24,42 @@ function client(value: unknown) {
   } satisfies TrustedRouteClient;
 }
 
+describe("reviewed function-model checks", () => {
+  const target = { providerId: "model.primary", providerPluginId: "fixture.provider", modelId: "exact/model",
+    contractId: "model.infer.contextual_tools.v2" as const };
+  const coordinates = { provider_id: target.providerId, provider_plugin_id: target.providerPluginId,
+    model_id: target.modelId, contract_id: target.contractId };
+  const response = { ...coordinates, capability_name: "model.infer", connection_id: "my-route", scope_digest: catalogDigest };
+  const consent = { ...target, operationId: "fcd9187c-6830-48ce-a177-112233445566", expectedScopeDigest: catalogDigest, allowBillableCheck: true as const };
+
+  test("reviews the exact route locally and rejects a substituted model or contract", async () => {
+    const transport = client(response);
+    const ops = createOnboardingOperations(transport);
+    await expect(ops.reviewFunctionModel!(target)).resolves.toMatchObject({ ...target, connectionId: "my-route", scopeDigest: catalogDigest });
+    expect(transport.post).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/function-models/review", expect.objectContaining({ body: coordinates }));
+    for (const mismatch of [{ model_id: "another" }, { contract_id: "model.infer.tools.v1" }, { scope_digest: "missing" }]) {
+      transport.post.mockResolvedValueOnce({ ...response, ...mismatch });
+      await expect(ops.reviewFunctionModel!(target)).rejects.toThrow();
+    }
+    await expect(ops.reviewFunctionModel!({ ...target, modelId: "*" })).rejects.toThrow();
+    expect(transport.post).toHaveBeenCalledTimes(4);
+  });
+  test("requires explicit consent and verifies the one-shot check receipt", async () => {
+    const transport = client({ schema_version: 1, operation_id: consent.operationId, state: "supported" });
+    const ops = createOnboardingOperations(transport);
+    await expect(ops.checkFunctionModel!({ ...consent, allowBillableCheck: false as never })).rejects.toThrow();
+    await expect(ops.checkFunctionModel!({ ...consent, expectedScopeDigest: "changed" })).rejects.toThrow();
+    expect(transport.post).not.toHaveBeenCalled();
+    await expect(ops.checkFunctionModel!(consent)).resolves.toEqual({ operationId: consent.operationId, state: "supported" });
+    expect(transport.post).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/function-models/check", expect.objectContaining({
+      body: { ...coordinates, operation_id: consent.operationId, expected_scope_digest: catalogDigest, allow_billable_check: true },
+    }));
+    transport.post.mockResolvedValueOnce({ schema_version: 1, operation_id: "different", state: "supported" });
+    await expect(ops.checkFunctionModel!(consent)).rejects.toThrow();
+    expect(transport.post).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("native image and web role options", () => {
   test("queries only the saved native model and rejects substitutions", async () => {
     const selections = [{ capabilityName: "image.generate" as const, providerId: image.provider_id,

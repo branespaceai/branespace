@@ -1,6 +1,7 @@
 import type { RuntimeSetupPlan, RuntimeSetupStatus, RuntimeSetupOperations } from "../../contracts/onboarding/runtimeSetup";
 import type {
   ConnectionOnboardingInput,
+  FunctionModelTarget,
   EmbeddingTargetPresetCreateInput,
   NativeToolOption,
   NativeToolOptionsPage,
@@ -54,6 +55,28 @@ function nativeToolOperationId(value: unknown): string {
   return value;
 }
 
+function modelCheckTarget(input: FunctionModelTarget) {
+  if (!["model.infer.tools.v1", "model.infer.contextual_tools.v1", "model.infer.contextual_tools.v2",
+    "model.infer.contextual_tools.v3", "model.infer.contextual_tools.v4"].includes(input.contractId) ||
+    /[\u0000-\u001f*]/u.test(input.modelId)) throw new TypeError("An exact function-tool model is required.");
+  return { provider_id: nativeToolIdentifier(input.providerId), provider_plugin_id: nativeToolIdentifier(input.providerPluginId),
+    model_id: nativeToolIdentifier(input.modelId), contract_id: input.contractId };
+}
+
+function checkScopeDigest(value: unknown): string {
+  if (typeof value !== "string" || !/^sha256:[0-9a-f]{64}$/.test(value)) throw new TypeError("A reviewed check scope is required.");
+  return value;
+}
+
+function checkReceipt(value: unknown, operationId: string) {
+  const response = exactRecord(value, ["schema_version", "operation_id", "state"], "Model check response is invalid.");
+  if (response.schema_version !== 1 || response.operation_id !== operationId ||
+    !["supported", "not_confirmed", "outcome_unknown", "unavailable", "access_denied"].includes(response.state as string)) {
+    throw new TypeError("Model check response is invalid.");
+  }
+  return Object.freeze({ operationId, state: response.state as NativeToolCompatibilityState });
+}
+
 function nativeToolCursor(value: unknown): { value: string; digest: string; offset: number } {
   const match = typeof value === "string" && /^(sha256:[0-9a-f]{64}):([1-9][0-9]{0,9})$/.exec(value);
   const offset = match ? Number(match[2]) : 0;
@@ -69,6 +92,27 @@ export function createOnboardingOperations(
   return Object.freeze({
     runtimeSetup: runtimeSetupOperations(client),
     profileReasoning: profileReasoningOperations(client),
+    async reviewFunctionModel(input: FunctionModelTarget & { signal?: AbortSignal }) {
+      const target = modelCheckTarget(input);
+      const response = exactRecord(await client.post("/api/v1/onboarding/function-models/review", {
+        body: target, signal: input.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+      }), ["capability_name", ...Object.keys(target), "connection_id", "scope_digest"], "Model review is invalid.");
+      if (response.capability_name !== "model.infer" || Object.entries(target).some(([key, value]) => response[key] !== value)) {
+        throw new TypeError("The reviewed model changed.");
+      }
+      return Object.freeze({ providerId: input.providerId, providerPluginId: input.providerPluginId,
+        modelId: input.modelId, contractId: input.contractId, connectionId: nativeToolIdentifier(response.connection_id),
+        scopeDigest: checkScopeDigest(response.scope_digest) });
+    },
+    async checkFunctionModel(input: Parameters<NonNullable<OnboardingOperations["checkFunctionModel"]>>[0]) {
+      if (input.allowBillableCheck !== true) throw new TypeError("Explicit model check consent is required.");
+      const operationId = nativeToolOperationId(input.operationId);
+      const value = await client.post("/api/v1/onboarding/function-models/check", {
+        body: { ...modelCheckTarget(input), operation_id: operationId, expected_scope_digest: checkScopeDigest(input.expectedScopeDigest),
+          allow_billable_check: true }, signal: input.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+      });
+      return checkReceipt(value, operationId);
+    },
     async listNativeToolOptions(options: NonNullable<Parameters<NonNullable<OnboardingOperations["listNativeToolOptions"]>>[0]> = {}): Promise<NativeToolOptionsPage> {
       const requested = options.cursor == null ? null : nativeToolCursor(options.cursor);
       const selections = options.selections?.map(item => ({
@@ -166,12 +210,7 @@ export function createOnboardingOperations(
           model_id: nativeToolIdentifier(input.modelId), allow_billable_check: true },
         signal: input.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
       });
-      const response = exactRecord(value, ["schema_version", "operation_id", "state"], "Native tool check response is invalid.");
-      if (response.schema_version !== 1 || response.operation_id !== operationId ||
-        !["supported", "not_confirmed", "outcome_unknown", "unavailable", "access_denied"].includes(response.state as string)) {
-        throw new TypeError("Native tool check response is invalid.");
-      }
-      return Object.freeze({ operationId, state: response.state as NativeToolCompatibilityState });
+      return checkReceipt(value, operationId);
     },
     async inspectOnboarding(options: { signal?: AbortSignal } = {}) {
       return parseOnboarding(
