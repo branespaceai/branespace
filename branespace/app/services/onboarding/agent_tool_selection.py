@@ -19,10 +19,6 @@ from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CA
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 
-class StandardAgentToolSelectionAmbiguous(RuntimeError):
-    """Raised when automatic selection cannot prove one exact tool route."""
-
-
 def resolve_standard_agent_tool_selections(
     *,
     home: Path | None,
@@ -75,9 +71,7 @@ def resolve_standard_agent_tool_selections(
             is not None
         )
         if len(provider_owned_available) > 1:
-            raise StandardAgentToolSelectionAmbiguous(
-                f"standard {capability_name} provider selection is ambiguous."
-            )
+            continue
         if provider_owned_available:
             selected = provider_owned_available[0]
             selections[f"{prefix}_provider_id"] = selected.provider_id
@@ -99,11 +93,7 @@ def resolve_standard_agent_tool_selections(
                 vault=vault,
             )
         )
-        if len(independent_available) > 1:
-            raise StandardAgentToolSelectionAmbiguous(
-                f"standard {capability_name} provider selection is ambiguous."
-            )
-        if independent_available:
+        if len(independent_available) == 1:
             selected, option = independent_available[0]
             selections[f"{prefix}_provider_id"] = selected.provider_id
             selections[f"{prefix}_provider_plugin_id"] = selected.provider_plugin_id
@@ -111,7 +101,4 @@ def resolve_standard_agent_tool_selections(
     return selections
 
 
-__all__ = [
-    "StandardAgentToolSelectionAmbiguous",
-    "resolve_standard_agent_tool_selections",
-]
+__all__ = ["resolve_standard_agent_tool_selections"]

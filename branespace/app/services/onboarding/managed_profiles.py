@@ -53,10 +53,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
 
-from .agent_tool_selection import (
-    StandardAgentToolSelectionAmbiguous,
-    resolve_standard_agent_tool_selections,
-)
+from .agent_tool_selection import resolve_standard_agent_tool_selections
 from .dtos import (
     OnboardingEmbeddingPresetPlanResult,
     OnboardingInferencePresetPlanResult,
@@ -312,10 +309,10 @@ def _ensure_standard_sequential_preset(
             failure_code="runtime_composition_unavailable",
         )
 
-    tool_selections = _standard_agent_tool_selections(
+    tool_selections = resolve_standard_agent_tool_selections(
         home=home,
-        roots=roots,
-        plan=plan,
+        plugin_source_roots=roots,
+        model_provider_plugin_id=plan.inference_preset.model_provider_plugin_id,
         model_id=model.model_id,
         mounted_runtime=mounted_runtime,
     )
@@ -489,26 +486,3 @@ def _resolve_managed_v4_computer_selection_from_lineage(
         )
     except LegacyV4ComputerSelectionLineageUnavailable:
         return None
-
-
-def _standard_agent_tool_selections(
-    *,
-    home: Path | None,
-    roots: tuple[Path, ...],
-    plan: OnboardingPlanResult,
-    model_id: str,
-    mounted_runtime: MountedPluginRuntime,
-) -> dict[str, str | None]:
-    try:
-        return resolve_standard_agent_tool_selections(
-            home=home,
-            plugin_source_roots=roots,
-            mounted_runtime=mounted_runtime,
-            model_provider_plugin_id=plan.inference_preset.model_provider_plugin_id,
-            model_id=model_id,
-        )
-    except StandardAgentToolSelectionAmbiguous as exc:
-        raise OnboardingCommandError(
-            "standard agent tool composition is ambiguous.",
-            failure_code="runtime_composition_unavailable",
-        ) from exc

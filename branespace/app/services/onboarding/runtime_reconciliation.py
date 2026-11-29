@@ -80,10 +80,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
-from .agent_tool_selection import (
-    StandardAgentToolSelectionAmbiguous,
-    resolve_standard_agent_tool_selections,
-)
+from .agent_tool_selection import resolve_standard_agent_tool_selections
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     DEFAULT_MEMORY_SCOPE_ID,
@@ -405,17 +402,14 @@ def _reconcile_standard_sequential_preset_resource_state(
     if sequential.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
         return "blocked"
     roots = tuple(Path(root) for root in plugin_source_roots)
-    try:
-        tool_selections = resolve_standard_agent_tool_selections(
-            home=home,
-            plugin_source_roots=roots,
-            mounted_runtime=mounted_runtime,
-            model_provider_plugin_id=inference.model_provider_plugin_id,
-            model_id=inference.model_id,
-            vault=vault,
-        )
-    except StandardAgentToolSelectionAmbiguous:
-        return "blocked"
+    tool_selections = resolve_standard_agent_tool_selections(
+        home=home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted_runtime,
+        model_provider_plugin_id=inference.model_provider_plugin_id,
+        model_id=inference.model_id,
+        vault=vault,
+    )
     if not _is_standard_default(
         sequential=sequential,
         inference=inference,

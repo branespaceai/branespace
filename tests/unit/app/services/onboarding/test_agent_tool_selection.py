@@ -8,7 +8,6 @@ from branespace.app.services.extensions.runtime.facets.agent_tool_facets import 
     AgentToolProviderAuthorityDescriptor,
 )
 from branespace.app.services.onboarding.agent_tool_selection import (
-    StandardAgentToolSelectionAmbiguous,
     resolve_standard_agent_tool_selections,
 )
 
@@ -137,7 +136,7 @@ class StandardAgentToolSelectionTests(TestCase):
         self.assertIsNone(selections["web_search_provider_plugin_id"])
         self.assertIsNone(selections["web_search_model_id"])
 
-    def test_rejects_ambiguous_independent_tool_targets(self) -> None:
+    def test_omits_ambiguous_independent_tool_targets(self) -> None:
         runtime = _runtime(
             _authority(
                 provider_id="example.search.brave.web",
@@ -159,9 +158,8 @@ class StandardAgentToolSelectionTests(TestCase):
                 f"{MODULE}.list_available_agent_tool_provider_options",
                 return_value=options,
             ),
-            self.assertRaises(StandardAgentToolSelectionAmbiguous),
         ):
-            resolve_standard_agent_tool_selections(
+            selections = resolve_standard_agent_tool_selections(
                 home=None,
                 plugin_source_roots=(),
                 mounted_runtime=runtime,
@@ -169,7 +167,9 @@ class StandardAgentToolSelectionTests(TestCase):
                 model_id="qwen3:8b",
             )
 
-    def test_rejects_ambiguous_available_provider_owned_routes(self) -> None:
+        self.assertIsNone(selections["web_search_provider_id"])
+
+    def test_omits_ambiguous_available_provider_owned_routes(self) -> None:
         plugin_id = "example.provider.native"
         runtime = _runtime(
             _authority(
@@ -189,15 +189,43 @@ class StandardAgentToolSelectionTests(TestCase):
                 f"{MODULE}.resolve_agent_tool_provider_option",
                 return_value=SimpleNamespace(),
             ),
-            self.assertRaises(StandardAgentToolSelectionAmbiguous),
         ):
-            resolve_standard_agent_tool_selections(
+            selections = resolve_standard_agent_tool_selections(
                 home=None,
                 plugin_source_roots=(),
                 mounted_runtime=runtime,
                 model_provider_plugin_id=plugin_id,
                 model_id="native-model-v1",
             )
+
+        self.assertIsNone(selections["image_generation_provider_id"])
+
+    def test_two_search_providers_leave_the_independent_image_role_available(self) -> None:
+        authorities = tuple(
+            _authority(
+                provider_id=f"example.{name}.tool",
+                provider_plugin_id=f"example.{name}",
+                capability_name=capability,
+            )
+            for name, capability in (
+                ("search_a", "web.search"),
+                ("search_b", "web.search"),
+                ("image", "image.generate"),
+            )
+        )
+        with patch(
+            f"{MODULE}.list_available_agent_tool_provider_options",
+            return_value=(SimpleNamespace(option=SimpleNamespace(model_id="ready")),),
+        ):
+            selections = resolve_standard_agent_tool_selections(
+                home=None,
+                plugin_source_roots=(),
+                mounted_runtime=_runtime(*authorities),
+                model_provider_plugin_id="example.model",
+                model_id="chat",
+            )
+        self.assertIsNone(selections["web_search_provider_id"])
+        self.assertEqual(selections["image_generation_provider_id"], "example.image.tool")
 
 
 def _authority(

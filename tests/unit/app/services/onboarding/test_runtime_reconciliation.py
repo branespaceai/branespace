@@ -15,9 +15,6 @@ from branespace.app.services.extensions.management.settings import (
 from branespace.app.services.extensions.management.settings.commands import (
     PluginSettingsContractResolutionError,
 )
-from branespace.app.services.onboarding.agent_tool_selection import (
-    StandardAgentToolSelectionAmbiguous,
-)
 from branespace.app.services.onboarding.runtime_reconciliation import (
     _is_standard_default,
     reconcile_standard_sequential_preset_resource_state,
@@ -625,7 +622,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "blocked")
         replace.assert_not_called()
 
-    def test_ambiguous_tool_routes_do_not_mutate_the_managed_default(self) -> None:
+    def test_omitted_optional_routes_keep_an_unbound_managed_default_current(self) -> None:
         inference = _inference()
         current = _sequential(computer_resource_reference=_uuid("2"))
         runtime = _runtime(resource_reference=current.computer_resource_reference)
@@ -649,8 +646,10 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ),
             patch(
                 f"{MODULE}.resolve_standard_agent_tool_selections",
-                side_effect=StandardAgentToolSelectionAmbiguous,
+                return_value=_empty_tool_selections(),
             ),
+            patch(f"{MODULE}.durable_quarantined_computer_resource_lock_ids", return_value=()),
+            _managed_memory_current(),
             patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
@@ -659,7 +658,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 mounted_runtime=runtime,
             )
 
-        self.assertEqual(state, "blocked")
+        self.assertEqual(state, "current")
         replace.assert_not_called()
 
     def test_new_live_resource_reference_does_not_rewrite_managed_v5_default(self) -> None:
