@@ -419,7 +419,7 @@ class ComputerArtifactApprovalOwner:
                 self._active(lambda: None, for_review=True)
                 current = store.get_by_id(record.payload["approval_id"])
         except ComputerArtifactApprovalCancelled:
-            return self.invalidate_pending()
+            return self.invalidate_pending(cancellation=True)
         except TransactionOutcomeUnknownError:
             self._uncertain = True
             self._closed.set()
@@ -466,14 +466,20 @@ class ComputerArtifactApprovalOwner:
             "computer_artifact_observation_unavailable"
         ) from None
 
-    def invalidate_pending(self, state="invalidated"):
+    def invalidate_pending(self, state="invalidated", *, cancellation=False):
         if current_thread() is not self._thread or self._pending is None:
             self._unavailable()
-        record, now = self._pending, self._now()
+        record = self._pending
+        operation = (
+            "cancellation.invalidate_file_review"
+            if cancellation
+            else "artifact_approval_invalidate_pending"
+        )
         try:
-            with self._storage.write("artifact_approval_invalidate_pending") as phase:
+            with self._storage.write(operation) as phase:
                 scope = phase.scope
                 store = self._require_storage(phase, scope)
+                now = self._now()
                 result = store.compare_and_set(
                     scope=scope,
                     expected=record,

@@ -2,7 +2,7 @@
 
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -13,8 +13,11 @@ from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.tools.artifact_approvals.owner import (
+    ComputerArtifactApprovalCancelled,
     ComputerArtifactApprovalObservationUnavailable,
 )
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.transactions import unit_of_work
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_EVENT_SOURCE,
     ARTIFACT_APPROVAL_EVENT_TYPE,
@@ -432,6 +435,28 @@ class SelectedApprovalContract:
 
 
 class SQLiteSelectedArtifactApprovalTests(SelectedApprovalContract, existing.ArtifactApprovalTests):
+    def test_confirmed_cancellation_waits_for_reader_before_invalidating_file_review(self):
+        review = self.prepare()
+        with closing(connect_existing_database(database_path(self.home))) as reader:
+            reader.execute("BEGIN")
+            self.assertIsNotNone(
+                reader.execute("SELECT state FROM runs WHERE id=?", (self.run_id,)).fetchone()
+            )
+            with (
+                patch.object(
+                    self.owner, "_require_current", side_effect=ComputerArtifactApprovalCancelled
+                ),
+                patch.object(
+                    unit_of_work, "sleep", side_effect=lambda _: reader.rollback()
+                ) as wait,
+            ):
+                cancelled = self.owner.refresh()
+        wait.assert_called_once()
+        self.assertEqual(cancelled.payload["approval_id"], review.approval.payload["approval_id"])
+        self.assertEqual(cancelled.payload["state"], "invalidated")
+        self.assertEqual(len(self.approval_payloads()), 2)
+        self.assertFalse(self.owner._acknowledged)
+
     def initialize_runtime(self):
         self.home = (Path(self.enterContext(tempfile.TemporaryDirectory())) / "home").resolve()
         initialize_selected_core(self.home)

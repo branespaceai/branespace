@@ -360,7 +360,11 @@ class RunStorage:
             ):
                 try:
                     adapter = selected_tool_phase(owner)
-                    if operation in ("cancellation.revoke", "cancellation.close"):
+                    if operation in (
+                        "cancellation.revoke",
+                        "cancellation.close",
+                        "cancellation.invalidate_file_review",
+                    ):
                         select_cancellation_writer(owner)
                     if tool_inputs is not None and adapter is not None:
                         adapter.select_tool_readback(**tool_inputs)
