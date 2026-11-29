@@ -247,6 +247,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ("features/extensions/plugin_management/routes.py", "/{plugin_id}", "put"): 1,
             (
                 "features/extensions/plugin_management/routes.py",
+                "/plugins/record-preparation/status",
+                "post",
+            ): 1,
+            (
+                "features/extensions/plugin_management/routes.py",
+                "/plugins/record-preparation/claim",
+                "post",
+            ): 1,
+            (
+                "features/extensions/plugin_management/routes.py",
                 "/plugins/{plugin_id}/install",
                 "post",
             ): 1,
@@ -826,7 +836,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            378,  # Includes the conversation file-preview discovery and content routes.
+            381,  # Includes the two preparation monitor routes and the session creation receipt.
         )
         self.assertEqual(
             tuple(

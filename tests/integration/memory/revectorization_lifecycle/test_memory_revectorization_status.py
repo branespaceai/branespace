@@ -9,20 +9,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.memory.revectorizations.operator.queries as status_queries
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.memory.revectorizations.operator.dtos import (
     MemoryRevectorizationStatusResult,
 )
 from branespace.app.services.memory.revectorizations.operator.queries import (
     get_memory_revectorization_status,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -45,17 +41,14 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 MISSING_JOB_ID = "123e4567-e89b-42d3-a456-426614174000"
 
 
 class MemoryRevectorizationStatusTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        self.home = Path(temporary_directory.name) / ".branespace"
-        ensure_home(self.home)
-        initialize_database(self.home)
+        self.home = self._fresh_home()
 
     def test_found_projection_is_exact_content_free_and_read_only(self) -> None:
         parts, job, authorization = self._create_job_authorization(self.home)
@@ -70,61 +63,35 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         ):
             result = self._status(self.home, job.id)
 
-        self.assertEqual(result.result_state, "found")
-        self.assertEqual(result.job_id, job.id)
-        self.assertEqual(result.job_type, MEMORY_REVECTORIZE_JOB_TYPE)
-        self.assertEqual(result.job_state, "queued")
-        self.assertEqual(result.memory_provider_id, parts.binding.provider_id)
-        self.assertEqual(
-            result.memory_provider_plugin_id,
-            parts.binding.provider_plugin_id,
-        )
-        self.assertEqual(
-            result.memory_scope_id,
-            parts.metadata.payload["memory_scope"]["memory_scope_id"],
-        )
-        self.assertEqual(
-            result.desired_settings_revision,
-            parts.metadata.payload["desired_settings_revision"],
-        )
-        self.assertEqual(
-            result.target_embedding_provider_id,
-            parts.metadata.payload["target_embedding"]["provider"]["provider_id"],
-        )
-        self.assertEqual(
-            result.target_embedding_model_id,
-            parts.metadata.payload["target_embedding"]["model"]["model_id"],
-        )
-        self.assertEqual(
-            result.target_vector_space_digest,
-            parts.metadata.payload["target_embedding"]["vector_space"]["digest"],
-        )
-        self.assertEqual(result.authorization_state, "active")
-        self.assertEqual(result.created_at, job.created_at)
-        self.assertEqual(result.updated_at, job.updated_at)
-
+        payload = parts.metadata.payload
+        target = payload["target_embedding"]
         projection = asdict(result)
         self.assertEqual(
-            frozenset(projection),
-            frozenset(
-                (
-                    "result_state",
-                    "result_reason",
-                    "job_id",
-                    "job_type",
-                    "job_state",
-                    "memory_provider_id",
-                    "memory_provider_plugin_id",
-                    "memory_scope_id",
-                    "desired_settings_revision",
-                    "target_embedding_provider_id",
-                    "target_embedding_model_id",
-                    "target_vector_space_digest",
-                    "authorization_state",
-                    "created_at",
-                    "updated_at",
-                )
-            ),
+            projection,
+            {
+                "result_state": "found",
+                "result_reason": "Memory revectorization status found.",
+                "job_id": job.id,
+                "job_type": MEMORY_REVECTORIZE_JOB_TYPE,
+                "job_state": "queued",
+                "memory_provider_id": parts.binding.provider_id,
+                "memory_provider_plugin_id": parts.binding.provider_plugin_id,
+                "memory_scope_id": payload["memory_scope"]["memory_scope_id"],
+                "desired_settings_revision": payload["desired_settings_revision"],
+                "target_embedding_provider_id": target["provider"]["provider_id"],
+                "target_embedding_model_id": target["model"]["model_id"],
+                "target_vector_space_digest": target["vector_space"]["digest"],
+                "authorization_state": "active",
+                "created_at": job.created_at,
+                "updated_at": job.updated_at,
+                "paused_reason": None,
+                "verification_state": None,
+                "operational_failure_id": None,
+                "operational_failure_revision": None,
+                "operational_recovery_action_id": None,
+                "operational_pending_recovery": None,
+                "operational_last_check_status": None,
+            },
         )
         rendered = repr(projection)
         for forbidden in (
@@ -192,13 +159,19 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         missing = self._status(self.home, MISSING_JOB_ID)
         malformed = self._status(self.home, "not-a-job-id")
         noncanonical = self._status(self.home, MISSING_JOB_ID.upper())
-        invalid_home = get_memory_revectorization_status(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
-            app_home="not-a-path",  # type: ignore[arg-type]
+        with select_core_storage(self.home) as selected:
+            invalid_home = get_memory_revectorization_status(
+                storage_provider=selected.conversation_storage(),
+                app_home="not-a-path",  # type: ignore[arg-type]
+                job_id=MISSING_JOB_ID,
+            )
+        unavailable_home = self.home / "missing-home"
+        unavailable = get_memory_revectorization_status(
+            storage_provider=sqlite_storage_provider(unavailable_home),
+            app_home=unavailable_home,
             job_id=MISSING_JOB_ID,
         )
-        unavailable_home = self._fresh_path_without_database()
-        unavailable = self._status(unavailable_home, MISSING_JOB_ID)
+        self.assertFalse(database_path(unavailable_home).exists())
         with closing(connect_existing_database(database_path(self.home))) as connection:
             wrong_type = SQLiteRuntimeStore(connection).create_job(
                 job_type="fixture.other.job",
@@ -439,23 +412,16 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
     def _fresh_home(self) -> Path:
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
-        home = Path(temporary_directory.name) / ".branespace"
-        ensure_home(home)
-        initialize_database(home)
-        return home
-
-    def _fresh_path_without_database(self) -> Path:
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        return Path(temporary_directory.name) / ".branespace"
+        return initialized_home(Path(temporary_directory.name))
 
     @staticmethod
     def _status(home: Path, job_id: str) -> MemoryRevectorizationStatusResult:
-        return get_memory_revectorization_status(
-            storage_provider=SQLiteConversationStorageProvider(database_path(home)),
-            app_home=home,
-            job_id=job_id,
-        )
+        with select_core_storage(home) as selected:
+            return get_memory_revectorization_status(
+                storage_provider=selected.conversation_storage(),
+                app_home=home,
+                job_id=job_id,
+            )
 
     @staticmethod
     def _durable_counts(home: Path) -> tuple[int, ...]:
