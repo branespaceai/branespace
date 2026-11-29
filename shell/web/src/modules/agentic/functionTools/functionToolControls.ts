@@ -267,7 +267,8 @@ export class FunctionToolRunControls {
           if (recovered === "unattached") {
             this.unavailable(
               "Use the original tab if it still has the review. Reloading starts a new approval session. " +
-              "To request a fresh review here, choose Stop, wait for the turn to end, and check its activity before sending a new request.",
+              "To start again here, choose Stop and wait for the turn to end. Check the activity and any queued prompts. " +
+              "If the queue is paused, choose Resume queue, then send a new request.",
               "This tab couldn’t restore tool reviews",
             );
             // Promotion may race this read. A new Run binding permits one fresh lookup.

@@ -75,58 +75,6 @@ function boundRunView() {
   });
 }
 
-test("an unattached tab explains review after reload and only rechecks on Refresh", async () => {
-  const { operations, controls, attention, button } = render();
-  operations.recoverQueuedTurn.mockResolvedValue("unattached");
-  controls.start("turn", true);
-  const heading = "This tab couldn’t restore tool reviews";
-  await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe(heading));
-  expect(controls.root.textContent).toContain("Reloading starts a new approval session");
-  expect(controls.root.textContent).toContain("Stop");
-  expect(controls.root.textContent).toContain("activity");
-  expect(button("Approve").hidden).toBe(true);
-  expect(button("Deny").hidden).toBe(true);
-  expect(attention).not.toHaveBeenCalledWith(true);
-  button("Refresh status").click();
-  await vi.waitFor(() => expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(2));
-  expect(controls.root.querySelector("h3")?.textContent).toBe(heading);
-  expect(operations.observeInitial).not.toHaveBeenCalled();
-  expect(operations.decideOperation).not.toHaveBeenCalled();
-  expect(operations.submit).not.toHaveBeenCalled();
-  // The original view may still receive its own delayed submission receipt.
-  operations.observeInitial.mockResolvedValueOnce(prepared());
-  controls.start("turn");
-  await vi.waitFor(() => expect(!controls.root.hidden && !button("Approve").disabled).toBe(true));
-  expect(operations.decideInitial).not.toHaveBeenCalled();
-});
-
-test("a failed handoff lookup remains a retryable read error", async () => {
-  const { operations, controls, button } = render();
-  operations.recoverQueuedTurn.mockRejectedValueOnce(new ApiClientError("Queue unavailable", "http", 503));
-  controls.start("turn", true);
-  await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe("Approval status unavailable"));
-  expect(button("Refresh status").hidden).toBe(false);
-  expect(operations.observeInitial).not.toHaveBeenCalled();
-});
-
-test.each(["before", "after"])("a Run binding %s the unattached result can recover a promoted turn", async order => {
-  const { operations, controls, button } = render();
-  const lookup = deferred<"unattached">();
-  operations.recoverQueuedTurn.mockReturnValueOnce(lookup.promise).mockResolvedValueOnce("attached");
-  operations.observeInitial.mockResolvedValueOnce(prepared());
-  controls.start("turn", true);
-  if (order === "before") controls.reconcile(boundRunView());
-  lookup.resolve("unattached");
-  if (order === "after") {
-    await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe("This tab couldn’t restore tool reviews"));
-    controls.reconcile(boundRunView());
-  }
-  await vi.waitFor(() => expect(!controls.root.hidden && !button("Approve").disabled).toBe(true));
-  expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(2);
-  await vi.waitFor(() => expect(operations.observeInitial.mock.calls.map(([read]) => read.afterRevision)).toEqual([0, 1]));
-  expect(operations.decideInitial).not.toHaveBeenCalled();
-});
-
 test.each(["before", "after"])("Run binding %s an interrupted setup read recovers through fresh observation", async (order) => {
   const { operations, controls, button } = render();
   const read = deferred<FunctionToolInitialObservation>();
