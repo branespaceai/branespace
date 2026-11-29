@@ -53,6 +53,14 @@ from .results import (
 )
 
 
+def _typed_failure_code(value):
+    if type(value) is CapabilityProviderFailure:
+        code = getattr(value, "code", None)
+        if type(code) is CapabilityProviderFailureCode:
+            return code
+    return None
+
+
 @observe_provider_invocation
 def _invoke_provider_handler_membrane(
     *,
@@ -186,7 +194,9 @@ def _invoke_provider_handler_membrane(
                             _entry_observation.entered = True
                         provider_return = handler_ref.handler(request_envelope, provider_context)
                         if native_model_request is not None:
-                            native_model_request.require_consumed()
+                            native_model_request.require_consumed(
+                                typed_failure=_typed_failure_code(provider_return) is not None
+                            )
                 finally:
                     try:
                         context._invalidate_operation_scope()
@@ -273,11 +283,10 @@ def _invoke_provider_handler_membrane(
         or CapabilityProviderFailure in provider_return_type.__mro__[1:]
     ):
         activity_guard.discard()
-        provider_failure_code = CapabilityProviderFailureCode.PROVIDER_FAILED.value
-        if provider_return_type is CapabilityProviderFailure:
-            returned_code = getattr(provider_return, "code", None)
-            if type(returned_code) is CapabilityProviderFailureCode:
-                provider_failure_code = returned_code.value
+        returned_code = _typed_failure_code(provider_return)
+        provider_failure_code = (
+            returned_code or CapabilityProviderFailureCode.PROVIDER_FAILED
+        ).value
         report_invocation_failure(
             invocation_id=request_envelope.invocation_id,
             phase="provider_result",

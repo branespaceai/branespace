@@ -22,12 +22,55 @@ from branespace.app.services.governance.connection_context import ProviderInvoca
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
+from branespace.kernel.domain.capabilities.provider_failures import (
+    CapabilityProviderFailure,
+    CapabilityProviderFailureCode,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 
 CALLER_PLUGIN_ID = "ai.example.pre_handler_caller"
 CAPABILITY_NAME = "example.pre_handler"
 PROVIDER_ID = "ai.example.pre_handler_provider"
 PROVIDER_PLUGIN_ID = "ai.example.pre_handler_plugin"
+
+
+def invoke_native_model(handler, authority):
+    from branespace.plugin_api.model_context import (
+        ModelContextFacts,
+        prepared_native_model_request,
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        preparation, request = invocation_inputs(Path(tmpdir))
+        request = replace(
+            request, capability_name="model.infer", selected_capability_name="model.infer"
+        )
+        preparation.capability_name = "model.infer"
+        preparation.request_envelope = request
+        prepared = prepared_native_model_request(
+            core_request=request.payload,
+            native_request={"input": "fixture"},
+            facts=ModelContextFacts("fixture"),
+            input_tokens=1,
+            kind="estimated",
+            method="fixture",
+        )
+        return invoke_provider_handler(
+            preparation=preparation,
+            request_envelope=request,
+            handler_ref=ProviderHandlerReference(
+                provider_id=PROVIDER_ID,
+                provider_plugin_id=PROVIDER_PLUGIN_ID,
+                capability_name="model.infer",
+                handler=handler,
+            ),
+            plugin_source_roots=(),
+            vault=None,
+            storage_provider=object(),
+            native_model_request=prepared,
+            operation_authority_guard=authority,
+            provider_exception_is_outcome_unknown=True,
+        )
 
 
 class PreHandlerRevalidationTests(unittest.TestCase):
@@ -47,81 +90,115 @@ class PreHandlerRevalidationTests(unittest.TestCase):
                 self._assert_native_request_refusal(mode, expected)
 
     def _assert_native_request_refusal(self, mode, expected):
-        from branespace.plugin_api.model_context import (
-            ModelContextFacts,
-            prepared_native_model_request,
+        allowed, released, checked = [mode in {"released", "released_error"}], [], []
+
+        def authority():
+            checked.append(True)
+            if mode == "guard_error":
+                raise RuntimeError("authority observation unavailable")
+            return None if mode == "guard_not_boolean" else allowed[0]
+
+        def handler(envelope, context):
+            if mode == "provider_error":
+                raise RuntimeError("unknown provider outcome")
+            try:
+                released.append(context.consume_prepared_model_request(envelope.payload))
+            except RuntimeError:
+                if mode == "swallowed":
+                    return {}
+                if mode == "reapproved":
+                    allowed[0] = True
+                    released.append(context.consume_prepared_model_request(envelope.payload))
+                raise
+            if mode == "released_error":
+                raise RuntimeError("provider failed after request release")
+            allowed[0] = False
+            context.consume_prepared_model_request(envelope.payload)
+
+        invalidate = ProviderInvocationContext._invalidate_operation_scope
+
+        def cleanup(context):
+            invalidate(context)
+            if mode == "cleanup_error":
+                raise RuntimeError("cleanup unavailable")
+
+        with patch.object(ProviderInvocationContext, "_invalidate_operation_scope", cleanup):
+            result = invoke_native_model(handler, authority)
+        self.assertEqual(result.invocation_state, expected)
+        self.assertIsNone(result.response_envelope)
+        self.assertEqual(len(released), int(mode in {"released", "released_error"}))
+        self.assertEqual(
+            len(checked), 0 if mode == "provider_error" else 2 if mode == "released" else 1
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            preparation, request = invocation_inputs(Path(tmpdir))
-            request = replace(
-                request, capability_name="model.infer", selected_capability_name="model.infer"
-            )
-            preparation.capability_name = "model.infer"
-            preparation.request_envelope = request
-            prepared = prepared_native_model_request(
-                core_request=request.payload,
-                native_request={"input": "fixture"},
-                facts=ModelContextFacts("fixture"),
-                input_tokens=1,
-                kind="estimated",
-                method="fixture",
-            )
-            allowed, released, checked = [mode in {"released", "released_error"}], [], []
+    def test_exact_provider_failures_are_reported_without_releasing_a_native_request(self):
+        def unexpected_authority_check():
+            self.fail("provider requested native bytes")
 
-            def authority():
-                checked.append(True)
-                if mode == "guard_error":
-                    raise RuntimeError("authority observation unavailable")
-                return None if mode == "guard_not_boolean" else allowed[0]
-
-            def handler(envelope, context):
-                if mode == "provider_error":
-                    raise RuntimeError("unknown provider outcome")
-                try:
-                    released.append(context.consume_prepared_model_request(envelope.payload))
-                except RuntimeError:
-                    if mode == "swallowed":
-                        return {}
-                    if mode == "reapproved":
-                        allowed[0] = True
-                        released.append(context.consume_prepared_model_request(envelope.payload))
-                    raise
-                if mode == "released_error":
-                    raise RuntimeError("provider failed after request release")
-                allowed[0] = False
-                context.consume_prepared_model_request(envelope.payload)
-
-            invalidate = ProviderInvocationContext._invalidate_operation_scope
-
-            def cleanup(context):
-                invalidate(context)
-                if mode == "cleanup_error":
-                    raise RuntimeError("cleanup unavailable")
-
-            with patch.object(ProviderInvocationContext, "_invalidate_operation_scope", cleanup):
-                result = invoke_provider_handler(
-                    preparation=preparation,
-                    request_envelope=request,
-                    handler_ref=ProviderHandlerReference(
-                        provider_id=PROVIDER_ID,
-                        provider_plugin_id=PROVIDER_PLUGIN_ID,
-                        capability_name="model.infer",
-                        handler=handler,
-                    ),
-                    plugin_source_roots=(),
-                    vault=None,
-                    storage_provider=object(),
-                    native_model_request=prepared,
-                    operation_authority_guard=authority,
-                    provider_exception_is_outcome_unknown=True,
+        for code in (
+            CapabilityProviderFailureCode.ACCESS_DENIED,
+            CapabilityProviderFailureCode.RESOURCE_UNAVAILABLE,
+            CapabilityProviderFailureCode.REQUEST_REJECTED,
+        ):
+            with self.subTest(code=code):
+                result = invoke_native_model(
+                    lambda _request, _context: CapabilityProviderFailure(code),
+                    unexpected_authority_check,
                 )
-            self.assertEqual(result.invocation_state, expected)
-            self.assertIsNone(result.response_envelope)
-            self.assertEqual(len(released), int(mode in {"released", "released_error"}))
+                self.assertEqual(result.invocation_state, "provider_failed")
+                self.assertEqual(result.provider_error_reason, code.value)
+                self.assertIsNone(result.response_envelope)
+
+    def test_unconfirmed_authority_and_cleanup_take_precedence_over_typed_failures(self):
+        def typed_failure_after_guard(request, context):
+            with self.assertRaises(RuntimeError):
+                context.consume_prepared_model_request(request.payload)
+            return CapabilityProviderFailure(CapabilityProviderFailureCode.REQUEST_REJECTED)
+
+        def unavailable():
+            raise RuntimeError("authority observation unavailable")
+
+        for guard, expected in (
+            (lambda: False, "admission_denied"),
+            (lambda: None, "outcome_unknown"),
+            (unavailable, "outcome_unknown"),
+        ):
+            with self.subTest(expected=expected, guard=guard):
+                result = invoke_native_model(typed_failure_after_guard, guard)
+                self.assertEqual(result.invocation_state, expected)
+                self.assertIsNone(result.response_envelope)
+
+        def typed_failure(_request, _context):
+            return CapabilityProviderFailure(CapabilityProviderFailureCode.RESOURCE_UNAVAILABLE)
+
+        invalidate = ProviderInvocationContext._invalidate_operation_scope
+
+        def fail_after_cleanup(context):
+            invalidate(context)
+            raise RuntimeError("cleanup unavailable")
+
+        with patch.object(
+            ProviderInvocationContext, "_invalidate_operation_scope", fail_after_cleanup
+        ):
+            result = invoke_native_model(typed_failure, lambda: True)
+        self.assertEqual(result.invocation_state, "outcome_unknown")
+        self.assertIsNone(result.response_envelope)
+
+    def test_success_requires_the_exact_admitted_native_request(self):
+        def consume(request, context):
             self.assertEqual(
-                len(checked), 0 if mode == "provider_error" else 2 if mode == "released" else 1
+                context.consume_prepared_model_request(request.payload), {"input": "fixture"}
             )
+            return {"state": "handled"}
+
+        incomplete = invoke_native_model(
+            lambda _request, _context: {"state": "handled"}, lambda: True
+        )
+        self.assertEqual(incomplete.invocation_state, "outcome_unknown")
+        self.assertIsNone(incomplete.response_envelope)
+        completed = invoke_native_model(consume, lambda: True)
+        self.assertEqual(completed.invocation_state, "succeeded")
+        self.assertEqual(dict(completed.response_envelope.data), {"state": "handled"})
 
     def test_cleanup_failure_after_denial_does_not_invent_provider_uncertainty(self) -> None:
         calls = []

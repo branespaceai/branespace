@@ -17,12 +17,19 @@ class NativeModelRequestCustody:
         self.consumed = False
         self._fallback_consumed = False
         self.authority_denied = False
+        self._authority_unavailable = False
 
     def require_authority(self, guard):
         """Retain an explicit refusal before release, never an uncertain exception."""
         if self.authority_denied:
             return False
-        allowed = guard()
+        try:
+            allowed = guard()
+        except Exception:
+            self._authority_unavailable = True
+            raise
+        if allowed is not True and allowed is not False:
+            self._authority_unavailable = True
         if allowed is False and not self.consumed:
             self.authority_denied = True
         return allowed
@@ -64,6 +71,10 @@ class NativeModelRequestCustody:
         self._fallback_consumed = True
         return reduced
 
-    def require_consumed(self):
-        if not self.consumed:
+    def require_consumed(self, *, typed_failure=False):
+        # A closed preflight failure can finish without requesting the native bytes.
+        # A refused or unconfirmed authority check retains the host's own outcome.
+        if not self.consumed and (
+            not typed_failure or self.authority_denied or self._authority_unavailable
+        ):
             raise ValueError("provider did not consume the prepared native model request")
