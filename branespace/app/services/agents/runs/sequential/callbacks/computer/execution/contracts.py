@@ -110,6 +110,15 @@ class SequentialComputerCallbackUnavailable(RuntimeError):
         super().__init__(SEQUENTIAL_COMPUTER_CALLBACK_UNAVAILABLE_REASON)
 
 
+class SequentialComputerCallbackApprovalCancelled(SequentialComputerCallbackUnavailable):
+    """The approval owner verified cancellation before the command was dispatched."""
+
+    __slots__ = ()
+
+    def __init__(self) -> None:
+        super().__init__("cancelled", "binding_or_authority_changed")
+
+
 class SequentialComputerOperationApprovalRequired(RuntimeError):
     """The matched predicate requires ADR-123 T0 before this T1 service."""
 
@@ -481,6 +490,7 @@ __all__ = [
     "SEQUENTIAL_COMPUTER_CALLBACK_RESULT_MAX_CANONICAL_BYTES",
     "SEQUENTIAL_COMPUTER_CALLBACK_RESULT_SCHEMA_ID",
     "SEQUENTIAL_COMPUTER_CALLBACK_UNAVAILABLE_REASON",
+    "SequentialComputerCallbackApprovalCancelled",
     "SequentialComputerCallbackIdentity",
     "SequentialComputerCallbackPersistence",
     "SequentialComputerCallbackUnavailable",

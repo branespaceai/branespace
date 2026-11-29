@@ -265,18 +265,9 @@ def handle(request, context):
         )
         return receipt
 
-    def observe_folder_review(self, fixture):
+    def observe_command_review(self, fixture):
         from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.web_presenter import (
             SequentialWebComputerOperationApprovalPresenter,
-        )
-        from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
-            SequentialHttpOperationApprovalDecisionCommand,
-        )
-        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-            SequentialRunApprovalDecisionValue,
-        )
-        from tests.integration.agents.runs.sequential.computer.web_operation_fixtures import (
-            _proof as command_proof,
         )
 
         panels = Queue()
@@ -290,16 +281,35 @@ def handle(request, context):
             patch.object(SequentialWebComputerOperationApprovalPresenter, "present", observe)
         )
 
-        def approve():
+        def wait_for_packet():
             presenter = panels.get(timeout=10)
-            session = fixture.f.session
             for _ in range(100):
                 pending = presenter.get_computer_operation_approval(
-                    presenter_session_id=session.presenter_session_id
+                    presenter_session_id=fixture.f.session.presenter_session_id
                 )
                 if pending.packet is not None:
-                    break
+                    return presenter, pending
                 time.sleep(0.01)
+            self.fail("The computer command review did not open")
+
+        return wait_for_packet
+
+    def observe_folder_review(self, fixture):
+        from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
+            SequentialHttpOperationApprovalDecisionCommand,
+        )
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+            SequentialRunApprovalDecisionValue,
+        )
+        from tests.integration.agents.runs.sequential.computer.web_operation_fixtures import (
+            _proof as command_proof,
+        )
+
+        wait_for_packet = self.observe_command_review(fixture)
+
+        def approve():
+            presenter, pending = wait_for_packet()
+            session = fixture.f.session
             self.assertEqual(pending.folder, str(self.path.parent))
             packet = pending.packet
             decision = SequentialRunApprovalDecisionValue.APPROVE
@@ -535,9 +545,76 @@ def handle(request, context):
     def test_cancel_pending_file_read_settles_turn_and_rejects_late_approval(self):
         self.check_cancelled_review("read")
 
+    def test_stop_pending_command_closes_worker_without_dispatch_or_warning(self):
+        from branespace.app.runtime.agent_worker import diagnostics
+        from tests.support.substrate.home import sqlite_storage_provider
+
+        fixture = self.arrange(folder=True)
+        wait_for_packet = self.observe_command_review(fixture)
+        turn = fixture.submit().turn
+        current, _ = self.review_session(fixture, turn)
+        _, pending = wait_for_packet()
+        with self.assertNoLogs(diagnostics._LOGGER, level="WARNING"):
+            response = fixture.client.post(
+                f"/api/v1/agent-sessions/{turn.session_id}/turns/{turn.turn_id}/cancel",
+                headers=web_fixture.AUTHORIZATION | {"Idempotency-Key": str(uuid4())},
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            deadline = time.monotonic() + 10
+            while current["state"] != "finished" and time.monotonic() < deadline:
+                current = fixture.endpoint.initial(
+                    **fixture.surface,
+                    session_id=turn.session_id,
+                    turn_id=turn.turn_id,
+                    after_revision=current["revision"],
+                    wait_ms=200,
+                )
+            self.assertEqual(current["state"], "finished")
+        with (
+            sqlite_storage_provider(fixture.h.home).session(readonly=True) as db,
+            db.read_snapshot(),
+        ):
+            terminal = db.turns.get(turn.turn_id)
+            self.assertEqual(
+                (terminal.state.value, terminal.reason_code), ("cancelled", "operator_cancelled")
+            )
+            record = db.sequential_computer_approvals.get_by_id(pending.approval_id)
+            self.assertEqual(record.payload["invalidation_code"], "run_cancelled")
+            self.assertIsNone(record.payload["consumed_at"])
+        self.assertEqual(len(fixture.h.requests()), 1)
+
     @unittest.skipUnless(os.environ.get(ENGINE_ROOT_ENV), "Explicit supported Engine required")
     def test_unified_cancel_pending_file_read_settles_without_worker_warning(self):
         self.check_cancelled_review("read", unified=True)
+
+    @unittest.skipUnless(os.environ.get(ENGINE_ROOT_ENV), "Explicit supported Engine required")
+    def test_cancelled_file_read_returns_before_the_worker_revocation_fence(self):
+        from threading import Event
+
+        from branespace.app.services.agents.runs.sequential.execution.lifecycle.live_cancellation import (
+            _SequentialAgentRunLiveCancellationControl,
+        )
+
+        returned = Event()
+        host = run_fixture.FunctionToolWorkerHostSession
+        acquire = host.acquire_computer_artifact
+        cancel = _SequentialAgentRunLiveCancellationControl.cancel
+
+        def artifact_return(owner, **values):
+            try:
+                return acquire(owner, **values)
+            finally:
+                returned.set()
+
+        def revoke_after_return(control, **values):
+            self.assertTrue(returned.wait(8), "The parked review did not observe Stop")
+            return cancel(control, **values)
+
+        with (
+            patch.object(host, "acquire_computer_artifact", artifact_return),
+            patch.object(_SequentialAgentRunLiveCancellationControl, "cancel", revoke_after_return),
+        ):
+            self.check_cancelled_review("read", unified=True)
 
     @unittest.skipUnless(os.environ.get(ENGINE_ROOT_ENV), "Explicit supported Engine required")
     def test_unified_cancel_pending_disclosure_keeps_acquisition_without_worker_warning(self):

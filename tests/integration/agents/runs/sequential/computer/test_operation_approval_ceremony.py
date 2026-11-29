@@ -563,6 +563,30 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         )
         self._assert_no_t1_facts()
 
+    def test_cancelled_packet_without_matching_revocation_remains_uncertain(self) -> None:
+        def incomplete_cancellation(packet: SequentialComputerOperationApprovalPacket) -> None:
+            with self.run_storage.write("fixture.approval.incomplete_cancel") as phase:
+                record = phase.session.sequential_computer_approvals.invalidate_for_cancellation_in_current_transaction(
+                    scope=phase.scope,
+                    run_id=self.delegation.scope.run_id,
+                    transitioned_at="2026-07-26T12:01:30Z",
+                )
+                self.assertEqual(record.approval_id, packet.plan.payload["approval_id"])
+            raise SequentialComputerOperationApprovalCancelled("presenter interrupted")
+
+        with self.assertRaises(SequentialComputerOperationApprovalOutcomeUnknown):
+            self._ceremony(
+                presenter=_Presenter(False, on_present=incomplete_cancellation),
+                clock=_Clock("2026-07-26T12:01:00Z", "2026-07-26T12:01:30Z"),
+            ).approve_operation(
+                delegation=self.delegation,
+                preparation=_Preparation(_id(101)),
+                request=_request(),
+                callback_ordinal=1,
+                predicate_ordinal=1,
+            )
+        self._assert_no_t1_facts()
+
     def test_presenter_loss_and_restart_never_reconstruct_packet_or_execute(self) -> None:
         with self.assertRaises(SequentialComputerOperationApprovalOutcomeUnknown):
             self._ceremony(

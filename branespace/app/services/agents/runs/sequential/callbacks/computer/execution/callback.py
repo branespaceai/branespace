@@ -58,6 +58,7 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 from .contracts import (
+    SequentialComputerCallbackApprovalCancelled,
     SequentialComputerCallbackIdentity,
     SequentialComputerCallbackPersistence,
     SequentialComputerCallbackUnavailable,
@@ -420,9 +421,7 @@ class SequentialAgentComputerCallback:
                 resource=resource,
                 preparation=preparation,
             )
-            raise SequentialComputerCallbackUnavailable(
-                "cancelled", "binding_or_authority_changed"
-            ) from exc
+            raise SequentialComputerCallbackApprovalCancelled() from exc
         except SequentialComputerOperationApprovalUnavailable as exc:
             self._cleanup_proven_pre_t1(
                 physical=physical,
@@ -604,9 +603,7 @@ class SequentialAgentComputerCallback:
                 "unavailable", "computer_operation_approval_expired"
             ) from exc
         except SequentialComputerOperationApprovalCancelled as exc:
-            raise SequentialComputerCallbackUnavailable(
-                "cancelled", "binding_or_authority_changed"
-            ) from exc
+            raise SequentialComputerCallbackApprovalCancelled() from exc
         except SequentialComputerOperationApprovalOutcomeUnknown as exc:
             raise SequentialMoveOutcomeUnknown(
                 "sequential computer operation approval outcome is uncertain."

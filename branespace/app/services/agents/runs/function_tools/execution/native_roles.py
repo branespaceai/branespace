@@ -15,6 +15,7 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.execution
     PreparedComputerArtifactSource,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.contracts import (
+    SequentialComputerCallbackApprovalCancelled,
     SequentialComputerCallbackUnavailable,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
@@ -266,6 +267,8 @@ class FunctionToolNativeRoles:
             return self._computer.callback.invoke(
                 request, callback_ordinal=len(self._read_prefix()) + 1
             )
+        except SequentialComputerCallbackApprovalCancelled as exc:
+            raise _HostCallbackStopped from exc
         except SequentialComputerCallbackUnavailable as exc:
             if exc.failure_code in {
                 "computer_operation_approval_denied",
@@ -292,7 +295,15 @@ class FunctionToolNativeRoles:
         self._callbacks.require_retained_role()
         self._callbacks._begin(operation_ordinal)
         try:
-            return self._artifact_acquisition.invoke(payload["request"])
+            result = self._artifact_acquisition.invoke(payload["request"])
+            # The parked review can observe the durable Stop before the worker is
+            # fenced. A refused read has no result Move to send back to the model.
+            if (
+                result["state"] == "unavailable"
+                and self._currentness._turn_cancellation_requested()
+            ):
+                raise _HostCallbackStopped
+            return result
         except SequentialMoveOutcomeUnknown as exc:
             self._callbacks._record_uncertainty(exc)
             raise

@@ -28,17 +28,24 @@ def _object(properties):
 def bound_operation_definitions(*, computer, image, web, acquisition, skills):
     """Only roles with actual host callbacks are exposed; aliases are Run-local."""
     version = {"type": "integer", "const": 1, "minimum": 1, "maximum": 1}
+    command_description = (
+        "Run an executable with literal arguments and an absolute working directory on the "
+        "selected computer, for tasks such as creating documents or using installed software. "
+        "Each command uses its existing approval and budget. Shell syntax requires an "
+        "explicitly selected shell executable."
+    )
+    if acquisition:
+        command_description += (
+            " For a request to review, read or summarize an existing file, use operation_0004 "
+            "to open the Shell's file review. A command uses a different approval."
+        )
     declarations = (
         (
             computer,
             "operation_0001",
             "computer.execute",
             "Execute a command on the selected computer",
-            "Run an executable with arguments and an absolute working directory on the "
-            "computer selected for this Run. Inspect files, create documents, or use installed "
-            "software within the approved computer authority. Each action uses its existing "
-            "computer approval and budget. Shell syntax requires an explicitly selected shell "
-            "executable; arguments are otherwise passed directly.",
+            command_description,
             _object(
                 {
                     "schema_version": version,
@@ -90,12 +97,13 @@ def bound_operation_definitions(*, computer, image, web, acquisition, skills):
             "operation_0004",
             "computer.acquire_artifact",
             "Show a file in the conversation or inspect its contents",
-            "Capture an existing file at its absolute path on the selected computer. "
+            "Open the Shell's local file review for an existing file at its absolute path. "
+            "Choose inspect when the user asks to read, inspect, describe, analyze or "
+            "summarize the file. This starts the local read review. The user separately "
+            "decides whether to share its contents with the model. "
             "Choose preview when the user wants to see, open or attach the file here. "
             "When the result is attached_to_conversation, the file is available here and the "
-            "preview request is complete. Its contents stay local. "
-            "Choose inspect only when the user asks you to read, describe or analyze its "
-            "contents. Inspection requires separate approval to share the file with the model.",
+            "preview request is complete. Its contents stay local.",
             _object(
                 {
                     "schema_version": {"type": "integer", "const": 2, "minimum": 2, "maximum": 2},

@@ -503,6 +503,25 @@ class SequentialComputerOperationApprovalCeremony:
         prepared: SequentialComputerOperationApproval,
         presenter_approved: bool | None,
     ) -> SequentialComputerOperationApproval:
+        if presenter_approved is None:
+            # Stop has already invalidated the packet and revoked its delegation in one
+            # transaction. Reading that proof must work while another writer is active.
+            try:
+                with self._persistence.read("computer_approval_cancellation_readback") as records:
+                    existing = _classify_existing_decision(
+                        current=records.approvals.get_by_id(prepared.approval_id),
+                        current_delegation=records.delegations.get(delegation.delegation_id),
+                        expected_delegation=delegation,
+                        packet=packet,
+                    )
+            except Exception as exc:
+                raise SequentialComputerOperationApprovalOutcomeUnknown(
+                    "computer operation approval classification is uncertain."
+                ) from exc
+            if existing.kind is _DecisionKind.CANCELLED:
+                raise SequentialComputerOperationApprovalCancelled(
+                    "computer operation approval was cancelled."
+                )
         phase = None
         scope: TransactionScope | None = None
         outcome: _DecisionOutcome | None = None

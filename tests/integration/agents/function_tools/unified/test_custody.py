@@ -80,6 +80,21 @@ class UnifiedOperationCustodyTests(unittest.TestCase):
             )
         custody.require_operation("computer_artifact_acquisition", {"request": request})
 
+    def test_catalogue_routes_file_review_only_to_a_bound_acquisition(self):
+        def descriptions(acquisition):
+            return {
+                item["tool_alias"]: item["public_description"]
+                for item in self.custody(computer=True, acquisition=acquisition).definitions
+            }
+
+        both = descriptions(True)
+        self.assertIn("operation_0004", both["operation_0001"])
+        self.assertIn("file review", both["operation_0004"])
+        self.assertIn("summarize", both["operation_0004"])
+        command_only = descriptions(False)
+        self.assertNotIn("operation_0004", command_only)
+        self.assertNotIn("operation_0004", command_only["operation_0001"])
+
     def test_result_is_not_released_until_delivery_acknowledgment(self):
         custody = self.custody()
         model, frame = self.propose(custody)

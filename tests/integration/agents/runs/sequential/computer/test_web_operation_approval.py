@@ -521,6 +521,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
 
     def test_cancellation_readback_wakes_owner_without_denial(self) -> None:
         presenter = self._presenter()
+        release_writer = ThreadEvent()
 
         def cancel() -> None:
             packet = self._wait_for_packet(presenter)
@@ -554,24 +555,33 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
                     )
             assert invalidated is not None
             self.assertEqual(invalidated.approval_id, packet.plan.payload["approval_id"])
-            presenter.notify_durable_run_cancellation(expected_delegation_revision=revoked.revision)
+            # The cancellation is already committed. Another writer may own the database
+            # while the parked callback reads the outcome.
+            with (
+                closing(connect_existing_database(database_path(self.app_home))) as other,
+                SQLiteUnitOfWork(other).transaction(),
+            ):
+                presenter.notify_durable_run_cancellation(
+                    expected_delegation_revision=revoked.revision
+                )
+                release_writer.wait(timeout=15)
 
         thread = Thread(target=cancel)
         thread.start()
-        with self.assertRaises(SequentialComputerOperationApprovalCancelled):
-            self._ceremony(
-                presenter,
-                timestamps=_TimestampSequence(
-                    "2026-07-26T12:01:00Z",
-                    "2026-07-26T12:01:30Z",
-                ),
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=self._preparation(_id(105)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+        try:
+            with self.assertRaises(SequentialComputerOperationApprovalCancelled):
+                self._ceremony(
+                    presenter,
+                    timestamps=_TimestampSequence("2026-07-26T12:01:00Z", "2026-07-26T12:01:30Z"),
+                ).approve_operation(
+                    delegation=self.delegation,
+                    preparation=self._preparation(_id(105)),
+                    request=_request(),
+                    callback_ordinal=1,
+                    predicate_ordinal=1,
+                )
+        finally:
+            release_writer.set()
         self._join(thread)
         approval = self._read_approval(_id(200))
         self.assertEqual(approval.payload["invalidation_code"], "run_cancelled")
