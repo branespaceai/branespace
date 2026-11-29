@@ -43,7 +43,7 @@ export class FunctionToolRunControls {
   #initialRevision = 0;
   #initialRunning = false;
   #runBound = false;
-  #initialReadInterrupted = false;
+  #retryInitialOnRunBinding = false;
   #initialRecoveryUsed = false;
   #operationRevision = 0;
   #operationStarted = false;
@@ -165,7 +165,7 @@ export class FunctionToolRunControls {
     this.#recoverQueued = recoverQueued;
     this.#initialRevision = this.#operationRevision = 0;
     this.#initialRunning = false;
-    this.#runBound = this.#initialReadInterrupted = this.#initialRecoveryUsed = false;
+    this.#runBound = this.#retryInitialOnRunBinding = this.#initialRecoveryUsed = false;
     this.#operationStarted = false;
     this.#stopped = false;
     this.#stopApproving.hidden = this.#close.hidden = true;
@@ -215,7 +215,7 @@ export class FunctionToolRunControls {
   }
 
   private recoverInitialReadAfterRunBinding(): void {
-    if (!this.#runBound || !this.#initialReadInterrupted || this.#initialRecoveryUsed ||
+    if (!this.#runBound || !this.#retryInitialOnRunBinding || this.#initialRecoveryUsed ||
       this.#operationStarted || this.#disposed || this.#stopped || this.#deciding || this.#resuming || !this.#turnId) return;
     this.#initialRecoveryUsed = true;
     void this.resume();
@@ -244,7 +244,7 @@ export class FunctionToolRunControls {
     this.#operationStarted = handedOff;
     this.#initialRevision = this.#operationRevision = 0;
     this.#issue = false;
-    this.#initialReadInterrupted = false;
+    this.#retryInitialOnRunBinding = false;
     this.clearReview();
     this.hide();
     if (handedOff) {
@@ -258,11 +258,23 @@ export class FunctionToolRunControls {
     while (!signal.aborted && this.#turnId) {
       try {
         if (this.#recoverQueued) {
+          const awaitingRunBinding = !this.#runBound;
           const recovered = await this.#observations.read(signal, requestSignal => this.operations.recoverQueuedTurn!({
             ...this.coordinates(), signal: requestSignal,
           }));
           if (signal.aborted) return;
           if (recovered === "pending") { await this.#observations.pause(signal, 500); continue; }
+          if (recovered === "unattached") {
+            this.unavailable(
+              "Use the original tab if it still has the review. Reloading starts a new approval session. " +
+              "To request a fresh review here, choose Stop, wait for the turn to end, and check its activity before sending a new request.",
+              "This tab couldn’t restore tool reviews",
+            );
+            // Promotion may race this read. A new Run binding permits one fresh lookup.
+            this.#retryInitialOnRunBinding = awaitingRunBinding;
+            this.recoverInitialReadAfterRunBinding();
+            return;
+          }
           this.#recoverQueued = false;
         }
         const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeInitial({
@@ -272,7 +284,7 @@ export class FunctionToolRunControls {
           signal: boundedSignal(requestSignal, 30_000),
         }));
         if (signal.aborted) return;
-        this.#initialReadInterrupted = false;
+        this.#retryInitialOnRunBinding = false;
         retryingTimedOutRead = false;
         this.#initialRevision = observed.revision;
         if (observed.review) this.showReview("initial", observed.review);
@@ -323,7 +335,7 @@ export class FunctionToolRunControls {
             "The latest approval status could not be read. " + queryError(error),
             "Approval status unavailable",
           );
-          this.#initialReadInterrupted = true;
+          this.#retryInitialOnRunBinding = true;
           this.recoverInitialReadAfterRunBinding();
         }
         return;
@@ -572,7 +584,7 @@ export class FunctionToolRunControls {
   }
 
   private unavailable(message: string, title = "Approval status unavailable"): void {
-    this.#initialReadInterrupted = false;
+    this.#retryInitialOnRunBinding = false;
     if (this.#stopped) return;
     this.#issue = true;
     this.clearReview();

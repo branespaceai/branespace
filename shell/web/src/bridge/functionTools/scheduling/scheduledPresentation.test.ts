@@ -150,13 +150,14 @@ test.each(["session", "turn", "extra credential", "browser change", "abort"])("r
   expect(f.vault.metadata(TURN)).toBeUndefined();
 });
 
-test("a retired pending handoff is unavailable, not an indefinitely retryable absence", async () => {
+test("a retired scheduled handoff leaves the view unattached", async () => {
   const f = await bridgeFixture();
   try {
     f.setScheduledResponse(async () => pending());
     expect(await f.ops.recoverQueuedTurn!(coordinates)).toBe("pending");
     f.setScheduledResponse(async () => new Response("unavailable", { status: 409 }));
-    await expect(f.ops.recoverQueuedTurn!(coordinates)).rejects.toThrow("unavailable");
+    expect(await f.ops.recoverQueuedTurn!(coordinates)).toBe("unattached");
+    await expect(f.ops.observeInitial(coordinates)).rejects.toThrow("unavailable");
     expect(f.requests.every(request => request.method === "GET")).toBe(true);
   } finally { f.session.invalidate(); }
 });

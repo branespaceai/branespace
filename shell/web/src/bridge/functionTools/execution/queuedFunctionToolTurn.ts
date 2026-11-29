@@ -5,7 +5,7 @@ import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../../presente
 import { parseAgentSessionTurnSubmission } from "../../agents/agentSessionProjections";
 import { requireExactRecord, requireRecord } from "../../agents/agenticProjectionValidation";
 import { parseRoutingSubmission } from "../../routing/routingRunProjections";
-import { array, identity, integer, profileId, revision, uuid } from "../../routing/routingValidation";
+import { array, identity, integer, oneOf, profileId, revision, uuid } from "../../routing/routingValidation";
 
 /** Recover only the original Core-promoted request. No submission, retry, or presenter renewal. */
 export async function readQueuedFunctionToolTurn(queue: unknown, options: {
@@ -16,8 +16,15 @@ export async function readQueuedFunctionToolTurn(queue: unknown, options: {
   const snapshot = requireExactRecord(queue, ["control", "steering_turn_id", "items"]);
   if (requireRecord(snapshot.control, "Queue control").session_id !== sessionId) throw unavailable();
   const candidates = array(snapshot.items, 0, 16).map(item => requireRecord(item, "Pending input"))
-    .filter(item => item.session_id === sessionId && item.mode === "queue" &&
-      ["dispatching", "running"].includes(String(item.state)) && (item.turn_id === null || item.turn_id === turnId));
+    .filter(item => {
+      if (item.session_id !== sessionId) throw unavailable();
+      const mode = oneOf(item.mode, ["queue", "steer"]);
+      const state = oneOf(item.state, ["pending", "dispatching", "running", "applied", "held"]);
+      const linkedTurn = item.turn_id === null ? null : uuid(item.turn_id);
+      return mode === "queue" && (state === "dispatching" || state === "running") &&
+        (linkedTurn === null || linkedTurn === turnId);
+    });
+  if (candidates.length === 0) return "unattached" as const;
   if (candidates.length !== 1) throw unavailable();
   const item = candidates[0]!;
   const command = requireRecord(item.command, "Captured input");
@@ -29,14 +36,14 @@ export async function readQueuedFunctionToolTurn(queue: unknown, options: {
     const receipt = parseRoutingSubmission(await options.readSubmission(true, inputId), sessionId);
     if (receipt.routerProfileId !== profileId(command.router_profile_id) ||
       receipt.routerProfileRevision !== revision(command.expected_revision)) throw unavailable();
-    if (["reserved", "classifying", "selected", "dispatching"].includes(receipt.state)) return null;
+    if (["reserved", "classifying", "selected", "dispatching"].includes(receipt.state)) return "pending" as const;
     if (receipt.state !== "submitted" || receipt.selectedTarget?.family !== FUNCTION_TOOL_FAMILY || !receipt.submission)
       throw unavailable();
     submitted = receipt.submission;
     selection = { ...limits, presetId: receipt.selectedTarget.presetId, presetRevision: receipt.selectedTarget.presetRevision };
   } else {
     const receipt = requireExactRecord(await options.readSubmission(false, inputId), ["state", "submission"]);
-    if (receipt.state === "pending" && receipt.submission === null) return null;
+    if (receipt.state === "pending" && receipt.submission === null) return "pending" as const;
     if (receipt.state !== "accepted" || receipt.submission === null) throw unavailable();
     submitted = parseAgentSessionTurnSubmission(receipt.submission, sessionId);
     selection = { ...limits, presetId: profileId(command.preset_id), presetRevision: revision(command.expected_revision) };

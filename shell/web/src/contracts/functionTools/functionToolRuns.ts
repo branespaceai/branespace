@@ -119,8 +119,9 @@ export interface FunctionToolConversationOperations
     readonly sessionId: string;
     readonly signal?: AbortSignal;
   }): Promise<AgentSessionTurnSubmissionOutcome | null>;
-  /** Attach a Core-promoted queued turn through its original receipt and live presenter only. */
-  recoverQueuedTurn?(options: TurnRequest): Promise<"attached" | "pending">;
+  /** Attach through the original receipt and live presenter only.
+   * An unattached view has no submission handoff. Pending approvals are observed independently. */
+  recoverQueuedTurn?(options: TurnRequest): Promise<"attached" | "pending" | "unattached">;
   observeInitial(
     options: ObservationRequest,
   ): Promise<FunctionToolInitialObservation>;

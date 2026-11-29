@@ -259,9 +259,12 @@ export function createFunctionToolConversationHost(
         requireStandaloneChat: workspace.requireStandaloneChat,
         current() { requireView(); return current(); }, adopt,
       });
-      async function attachQueuedTurn(options: { sessionId: string; turnId: string; signal?: AbortSignal }) {
+      const recoverQueuedTurn: NonNullable<FunctionToolConversationOperations["recoverQueuedTurn"]> = async options => {
         requireView();
-        if (turns.has(uuid(options.turnId))) return turnFor(options);
+        if (turns.has(uuid(options.turnId))) {
+          turnFor(options);
+          return "attached";
+        }
         const { generation, metadata: { presenterSessionId } } = current();
         const attempt = { signal: options.signal };
         const readSignal = () => {
@@ -278,16 +281,10 @@ export function createFunctionToolConversationHost(
         // A session event can precede the direct submit receipt. Its existing
         // submission owner must finish adoption; do not borrow queue custody.
         const pending = pendingSubmissions.get(owner);
-        if (pending?.sessionId === options.sessionId) { currentSubmission(pending); return null; }
+        if (pending?.sessionId === options.sessionId) { currentSubmission(pending); return "pending"; }
         if (pending || (attaching && !attaching.signal?.aborted)) throw unavailable();
         attaching = attempt;
         try {
-          if (scheduled) {
-            const scheduledTurn = await scheduled.claim(options.sessionId, options.turnId, readSignal());
-            requireCurrent();
-            if (scheduledTurn === "pending") return null;
-            if (scheduledTurn) { adopt(scheduledTurn.submitted, scheduledTurn.selection); return turnFor(options); }
-          }
           const base = `/api/v1/agent-sessions/${uuid(options.sessionId)}`;
           const read = async (path: string, key?: string) => {
             requireCurrent();
@@ -296,16 +293,19 @@ export function createFunctionToolConversationHost(
             requireCurrent();
             return value;
           };
-          const result = await readQueuedFunctionToolTurn(await read("/inputs"), { ...options,
+          const scheduledTurn = scheduled && await scheduled.claim(options.sessionId, options.turnId, readSignal());
+          requireCurrent();
+          const result = scheduledTurn ?? await readQueuedFunctionToolTurn(await read("/inputs"), { ...options,
             readSubmission: (routed, inputId) => read(routed ? "/routing-turns/submission" : "/function-tool-turns/submission",
               `pending-input-${inputId}`),
           });
           requireCurrent();
-          if (!result) return null;
+          if (result === "pending" || result === "unattached") return result;
           adopt(result.submitted, result.selection);
-          return turnFor(options);
+          turnFor(options);
+          return "attached";
         } finally { if (attaching === attempt) attaching = undefined; }
-      }
+      };
       async function ensurePresenter(turn: OwnedTurn, signal?: AbortSignal): Promise<void> {
         stillCurrent(turn);
         if (!turn.toolReady || turn.jobId === null || turn.runId === null) throw unavailable();
@@ -500,10 +500,7 @@ export function createFunctionToolConversationHost(
             pending.recovering = false;
           }
         },
-        async recoverQueuedTurn(options) {
-          const turn = await attachQueuedTurn(options);
-          return turn ? "attached" : "pending";
-        },
+        recoverQueuedTurn,
         async observeInitial(options) {
           const turn = turnFor(options);
           if (turn.initialQuery) throw unavailable();

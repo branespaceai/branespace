@@ -69,14 +69,29 @@ test("pending receipts remain non-actionable and may be read again without a new
   expect(f.requests.every(r => r.method === "GET")).toBe(true);
 });
 
-test.each(["foreign session", "foreign turn", "steering", "held", "ambiguous", "unbounded", "wrong profile", "wrong revision", "wrong receipt turn"])(
+test.each(["empty", "other turn", "steering", "held"])("a %s queue supplies no approval handoff for this turn", async kind => {
+  const f = await fixture(); cleanup.push(() => f.session.invalidate());
+  const value = queue();
+  if (kind === "empty") value.items = [];
+  if (kind === "other turn") value.items[0].turn_id = id(98);
+  if (kind === "steering") value.items[0].mode = "steer";
+  if (kind === "held") value.items[0].state = "held";
+  f.setQueueResponse(async () => value);
+  expect(await f.ops.recoverQueuedTurn!(coordinates)).toBe("unattached");
+  await expect(f.ops.observeInitial(coordinates)).rejects.toThrow("unavailable");
+  expect(f.requests.some(r => r.url.pathname.endsWith("/submission"))).toBe(false);
+  expect(f.requests.every(r => r.method === "GET")).toBe(true);
+});
+
+test.each(["foreign session", "foreign item", "invalid mode", "invalid state", "invalid turn", "ambiguous", "unbounded", "wrong profile", "wrong revision", "wrong receipt turn"])(
   "rejects %s instead of granting approval custody", async fault => {
     const f = await fixture(); cleanup.push(() => f.session.invalidate());
     const value = queue(), receipt = acceptedReceipt();
     if (fault === "foreign session") value.control.session_id = id(98);
-    if (fault === "foreign turn") value.items[0].turn_id = id(98);
-    if (fault === "steering") value.items[0].mode = "steer";
-    if (fault === "held") value.items[0].state = "held";
+    if (fault === "foreign item") value.items[0].session_id = id(98);
+    if (fault === "invalid mode") delete value.items[0].mode;
+    if (fault === "invalid state") value.items[0].state = "unknown";
+    if (fault === "invalid turn") value.items[0].turn_id = "invalid";
     if (fault === "ambiguous") value.items.push(structuredClone(value.items[0]));
     if (fault === "unbounded") value.items = Array(17).fill(value.items[0]);
     if (fault === "wrong profile") receipt.submission.turn.selection.preset_id = ROUTER;
