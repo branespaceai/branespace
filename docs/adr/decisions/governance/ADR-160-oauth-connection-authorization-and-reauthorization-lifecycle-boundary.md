@@ -32,13 +32,10 @@ historical approvals retain their meaning. Named defaults/previous grants retain
 the Shell exposes the choice and closed scope-mismatch reason, never blind retry. Owner-approved 2026-09-16: proved
 OAuth MCP host-custody closure may release ordinary use without resolving an unknown effect. Active custody, reflection
 and unknown token mutation retain their fences; historical recovery needs exact owner quiescence, never elapsed-time
-inference. Owner-approved 2026-09-28: discard `Set-Cookie` fields unread without rejecting their repetition; other
-repeated/folded fields rejected under that amendment. On 2026-11-30 the owner amended the rule
-for unused response fields. Core validates the syntax and byte limits of every header line, then
-discards fields it does not interpret before checking duplicates. The four media and framing
-fields stay single-valued. Repeated `WWW-Authenticate` keeps its challenge-list rule. Folded
-lines remain invalid. This handles ordinary repeated list fields without changing authority,
-cookie handling, the transport policy digests or the exact scopes of a reviewed request.
+inference. The 2026-09-28 rule discards `Set-Cookie`. On 2026-11-30 the owner amended the rule for unused response fields.
+Core validates every header line and byte limit, rejects folding, then discards unused fields regardless of repetition.
+The four media and framing fields stay single-valued. Repeated `WWW-Authenticate` uses the ordered challenge-list rule.
+Cookie handling, the transport policy digests and reviewed request scopes retain their existing definitions.
 Amended by ADR-175 on 2026-10-31 with owner approval: operation-owned raw facts and closed storage commands
 replace helper-owned observations;
 fresh boundary authority, exact receipts and uncertainty remain. The companion fixes the direct-operation schedule and
