@@ -23,6 +23,8 @@ from branespace.bootstrap.adapters.object_store.local.store import LocalObjectSt
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
+    connect_existing_database,
+    connect_readonly_database,
     database_path,
 )
 from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
@@ -34,12 +36,14 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     new_worker_generation_id,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.message_content import (
+    message_content_bytes_from_text_blocks,
+)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     OUTPUT_TOKENS,
     NativeStatsObservation,
 )
-from branespace.kernel.domain.substrate.objects import ObjectId
 from tests.integration.agents.sessions.http_session_fixtures import AUTHORIZATION, PATH, route_app
 from tests.support.agents.runs.session_facts import (
     begin_canonical_agent_run,
@@ -51,7 +55,6 @@ from tests.support.agents.runs.session_service import (
     configured_service,
     create_and_submit,
 )
-from tests.support.connections.sqlite_contention import held_read_snapshot
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
@@ -61,7 +64,6 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
         from branespace.app.runtime.storage import selection
         from branespace.app.services.agents.sessions.lifecycle import session_mutations
-        from branespace.app.services.agents.sessions.projections.queries import list_sessions
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         with tempfile.TemporaryDirectory() as directory:
@@ -89,7 +91,8 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             choose.assert_called_once_with(home)
             self.assertFalse(created.duplicate)
             self.assertNotIn("private native", " ".join(logs.output))
-            records = list_sessions(app_home=home, include_archived=False, normalized_limit=10)
+            with closing(AgentSessionService(app_home=home, plugin_source_roots=())) as reopened:
+                records = reopened.list_sessions(limit=10)
             self.assertEqual(
                 tuple(item.session_id for item in records), (created.session.session_id,)
             )
@@ -198,10 +201,12 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             service, _, _ = configured_service(Path(tmpdir))
             with (
-                held_read_snapshot(service.app_home),
-                patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 50),
+                closing(service),
+                closing(connect_existing_database(database_path(service.app_home))) as writer,
             ):
+                writer.execute("BEGIN IMMEDIATE")
                 self.assertIsNone(service.claim_next_turn(generation_id=new_worker_generation_id()))
+                self.assertIsNone(service.poll_next_turn(generation_id=new_worker_generation_id()))
 
     def test_concurrent_queue_prechecks_still_claim_a_turn_only_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -299,17 +304,18 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
     def test_permanent_deletion_requires_archive_and_removes_unshared_message_graph(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             shared_text = "The same local message content"
+            authority = dict(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN, authority_scope=AUTHORITY_SCOPE
+            )
             session_ids: list[str] = []
             turn_ids: list[str] = []
-            content_ids: list[str] = []
             for index in range(2):
                 created = service.create_session(
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=f"delete-create-{index}",
+                    **authority, idempotency_key=f"delete-create-{index}"
                 )
                 session_id = created.session.session_id
                 submitted = service.submit_turn(
@@ -318,62 +324,49 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     preset_revision=preset_revision,
                     model_id=None,
                     text_blocks=(shared_text,),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
+                    **authority,
                     idempotency_key=f"delete-submit-{index}",
                 ).turn
                 if index == 0:
-                    with self.assertRaisesRegex(
-                        AgentSessionConflict,
-                        "must be archived",
-                    ):
+                    with self.assertRaisesRegex(AgentSessionConflict, "must be archived"):
                         service.delete_archived_session(
                             session_id=session_id,
-                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                            authority_scope=AUTHORITY_SCOPE,
+                            **authority,
                             idempotency_key="delete-active-rejected",
                         )
                     service.archive_session(
                         session_id=session_id,
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        authority_scope=AUTHORITY_SCOPE,
+                        **authority,
                         idempotency_key=f"delete-archive-{index}",
                     )
-                    with self.assertRaisesRegex(
-                        AgentSessionBusy,
-                        "active turn",
-                    ):
+                    with self.assertRaisesRegex(AgentSessionBusy, "active turn"):
                         service.delete_archived_session(
                             session_id=session_id,
-                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                            authority_scope=AUTHORITY_SCOPE,
+                            **authority,
                             idempotency_key="delete-busy-rejected",
                         )
                     service.cancel_turn(
                         session_id=session_id,
                         turn_id=submitted.turn_id,
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        authority_scope=AUTHORITY_SCOPE,
+                        **authority,
                         idempotency_key=f"delete-cancel-{index}",
                     )
                 else:
                     service.cancel_turn(
                         session_id=session_id,
                         turn_id=submitted.turn_id,
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        authority_scope=AUTHORITY_SCOPE,
+                        **authority,
                         idempotency_key=f"delete-cancel-{index}",
                     )
                     service.archive_session(
                         session_id=session_id,
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        authority_scope=AUTHORITY_SCOPE,
+                        **authority,
                         idempotency_key=f"delete-archive-{index}",
                     )
                 session_ids.append(session_id)
                 turn_ids.append(submitted.turn_id)
 
-            with closing(connect_database(database_path(service.app_home))) as connection:
+            with closing(connect_readonly_database(database_path(service.app_home))) as connection:
                 content_ids = [
                     row["submitted_content_object_id"]
                     for row in connection.execute(
@@ -384,35 +377,36 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     ).fetchall()
                 ]
 
-            self.assertEqual(content_ids[0], content_ids[1])
             objects = LocalObjectStore(root=service.app_home / "objects")
-            content_id = ObjectId(content_ids[0])
-            self.assertTrue(objects.exists(content_id))
+            # New messages live in the selected database. An older home can also have a file.
+            body = message_content_bytes_from_text_blocks((shared_text,))
+            content_id = objects.put(body).object_id
+            self.assertEqual(content_ids, [content_id.value, content_id.value])
 
-            first = service.delete_archived_session(
-                session_id=session_ids[0],
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="delete-first",
+            first_request = dict(
+                **authority, session_id=session_ids[0], idempotency_key="delete-first"
             )
-            duplicate = service.delete_archived_session(
-                session_id=session_ids[0],
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="delete-first",
-            )
-            self.assertTrue(objects.exists(content_id))
+            first = service.delete_archived_session(**first_request)
+            duplicate = service.delete_archived_session(**first_request)
+            surviving = service.get_turn(session_id=session_ids[1], turn_id=turn_ids[1])
+            self.assertEqual(surviving.submitted_text_blocks, (shared_text,))
+            self.assertEqual(objects.get(content_id), body)
             with self.assertRaises(AgentSessionNotFound):
                 service.get_session(session_id=session_ids[0])
 
             second = service.delete_archived_session(
                 session_id=session_ids[1],
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
+                **authority,
                 idempotency_key="delete-second",
             )
 
-            with closing(connect_database(database_path(service.app_home))) as connection:
+            with closing(connect_readonly_database(database_path(service.app_home))) as connection:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM structured_content_objects WHERE object_id = ?",
+                        (content_id.value,),
+                    ).fetchone()
+                )
                 deleted_events = connection.execute(
                     "SELECT COUNT(*) FROM events WHERE event_type = ?",
                     (AGENT_SESSION_DELETED_EVENT_TYPE,),
@@ -438,8 +432,9 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
     def test_permanent_deletion_commits_and_retries_interrupted_content_cleanup(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            resources.callback(service.close)
             submitted = create_and_submit(
                 service,
                 preset_id=preset_id,
@@ -459,17 +454,11 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 authority_scope=AUTHORITY_SCOPE,
                 idempotency_key="delete-cleanup-archive",
             )
-            with closing(connect_database(database_path(service.app_home))) as connection:
-                content_id = ObjectId(
-                    connection.execute(
-                        "SELECT submitted_content_object_id "
-                        "FROM conversation_agent_turns WHERE turn_id = ?",
-                        (submitted.turn_id,),
-                    ).fetchone()[0]
-                )
             objects = LocalObjectStore(root=service.app_home / "objects")
+            body = message_content_bytes_from_text_blocks(submitted.submitted_text_blocks)
+            content_id = objects.put(body).object_id
 
-            with patch.object(LocalObjectStore, "delete", side_effect=OSError("busy")):
+            with patch.object(LocalObjectStore, "delete", side_effect=OSError("busy")) as remove:
                 deleted = service.delete_archived_session(
                     session_id=submitted.session_id,
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -477,16 +466,17 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     idempotency_key="delete-cleanup-confirmed",
                 )
 
+            remove.assert_called_once_with(content_id)
             self.assertTrue(deleted.content_cleanup_pending)
             self.assertTrue(objects.exists(content_id))
             with self.assertRaises(AgentSessionNotFound):
                 service.get_session(session_id=submitted.session_id)
 
-            reopened = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
-            self.assertEqual(reopened.reconcile_pending_content_deletions(), 0)
+            resources.close()
+            with closing(
+                AgentSessionService(app_home=service.app_home, plugin_source_roots=())
+            ) as reopened:
+                self.assertEqual(reopened.reconcile_pending_content_deletions(), 0)
             self.assertFalse(objects.exists(content_id))
 
     def test_queued_cancellation_is_terminal_idempotent_and_never_dispatched(self) -> None:
