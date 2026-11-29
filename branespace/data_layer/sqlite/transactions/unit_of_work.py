@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from threading import get_ident
+from time import monotonic, sleep
 
 from branespace.data_layer.common.transactions import AtomicCommands
 from branespace.data_layer.common.transactions.connections import publishes_storage_changes
@@ -27,6 +28,11 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 
+# Stop may have to outlive a Shell reload's existing read snapshots. Only probe
+# for admission while waiting; release the process writer queue between probes.
+_CANCELLATION_ADMISSION_SECONDS = 30.0
+_CANCELLATION_PROBE_SECONDS = 0.1
+
 
 def is_sqlite_unit_of_work(value):
     if type(value) is SQLiteUnitOfWork:
@@ -46,7 +52,6 @@ class _SQLiteTransactionScope(TransactionScope):
         "_initial_changes",
         "_initial_schema",
         "_command_depth",
-        "_reader_wait_witness",
     )
 
     def __init__(
@@ -66,13 +71,6 @@ class _SQLiteTransactionScope(TransactionScope):
             else None
         )
         self._initial_schema = None
-        self._reader_wait_witness = None
-
-    def allow_reader_wait_at_commit(self) -> None:
-        """Allow one extra busy interval while this guarded writer is unchanged."""
-        self._manager.require_active(self)
-        if self._manager._phase_guard_active:
-            self._reader_wait_witness = self._manager.mutation_witness()
 
     def _finish(self, outcome: str) -> None:
         self._active = False
@@ -90,6 +88,7 @@ class SQLiteUnitOfWork(AtomicCommands):
         self._retired = False
         self._acknowledged_commit = False
         self._write_generation = 0
+        self._cancellation_writer = False
         self._scope = self._read_token = None
         self._storage_phase = None
         self._phase_guard = None
@@ -101,6 +100,19 @@ class SQLiteUnitOfWork(AtomicCommands):
         self._writer_settings = self._writer_timeout = self._writer_timeout_permit = None
         self._writer_setting_changes = 0
         self.observations = TransactionObservations(self._observation_witness)
+
+    def select_cancellation_writer(self):
+        """Reserve exclusion before the next cancellation body on this fresh lease."""
+        if (
+            not self._phase_guard_active
+            or self._phase_guard_thread != get_ident()
+            or self._retired
+            or self._uncertain
+            or self._write_generation
+            or self._connection.in_transaction
+        ):
+            raise TransactionScopeError("Cancellation requires an unopened guarded writer.")
+        self._cancellation_writer = True
 
     def _require_structure_revision(self, revision):
         from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
@@ -239,6 +251,7 @@ class SQLiteUnitOfWork(AtomicCommands):
         actions = {
             "BEGIN": "BEGIN",
             "BEGIN IMMEDIATE": "BEGIN",
+            "BEGIN EXCLUSIVE": "BEGIN",
             "COMMIT": "COMMIT",
             "ROLLBACK": "ROLLBACK",
         }
@@ -258,15 +271,13 @@ class SQLiteUnitOfWork(AtomicCommands):
             try:
                 result = self._connection.execute(statement)
             except sqlite3.OperationalError as error:
-                if statement == "BEGIN IMMEDIATE" and self._transaction_permit is None:
+                if (
+                    statement in ("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE")
+                    and self._transaction_permit is None
+                ):
                     # The authorizer saw this BEGIN. Admission also checks the native state.
                     self._unstarted_refusal = error
-                if not self._can_continue_busy_commit(statement, error):
-                    raise
-                # SQLite kept this writer open. Give its COMMIT one more native
-                # busy interval without re-entering the transaction body.
-                self._transaction_permit = "COMMIT"
-                result = self._connection.execute("COMMIT")
+                raise
             if self._transaction_permit is not None:
                 # A cached statement must never become an unobserved boundary.
                 discard_after_unconfirmed_rollback(self._connection, transactions=self)
@@ -275,17 +286,6 @@ class SQLiteUnitOfWork(AtomicCommands):
             return result
         finally:
             self._transaction_permit = None
-
-    def _can_continue_busy_commit(self, statement, error):
-        return (
-            statement == "COMMIT"
-            and self._transaction_permit is None
-            and type(error) is sqlite3.OperationalError
-            and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY
-            and self._scope is not None
-            and self._scope._reader_wait_witness is not None
-            and self.mutation_witness() == self._scope._reader_wait_witness
-        )
 
     def mutation_witness(self):
         """Use local counters only under the permanent phase DDL restriction."""
@@ -373,6 +373,32 @@ class SQLiteUnitOfWork(AtomicCommands):
         if self._connection.in_transaction:
             raise TransactionError("Cannot start a nested SQLite transaction.")
 
+        exclusive, self._cancellation_writer = self._cancellation_writer, False
+        with ExitStack() as writer:
+            deadline = monotonic() + _CANCELLATION_ADMISSION_SECONDS if exclusive else None
+            while True:
+                try:
+                    admission = writer.enter_context(
+                        self._begin_writer(
+                            defer_unstarted=defer_unstarted or exclusive, exclusive=exclusive
+                        )
+                    )
+                    break
+                except sqlite3.OperationalError as error:
+                    if deadline is None or self._unstarted_refusal is not error:
+                        raise
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise
+                    sleep(min(_CANCELLATION_PROBE_SECONDS, remaining))
+                    if monotonic() >= deadline:
+                        raise
+            # No body, COMMIT, rollback, or cleanup failure can re-enter admission.
+            yield from self._transaction(admission)
+
+    @contextmanager
+    def _begin_writer(self, *, defer_unstarted, exclusive):
+        self._unstarted_refusal = None
         native = native_sqlite_connection(self._connection)
         initial_changes = native.total_changes if type(native) is sqlite3.Connection else None
         begin_attempted = False
@@ -386,7 +412,9 @@ class SQLiteUnitOfWork(AtomicCommands):
                     if admission is not None:
                         admission.begin_timeout()
                     begin_attempted = True
-                    self._execute_owned_transaction("BEGIN IMMEDIATE")
+                    self._execute_owned_transaction(
+                        "BEGIN EXCLUSIVE" if exclusive else "BEGIN IMMEDIATE"
+                    )
                 except sqlite3.OperationalError as error:
                     if (
                         (
@@ -401,7 +429,7 @@ class SQLiteUnitOfWork(AtomicCommands):
                     else:
                         self._unstarted_refusal = None
                     raise
-                yield from self._transaction(admission)
+                yield admission
             except BaseException as primary_error:
                 if admission is not None:
                     try:

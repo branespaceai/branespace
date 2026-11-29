@@ -208,10 +208,15 @@ class SequentialAgentRunTerminalizer:
         self._storage, self._fence_for_phase = storage, fence_for_phase
 
     @contextmanager
-    def _terminal_writer(self):
+    def _terminal_writer(self, terminal_kind):
         phase, yielded = None, False
         try:
-            with self._storage.terminal_commit_writer() as phase:
+            writer = (
+                self._storage.write("cancellation.close")
+                if terminal_kind == "cancelled"
+                else self._storage.terminal_commit_writer()
+            )
+            with writer as phase:
                 fence = self._fence_for_phase(phase)
                 if not all(
                     callable(getattr(fence, name, None))
@@ -370,7 +375,7 @@ class SequentialAgentRunTerminalizer:
         terminal_job: Job | None = None
         terminal_run: Run | None = None
         try:
-            with self._terminal_writer() as (phase, fence):
+            with self._terminal_writer(terminal_kind) as (phase, fence):
                 scope = phase.scope
                 manager = phase.session.transactions
                 checkpoint = manager.phase_checkpoint(scope)

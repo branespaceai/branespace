@@ -86,6 +86,21 @@ class DeferredStorageSession:
             raise TransactionScopeError("Context selection requires an unopened storage phase.")
         self._selection_namespace = validate_uuid("conversation_id", conversation_id)
 
+    def select_cancellation_writer(self):
+        if (
+            self._closed
+            or self._entered
+            or self._used
+            or self._refresh_only
+            or self._source_only
+            or self._resource_only
+            or self._thread != get_ident()
+        ):
+            raise TransactionScopeError("Cancellation requires an unopened storage phase.")
+        select = getattr(type(self._session), "select_cancellation_writer", None)
+        if select is not None:
+            select(self._session)
+
     def select_worker_candidates(self):
         if (
             self._closed

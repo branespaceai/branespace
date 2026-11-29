@@ -663,6 +663,13 @@ def selected_tool_phase(owner: object) -> ToolReadbackPhase | None:
     return _native_phase_owner(owner)
 
 
+def select_cancellation_writer(owner):
+    """Let the selected storage owner reserve its cancellation writer before entry."""
+    select = getattr(type(owner), "select_cancellation_writer", None)
+    if select is not None:
+        select(owner)
+
+
 def admitted_publication_read(provider, owner, publication):
     """Check the caller's runtime cursor in the native snapshot's admission query."""
     from .managed_history import has_native_phase_reader

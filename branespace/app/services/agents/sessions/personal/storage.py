@@ -11,6 +11,7 @@ from branespace.app.runtime.storage.selection import (
     FULL_CORE_PROFILE,
     SelectedCoreStorage,
     close_selected_storage,
+    select_cancellation_writer,
     select_core_storage,
 )
 from branespace.app.services.agents.conversations.messages.message_graph import (
@@ -376,6 +377,7 @@ def personal_turn_session(
     profiles=None,
     wait_for_locks=True,
     admitted_writer=True,
+    cancellation=False,
     atomic=False,
     observations=None,
     reservation_time=None,
@@ -394,7 +396,10 @@ def personal_turn_session(
             # the transport queue can starve pending work under sustained reads.
             admitted_read = readonly and execution.expected_history is not None
             admitted_write = (
-                not readonly and admitted_writer and execution.expected_history is not None
+                not readonly
+                and not cancellation
+                and admitted_writer
+                and execution.expected_history is not None
             )
             if admitted_read or admitted_write:
                 owner = stack.enter_context(
@@ -447,6 +452,8 @@ def personal_turn_session(
                     )
             else:
                 session = stack.enter_context(execution.provider.session(readonly=readonly))
+                if cancellation:
+                    select_cancellation_writer(session)
                 boundary = (
                     session.read_snapshot()
                     if readonly

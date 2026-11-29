@@ -94,7 +94,7 @@ def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs)
             # which are outside the admitted personal command program.
             service._execution,
             profiles=service._execution.view_profiles,
-            admitted_writer=False,
+            cancellation=True,
         ) as context:
             require_session(context, session_id, turn_id=turn_id)
             current = inspect_turn(service, context, turn_id)

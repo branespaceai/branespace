@@ -230,7 +230,6 @@ from branespace.data_layer.sqlite.transactions.snapshots import (
     sqlite_transaction_utc_timestamp,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.extensions.runtime import RunState
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionError,
@@ -569,6 +568,9 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         self.connections = SQLiteConnectionStore(connection, transactions=self.transactions)
         self.enrolled_nodes = SQLiteEnrolledNodeStore(connection, transactions=self.transactions)
 
+    def select_cancellation_writer(self):
+        self.transactions.select_cancellation_writer()
+
     def transaction(self):
         return self._transaction()
 
@@ -786,10 +788,7 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         return read_terminal_run_receipt(self, locator, scope, dialect="sqlite")
 
     def apply_sequential_terminal(self, command, *, scope):
-        result = terminal_command.apply_sequential_terminal(self, command, scope=scope)
-        if result.run.state is RunState.CANCELLED:
-            scope.allow_reader_wait_at_commit()
-        return result
+        return terminal_command.apply_sequential_terminal(self, command, scope=scope)
 
     def prepare_function_tool_model_start(self, *, job_id, run_id, delegation_id, scope):
         return model_start_facts.prepare_model_start(

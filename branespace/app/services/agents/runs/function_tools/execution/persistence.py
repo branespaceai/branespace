@@ -7,7 +7,7 @@ from types import FunctionType
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.app.runtime.storage.selection import selected_tool_phase
+from branespace.app.runtime.storage.selection import select_cancellation_writer, selected_tool_phase
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -360,6 +360,8 @@ class RunStorage:
             ):
                 try:
                     adapter = selected_tool_phase(owner)
+                    if operation in ("cancellation.revoke", "cancellation.close"):
+                        select_cancellation_writer(owner)
                     if tool_inputs is not None and adapter is not None:
                         adapter.select_tool_readback(**tool_inputs)
                     with self._admission(owner, writer=True) as (session, scope, history):
