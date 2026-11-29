@@ -400,10 +400,15 @@ class OAuthTokenHttpTransport(OAuthMetadataHttpTransport):
 
 
 class _MetadataResponse:
-    """Bounded HTTP/1.x parsing. No folded fields, duplicate fields or trailers.
+    """Validate every HTTP/1.x header line and retain only the fields used below."""
 
-    Set-Cookie fields are checked and then discarded unread; there is no cookie jar.
-    """
+    _fields = {
+        "content-type",
+        "content-length",
+        "transfer-encoding",
+        "content-encoding",
+        "www-authenticate",
+    }
 
     def __init__(self, connection, remaining, *, maximum_document=MAX_DOCUMENT):
         self.connection, self.remaining = connection, remaining
@@ -423,7 +428,7 @@ class _MetadataResponse:
             ):
                 raise OAuthMetadataTransportUnavailable
             key = name.decode("ascii").lower()
-            if key == "set-cookie":
+            if key not in self._fields:
                 continue
             if key == "www-authenticate" and key in self.headers:
                 self.headers[key] += ", " + value.strip(b" \t").decode("ascii")

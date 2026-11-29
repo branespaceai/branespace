@@ -348,13 +348,30 @@ class OAuthMetadataHttpTests(unittest.TestCase):
             http._MetadataResponse(FakeTlsSocket(response(body)), lambda: 1).body(), body
         )
 
-    def test_set_cookie_is_discarded_unread_while_other_duplicates_still_reject(self):
+    def test_unused_response_fields_are_validated_then_discarded(self):
         cookies = ((b"Set-Cookie", b"a=1; Secure"), (b"set-cookie", b"b=2; HttpOnly"))
-        parsed = http._MetadataResponse(FakeTlsSocket(response(fields=cookies)), lambda: 1)
+        fields = cookies + (
+            (b"Vary", b"Origin"),
+            (b"vary", b"Accept-Encoding"),
+            (b"X-Extension", b"one"),
+            (b"X-Extension", b"two"),
+            (b"WWW-Authenticate", b'Bearer realm="test"'),
+            (b"www-authenticate", b'Basic realm="test"'),
+        )
+        parsed = http._MetadataResponse(FakeTlsSocket(response(fields=fields)), lambda: 1)
         self.assertEqual(parsed.body(), b"{}")
-        self.assertNotIn("set-cookie", parsed.headers)
+        self.assertEqual(
+            parsed.headers,
+            {
+                "content-type": "application/json",
+                "content-length": "2",
+                "www-authenticate": 'Bearer realm="test", Basic realm="test"',
+            },
+        )
         for fields in (
-            cookies + ((b"Vary", b"origin"), (b"Vary", b"accept")),
+            ((b"Vary", b"bad\x7f"),),
+            ((b"Transfer-Encoding", b"chunked"), (b"transfer-encoding", b"chunked")),
+            ((b"Content-Encoding", b"identity"), (b"content-encoding", b"identity")),
             ((b"Set-Cookie", b"a=\x7f"),),
             ((b"Set-Cookie", b"a=1"), (b"Content-Type", b"text/html")),
         ):

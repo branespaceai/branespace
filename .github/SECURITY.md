@@ -316,11 +316,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   historical approvals retain their original scope interpretation (ADR-160,
   2026-09-29). A mismatch requires fresh consent, never acceptance of a quarantined
   credential or automatic replay of its exchange.
-- Under ADR-160's 2026-09-28 amendment, Core's OAuth HTTP readers and MCP Gateway
-  0.1.5 discard `Set-Cookie` response fields unread, because CDN edges such as
-  HubSpot's set several cookies per response. No cookie is stored, returned or
-  sent; every other repeated or folded field still rejects, and the gateway's
-  reflection scan still covers the complete raw response.
+- Under ADR-160's 2026-11-30 amendment, Core's OAuth HTTP readers and MCP Gateway
+  0.1.8 validate every response header line and discard unused fields, including
+  repeated cookies. Media and framing fields remain single-valued and folded lines
+  are rejected. Core combines authentication challenges in their original order.
+  The gateway scans all raw response bytes for credential reflection.
 - The R&D HubSpot integration registers HubSpot's MCP server as a confidential
   OAuth client (`client_secret_post`). The client secret is an ordinary Core
   connection secret used only for token requests, and the plugin's metadata

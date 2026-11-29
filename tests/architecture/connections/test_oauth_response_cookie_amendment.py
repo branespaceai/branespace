@@ -17,20 +17,19 @@ def flat(path: str) -> str:
 
 
 class OAuthResponseCookieAmendmentTests(unittest.TestCase):
-    def test_the_amendment_is_owner_approved_and_keeps_every_other_field_rule(self):
+    def test_unused_fields_are_discarded_after_validation_in_all_core_oauth_readers(self):
         status = flat(ADR).split("## Context", 1)[0]
-        self.assertIn("Owner-approved 2026-09-28: discard `Set-Cookie` fields unread", status)
-        self.assertIn("other repeated/folded fields reject", status)
-        self.assertIn("No cookie retention/send or policy/digest change follows", status)
+        self.assertIn("On 2026-11-30 the owner amended the rule for unused response fields", status)
+        self.assertIn("the transport policy digests", status)
         self.assertIn("2026-09-28 response-cookie amendment", flat("README.md"))
-        rule = flat(COMPANION).split("The response-cookie amendment on 2026-09-28", 1)[1]
-        rule = rule.split("The independent MCP data-plane policy is not changed.", 1)[0]
+        rule = flat(COMPANION).split("The 2026-11-30 amendment extends", 1)[1]
+        rule = rule.split("User-agent navigation is separate", 1)[0]
         for fact in (
-            "then discards the field before the duplicate rule",
-            "never stored, returned, logged or sent back",
-            "no reader keeps a cookie jar",
-            "Every other duplicate or folded field still rejects",
-            "`WWW-Authenticate` keeps its combining rule",
+            "reject folded lines before discarding a field",
+            "Reject duplicates of the first four names",
+            "Combine repeated `WWW-Authenticate` values in arrival order",
+            "No cookie jar or request cookie",
+            "scans the complete raw response",
         ):
             self.assertIn(fact, rule)
 
