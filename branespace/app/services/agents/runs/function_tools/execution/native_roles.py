@@ -49,6 +49,7 @@ from branespace.app.services.agents.runs.sequential.preparation.session.diagnost
     report_run_failure,
 )
 from branespace.app.services.agents.tools.artifact_approvals.owner import (
+    ComputerArtifactApprovalCancelled,
     ComputerArtifactApprovalOwner,
 )
 from branespace.app.services.agents.tools.artifact_approvals.presenter import (
@@ -68,6 +69,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 
 from .lifecycle import (
+    FunctionToolSessionUnavailable,
     acknowledged_function_tool_lifecycle_records,
     read_function_tool_lifecycle_records,
 )
@@ -402,6 +404,16 @@ def compose_computer_artifact_acquisition(
         live.read_current_boundary(scope, (), phase=phase)
         model._bound.require_current(phase)
 
+    def require_review_current(scope, *, phase):
+        try:
+            require_current(scope, phase=phase)
+        except FunctionToolSessionUnavailable:
+            # A failed observation alone cannot retire a review. Check the
+            # cancellation against this turn's claim in the same storage phase.
+            if live._turn_cancellation_requested(storage_phase=phase):
+                raise ComputerArtifactApprovalCancelled("computer_artifact_cancelled") from None
+            raise
+
     from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.web_presenter import (
         SequentialWebComputerOperationApprovalPresenter,
     )
@@ -431,7 +443,7 @@ def compose_computer_artifact_acquisition(
         host_generation_id=source.projection["host_generation_id"],
         presenters=tool_owner._presenters,
         presenter_session_id=tool_owner._presenter_id,
-        require_current=require_current,
+        require_current=require_review_current,
         source_binding_digest=source.binding_digest,
         folder_presenter=folder_presenter,
         computer_label=(

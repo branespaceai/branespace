@@ -54,6 +54,10 @@ class ComputerArtifactApprovalUnavailable(RuntimeError):
     """No authority is supplied; no claim is made about a dispatched effect."""
 
 
+class ComputerArtifactApprovalCancelled(ComputerArtifactApprovalUnavailable):
+    """The owning turn has a confirmed cancellation request."""
+
+
 class ComputerArtifactApprovalOutcomeUnknown(RuntimeError):
     """Approval persistence was not acknowledged and must not be repeated."""
 
@@ -414,6 +418,8 @@ class ComputerArtifactApprovalOwner:
                 self._require_current(scope, phase=phase)
                 self._active(lambda: None, for_review=True)
                 current = store.get_by_id(record.payload["approval_id"])
+        except ComputerArtifactApprovalCancelled:
+            return self.invalidate_pending()
         except TransactionOutcomeUnknownError:
             self._uncertain = True
             self._closed.set()

@@ -115,7 +115,7 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
                         storage_provider=sqlite_storage_provider(self.h.home), app_home=self.h.home
                     ),
                     agent_session_endpoint=AppAgentSessionEndpoint(
-                        service=self.f.f.sessions, worker=None
+                        service=self.f.f.sessions, worker=None, function_tool_control=self.endpoint
                     ),
                 )
             )

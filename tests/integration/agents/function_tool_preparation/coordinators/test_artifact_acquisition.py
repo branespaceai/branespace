@@ -203,7 +203,7 @@ def handle(request, context):
         )
         return fixture
 
-    def request(self, method, suffix, values):
+    def send(self, method, suffix, values):
         values = dict(values)
         headers = self.f.endpoint.headers(values, mutation=method != "GET")
         response = self.f.client.request(
@@ -213,6 +213,10 @@ def handle(request, context):
             **({"params": values} if method == "GET" else {"json": values}),
         )
         self.assertEqual(response.headers.get("cache-control"), "no-store")
+        return response
+
+    def request(self, method, suffix, values):
+        response = self.send(method, suffix, values)
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
@@ -234,9 +238,9 @@ def handle(request, context):
             revision = current["approval_revision"]
         self.fail("No artifact approval became pending")
 
-    def decide(self, job, session, pending, decision):
+    def send_decision(self, job, session, pending, decision):
         approval = pending["review"]["approval"]
-        receipt = self.request(
+        return self.send(
             "POST",
             f"/api/v1/agent-runs/{job}/computer-artifact-approvals/{pending['approval_id']}/decisions",
             {
@@ -250,6 +254,11 @@ def handle(request, context):
                 "wait_ms": 0,
             },
         )
+
+    def decide(self, job, session, pending, decision):
+        response = self.send_decision(job, session, pending, decision)
+        self.assertEqual(response.status_code, 200, response.text)
+        receipt = response.json()
         self.assertEqual(receipt["approval_id"], pending["approval_id"])
         self.assertIn(
             receipt["state"], ("pending", "approved" if decision == "approve" else "denied")
@@ -437,6 +446,74 @@ def handle(request, context):
 
     def test_read_denial_has_no_acquisition_or_model_material(self):
         self.exercise(read="deny")
+
+    def check_cancelled_review(self, stage):
+        from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.artifact_source import (
+            ComputerArtifactOperationSource,
+        )
+        from tests.support.substrate.home import sqlite_storage_provider
+
+        fixture = self.arrange()
+        turn = fixture.submit().turn
+        current, session = self.review_session(fixture, turn)
+        job = current["job_id"]
+        pending = self.pending(job, session["presenter_session_id"])
+        if stage == "disclose":
+            self.decide(job, session, pending, "approve")
+            pending = self.pending(
+                job,
+                session["presenter_session_id"],
+                pending["approval_revision"],
+                submitted_id=pending["approval_id"],
+            )
+        self.assertEqual(pending["review"]["approval"]["stage"], stage)
+        with patch.object(ComputerArtifactOperationSource, "acquire", autospec=True) as acquire:
+            response = fixture.client.post(
+                f"/api/v1/agent-sessions/{turn.session_id}/turns/{turn.turn_id}/cancel",
+                headers=web_fixture.AUTHORIZATION | {"Idempotency-Key": str(uuid4())},
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            # Use the signed proof the Shell already held. A still-live channel
+            # can acknowledge queueing it while the Run owner settles the review.
+            late = self.send_decision(job, session, pending, "approve")
+            if late.status_code == 200:
+                self.assertIn(late.json()["state"], ("pending", "unavailable", "invalidated"))
+            else:
+                self.assertEqual(late.status_code, 503, late.text)
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                current = fixture.endpoint.initial(
+                    **fixture.surface,
+                    session_id=turn.session_id,
+                    turn_id=turn.turn_id,
+                    after_revision=current["revision"],
+                    wait_ms=200,
+                )
+                if current["state"] == "finished":
+                    break
+            self.assertEqual(current["state"], "finished")
+            acquire.assert_not_called()
+        with (
+            sqlite_storage_provider(fixture.h.home).session(readonly=True) as db,
+            db.read_snapshot(),
+        ):
+            self.assertEqual(db.turns.get(turn.turn_id).state.value, "cancelled")
+            self.assertEqual(
+                db.artifact_approvals.get_by_id(pending["approval_id"]).payload["state"],
+                "invalidated",
+            )
+        self.assertEqual(len(fixture.h.requests()), 1)
+        events = [event.event_type for event in fixture.h.events.list_events()]
+        self.assertEqual(
+            events.count("kernel.conversation.turn.artifact_acquired"), int(stage == "disclose")
+        )
+        self.assertNotIn("kernel.conversation.turn.artifact_disclosure_admitted", events)
+
+    def test_cancel_pending_file_read_settles_turn_and_rejects_late_approval(self):
+        self.check_cancelled_review("read")
+
+    def test_cancel_pending_file_disclosure_keeps_local_file_and_withholds_model_input(self):
+        self.check_cancelled_review("disclose")
 
     def test_disclosure_denial_retains_acquisition_without_model_material(self):
         self.exercise(disclosure="deny")

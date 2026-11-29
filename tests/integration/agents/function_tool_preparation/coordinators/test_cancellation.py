@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import ExitStack
+from contextlib import contextmanager
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.function_tools.execution import cli_presenter, coordinator
+from branespace.app.services.agents.runs.function_tools.execution import cli_presenter
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
@@ -15,6 +15,7 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
@@ -216,7 +217,7 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertIsNotNone(inspection["record"]["quarantined_resource"])
 
     def test_revocation_readback_loss_does_not_claim_cancelled_or_retry(self):
-        compose = coordinator._compose_sequential_agent_run_cancellation
+        read = RunStorage.read
         invoke = FunctionToolWorkerHostSession.invoke_bound_tool
         lost = []
 
@@ -224,38 +225,27 @@ class FunctionToolCancellationTests(unittest.TestCase):
             self.cancel()
             return invoke(host, **values)
 
-        with ExitStack() as patches:
+        @contextmanager
+        def lost_readback(storage, operation):
+            with read(storage, operation) as phase:
+                if operation != "cancellation.readback":
+                    yield phase
+                    return
+                delegations = phase.session.sequential_delegations
+                get = delegations.get
 
-            def compose_with_lost_readback(**values):
-                cancellation = compose(**values)
-                stores = cancellation._stores
+                def missing(delegation_id):
+                    self.assertEqual(get(delegation_id).state.value, "revoked")
+                    lost.append(delegation_id)
+                    return None
 
-                def stores_for_phase(phase):
-                    runtime, delegations = stores(phase)
-                    if phase.operation == "cancellation.readback":
-                        get = delegations.get
+                with patch.object(delegations, "get", missing):
+                    yield phase
 
-                        def missing(delegation_id):
-                            self.assertEqual(get(delegation_id).state.value, "revoked")
-                            lost.append(delegation_id)
-                            return None
-
-                        patches.enter_context(patch.object(delegations, "get", missing))
-                    return runtime, delegations
-
-                patches.enter_context(patch.object(cancellation, "_stores", stores_for_phase))
-                return cancellation
-
-            patches.enter_context(
-                patch.object(
-                    coordinator,
-                    "_compose_sequential_agent_run_cancellation",
-                    compose_with_lost_readback,
-                )
-            )
-            patches.enter_context(
-                patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool", cancelled)
-            )
+        with (
+            patch.object(RunStorage, "read", lost_readback),
+            patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool", cancelled),
+        ):
             terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
         self.assertEqual(len(lost), 1)
         self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)

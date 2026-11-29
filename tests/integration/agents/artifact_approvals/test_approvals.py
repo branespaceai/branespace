@@ -93,12 +93,13 @@ class ArtifactApprovalTests(unittest.TestCase):
         with patch.object(store_fixture, "initialize_selected_core", self.initialize_disposable):
             store_fixture.ToolOperationApprovalStoreTests.setUp(self)
 
-    def setUp(self):
-        self.initialize_runtime()
         history = sqlite_session(self.connection, self.transactions).history.current()
         self.run_storage = RunStorage(
             sqlite_storage_provider(self.home, expected_history=history), history
         )
+
+    def setUp(self):
+        self.initialize_runtime()
         self.addCleanup(self.run_storage.close)
         self.now = datetime(2026, 9, 26, 10, 0, 0, tzinfo=UTC)
         self.monotonic = 10.0
@@ -163,12 +164,13 @@ class ArtifactApprovalTests(unittest.TestCase):
             return phase.session.artifact_approvals.get_by_id(approval_id)
 
     def approval_payloads(self):
-        return tuple(
-            json.dumps(to_json_compatible(event.payload), separators=(",", ":"))
-            for event in self.events.list_events_by_type(
-                event_types=(ARTIFACT_APPROVAL_EVENT_TYPE,)
+        with self.run_storage.read("test_approval_events") as phase:
+            return tuple(
+                json.dumps(to_json_compatible(event.payload), separators=(",", ":"))
+                for event in phase.session.events.list_events_by_type(
+                    event_types=(ARTIFACT_APPROVAL_EVENT_TYPE,)
+                )
             )
-        )
 
     def make_owner(self):
         return ComputerArtifactApprovalOwner(
@@ -455,19 +457,17 @@ class ArtifactApprovalTests(unittest.TestCase):
 
     def test_commit_unknown_consumes_proof_nonce_and_does_not_acknowledge_consent(self):
         review = self.prepare()
-        manager_type = type(self.transactions)
-        original = manager_type.transaction
+        original = RunStorage.write
 
         @contextmanager
-        def uncertain(manager, **options):
-            with original(manager, **options) as scope:
-                yield scope
-                decision = self.run_storage._phase.operation == "artifact_approval_decide"
-            if decision:
+        def uncertain(storage, operation):
+            with original(storage, operation) as phase:
+                yield phase
+            if operation == "artifact_approval_decide":
                 raise TransactionCommitOutcomeUnknownError("fixture lost acknowledgement")
 
         with (
-            patch.object(manager_type, "transaction", uncertain),
+            patch.object(RunStorage, "write", uncertain),
             self.assertRaises(ComputerArtifactApprovalOutcomeUnknown),
         ):
             self.owner.decide(self.proof(review))

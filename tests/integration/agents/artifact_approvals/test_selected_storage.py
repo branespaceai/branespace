@@ -42,14 +42,12 @@ class SelectedApprovalContract:
         pass
 
     def configure_writer(self):
-        self.writer = self.enterContext(self.storage.session())
-        self.connection = self.writer._connection
-        self.transactions, self.events = self.writer.transactions, self.writer.events
-        runtime = RuntimeService(
-            runtime=self.writer.runtime, events=self.events, transactions=self.transactions
-        )
-        with self.writer.transaction() as scope:
-            self.history = self.writer.history.require_current(None, scope=scope)
+        with self.storage.session() as writer, writer.transaction() as scope:
+            self.store_type = type(writer.artifact_approvals)
+            self.history = writer.history.require_current(None, scope=scope)
+            runtime = RuntimeService(
+                runtime=writer.runtime, events=writer.events, transactions=writer.transactions
+            )
             job = runtime.create_job_in_current_transaction(
                 scope=scope,
                 job_type="agent.run.v1",
@@ -74,9 +72,7 @@ class SelectedApprovalContract:
                 actor_id="local.node.operator",
             )
         self.prepared = SimpleNamespace(payload={"job_id": job.id, "run_id": run.id})
-
-    def storage_arguments(self):
-        return dict(storage=self.writer, expected_history=self.history)
+        self.run_storage = existing.RunStorage(self.storage, self.history)
 
     def test_unverified_presenter_cannot_change_or_consume_either_review(self):
         for stage in ("read", "disclose"):
@@ -88,9 +84,7 @@ class SelectedApprovalContract:
                     "_presenter_authority_is_active",
                     return_value=False,
                 ),
-                patch.object(
-                    self.owner._store, "compare_and_set", wraps=self.owner._store.compare_and_set
-                ) as transitions,
+                patch.object(self.store_type, "compare_and_set") as transitions,
             ):
                 with self.assertRaises(ComputerArtifactApprovalObservationUnavailable):
                     self.owner.refresh()
@@ -102,16 +96,16 @@ class SelectedApprovalContract:
             if stage == "read":
                 self.consume_read(approved)
                 with (
-                    self.writer.transaction() as scope,
+                    self.run_storage.write("test_disclosure_scope") as phase,
                     self.assertRaises(existing.ComputerArtifactApprovalUnavailable),
                 ):
                     self.owner.require_disclosure(
-                        scope, self.metadata, approved.payload["approval_id"]
+                        phase.scope, self.metadata, approved.payload["approval_id"], phase=phase
                     )
             else:
-                with self.writer.transaction() as scope:
+                with self.run_storage.write("test_disclosure_scope") as phase:
                     self.owner.require_disclosure(
-                        scope, self.metadata, approved.payload["approval_id"]
+                        phase.scope, self.metadata, approved.payload["approval_id"], phase=phase
                     )
         self.assertEqual(len(self.approval_payloads()), 6)
 
@@ -128,7 +122,11 @@ class SelectedApprovalContract:
         else:
             self.monotonic += 301
         with (
-            patch.object(self.owner._store, "get_by_id", side_effect=OSError("read unavailable")),
+            patch.object(
+                self.store_type,
+                "get_by_id",
+                side_effect=OSError("read unavailable"),
+            ),
             self.assertRaises(existing.ComputerArtifactApprovalUnavailable),
         ):
             self.owner.refresh()
@@ -136,26 +134,22 @@ class SelectedApprovalContract:
         with self.assertRaises(existing.ComputerArtifactApprovalUnavailable):
             self.owner.decide(self.proof(review))
         self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]), review.approval
+            self.read_approval(review.approval.payload["approval_id"]), review.approval
         )
 
     def test_unknown_observation_transaction_closes_without_invalidation_attempt(self):
-        from branespace.app.services.agents.tools.artifact_approvals import owner as owner_module
-
         review = self.prepare()
-        original = owner_module.runtime_currentness_transaction
+        original = existing.RunStorage.read
 
         @contextmanager
-        def uncertain(transactions):
-            with original(transactions) as scope:
-                yield scope
+        def uncertain(storage, operation):
+            with original(storage, operation) as phase:
+                yield phase
             raise TransactionCommitOutcomeUnknownError("acknowledgement unavailable")
 
         with (
-            patch.object(owner_module, "runtime_currentness_transaction", uncertain),
-            patch.object(
-                self.owner._store, "compare_and_set", wraps=self.owner._store.compare_and_set
-            ) as transitions,
+            patch.object(existing.RunStorage, "read", uncertain),
+            patch.object(self.store_type, "compare_and_set") as transitions,
             self.assertRaises(existing.ComputerArtifactApprovalOutcomeUnknown),
         ):
             self.owner.refresh()
@@ -163,15 +157,15 @@ class SelectedApprovalContract:
         self.assertTrue(self.owner._closed.is_set())
         self.assertTrue(self.owner._uncertain)
         self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]), review.approval
+            self.read_approval(review.approval.payload["approval_id"]), review.approval
         )
         with self.assertRaises(existing.ComputerArtifactApprovalUnavailable):
             self.owner.decide(self.proof(review))
 
     def test_changed_canonical_review_closes_without_attempting_to_replace_it(self):
         review = self.prepare()
-        with self.writer.transaction() as scope:
-            terminal = self.owner._store.compare_and_set(
+        with self.storage.session() as writer, writer.transaction() as scope:
+            terminal = writer.artifact_approvals.compare_and_set(
                 scope=scope,
                 expected=review.approval,
                 replacement=review.approval.transition("invalidated", now=self.owner._now()),
@@ -179,23 +173,17 @@ class SelectedApprovalContract:
                 actor_id="local.node.operator",
             )
         with (
-            patch.object(
-                self.owner._store, "compare_and_set", wraps=self.owner._store.compare_and_set
-            ) as transitions,
+            patch.object(self.store_type, "compare_and_set") as transitions,
             self.assertRaises(existing.ComputerArtifactApprovalUnavailable),
         ):
             self.owner.refresh()
         transitions.assert_not_called()
         self.assertTrue(self.owner._closed.is_set())
-        self.assertEqual(
-            self.owner._store.get_by_id(review.approval.payload["approval_id"]), terminal
-        )
+        self.assertEqual(self.read_approval(review.approval.payload["approval_id"]), terminal)
         with self.assertRaises(existing.ComputerArtifactApprovalUnavailable):
             self.owner.decide(self.proof(review))
 
     def test_read_and_disclosure_recover_through_explicit_http_decisions(self):
-        from branespace.app.services.agents.tools.artifact_approvals import owner as owner_module
-
         presenter = existing.ComputerArtifactApprovalPresenter(owner=self.owner)
         self.addCleanup(presenter.close)
         endpoint = existing.AppFunctionToolWebEndpoint(
@@ -239,15 +227,15 @@ class SelectedApprovalContract:
             command_origin="local.http",
         )
         interrupted, observed = Event(), Event()
-        original = owner_module.runtime_currentness_transaction
+        original = existing.RunStorage.read
 
         @contextmanager
-        def currentness(transactions):
+        def currentness(storage, operation):
             if interrupted.is_set():
                 observed.set()
                 raise OSError("currentness read unavailable")
-            with original(transactions) as scope:
-                yield scope
+            with original(storage, operation) as phase:
+                yield phase
 
         def browser():
             revision = 0
@@ -264,7 +252,6 @@ class SelectedApprovalContract:
                     self.assertEqual(snapshot.review.approval.payload["stage"], stage)
                     observed.clear()
                     interrupted.set()
-                    self.assertTrue(observed.wait(5))
                     path = (
                         f"/api/v1/agent-runs/{self.job_id}/computer-artifact-approvals/"
                         f"{snapshot.approval_id}/decisions"
@@ -281,6 +268,7 @@ class SelectedApprovalContract:
                     )
                     unavailable_headers = headers | {"Idempotency-Key": str(uuid4())}
                     unavailable = client.post(path, headers=unavailable_headers, json=body)
+                    self.assertTrue(observed.is_set())
                     self.assertEqual(unavailable.status_code, 200, unavailable.text)
                     self.assertEqual(unavailable.json()["state"], "unavailable")
                     self.assertEqual(
@@ -301,19 +289,25 @@ class SelectedApprovalContract:
                 raise
 
         with (
-            patch.object(owner_module, "runtime_currentness_transaction", currentness),
+            patch.object(existing.RunStorage, "read", currentness),
             ThreadPoolExecutor(max_workers=1) as pool,
         ):
             waiting = pool.submit(browser)
             try:
                 read_id = self.owner.review_read(operation_id=self.operation_id, path=self.path)
-                with self.writer.transaction() as scope:
+                with self.run_storage.write("test_consume_read") as phase:
                     self.owner.consume_read(
-                        scope, approval_id=read_id, operation_id=self.operation_id, path=self.path
+                        phase.scope,
+                        phase=phase,
+                        approval_id=read_id,
+                        operation_id=self.operation_id,
+                        path=self.path,
                     )
                 disclosure_id = self.owner.review_disclosure(self.metadata)
-                with self.writer.transaction() as scope:
-                    self.owner.require_disclosure(scope, self.metadata, disclosure_id)
+                with self.run_storage.write("test_consume_disclosure") as phase:
+                    self.owner.require_disclosure(
+                        phase.scope, self.metadata, disclosure_id, phase=phase
+                    )
             finally:
                 interrupted.clear()
                 try:
@@ -323,9 +317,7 @@ class SelectedApprovalContract:
         self.assertNotEqual(read_id, disclosure_id)
         self.assertEqual(len(self.approval_payloads()), 6)
         for identity in (read_id, disclosure_id):
-            self.assertEqual(
-                self.writer.artifact_approvals.get_by_id(identity).payload["state"], "consumed"
-            )
+            self.assertEqual(self.read_approval(identity).payload["state"], "consumed")
 
     def test_reopened_store_observes_consent_but_new_owner_has_no_acknowledgement(self):
         approved = self.approve()
@@ -339,8 +331,8 @@ class SelectedApprovalContract:
 
     def test_canonical_foreign_source_is_not_filtered_out(self):
         review = self.prepare()
-        with self.writer.transaction():
-            self.events.append(
+        with self.storage.session() as writer, writer.transaction():
+            writer.events.append(
                 event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
                 source="fixture.foreign",
                 actor_id="local.node.operator",
@@ -349,13 +341,13 @@ class SelectedApprovalContract:
                 ),
             )
         with self.assertRaises(ComputerArtifactApprovalPersistenceError):
-            self.writer.artifact_approvals.get_by_id(review.approval.payload["approval_id"])
+            self.read_approval(review.approval.payload["approval_id"])
 
     def test_extra_fact_cannot_be_hidden_beyond_the_three_transition_limit(self):
         approved = self.approve()
         self.consume_read(approved)
-        with self.writer.transaction():
-            self.events.append(
+        with self.storage.session() as writer, writer.transaction():
+            writer.events.append(
                 event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
                 source=ARTIFACT_APPROVAL_EVENT_SOURCE,
                 actor_id="local.node.operator",
@@ -366,28 +358,38 @@ class SelectedApprovalContract:
                 ),
             )
         with self.assertRaises(ComputerArtifactApprovalPersistenceError):
-            self.writer.artifact_approvals.get_by_id(approved.payload["approval_id"])
+            self.read_approval(approved.payload["approval_id"])
 
     def test_mixed_session_participant_cannot_prepare_consent(self):
-        with self.storage.session() as other:
-            original = self.writer.artifact_approvals
-            self.writer.artifact_approvals = other.artifact_approvals
-            try:
-                with self.assertRaises(TransactionScopeError):
-                    self.prepare()
-            finally:
-                self.writer.artifact_approvals = original
+        original = existing.RunStorage.write
+
+        @contextmanager
+        def mixed(storage, operation):
+            with (
+                original(storage, operation) as phase,
+                self.storage.session(readonly=True) as foreign,
+                patch.object(phase.session, "artifact_approvals", foreign.artifact_approvals),
+            ):
+                yield phase
+
+        with (
+            patch.object(existing.RunStorage, "write", mixed),
+            self.assertRaises(TransactionScopeError),
+        ):
+            self.prepare()
         self.assertEqual(self.approval_payloads(), ())
 
     def test_foreign_scope_cannot_consume_consent(self):
         approved = self.approve()
         with (
-            self.storage.session() as other,
-            other.transaction() as scope,
+            self.storage.session() as writer,
+            writer.transaction() as scope,
+            self.run_storage.read("test_foreign_scope") as phase,
             self.assertRaises(TransactionScopeError),
         ):
             self.owner.consume_read(
                 scope,
+                phase=phase,
                 approval_id=approved.payload["approval_id"],
                 operation_id=self.operation_id,
                 path=self.path,
@@ -418,11 +420,14 @@ class SelectedApprovalContract:
 
     def test_wrong_history_pin_cannot_prepare_consent(self):
         identity = replace(self.history.identity, history_id=str(uuid4()))
-        self.owner._history = replace(
-            self.history, identity=identity, history_id=identity.history_id
+        wrong_history = existing.RunStorage(
+            self.storage, replace(self.history, identity=identity, history_id=identity.history_id)
         )
-        with self.assertRaises(CoreStorageUnavailable):
-            self.prepare()
+        self.addCleanup(wrong_history.close)
+        with patch.object(self, "run_storage", wrong_history):
+            self.owner = self.make_owner()
+            with self.assertRaises(CoreStorageUnavailable):
+                self.prepare()
         self.assertEqual(self.approval_payloads(), ())
 
 
@@ -430,7 +435,7 @@ class SQLiteSelectedArtifactApprovalTests(SelectedApprovalContract, existing.Art
     def initialize_runtime(self):
         self.home = (Path(self.enterContext(tempfile.TemporaryDirectory())) / "home").resolve()
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.configure_writer()
 
 
