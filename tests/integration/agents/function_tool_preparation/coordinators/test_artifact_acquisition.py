@@ -448,6 +448,7 @@ def handle(request, context):
         self.exercise(read="deny")
 
     def check_cancelled_review(self, stage):
+        from branespace.app.runtime.agent_worker import diagnostics
         from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.artifact_source import (
             ComputerArtifactOperationSource,
         )
@@ -467,7 +468,10 @@ def handle(request, context):
                 submitted_id=pending["approval_id"],
             )
         self.assertEqual(pending["review"]["approval"]["stage"], stage)
-        with patch.object(ComputerArtifactOperationSource, "acquire", autospec=True) as acquire:
+        with (
+            patch.object(ComputerArtifactOperationSource, "acquire", autospec=True) as acquire,
+            self.assertNoLogs(diagnostics._LOGGER, level="WARNING"),
+        ):
             response = fixture.client.post(
                 f"/api/v1/agent-sessions/{turn.session_id}/turns/{turn.turn_id}/cancel",
                 headers=web_fixture.AUTHORIZATION | {"Idempotency-Key": str(uuid4())},
