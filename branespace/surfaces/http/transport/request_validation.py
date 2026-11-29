@@ -9,6 +9,25 @@ from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
 )
 
+_ZERO_WIPE_BLOCK_SIZE = 65_536
+_ZERO_WIPE_BLOCK = bytes(_ZERO_WIPE_BLOCK_SIZE)
+
+
+def wipe_bytearray(buffer: bytearray) -> None:
+    """Overwrite populated bytes in bounded blocks before clearing the buffer."""
+    if not isinstance(buffer, bytearray):
+        raise TypeError("buffer must be a bytearray.")
+    length = len(buffer)
+    if length:
+        full_end = length - (length % _ZERO_WIPE_BLOCK_SIZE)
+        with memoryview(buffer) as view:
+            for offset in range(0, full_end, _ZERO_WIPE_BLOCK_SIZE):
+                view[offset : offset + _ZERO_WIPE_BLOCK_SIZE] = _ZERO_WIPE_BLOCK
+            if full_end < length:
+                with memoryview(_ZERO_WIPE_BLOCK) as zeros:
+                    view[full_end:length] = zeros[: length - full_end]
+    buffer.clear()
+
 
 def require_unpadded_request_string(
     field_name: str,
@@ -101,9 +120,7 @@ async def parse_bounded_json_body(
                 headers=_copy_headers(headers),
             ) from exc
     finally:
-        for index in range(len(body)):
-            body[index] = 0
-        body.clear()
+        wipe_bytearray(body)
 
 
 def sanitized_validation_errors(exc: ValidationError) -> list[dict[str, object]]:

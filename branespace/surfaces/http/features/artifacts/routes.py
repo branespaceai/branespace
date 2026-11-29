@@ -23,7 +23,10 @@ from branespace.surfaces.http.features.artifacts.schemas import (
     ArtifactImportResponse,
 )
 from branespace.surfaces.http.transport.idempotency import require_idempotency_key
-from branespace.surfaces.http.transport.request_validation import sanitized_validation_errors
+from branespace.surfaces.http.transport.request_validation import (
+    sanitized_validation_errors,
+    wipe_bytearray,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["artifacts"])
 
@@ -213,9 +216,7 @@ async def parse_artifact_import_envelope(
             )
         return metadata, content
     finally:
-        for index in range(len(body)):
-            body[index] = 0
-        body.clear()
+        wipe_bytearray(body)
 
 
 def parse_metadata(source: bytes) -> ArtifactImportMetadataRequest:
