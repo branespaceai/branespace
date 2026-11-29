@@ -118,11 +118,11 @@ class HttpArtifactImportTests(unittest.TestCase):
         committed_graphs = []
 
         @contextmanager
-        def lost_graph_acknowledgement(owner):
+        def lost_graph_acknowledgement(owner, **options):
             before = owner._connection.execute(
                 "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"
             ).fetchone()[0]
-            with original(owner) as scope:
+            with original(owner, **options) as scope:
                 yield scope
             after = owner._connection.execute(
                 "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"

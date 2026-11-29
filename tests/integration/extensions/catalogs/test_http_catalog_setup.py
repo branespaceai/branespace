@@ -267,7 +267,8 @@ class HttpCatalogSetupTests(unittest.TestCase):
             self.assertFalse(durable.json()["catalog_available"])
             self.assertEqual(durable.json()["operation_id"], identity)
             unavailable = restarted.get(profile_http.OPTIONS, params=selected_query)
-            self.assertEqual(unavailable.status_code, 503, unavailable.text)
+            self.assertEqual(unavailable.status_code, 409, unavailable.text)
+            self.assertEqual(unavailable.json(), {"detail": "connection_tools_review_required"})
             stored = restarted.get(profile_http.PATH + "/" + saved["preset_id"])
             self.assertEqual(stored.status_code, 200, stored.text)
             self.assertEqual(
@@ -287,6 +288,7 @@ class HttpCatalogSetupTests(unittest.TestCase):
             options,
             created,
             durable,
+            unavailable,
             stored,
             dependencies,
             cold_dependencies,
