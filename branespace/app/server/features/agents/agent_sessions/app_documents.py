@@ -28,6 +28,10 @@ from branespace.app.services.extensions.views.agent_tools import prepare_app_doc
 from branespace.app.services.extensions.views.catalog import resolve_activated_plugin_view_type
 from branespace.app.services.extensions.views.live_document import LiveDocumentGrant
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+    WorkspaceReviewStorageUnavailable,
+)
 
 _DOMAIN = b"core.workspace.app_recipient_review.v1\0"
 
@@ -280,13 +284,16 @@ class WorkspaceDocuments:
                         i == identity for i, _ in self.grants.values()
                     ):
                         raise ValueError("Too many attached documents.")
-                with self.provider.session() as session, session.transaction() as scope:
-                    if (
-                        function_recipients(session, roles.binding, roles.memory, roles.profile)
-                        != recipients
-                    ):
-                        raise ValueError("Recipients changed. Review the new recipients.")
-                    record_review(session, scope, session_id, recipients, owner=owner)
+                try:
+                    with self.provider.session() as session, session.transaction() as scope:
+                        if (
+                            function_recipients(session, roles.binding, roles.memory, roles.profile)
+                            != recipients
+                        ):
+                            raise ValueError("Recipients changed. Review the new recipients.")
+                        record_review(session, scope, session_id, recipients, owner=owner)
+                except ConversationStorageError:
+                    raise WorkspaceReviewStorageUnavailable() from None
                 if window is None:
                     return {"grant": None}
 

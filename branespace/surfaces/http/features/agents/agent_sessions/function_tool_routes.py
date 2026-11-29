@@ -48,6 +48,7 @@ from .function_tool_contracts import (
     FunctionToolWebEndpointUnavailable,
     WorkspaceConversationUnavailable,
     WorkspaceProfileUnavailable,
+    WorkspaceReviewStorageUnavailable,
 )
 from .function_tool_schemas import (
     FunctionToolApprovalQuery,
@@ -568,6 +569,8 @@ async def _call(operation, **inputs):
         raise_http_error(409, "workspace_conversation_unavailable")
     except WorkspaceProfileUnavailable:
         raise_http_error(409, "workspace_profile_unavailable")
+    except WorkspaceReviewStorageUnavailable:
+        raise_http_error(503, "workspace_review_storage_unavailable")
     except AppHistoryReviewNeeded:
         raise_http_error(409, "app_history_review_required")
     except FunctionToolWebEndpointToolsChanged:

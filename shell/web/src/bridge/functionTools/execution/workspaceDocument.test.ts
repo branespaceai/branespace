@@ -3,9 +3,39 @@ import { afterEach, expect, test, vi } from "vitest";
 import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../../presenter/canonicalJson";
 import type { WorkspaceDocument } from "../../../contracts/plugins/workspaceDocument";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
+import { ApiClientError } from "../../transport/apiClient";
 import { createWorkspaceDocumentConnection } from "./workspaceDocument";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+test("a storage refusal starts a fresh sharing review only when the operator sends again", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const actions: string[] = [];
+  let reviews = 0;
+  const client = { async post(path: string, options: {body: {review_id?: string}}) {
+    const action = path.split("/").at(-1)!;
+    actions.push(action);
+    if (action === "accept") {
+      expect(options.body.review_id).toBe(String(reviews));
+      if (reviews === 1) throw new ApiClientError("Unavailable", "http", 503, "workspace_review_storage_unavailable");
+      return { grant: null };
+    }
+    const review = { review_id: String(++reviews), profile: "agent", conversation: "chat", revision: "1",
+      document: null, recipients: ["Local model"], new_recipients: ["Local model"] };
+    const hash = await crypto.subtle.digest("SHA-256", canonicalJsonV1Bytes(review));
+    return { review, fingerprint: Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("") };
+  }} as unknown as TrustedRouteClient;
+  const host = createWorkspaceDocumentConnection(client, () => ({}), async () => "test signature");
+  const selection = { preset_id: "agent", expected_revision: "1", computer_allowance: 1, delegation_lifetime_seconds: 30 };
+  await expect(host.prepare("chat", selection, true)).rejects.toMatchObject({
+    kind: "invalid_request", status: undefined, detailCode: "workspace_review_storage_unavailable",
+  });
+  expect(actions).toEqual(["review", "accept"]);
+  expect(await host.prepare("chat", selection, true)).toBeUndefined();
+  expect(actions).toEqual(["review", "accept", "review", "accept"]);
+  expect(confirm).toHaveBeenCalledTimes(2);
+});
 
 test("cancelling sends no signed approval, then one review covers the same window and recipients", async () => {
   vi.stubGlobal("crypto", webcrypto);
@@ -49,7 +79,7 @@ test("cancelling sends no signed approval, then one review covers the same windo
   expect(first).toEqual(same);
   expect(first.sessionId).toBe(chat);
   expect(() => host.requireStandaloneChat(chat)).toThrow("Choose an Agent profile");
-  await expect(host.prepare(chat, selection)).rejects.toThrow("cancelled");
+  await expect(host.prepare(chat, selection)).rejects.toMatchObject({ detailCode: "workspace_review_cancelled" });
   expect(requests).toEqual(["conversation", "review"]);
   expect(sign).not.toHaveBeenCalled();
   const submissions = await Promise.all([host.prepare(chat, selection), host.prepare(chat, selection)]);

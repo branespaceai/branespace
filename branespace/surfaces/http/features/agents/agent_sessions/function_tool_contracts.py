@@ -14,6 +14,10 @@ class WorkspaceProfileUnavailable(RuntimeError):
     pass
 
 
+class WorkspaceReviewStorageUnavailable(RuntimeError):
+    """Core could not confirm storage of the sharing decision before turn submission."""
+
+
 class AppHistoryReviewNeeded(RuntimeError):
     pass
 

@@ -79,7 +79,7 @@ export function createWorkspaceDocumentConnection(
   async function send(session: string, action: string, body: Record<string, unknown>, signal?: AbortSignal) {
     return await client.post(`/api/v1/agent-sessions/${session}/workspace-document/${action}`, {
       body, headers: headers(), signal, maxResponseBytes: 120_000,
-      errorDetails: { 409: ["workspace_profile_unavailable"] },
+      errorDetails: { 409: ["workspace_profile_unavailable"], 503: ["workspace_review_storage_unavailable"] },
     }) as Record<string, unknown>;
   }
   function release(attachment: Attachment) {
@@ -128,7 +128,7 @@ export function createWorkspaceDocumentConnection(
     return pending;
   }
   function requireStandaloneChat(session: string) {
-    if (attachments.has(session)) throw new ApiClientError(chooseAgent, "invalid_request");
+    if (attachments.has(session)) throw new ApiClientError(chooseAgent, "invalid_request", undefined, "workspace_profile_unavailable");
   }
   async function serve(attachment: Attachment, grant: string, signal: AbortSignal) {
     try {
@@ -182,7 +182,7 @@ export function createWorkspaceDocumentConnection(
       packet = await send(session, "review", { ...selection, document }, signal);
     } catch (error) {
       if (error instanceof ApiClientError && error.detailCode === "workspace_profile_unavailable") {
-        throw new ApiClientError(chooseAgent, "invalid_request");
+        throw new ApiClientError(chooseAgent, "invalid_request", undefined, "workspace_profile_unavailable");
       }
       throw error;
     }
@@ -199,7 +199,9 @@ export function createWorkspaceDocumentConnection(
     const fingerprint = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
     if (packet.fingerprint !== fingerprint) throw new Error("The sharing review changed.");
     checkCurrent();
-    if (!window.confirm(describeReview(review, attached?.doc.view.title))) throw new Error("Sharing was cancelled.");
+    if (!window.confirm(describeReview(review, attached?.doc.view.title))) {
+      throw new ApiClientError("Sharing was cancelled.", "invalid_request", undefined, "workspace_review_cancelled");
+    }
     checkCurrent();
     const signature = await sign(fingerprint);
     checkCurrent();
@@ -222,7 +224,10 @@ export function createWorkspaceDocumentConnection(
       return await prepare(session, selection, history, signal);
     } catch (error) {
       // Review precedes submission. The caller can release its pending slot on a definite refusal.
-      throw new ApiClientError(error instanceof Error ? error.message : "Review document sharing again.", "invalid_request");
+      if (error instanceof ApiClientError && error.kind === "invalid_request") throw error;
+      const code = error instanceof ApiClientError && error.detailCode === "workspace_review_storage_unavailable"
+        ? error.detailCode : "workspace_review_unavailable";
+      throw new ApiClientError(error instanceof Error ? error.message : "Review document sharing again.", "invalid_request", undefined, code);
     }
   }
   return {

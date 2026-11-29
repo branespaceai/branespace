@@ -24,10 +24,12 @@ from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionT
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointUnavailable,
     WorkspaceConversationUnavailable,
+    WorkspaceReviewStorageUnavailable,
 )
 from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifest import (
     BOARD_FIXTURE,
@@ -190,6 +192,17 @@ def reviewed_window(case, fixture, roles, app, registry):
 
 
 class WorkspaceAgentTurnTests(unittest.TestCase):
+    def test_failed_storage_of_sharing_decision_stops_before_turn_submission(self):
+        with (
+            patch(
+                "branespace.app.server.features.agents.agent_sessions.app_documents.record_review",
+                side_effect=ConversationStorageError("storage unavailable"),
+            ) as record,
+            self.assertRaises(WorkspaceReviewStorageUnavailable),
+        ):
+            self.exercise()
+        record.assert_called_once()
+
     def test_reviewed_document_reaches_model_as_tool_data_and_only_stages_a_preview(self):
         self.exercise()
 

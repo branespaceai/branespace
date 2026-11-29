@@ -123,7 +123,13 @@ describe("Agentic workspace interaction boundary", () => {
     expect(submitModelOnlyRun).toHaveBeenCalledTimes(1);
   });
 
-  test("keeps a trailing-space message editable after a local pre-dispatch failure", async () => {
+  test.each([
+    [undefined, "The message could not be prepared locally, so nothing was sent."],
+    ["workspace_review_storage_unavailable", "Core could not confirm that your sharing decision was saved."],
+    ["workspace_review_unavailable", "The sharing review did not finish."],
+    ["workspace_review_cancelled", "Sharing was cancelled."],
+    ["workspace_profile_unavailable", "Choose a profile with tool support for this app"],
+  ] as const)("keeps the draft editable and reports the pre-dispatch failure (%s)", async (code, notice) => {
     const priorTurn = completedSessionTurn(
       ["Thank you. You did an awesome job."],
       completedSubmission(),
@@ -134,6 +140,8 @@ describe("Agentic workspace interaction boundary", () => {
         new ApiClientError(
           "Agent session goal block is invalid.",
           "invalid_request",
+          undefined,
+          code,
         ),
       );
     const { host } = await renderAgentic({
@@ -148,11 +156,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     queryButton(host, "Send")?.click();
 
-    await waitFor(() =>
-      host.textContent?.includes(
-        "The message could not be prepared locally, so nothing was sent.",
-      ),
-    );
+    await waitFor(() => host.textContent?.includes(notice));
     expect(goal.value).toBe(message);
     expect(goal.disabled).toBe(false);
     expect(queryButton(host, "Send")?.disabled).toBe(false);

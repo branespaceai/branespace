@@ -88,6 +88,14 @@ export function commandError(error: unknown): string {
     return "Command authority was invalidated before a usable response. Relaunch from Core.";
   }
   if (error instanceof ApiClientError && error.kind === "invalid_request") {
+    if (error.detailCode === "workspace_review_cancelled") return "Sharing was cancelled. Your message is still a draft.";
+    if (error.detailCode === "workspace_profile_unavailable") return "Choose a profile with tool support for this app, then send the draft again.";
+    if (error.detailCode === "workspace_review_storage_unavailable") {
+      return "Core could not confirm that your sharing decision was saved. Your message is still a draft. Send again to review sharing.";
+    }
+    if (error.detailCode === "workspace_review_unavailable") {
+      return "The sharing review did not finish. Your message is still a draft. Send again to review sharing.";
+    }
     return "The message could not be prepared locally, so nothing was sent. Refresh the Shell and try again.";
   }
   if (error instanceof ApiClientError && error.status !== undefined) {
