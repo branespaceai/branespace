@@ -153,9 +153,13 @@ export class FunctionToolRunControls {
 
   start(turnId: string, recoverQueued = false): void {
     if (this.#disposed) return;
-    if (this.#turnId === turnId && (this.#stopped || !this.#issue)) return;
+    // The session stream can announce a turn while its original receipt is in flight.
+    // Once the bridge adopts that receipt, the view can stop looking for a queued input.
+    const receivedSubmission = this.#recoverQueued && !recoverQueued;
+    if (this.#turnId === turnId && (this.#stopped || (!this.#issue && !receivedSubmission))) return;
     this.#abort.abort();
     this.#abort = new AbortController();
+    this.#resuming = false;
     this.#artifact.stop();
     this.#turnId = turnId;
     this.#recoverQueued = recoverQueued;
@@ -230,8 +234,10 @@ export class FunctionToolRunControls {
     this.#refresh.disabled = true;
     const turnId = this.#turnId;
     const handedOff = this.#initialRunning && this.#operationStarted;
-    this.#abort.abort();
+    const previous = this.#abort;
+    previous.abort();
     await Promise.allSettled([this.#initialTask, this.#operationTask, this.#artifact.stop()]);
+    if (this.#abort !== previous) return;
     this.#resuming = false;
     if (this.#disposed || this.#turnId !== turnId) return;
     this.#abort = new AbortController();

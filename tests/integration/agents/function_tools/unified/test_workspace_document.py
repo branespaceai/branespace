@@ -196,6 +196,35 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
     def test_rejected_model_call_after_a_preview_can_replan_and_finish(self):
         self.exercise(reject_after_preview=True)
 
+    def test_unavailable_read_keeps_the_preview_and_requires_a_fresh_read_to_edit(self):
+        calls = []
+
+        def deliver(call):
+            calls.append(call["operation"])
+            if len(calls) == 1:
+                return dict(
+                    status="described", revision="r1", preview_id=None, payload='{"cards":[]}'
+                )
+            if call["operation"] == "propose":
+                return dict(status="previewed", revision="r1", preview_id=call["id"])
+            return {"status": "unavailable"}
+
+        requests, _ = self.exercise(changes=("First", "Second"), deliver=deliver)
+        self.assertEqual(calls, ["describe", "propose", "describe"])
+        frames = requests[-1]["tool_exchange"]
+        self.assertEqual(
+            [
+                json.loads(frame["canonical_json_content"])["status"]
+                for frame in frames
+                if frame["kind"] == "success"
+            ],
+            ["previewed", "invalid"],
+        )
+        (failure,) = (frame for frame in frames if frame["kind"] == "failure")
+        self.assertEqual(failure["settlement"], "failed")
+        self.assertEqual(failure["effect_certainty"], "no_effect")
+        self.assertEqual(failure["diagnostic_code"], "presenter_unavailable")
+
     def test_refinements_finish_with_current_pages_and_each_confirmed_edit(self):
         previews = []
         page_markers = []

@@ -32,6 +32,7 @@ class LiveDocumentGrant:
         self._run = None
         self._call = self._reply = None
         self._delivered = False
+        self._expired_read = None
         self._revision = self._preview = None
         self._heartbeat = monotonic()
 
@@ -85,6 +86,11 @@ class LiveDocumentGrant:
     def reply(self, call_id, response):
         with self._condition:
             self.require_open()
+            if self._expired_read is not None and call_id == self._expired_read:
+                # Let the single Shell pump resume polling. Discard this late
+                # read without publishing its contents or changing a later call.
+                self._expired_read = None
+                return
             if (
                 not self._delivered
                 or self._reply is not None
@@ -124,6 +130,11 @@ class LiveDocumentGrant:
                 self._condition.wait_for(lambda: self._closed or self._reply is not None, 15)
                 reply = self._reply
                 if self._closed or reply is None:
+                    if not self._closed and operation == "describe":
+                        self._revision = None
+                        if self._delivered:
+                            self._expired_read = call_id
+                        return {"status": "unavailable"}
                     if operation == "propose" and self._delivered:
                         self.close()
                         raise AppPreviewOutcomeUnknown(
@@ -156,6 +167,9 @@ class LiveDocumentGrant:
                 if status == "stale":
                     self._revision = None
                     return {"status": status, "reason": "Read the open document again."}
+                if operation == "describe" and status == "unavailable":
+                    self._revision = None
+                    return {"status": status}
                 if operation == "propose" and status != "unavailable":
                     self.close()
                     raise AppPreviewOutcomeUnknown("The preview could not be confirmed.")

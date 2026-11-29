@@ -3,7 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -162,6 +164,41 @@ class WorkspaceSharingTests(TestCase):
                 )
             with self.assertRaises(AppDocumentUnavailable):
                 grant.invoke(run, "propose", {})
+
+    def test_late_read_reply_does_not_settle_the_next_call_or_break_the_grant(self):
+        grant, run = self.grant()
+        deadline = Event()
+        condition = grant._condition
+        wait = condition.wait_for
+
+        def wait_until_deadline(predicate, timeout):
+            return wait(lambda: deadline.is_set() or predicate(), timeout)
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            with patch.object(condition, "wait_for", wait_until_deadline):
+                read = worker.submit(grant.invoke, run, "describe", {})
+                late = grant.poll()["id"]
+                with condition:
+                    deadline.set()
+                    condition.notify_all()
+                self.assertEqual(read.result(timeout=2), {"status": "unavailable"})
+            read = worker.submit(grant.invoke, run, "describe", {})
+            current = grant.poll()["id"]
+            grant.reply(
+                late, dict(status="described", revision="old", preview_id=None, payload="{}")
+            )
+            self.assertFalse(read.done())
+            with self.assertRaises(AppDocumentUnavailable):
+                grant.reply(late, {})
+            grant.reply(
+                current, dict(status="described", revision="new", preview_id=None, payload="{}")
+            )
+            self.assertEqual(read.result(timeout=2)["status"], "described")
+            proposal = worker.submit(grant.invoke, run, "propose", {})
+            call = grant.poll()
+            self.assertEqual(call["revision"], "new")
+            grant.reply(call["id"], dict(status="previewed", revision="new", preview_id=call["id"]))
+            self.assertEqual(proposal.result(timeout=2)["status"], "previewed")
 
     def test_followup_reads_and_replaces_the_same_windows_staged_preview(self):
         grant, first_run = self.grant()

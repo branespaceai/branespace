@@ -16,7 +16,10 @@ from branespace.app.services.extensions.views.live_document import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
-from branespace.kernel.domain.tools.agent.execution.worker_values import TOOL_OBSERVATION_SCHEMA_ID
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
+    TOOL_OBSERVATION_SCHEMA_ID,
+    ToolObservation,
+)
 
 
 class AppDocumentRun:
@@ -156,15 +159,33 @@ class AppDocumentRun:
             if result["status"] == "previewed":
                 raise ToolInvocationOutcomeUnknown("app_preview_outcome_unknown") from error
             raise
-        exchange = dict(
-            schema_version=1,
-            kind="success",
-            model_call_id=proposal["model_call_id"],
-            tool_alias=proposal["tool_alias"],
-            settlement="succeeded",
-            content_class="canonical_json",
-            canonical_json_content=canonical_json_bytes(result).decode(),
+        read_unavailable = result["status"] == "unavailable"
+        observation = ToolObservation(
+            dict(
+                schema_id=TOOL_OBSERVATION_SCHEMA_ID,
+                schema_version=1,
+                model_call_id=proposal["model_call_id"],
+                tool_alias=proposal["tool_alias"],
+                settlement="failed" if read_unavailable else "succeeded",
+                effect_certainty="confirmed" if result["status"] == "previewed" else "no_effect",
+                stage="response",
+                recovery="engine_may_replan",
+                failure_kind="unavailable" if read_unavailable else None,
+                diagnostic_code="presenter_unavailable" if read_unavailable else None,
+            )
         )
+        if read_unavailable:
+            exchange = dict(observation.to_model_frame().payload, kind="failure")
+        else:
+            exchange = dict(
+                schema_version=1,
+                kind="success",
+                model_call_id=proposal["model_call_id"],
+                tool_alias=proposal["tool_alias"],
+                settlement="succeeded",
+                content_class="canonical_json",
+                canonical_json_content=canonical_json_bytes(result).decode(),
+            )
         callbacks._unified.add_app_exchange(
             position, proposal, exchange, document_status=result["status"]
         )
@@ -174,19 +195,8 @@ class AppDocumentRun:
             schema_version=1,
             proposal_ordinal=value["proposal_ordinal"],
             transcript_ordinal=1,
-            result_ordinal=callbacks._protocol.results + 1,
-            observation=dict(
-                schema_id=TOOL_OBSERVATION_SCHEMA_ID,
-                schema_version=1,
-                model_call_id=proposal["model_call_id"],
-                tool_alias=proposal["tool_alias"],
-                settlement="succeeded",
-                effect_certainty="confirmed" if result["status"] == "previewed" else "no_effect",
-                stage="response",
-                recovery="engine_may_replan",
-                failure_kind=None,
-                diagnostic_code=None,
-            ),
+            result_ordinal=None if read_unavailable else callbacks._protocol.results + 1,
+            observation=dict(observation.payload),
         )
 
     def close(self):

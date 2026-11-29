@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { ComputerArtifactConsentReview, ComputerArtifactObservation, FunctionToolConversationOperations, FunctionToolDecisionState } from "../../../contracts/functionTools/functionToolRuns";
 import { functionToolOperations, untilAborted } from "../../../../test-support/functionToolConversation";
+import { emptySessionFor, functionToolSessionTurn, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
 import { buildWorkspace } from "../workspace/view";
 import { ComputerArtifactApprovalControls } from "./computerArtifactApproval";
 import { FunctionToolRunControls } from "./functionToolControls";
@@ -36,6 +37,46 @@ function fixture(integrated = false) {
   const button = (label: string) => [...root.querySelectorAll("button")].find(item => item.textContent === label)!;
   return { operations, controls, root, attention, button };
 }
+
+test.each(["first lookup", "Refresh click", "Refresh lookup"] as const)(
+  "the submitting view's receipt delivers the file review during %s", async phase => {
+    const { controls, operations, root, button } = fixture(true);
+    if (!(controls instanceof FunctionToolRunControls)) throw new Error("Expected Run controls");
+    if (phase !== "first lookup") {
+      operations.recoverQueuedTurn.mockRejectedValueOnce(new Error("No matching queued input"));
+    }
+    const lookup = deferred<void>();
+    operations.recoverQueuedTurn.mockImplementationOnce(async () => {
+      await lookup.promise;
+      throw new Error("No matching queued input");
+    });
+    operations.observeInitial.mockResolvedValueOnce({
+      revision: 2, state: "running", jobId: "job", runId: "run", toolPresenterReady: true, review: null,
+    });
+    operations.observeComputerArtifact.mockResolvedValueOnce(pending("read"));
+    const turn = {
+      ...functionToolSessionTurn("queued"), turnId: "turn", jobId: "job", runId: "run", state: "running" as const,
+    };
+    controls.reconcile(sessionWithTurn(emptySessionFor("session"), turn));
+    expect(operations.recoverQueuedTurn).toHaveBeenCalledOnce();
+    if (phase !== "first lookup") {
+      await vi.waitFor(() => expect(controls.root.textContent).toContain("Approval status unavailable"));
+      const refresh = [...controls.root.querySelectorAll("button")].find(item => item.textContent === "Refresh status")!;
+      refresh.click();
+      if (phase === "Refresh lookup") {
+        await vi.waitFor(() => expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(2));
+      }
+    }
+    controls.start(turn.turnId);
+    // The earlier lookup can settle after the exact direct or routed submission receipt.
+    lookup.resolve();
+    await vi.waitFor(() => expect(root.hidden).toBe(false));
+    expect(button("Read file once").hidden).toBe(false);
+    expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(phase === "Refresh lookup" ? 2 : 1);
+    expect(operations.observeInitial).toHaveBeenCalledOnce();
+    expect(operations.decideComputerArtifact).not.toHaveBeenCalled();
+  },
+);
 
 test("read then disclosure each require their own explicit click and preserve literal complete review", async () => {
   const f = fixture();
