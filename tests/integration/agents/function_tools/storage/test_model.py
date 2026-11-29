@@ -516,28 +516,42 @@ class SelectedModelContract(SelectedModelFixture):
         self.assertIsNone(self.inputs().claim(self.turn.conversation_id))
 
     def test_steering_content_and_projection_share_the_admitted_writer(self):
-        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
-            require_personal_scope,
-        )
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
         self.arrange()
-        service = self.inputs()
+        service = PendingInputs(
+            self.home,
+            execution=PersonalExecutionStorage(self.provider, expected_history=self.history),
+        )
         text = "synthetic update created inside its owning writer"
-
-        @contextmanager
-        def transaction():
-            with self.storage.write("fixture_steering_enqueue") as phase:
-                principal = require_personal_scope(phase.session)
-                yield None, phase.session.personal_inputs.bound(principal, phase.scope)
-
-        with patch.object(service, "content_transaction", transaction):
+        input_id = str(uuid4())
+        with (
+            patch.object(
+                service, "content_transaction", wraps=service.content_transaction
+            ) as transaction,
+            patch.object(
+                type(self.provider),
+                "phase_session",
+                autospec=True,
+                side_effect=type(self.provider).phase_session,
+            ) as phase,
+        ):
             item = service.enqueue(
                 session_id=self.turn.conversation_id,
-                input_id=str(uuid4()),
+                input_id=input_id,
                 mode="steer",
                 target_turn_id=self.turn.turn_id,
                 command={"family": "steer", "submission": {"text": text}},
             )
+        transaction.assert_called_once_with(
+            atomic=True,
+            private_read=PersonalConversationRead(
+                self.turn.conversation_id, queue="inventory", input_id=input_id
+            ),
+        )
+        phase.assert_called_once_with(
+            self.provider, readonly=False, expected_history=self.history, wait_for_locks=True
+        )
         self.assertEqual(
             service.snapshot(self.turn.conversation_id)["items"][0]["input_id"], item.input_id
         )

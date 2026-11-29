@@ -96,7 +96,7 @@ class OwnedSessionAuthorityContract:
             self.controller(prepared, authority) as operation,
         ):
             operation.provider_context.with_transaction(lambda view: view.snapshot())
-        self.assertEqual(phases, ["outside", "inside", "outside"])
+        self.assertEqual(phases, ["inside", "outside"])
         self.assertEqual(operation.freeze_and_revoke().sessions[0].outcome, Outcome.KNOWN_READ)
 
     def test_revocation_before_admission_denies_before_provider_work(self):
@@ -173,22 +173,18 @@ class OwnedSessionAuthorityContract:
 
             def work(view):
                 store = operation._session.memory_corpus
-                generation, high_water = store._active_generation, store._high_water
-                with (
-                    patch.object(store, "_active_generation", wraps=generation) as generations,
-                    patch.object(store, "_high_water", wraps=high_water) as high_waters,
-                ):
+                with patch.object(store, "_row", wraps=store._row) as row:
                     first = view.snapshot()
                     self.assertEqual(view.snapshot(), first)
                     self.assertEqual(view.snapshot(), first)
-                    seen.append((generations.call_count, high_waters.call_count))
+                    seen.append(row.call_count)
                 return first
 
             self.assertEqual(
                 operation.provider_context.with_transaction(work),
                 operation.provider_context.with_transaction(work),
             )
-        self.assertEqual(seen, [(1, 1), (1, 1)])
+        self.assertEqual(seen, [1, 1])
 
     def test_read_session_release_failure_withholds_callback_result(self):
         prepared, authority = self.prepare()
@@ -444,17 +440,21 @@ class SQLiteOwnedSessionAuthorityTests(
         foreign = test_selected_callbacks.SQLiteSelectedCallbackTests("runTest")
         self.addCleanup(foreign.doCleanups)
         foreign.setUp()
-        with self.controller(prepared, authority, provider=foreign.provider) as operation:
-            with patch.object(
-                type(foreign.provider), "session", side_effect=AssertionError
-            ) as acquire:
-                with self.assertRaises(MemoryCorpusUnavailable):
-                    operation.provider_context.with_transaction(
-                        lambda _view: self.fail("Foreign provider used")
-                    )
-                acquire.assert_not_called()
+        operation = self.controller(prepared, authority, provider=foreign.provider)
+        with (
+            patch.object(type(foreign.provider), "session", side_effect=AssertionError) as legacy,
+            patch.object(
+                type(foreign.provider), "phase_session", side_effect=AssertionError
+            ) as phase,
+        ):
+            with self.assertRaises(MemoryCorpusUnavailable), operation:
+                self.fail("Foreign controller entered")
             with self.assertRaises(MemoryCorpusUnavailable):
-                operation.provider_context.with_transaction(lambda _view: None)
+                operation.provider_context.with_transaction(
+                    lambda _view: self.fail("Foreign provider used")
+                )
+            legacy.assert_not_called()
+            phase.assert_not_called()
         with (
             foreign.provider.session(readonly=True) as session,
             session.read_snapshot(),

@@ -822,6 +822,9 @@ class SavepointRollbackCustodyTests(unittest.TestCase):
                     raise LookupError("projection failed")
                 self.assertTrue(connection.close_attempted)
                 self.assertEqual(connection.closed, not close_fails)
+                self.assertIn(
+                    "ROLLBACK TO SAVEPOINT authorization_registration_mutation", connection.calls
+                )
                 self.assertNotIn("COMMIT", connection.calls)
                 with self.assertRaises(TransactionScopeError):
                     transactions.require_rolled_back(scope)
@@ -875,6 +878,11 @@ class PostgreSQLRollbackFault:
         self.calls.append(statement)
         if statement.startswith("BEGIN"):
             self.info.transaction_status = TransactionStatus.INTRANS
+            return SimpleNamespace(
+                nextset=lambda: True,
+                fetchone=lambda: {"writer_statement_budget": None},
+                close=lambda: None,
+            )
         if statement == "ROLLBACK TO SAVEPOINT authorization_registration_mutation":
             raise OperationalError("savepoint rollback dispatch failed")
         return SimpleNamespace(

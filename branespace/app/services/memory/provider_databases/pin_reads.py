@@ -127,9 +127,6 @@ def _read_prepared_memory_active_generation_pin_database(
             return callback_result
 
         result = controller.with_transaction(synchronous_work)
-        if session_authority is not None:
-            # Check current authority again after the native snapshot has closed.
-            revalidate_all()
         snapshot = controller.freeze_and_revoke()
         scope.revoke()
         if scope.active:
