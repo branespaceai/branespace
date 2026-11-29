@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace as dataclass_replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,10 +18,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancella
     SequentialAgentRunCancellationIntegrityFence,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import SQLiteSequentialRunDelegationStore
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationTerminalReason,
@@ -44,10 +40,7 @@ _WORKER_GENERATION_ID = "40000000-0000-4000-8000-000000000022"
 
 class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
     def test_prior_uncertainty_precedes_every_live_race_state(self) -> None:
-        with (
-            _currentness_harness() as harness,
-            closing(connect_existing_database(database_path(harness.app_home))) as connection,
-        ):
+        with _currentness_harness() as harness:
             active = harness.claim.delegation
             operation_id = "40000000-0000-4000-8000-000000000040"
             reserved = reserve_sequential_run_delegation_operation(
@@ -73,7 +66,6 @@ class SequentialAgentCancellationRaceClassificationTests(unittest.TestCase):
             )
             delegations = _DelegationLookup(active)
             with _coordinator(
-                runtime=SQLiteRuntimeStore(connection),
                 delegations=delegations,
                 claim=harness.claim,
             ) as coordinator:
@@ -364,7 +356,7 @@ class LogicalCancellationStorageTests(unittest.TestCase):
 
 
 @contextmanager
-def _coordinator(*, runtime, delegations, claim):
+def _coordinator(*, delegations, claim, runtime=None):
     with (
         closing(RunStorage(claim._storage_provider, claim._history)) as storage,
         patch.object(
@@ -372,11 +364,7 @@ def _coordinator(*, runtime, delegations, claim):
             "AgentRunSequentialWorkerBootstrapSession",
             _WorkerSession,
         ),
-        patch.object(SQLiteRuntimeStore, "get_job", side_effect=runtime.get_job),
-        patch.object(SQLiteRuntimeStore, "get_run", side_effect=runtime.get_run),
-        patch.object(
-            SQLiteRuntimeStore, "list_moves_for_run", side_effect=runtime.list_moves_for_run
-        ),
+        ExitStack() as overrides,
         patch.object(SQLiteSequentialRunDelegationStore, "get", side_effect=delegations.get),
         patch.object(
             SQLiteSequentialRunDelegationStore,
@@ -384,6 +372,13 @@ def _coordinator(*, runtime, delegations, claim):
             side_effect=delegations.compare_and_set,
         ),
     ):
+        # Real reads use the coordinator's admitted session. Drift cases supply
+        # their own facts without opening a second database connection.
+        if runtime is not None:
+            for method in ("get_job", "get_run", "list_moves_for_run"):
+                overrides.enter_context(
+                    patch.object(SQLiteRuntimeStore, method, side_effect=getattr(runtime, method))
+                )
         yield SequentialAgentRunCancellationCoordinator(
             storage=storage,
             fence_for_phase=lambda phase: _NoMutationFence(),
