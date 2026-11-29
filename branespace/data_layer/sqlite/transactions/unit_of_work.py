@@ -46,6 +46,7 @@ class _SQLiteTransactionScope(TransactionScope):
         "_initial_changes",
         "_initial_schema",
         "_command_depth",
+        "_reader_wait_witness",
     )
 
     def __init__(
@@ -65,6 +66,13 @@ class _SQLiteTransactionScope(TransactionScope):
             else None
         )
         self._initial_schema = None
+        self._reader_wait_witness = None
+
+    def allow_reader_wait_at_commit(self) -> None:
+        """Allow one extra busy interval while this guarded writer is unchanged."""
+        self._manager.require_active(self)
+        if self._manager._phase_guard_active:
+            self._reader_wait_witness = self._manager.mutation_witness()
 
     def _finish(self, outcome: str) -> None:
         self._active = False
@@ -247,21 +255,37 @@ class SQLiteUnitOfWork(AtomicCommands):
             raise TransactionScopeError("The owner transaction boundary is unavailable.")
         self._transaction_permit = actions[statement]
         try:
-            result = self._connection.execute(statement)
+            try:
+                result = self._connection.execute(statement)
+            except sqlite3.OperationalError as error:
+                if statement == "BEGIN IMMEDIATE" and self._transaction_permit is None:
+                    # The authorizer saw this BEGIN. Admission also checks the native state.
+                    self._unstarted_refusal = error
+                if not self._can_continue_busy_commit(statement, error):
+                    raise
+                # SQLite kept this writer open. Give its COMMIT one more native
+                # busy interval without re-entering the transaction body.
+                self._transaction_permit = "COMMIT"
+                result = self._connection.execute("COMMIT")
             if self._transaction_permit is not None:
                 # A cached statement must never become an unobserved boundary.
                 discard_after_unconfirmed_rollback(self._connection, transactions=self)
                 raise TransactionScopeError("The owner transaction boundary was not observed.")
             self._phase_transaction = object() if actions[statement] == "BEGIN" else None
             return result
-        except sqlite3.OperationalError as error:
-            # The authorizer consumed this specific BEGIN before SQLite raised.
-            # The outer writer also verifies its native error code and unchanged state.
-            if statement == "BEGIN IMMEDIATE" and self._transaction_permit is None:
-                self._unstarted_refusal = error
-            raise
         finally:
             self._transaction_permit = None
+
+    def _can_continue_busy_commit(self, statement, error):
+        return (
+            statement == "COMMIT"
+            and self._transaction_permit is None
+            and type(error) is sqlite3.OperationalError
+            and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY
+            and self._scope is not None
+            and self._scope._reader_wait_witness is not None
+            and self.mutation_witness() == self._scope._reader_wait_witness
+        )
 
     def mutation_witness(self):
         """Use local counters only under the permanent phase DDL restriction."""
