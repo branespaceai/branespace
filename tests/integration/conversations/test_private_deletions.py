@@ -390,15 +390,17 @@ class PrivateDeletionContract:
     def test_deleted_record_wrong_scope_and_foreign_participant_are_rejected(self):
         with (
             self.provider.session() as first,
-            self.provider.session() as second,
             first.transaction() as scope,
+            self.provider.session(readonly=True) as second,
         ):
             with self.assertRaises(TransactionScopeError):
                 second.deletions.terminal_turn_facts(self.conversation, scope=scope)
-            first.deletions = second.deletions
-            with self.assertRaises(TransactionScopeError):
+            with (
+                patch.object(first, "deletions", second.deletions),
+                self.assertRaises(TransactionScopeError),
+            ):
                 first.require_participants(scope)
-            first.deletions = type(second.deletions)(first._connection, first.transactions)
+            first.require_participants(scope)
 
     def test_terminal_unknown_and_revoked_intake_still_block_unresolved_custody(self):
         # A second real turn reaches an uncertain external outcome and terminal
