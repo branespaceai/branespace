@@ -105,7 +105,7 @@ class CompactionOperation:
         self._summaries = []
         self._effect_failure = None
         self._progress_failure_reason = None
-        self._measurement_failed = False
+        self._request_failure_reason = None
 
     def run(self, invoke_provider: Callable) -> tuple[ContextUnit, ...]:
         """invoke_provider must dispatch the exact admitted capability binding."""
@@ -170,8 +170,8 @@ class CompactionOperation:
                 "invalid_compaction_result",
             }:
                 reason = str(error)
-            elif self.owns_measurement_failure(error):
-                reason = "context_budget_unavailable"
+            elif self.owns_request_failure(error):
+                reason = self._request_failure_reason
             if (
                 isinstance(error, InitialContextProgressBusy)
                 and self._progress_failure_reason is None
@@ -199,7 +199,7 @@ class CompactionOperation:
             self._policy_configured = None
             self._effect_failure = None
             self._progress_failure_reason = None
-            self._measurement_failed = False
+            self._request_failure_reason = None
 
     def configure_policy(self, policy):
         self._require_live()
@@ -275,9 +275,9 @@ class CompactionOperation:
         units = self._resolved_units(handles)
         return self._measure_units(units)
 
-    def owns_measurement_failure(self, error):
-        """Only the exception retained by this host operation identifies a failed measurement."""
-        return self._measurement_failed and error is self._effect_failure
+    def owns_request_failure(self, error):
+        """The operation retains the exact measurement error or declared budget refusal."""
+        return self._request_failure_reason is not None and error is self._effect_failure
 
     def _report_progress(self, value):
         self._in_effect = True
@@ -312,7 +312,7 @@ class CompactionOperation:
         try:
             yield
         except Exception as cause:
-            self._measurement_failed = True
+            self._request_failure_reason = "context_budget_unavailable"
             if isinstance(cause, (ContextBudgetError, TransactionError)):
                 self._effect_failure = cause
                 raise
@@ -372,6 +372,8 @@ class CompactionOperation:
         }:
             reason = "invalid_compaction_result"
         self._effect_failure = ContextBudgetError(reason)
+        if reason == "protected_context_exceeds_budget":
+            self._request_failure_reason = reason
         raise self._effect_failure
 
     def is_compactable(self, handle):
