@@ -51,7 +51,7 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolWebCoordinatorTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, context_limit=65536):
         from tests.integration.agents.function_tool_preparation.initial_consent.test_owner import (
             FunctionToolWebInitialOwnerTests,
         )
@@ -59,7 +59,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.f = FunctionToolWebInitialOwnerTests()
         self.addCleanup(self.f.doCleanups)
         setup_context_worker(
-            self.f, type(self.f).setUp, expand_tool_result=False, context_limit=65536
+            self.f, type(self.f).setUp, expand_tool_result=False, context_limit=context_limit
         )
         self.initialized = self.f.owner.decide_web_and_consume(**self.f.inputs())
         self.assertEqual(self.initialized.state.value, "initialized")

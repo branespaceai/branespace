@@ -41,6 +41,18 @@ describe("Agentic workspace interaction boundary", () => {
     },
   );
 
+  test("explains a recorded context limit when reopening a failed tool turn", () => {
+    const failed = { ...functionToolSessionTurn("failed"), reasonCode: "function_tool_run_failed",
+      reason: "The function-tool Run failed." };
+    const render = (phase: string, reason?: string) => renderSessionMessage({ ...failed,
+      contextCompaction: { timestamp: "2026-10-25T10:00:00Z", progress: { operation_id: "context", phase,
+        ...(reason ? { reason } : {}) } },
+    }, "assistant").querySelector(".agentic-notice__message")?.textContent;
+    expect(render("failed", "protected_context_exceeds_budget")).toContain("next model request exceeded this profile’s context limit");
+    expect(render("failed", "storage_busy")).toContain("This request stopped before it finished");
+    expect(render("completed")).toContain("This request stopped before it finished");
+  });
+
   test("describes an internal pre-Run storage failure without profile repair or replay", async () => {
     const failed = { ...functionToolSessionTurn("failed"),
       reasonCode: "function_tool_initial_storage_check_failed", reason: "private database diagnostic" };

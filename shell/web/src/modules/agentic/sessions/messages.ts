@@ -735,7 +735,10 @@ function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivi
   }
   if (turn.state === "failed" && turn.reasonCode === "function_tool_run_failed" &&
       turn.reason === "The function-tool Run failed.") {
-    return "This request stopped before it finished. Check the activity for completed steps before trying again.";
+    const progress = turn.contextCompaction?.progress;
+    return progress?.phase === "failed" && progress.reason === "protected_context_exceeds_budget"
+      ? "The next model request exceeded this profile’s context limit. Check the activity for steps that already completed."
+      : "This request stopped before it finished. Check the activity for completed steps before trying again.";
   }
   if (turn.state === "failed" && turn.providerFailureCode !== null) {
     return providerFailureMessage(turn);

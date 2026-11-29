@@ -67,6 +67,7 @@ class RunOperationCustody:
         self._thread = get_ident()
         self._closed = False
         self._entries = []
+        self._document_read_ids = set()
         self._pending = None
         self._staged = None
         self._image_model_id = image_model_id
@@ -201,9 +202,20 @@ class RunOperationCustody:
         self._entries.append(self._staged)
         self._staged = self._pending = None
 
-    def add_app_exchange(self, position, proposal, result):
+    def add_app_exchange(self, position, proposal, result, *, document_status):
         self._check()
         validate_unified_tool_exchange((proposal, result), self.definitions)
+        if document_status == "described":
+            self._document_read_ids.add(proposal["model_call_id"])
+        elif document_status == "previewed" and self._document_read_ids:
+            # All pages read so far describe the view before this confirmed edit.
+            # Keep the edit receipts and unrelated tools in their original order.
+            self._entries = [
+                (offset, pair)
+                for offset, pair in self._entries
+                if pair[0]["model_call_id"] not in self._document_read_ids
+            ]
+            self._document_read_ids.clear()
         self._entries.append((position, (proposal, result)))
 
     def merge(self, selected_exchange):
@@ -223,6 +235,7 @@ class RunOperationCustody:
 
     def close(self):
         self._entries.clear()
+        self._document_read_ids.clear()
         self._pending = self._staged = None
         self._operations.clear()
         self._image_model_id = None

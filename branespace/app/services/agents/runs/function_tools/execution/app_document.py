@@ -165,7 +165,9 @@ class AppDocumentRun:
             content_class="canonical_json",
             canonical_json_content=canonical_json_bytes(result).decode(),
         )
-        callbacks._unified.add_app_exchange(position, proposal, exchange)
+        callbacks._unified.add_app_exchange(
+            position, proposal, exchange, document_status=result["status"]
+        )
         self._pending = None
         return dict(
             schema_id="agent.run.tool_use.response.v1",

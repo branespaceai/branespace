@@ -196,6 +196,75 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
     def test_rejected_model_call_after_a_preview_can_replan_and_finish(self):
         self.exercise(reject_after_preview=True)
 
+    def test_refinements_finish_with_current_pages_and_each_confirmed_edit(self):
+        previews = []
+        page_markers = []
+
+        def deliver(call):
+            if call["operation"] == "describe":
+                marker = f"private snapshot {len(previews)}"
+                page_markers.append(marker)
+                return dict(
+                    status="described",
+                    revision="one",
+                    preview_id=previews[-1] if previews else None,
+                    payload=json.dumps({"cards": [marker + "雪" * 94] * 24}),
+                )
+            self.assertEqual(call["replaces"], previews[-1] if previews else None)
+            previews.append(call["id"])
+            return dict(status="previewed", revision="one", preview_id=call["id"])
+
+        requests, replies = self.exercise(
+            changes=("Amber", "Blue"), deliver=deliver, context_limit=16_000
+        )
+        self.assertEqual(replies, ["described", "previewed", "described", "previewed"])
+        self.assertEqual(len(requests), 5)
+        self.assertIn(page_markers[0], json.dumps(requests[1]["tool_exchange"]))
+        self.assertIn(page_markers[1], json.dumps(requests[3]["tool_exchange"]))
+        final = requests[-1]["tool_exchange"]
+        self.assertEqual(
+            [
+                json.loads(frame["arguments_canonical_json"])
+                for frame in final
+                if frame["kind"] == "proposal"
+            ],
+            [{"change": "Amber"}, {"change": "Blue"}],
+        )
+        self.assertEqual(
+            [
+                json.loads(frame["canonical_json_content"])
+                for frame in final
+                if frame["kind"] == "success"
+            ],
+            [{"status": "previewed"}, {"status": "previewed"}],
+        )
+        self.assertTrue(all(marker not in json.dumps(final) for marker in page_markers))
+
+    def test_rejected_edit_keeps_current_pages_and_validation_feedback(self):
+        pages = []
+
+        def deliver(call):
+            if call["operation"] == "describe":
+                pages.append(f"private page {len(pages) + 1}")
+                return dict(
+                    status="described",
+                    revision="one",
+                    preview_id=None,
+                    payload=json.dumps({"cards": [pages[-1]]}),
+                )
+            if json.loads(call["payload"])["change"] == "Invalid":
+                return dict(status="invalid", reason="Choose an existing card.")
+            return dict(status="previewed", revision="one", preview_id=call["id"])
+
+        requests, replies = self.exercise(changes=("Invalid", "Blue"), deliver=deliver)
+        self.assertEqual(replies, ["described", "invalid", "described", "previewed"])
+        before_edit = json.dumps(requests[-2]["tool_exchange"])
+        self.assertTrue(all(page in before_edit for page in pages))
+        self.assertIn("Choose an existing card.", before_edit)
+        final = json.dumps(requests[-1]["tool_exchange"])
+        self.assertIn("Choose an existing card.", final)
+        self.assertTrue(all(page not in final for page in pages))
+
     def test_preview_cleanup_failure_preserves_outcome_unknown_and_preview(self):
         observed = self._exercise_failure(mode="cleanup_after_preview")
         self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
@@ -481,6 +550,8 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         deliver=None,
         setup=None,
         reject_after_preview=False,
+        changes=None,
+        context_limit=65536,
         goal="Inspect the board and preview a card.",
     ):
         fixture = coordinator.FunctionToolWebCoordinatorTests()
@@ -539,44 +610,36 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
                 patch.object(FunctionToolSubmissionTests, "submit_web", prepare)
             )
             overrides.enter_context(patch.object(worker, "WORKER_SOURCE", WORKER))
-            fixture.setUp()
+            fixture.setUp(context_limit=context_limit)
         grant, action = attached["grant"], attached["action"]
-        if deliver is None:
+        if deliver is None or changes is not None:
             first_app = 1 + len(
                 fixture.f.prepared.profile.record.document.function_tool_bindings.bindings
             )
-            fixture.h.set_response(
-                [
+
+            def proposal(alias, arguments):
+                return {
+                    "schema_version": 2,
+                    "response_kind": "tool_proposal",
+                    "proposal": {
+                        "tool_alias": f"tool_{alias:04}",
+                        "arguments_json": json.dumps(arguments),
+                    },
+                }
+
+            responses = []
+            for change in changes or ("Amber",):
+                responses.append(proposal(first_app, {"page": "selection"}))
+                responses.append(proposal(first_app + 1, {"change": change}))
+            if reject_after_preview:
+                responses.append(
                     {
                         "schema_version": 2,
-                        "response_kind": "tool_proposal",
-                        "proposal": {
-                            "tool_alias": f"tool_{first_app:04}",
-                            "arguments_json": '{"page":"selection"}',
-                        },
-                    },
-                    {
-                        "schema_version": 2,
-                        "response_kind": "tool_proposal",
-                        "proposal": {
-                            "tool_alias": f"tool_{first_app + 1:04}",
-                            "arguments_json": '{"change":"Amber"}',
-                        },
-                    },
-                    *(
-                        [
-                            {
-                                "schema_version": 2,
-                                "response_kind": "malformed_proposal",
-                                "malformed_reason": "proposal_mixed_output",
-                            }
-                        ]
-                        if reject_after_preview
-                        else []
-                    ),
-                    dict(worker.FINAL, schema_version=2),
-                ]
-            )
+                        "response_kind": "malformed_proposal",
+                        "malformed_reason": "proposal_mixed_output",
+                    }
+                )
+            fixture.h.set_response([*responses, dict(worker.FINAL, schema_version=2)])
         replies = []
         errors = []
         stopped = Event()
@@ -632,3 +695,4 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
                 "private unsaved card", json.dumps(fixture.h.requests()[1]["tool_exchange"])
             )
             self.assertNotIn("private unsaved card", repr(fixture.h.events.list_events()))
+        return fixture.h.requests(), replies
