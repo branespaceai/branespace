@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from branespace.app.services.models.context.preparation import prepare_context_request
 from branespace.app.services.models.context.provider import BoundCompactionProvider
 from branespace.app.services.models.context.readback import read_generation
-from branespace.kernel.domain.model_context.budgets import ContextBudgetError
+from branespace.kernel.domain.model_context.budgets import ContextBudgetError, ContextBudgetPolicy
 from branespace.kernel.domain.model_context.compaction import InitialContextProgressBusy
 from branespace.kernel.domain.substrate.operational_failures import OBSERVED
 from branespace.kernel.ports.models.context_journal import ContextProgressAdmissionBusy
@@ -87,6 +87,35 @@ class CompactionFailureReportingTests(unittest.TestCase):
         self.assertEqual(len(incidents), 1)
         self.assertNotIn("private plugin diagnostic", str(incidents[0].payload))
         self.assertNotIn("private plugin diagnostic", str(log.output))
+
+    def test_protected_context_refusal_fails_only_the_request(self):
+        fixture = self.new_fixture()
+        arguments, journal, model, effects, progress = fixture.pipeline()
+        model.counter = Mock(return_value=120)
+
+        def handler(request, context):
+            operation = context.compaction
+            policy = ContextBudgetPolicy(
+                "p1", 100, 10, 0, 70, preparation_source_bytes=1_048_576, output_reserve_percent=50
+            )
+            budget = operation.configure_policy(policy)
+            operation.started()
+            self.assertGreater(operation.measure(()), budget["input_limit_tokens"])
+            operation.fail("protected_context_exceeds_budget")
+
+        self.bind(arguments, journal, handler)
+        with (
+            self.assertNoLogs(
+                "branespace.app.services.governance.capabilities.invocations.diagnostics"
+            ),
+            self.assertRaisesRegex(ContextBudgetError, "^protected_context_exceeds_budget$"),
+        ):
+            prepare_context_request(**arguments)
+        self.assertEqual(progress, ["measuring", "compacting", "failed"])
+        self.assertEqual(journal.read_status().reason, "protected_context_exceeds_budget")
+        self.assertEqual(effects, [])
+        self.assertIsNone(read_generation(journal, read_source=fixture.fixture.read_source))
+        self.assertEqual(self.incidents(journal.provider), ())
 
     def check_progress_failure(self, mode, failure, handling):
         fixture = self.new_fixture()
@@ -169,11 +198,12 @@ class CompactionFailureReportingTests(unittest.TestCase):
                         (status.phase, status.reason), ("outcome_unknown", "outcome_unknown")
                     )
 
-    def test_only_a_host_journal_failure_can_claim_uncertain_storage(self):
+    def test_provider_exceptions_cannot_claim_host_journal_or_budget_refusals(self):
         for forged in (
             TransactionOutcomeUnknownError("unowned diagnostic"),
             ContextProgressAdmissionBusy("unowned diagnostic"),
             ContextBudgetError("context_progress_unavailable"),
+            ContextBudgetError("protected_context_exceeds_budget"),
         ):
             with self.subTest(forged=type(forged).__name__):
                 arguments, journal, _, effects, _ = self.new_fixture().pipeline()

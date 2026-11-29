@@ -215,8 +215,8 @@ def _invoke_provider_handler_membrane(
             compaction_context.require_progress(
                 outer_error=error, during_cleanup=phase == "context_cleanup"
             )
-            if phase == "provider_handler" and compaction_context.owns_measurement_failure(error):
-                # The host journals its own input-measurement failure on the turn.
+            if phase == "provider_handler" and compaction_context.owns_request_failure(error):
+                # Context journals request measurement and budget refusals on the turn.
                 raise
         if (
             phase == "provider_handler"
