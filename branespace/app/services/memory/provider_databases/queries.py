@@ -522,6 +522,8 @@ def _prepare_memory_revectorization_active_generation_pin_database(
 
 def _revalidate_prepared_memory_active_generation_pin_database(
     prepared: _PreparedMemoryActiveGenerationPinDatabase,
+    *,
+    storage_session=None,
 ) -> None:
     """Re-resolve mutable provider DB evidence and require the exact pin seal."""
 
@@ -542,6 +544,7 @@ def _revalidate_prepared_memory_active_generation_pin_database(
             mounted_runtime=prepared._mounted_runtime,
             provider_id=binding.provider_id,
             capability_name=binding.capability_name,
+            storage_session=storage_session,
         )
         if type(binding) is MemoryActiveGenerationPinDatabaseBinding:
             current: _MemoryActiveGenerationPinDatabaseBinding = (

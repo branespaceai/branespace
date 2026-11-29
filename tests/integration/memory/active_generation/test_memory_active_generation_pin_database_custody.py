@@ -119,6 +119,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                         "read_page",
                         "reserve",
                         "retain",
+                        "retain_new",
                         "search_native",
                         "snapshot",
                     ),
@@ -126,6 +127,8 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 self.assertFalse(hasattr(database, "with_transaction"))
                 self.assertFalse(hasattr(database, "execute"))
                 self.assertFalse(hasattr(database, "database_path"))
+                with self.assertRaises(MemoryCorpusUnavailable):
+                    database.retain_new(generation=1, items=(), equivalent_wordings=())
                 return {"rows": database.snapshot().generation}
 
             with patch.object(

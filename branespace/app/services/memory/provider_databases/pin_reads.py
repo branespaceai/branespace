@@ -8,6 +8,9 @@ from typing import Any
 
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import PluginRuntimeOperationScope
+from branespace.kernel.domain.memory.memory_active_generation_pins import (
+    MemoryRevectorizationActiveGenerationPinDatabaseBinding,
+)
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 
 from .corpus_controller import SelectedMemoryCorpusController
@@ -73,15 +76,31 @@ def _read_prepared_memory_active_generation_pin_database(
         scope = prepared._mounted_runtime.open_operation_scope()
         scope.ensure_active()
 
-        def revalidate_all() -> None:
+        def revalidate_all(storage_session=None) -> None:
             scope.ensure_active()
-            _revalidate_prepared_memory_active_generation_pin_database(prepared)
+            _revalidate_prepared_memory_active_generation_pin_database(
+                prepared, storage_session=storage_session
+            )
             revalidation_result = revalidate()
             if revalidation_result is not None:
                 _close_invalid_result_no_raise(revalidation_result)
                 raise ValueError
 
         revalidate_all()
+        session_authority = None
+        if type(prepared.binding) is MemoryRevectorizationActiveGenerationPinDatabaseBinding:
+            from .commands import _MemoryProviderSessionAuthority
+
+            def joined(session, transaction_scope):
+                if transaction_scope is not None:
+                    raise ValueError
+                # A waiting writer can exclude new readers while this snapshot is open.
+                revalidate_all(storage_session=session)
+
+            session_authority = _MemoryProviderSessionAuthority(
+                prepared, scope, lane_authority=joined
+            )
+
         controller = SelectedMemoryCorpusController(
             storage_provider=runtime_storage_provider(
                 prepared._app_home, prepared._mounted_runtime.loading_result
@@ -91,10 +110,12 @@ def _read_prepared_memory_active_generation_pin_database(
             generation_pin=None,
             causal_exclusion_id=prepared.binding.operation_nonce,
             require_authority=revalidate_all,
+            require_session_authority=session_authority,
         ).__enter__()
 
         def synchronous_work(database: Any) -> Any:
-            revalidate_all()
+            if session_authority is None:
+                revalidate_all()
             callback_result = work(database)
             if (
                 inspect.isawaitable(callback_result)
@@ -106,6 +127,9 @@ def _read_prepared_memory_active_generation_pin_database(
             return callback_result
 
         result = controller.with_transaction(synchronous_work)
+        if session_authority is not None:
+            # Check current authority again after the native snapshot has closed.
+            revalidate_all()
         snapshot = controller.freeze_and_revoke()
         scope.revoke()
         if scope.active:

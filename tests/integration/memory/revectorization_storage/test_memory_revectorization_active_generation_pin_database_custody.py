@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+from threading import Event
 from typing import Any
 from unittest.mock import patch
 
@@ -19,6 +24,7 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
     _prepare_memory_revectorization_active_generation_pin_database,
 )
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_active_generation_pins import (
     MemoryRevectorizationActiveGenerationPinDatabaseBinding,
@@ -154,10 +160,13 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                                     "read_page",
                                     "reserve",
                                     "retain",
+                                    "retain_new",
                                     "search_native",
                                     "snapshot",
                                 ),
                             )
+                            with self.assertRaises(MemoryCorpusUnavailable):
+                                database.retain_new(generation=1, items=(), equivalent_wordings=())
                             return database.snapshot().generation
 
                         self.assertEqual(
@@ -175,6 +184,95 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
             for database in retained_databases:
                 with self.assertRaises(MemoryCorpusUnavailable):
                     database.snapshot()
+
+    def test_pending_writer_can_commit_while_the_pin_uses_its_admitted_reader(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, ThreadPoolExecutor(max_workers=1) as worker:
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
+            provider = _add_revectorization_provider(fixture, "writer")
+            prepared = _prepare_revectorization_pin(
+                fixture,
+                fixture.mount(),
+                provider,
+                purpose=MemoryRevectorizationStartPinReadPurpose(),
+            )
+            path = database_path(fixture.app_home)
+            committing = Event()
+
+            def write():
+                with closing(sqlite3.connect(path, isolation_level=None, timeout=2)) as connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    version = connection.execute("PRAGMA user_version").fetchone()[0]
+                    connection.execute(f"PRAGMA user_version = {version}")
+                    committing.set()
+                    connection.execute("COMMIT")
+
+            check = SelectedMemoryCorpusController._check_authority
+            writers = []
+
+            def contend(controller, **kwargs):
+                if kwargs.get("session") is not None:
+                    writers.append(worker.submit(write))
+                    self.assertTrue(committing.wait(2))
+                    # A pending writer refuses fresh readers. The existing snapshot can finish.
+                    with closing(sqlite3.connect(path, timeout=0)) as probe:
+                        deadline = time.monotonic() + 1
+                        while time.monotonic() < deadline:
+                            try:
+                                probe.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+                            except sqlite3.OperationalError as error:
+                                self.assertEqual(error.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+                                break
+                            time.sleep(0.005)
+                        else:
+                            self.fail("writer never excluded new readers")
+                return check(controller, **kwargs)
+
+            calls = []
+
+            def read(database):
+                calls.append(database.snapshot().generation)
+                return "read completed"
+
+            with patch.object(SelectedMemoryCorpusController, "_check_authority", new=contend):
+                result = _read_prepared_memory_active_generation_pin_database(
+                    prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
+                    work=read,
+                    revalidate=lambda: None,
+                )
+            self.assertEqual(len(writers), 1)
+            writers[0].result(timeout=3)
+            self.assertEqual(calls, [None])
+            self.assertEqual(result, "read completed")
+
+    def test_revoked_caller_cannot_release_the_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
+            provider = _add_revectorization_provider(fixture, "release")
+            prepared = _prepare_revectorization_pin(
+                fixture,
+                fixture.mount(),
+                provider,
+                purpose=MemoryRevectorizationStartPinReadPurpose(),
+            )
+            calls = []
+
+            def work(database):
+                calls.append(database.snapshot().generation)
+                return "private result"
+
+            def revalidate():
+                if calls:
+                    raise RuntimeError("runtime authority revoked")
+
+            with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
+                _read_prepared_memory_active_generation_pin_database(
+                    prepared=prepared,
+                    memory_scope_id="fixture.memory.scope.v1",
+                    work=work,
+                    revalidate=revalidate,
+                )
+            self.assertEqual(calls, [None])
 
     def test_revectorization_preparation_is_capability_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

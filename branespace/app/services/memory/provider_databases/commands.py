@@ -11,7 +11,9 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeOperationScopeUnavailable,
 )
 from branespace.kernel.domain.memory.memory_active_generation_pins import (
+    MemoryRevectorizationActiveGenerationPinDatabaseBinding,
     revalidate_memory_active_generation_pin_database_binding,
+    revalidate_memory_revectorization_active_generation_pin_database_binding,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     revalidate_memory_provider_database_binding,
@@ -28,6 +30,7 @@ from .manager_binding import MemoryManagerOperationBinding
 from .queries import (
     MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON,
     MemoryProviderDatabaseFacetUnavailable,
+    _PreparedMemoryActiveGenerationPinDatabase,
     _PreparedMemoryProfileActiveGenerationPinDatabase,
     _PreparedMemoryProfileProviderDatabase,
     _PreparedMemoryProviderDatabase,
@@ -53,12 +56,22 @@ class _MemoryProviderSessionAuthority:
             not in (
                 _PreparedMemoryProviderDatabase,
                 _PreparedMemoryProfileProviderDatabase,
+                _PreparedMemoryActiveGenerationPinDatabase,
                 _PreparedMemoryProfileActiveGenerationPinDatabase,
             )
             or type(scope) is not PluginRuntimeOperationScope
-            or type(prepared) is _PreparedMemoryProfileActiveGenerationPinDatabase
-            and not callable(lane_authority)
         ):
+            raise unavailable()
+        if (
+            type(prepared) is _PreparedMemoryActiveGenerationPinDatabase
+            and type(prepared.binding)
+            is not MemoryRevectorizationActiveGenerationPinDatabaseBinding
+        ):
+            raise unavailable()
+        if type(prepared) in (
+            _PreparedMemoryActiveGenerationPinDatabase,
+            _PreparedMemoryProfileActiveGenerationPinDatabase,
+        ) and not callable(lane_authority):
             raise unavailable()
         self._prepared, self._scope = prepared, scope
         self._lane_authority = lane_authority
@@ -68,7 +81,11 @@ class _MemoryProviderSessionAuthority:
 
     def require_selected_provider(self, provider):
         self._scope.ensure_active()
-        if type(self._prepared) is _PreparedMemoryProfileActiveGenerationPinDatabase:
+        if type(self._prepared) is _PreparedMemoryActiveGenerationPinDatabase:
+            revalidate_memory_revectorization_active_generation_pin_database_binding(
+                self._prepared.binding
+            )
+        elif type(self._prepared) is _PreparedMemoryProfileActiveGenerationPinDatabase:
             revalidate_memory_active_generation_pin_database_binding(self._prepared.binding)
         else:
             revalidate_memory_provider_database_binding(self._prepared.binding)
