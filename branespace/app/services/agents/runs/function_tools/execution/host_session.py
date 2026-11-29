@@ -12,6 +12,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import replace
 from threading import RLock, get_ident
 
+from branespace.app.runtime.agent_worker.host_protocol import _HostCallbackStopped
 from branespace.app.runtime.agent_worker.session import (
     _require_agent_run_sequential_worker_termination_evidence,
 )
@@ -595,6 +596,17 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     self._settled_context.record(operation, ordinal, move, value, result)
             with self._lock:
                 if self._frozen:
+                    # A confirmed turn cancellation can close delivery while the file
+                    # review is returning its settled, content-free refusal.
+                    if (
+                        operation == "computer_artifact_acquisition"
+                        and self._cancellation_revoked
+                        and not self._poisoned
+                        and not self._outcome_unknown
+                        and self.failure_kind is None
+                        and result.get("state") == "unavailable"
+                    ):
+                        raise _HostCallbackStopped
                     raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
                 self._pending_frame = (operation, ordinal, prefix)
             return result
