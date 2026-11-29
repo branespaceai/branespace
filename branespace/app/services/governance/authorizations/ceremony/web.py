@@ -7,6 +7,9 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, field
 
+from branespace.app.services.governance.authorizations.registration.adapters import (
+    client_adapter_option,
+)
 from branespace.app.services.governance.authorizations.registration.selections import (
     ClientRegistrationRequired,
     OAuthClientRegistrationSelectionCommands,
@@ -429,8 +432,7 @@ class OAuthWebSetup:
             raise OAuthDiscoveryUnavailable
         self._require_binding(binding)
 
-    @staticmethod
-    def _client_view(setup):
+    def _client_view(self, setup):
         v = setup.payload
         choice = v.get("selection")
         metadata = v["metadata"]
@@ -442,13 +444,23 @@ class OAuthWebSetup:
                 else []
             )
             methods = []
+            adapters = []
             if metadata:
                 if metadata.get("client_metadata_document_supported"):
                     methods.append("metadata_document")
                 if metadata["registration_endpoint"]:
-                    methods.append("dynamic")
+                    if v["state"] == "client_configuration":
+                        adapters = [
+                            client_adapter_option(facet)
+                            for facet in self._client_setup.current_adapters(
+                                setup, list_adapters=True
+                            )
+                        ]
+                    if adapters or v["state"] != "client_configuration":
+                        methods.append("dynamic")
                 methods.append("manual")
             configuration = {
+                "adapters": adapters,
                 "issuers": list(issuers),
                 "issuer": choice["issuer"],
                 "methods": methods,

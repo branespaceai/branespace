@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 from branespace.app.services.extensions.runtime.facets.authorization_metadata import (
     AuthorizationMetadataRuntimeFacet,
-    require_current_metadata_adapter,
+)
+from branespace.app.services.governance.authorizations.registration.adapters import (
+    current_metadata_adapters,
 )
 from branespace.app.services.governance.authorizations.registration.observation import (
     _observe_oauth_sources,
@@ -170,7 +172,7 @@ def inspect_oauth_discovery_source(
         value = selection.payload
         if value["slot_digest"] != slot_digest or any(value[k] != v for k, v in expected.items()):
             raise OAuthDiscoverySourceUnavailable
-        adapters = _adapter_options(origin, runtime, observation)
+        adapters = current_metadata_adapters(origin, runtime, observation)
         return OAuthDiscoverySourceInputs(origin, registration, selection, adapters)
     except Exception:
         raise OAuthDiscoverySourceUnavailable from None
@@ -179,54 +181,3 @@ def inspect_oauth_discovery_source(
 def _require_participant(database, transactions, storage_session):
     if database is not None or transactions is not None:
         raise OAuthDiscoverySourceUnavailable
-
-
-def _adapter_options(origin, runtime, observation):
-    source = origin.source_metadata
-    adapters = runtime.authorization_metadata_adapters
-    if type(adapters) is not tuple or any(
-        type(f) is not AuthorizationMetadataRuntimeFacet for f in adapters
-    ):
-        raise OAuthDiscoverySourceUnavailable
-    statuses = observation.activation_statuses
-    wanted = {
-        "connection_type_owner_plugin_id": origin.connection_owner_plugin_id,
-        **{
-            f: source[f]
-            for f in (
-                "connection_type_id",
-                "connection_type_declaration_digest",
-                "authorization_profile_id",
-                "authorization_profile_digest",
-            )
-        },
-    }
-    matching = []
-    for facet in adapters:
-        value = facet.descriptor.payload
-        if any(value[k] != v for k, v in wanted.items()):
-            continue
-        actual = require_current_metadata_adapter(
-            runtime,
-            adapter_id=value["adapter_id"],
-            descriptor_digest=facet.descriptor.digest,
-            connection_type_owner_plugin_id=origin.connection_owner_plugin_id,
-            connection_type_id=source["connection_type_id"],
-            connection_type_declaration_digest=source["connection_type_declaration_digest"],
-            profile_id=source["authorization_profile_id"],
-            profile_digest=source["authorization_profile_digest"],
-        )
-        owners = tuple(p for p in observation.activated_plugins if p.plugin_id == facet.plugin_id)
-        status = statuses.get(facet.plugin_id)
-        if (
-            actual is not facet
-            or len(owners) != 1
-            or status is None
-            or owners[0].manifest_digest != facet.activated_manifest_digest
-            or status.runtime_artifact_revision != facet.runtime_artifact_revision
-        ):
-            raise OAuthDiscoverySourceUnavailable
-        matching.append(facet)
-    if not matching:
-        raise OAuthDiscoverySourceUnavailable
-    return tuple(sorted(matching, key=lambda f: f.descriptor.payload["adapter_id"]))

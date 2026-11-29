@@ -57,9 +57,19 @@ function parseClientSetup(value: unknown): OAuthClientSetupView {
     "presenter_session_id", "host_generation_id", "nonce", "issued_at_epoch_ms", "expires_at_epoch_ms", "reason", ...(hasConfiguration ? ["configuration"] : [])]);
   let configuration: OAuthClientSetupView["configuration"] = null;
   if (v.configuration != null) {
-    const c = remoteRecord(v.configuration, ["issuers", "issuer", "methods", "metadata_uri", "scopes"]);
+    const hasAdapters = typeof v.configuration === "object" && Object.hasOwn(v.configuration, "adapters");
+    const c = remoteRecord(v.configuration, ["issuers", "issuer", "methods", "metadata_uri", "scopes", ...(hasAdapters ? ["adapters"] : [])]);
+    const adapters = hasAdapters ? c.adapters : [];
+    if (!Array.isArray(adapters) || adapters.length > 64) return invalidRemoteResponse();
+    const metadataAdapters = adapters.map(item => {
+      const adapter = remoteRecord(item, ["adapter_id", "release_digest"]);
+      return Object.freeze({ adapter_id: remoteString(adapter.adapter_id, 255), release_digest: digest(adapter.release_digest) });
+    });
+    if (new Set(metadataAdapters.map(item => item.adapter_id)).size !== metadataAdapters.length
+        || new Set(metadataAdapters.map(item => item.release_digest)).size !== metadataAdapters.length) return invalidRemoteResponse();
     if (!Array.isArray(c.issuers) || c.issuers.length > 16 || !Array.isArray(c.methods) || c.methods.length > 3 || !Array.isArray(c.scopes) || c.scopes.length > 64) return invalidRemoteResponse();
     configuration = Object.freeze({
+      adapters: Object.freeze(metadataAdapters),
       issuers: Object.freeze(c.issuers.map(item => remoteString(item, 2048))),
       issuer: c.issuer === null ? null : remoteString(c.issuer, 2048),
       methods: Object.freeze(c.methods.map(item => remoteOneOf(item, ["metadata_document", "dynamic", "manual"]))),

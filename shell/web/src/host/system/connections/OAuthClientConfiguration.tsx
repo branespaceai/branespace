@@ -12,6 +12,7 @@ export function OAuthClientConfiguration(props: {
   const [issuer, setIssuer] = createSignal("");
   const [method, setMethod] = createSignal<"metadata_document" | "dynamic" | "manual">("manual");
   const [metadataUri, setMetadataUri] = createSignal("");
+  const [adapter, setAdapter] = createSignal("");
   const [clientId, setClientId] = createSignal("");
   const [scopes, setScopes] = createSignal("");
   const [scopeChoice, setScopeChoice] = createSignal<"" | "named" | "provider">("");
@@ -23,6 +24,8 @@ export function OAuthClientConfiguration(props: {
     setIssuer(current.configuration?.issuer ?? "");
     setMethod(current.configuration?.methods[0] ?? "manual");
     setMetadataUri(current.configuration?.metadata_uri ?? "");
+    const adapters = current.configuration?.adapters ?? [];
+    setAdapter(adapters.length === 1 ? adapters[0]!.release_digest : "");
     setClientId("");
     setScopes(current.configuration?.scopes.join(" ") ?? "");
     setScopeChoice("");
@@ -35,6 +38,11 @@ export function OAuthClientConfiguration(props: {
       <ConnectionSelect label="Client setup method" value={method()} disabled={props.locked}
         onChange={value => setMethod(value as ReturnType<typeof method>)}
         options={configuration().methods.map(item => ({ value: item, label: names[item] }))} />
+      <Show when={method() === "dynamic" && (configuration().adapters?.length ?? 0) > 1}>
+        <ConnectionSelect label="Metadata adapter" value={adapter()} disabled={props.locked} required
+          placeholder="Choose the adapter for this service" onChange={setAdapter}
+          options={configuration().adapters!.map(item => ({ value: item.release_digest, label: item.adapter_id }))} />
+      </Show>
       <Show when={method() === "metadata_document"}>
         <ConnectionTextField label="Public client metadata URL" type="url" required
           value={metadataUri()} disabled={props.locked} onChange={setMetadataUri} />
@@ -57,8 +65,9 @@ export function OAuthClientConfiguration(props: {
           help="Space-separated permission names. The service must not return extra permissions beyond the next sign-in review." />
         <p>Branespace will reject sign-in if the service grants permissions beyond this limit.</p>
       </Show>
-      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={props.locked || !scopeChoice() || (scopeChoice() === "named" && !scopes().trim()) || (method() === "manual" && !clientId().trim()) || (method() === "metadata_document" && !metadataUri().trim())}
+      <UiAsyncButton variant="primary" class="system-action" type="button" disabled={props.locked || (method() === "dynamic" && (configuration().adapters?.length ?? 0) > 1 && !adapter()) || !scopeChoice() || (scopeChoice() === "named" && !scopes().trim()) || (method() === "manual" && !clientId().trim()) || (method() === "metadata_document" && !metadataUri().trim())}
         onClick={() => props.onContinue({ method: method(), client_id: method() === "manual" ? clientId().trim() : null,
+          ...(method() === "dynamic" && adapter() ? { adapter_release: adapter() } : {}),
           metadata_uri: metadataUri().trim(), scopes: scopeChoice() === "provider" ? [] : scopes().trim().split(/\s+/) })}>Review client setup</UiAsyncButton>
     </>}>
       <h5>Choose the sign-in service</h5>

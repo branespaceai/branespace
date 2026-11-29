@@ -61,6 +61,28 @@ describe("OAuth connection status bridge", () => {
     expect(() => parseOAuthSetup({ ...raw, client_setup: { ...raw.client_setup, private_detail: "fixture" } }, CONNECTION)).toThrow();
   });
 
+  test("decodes only distinct bounded metadata adapter options for client registration", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const option = { adapter_id: "local.fixture", release_digest: "sha256:" + "f".repeat(64) };
+    const inspect = (adapters: unknown) => parseOAuthSetup({
+      schema_version: 1, connection_id: CONNECTION, request_id: id, step: "client_setup",
+      options: null, review: null, registrations: null,
+      client_setup: {
+        operation_id: id, record_digest: option.release_digest, rendering_digest: option.release_digest,
+        state: "client_configuration", display_text: "", reason: null,
+        presenter_session_id: id, host_generation_id: id, nonce: "c".repeat(64),
+        issued_at_epoch_ms: 1000, expires_at_epoch_ms: 2000,
+        configuration: { issuer: "https://issuer.example", issuers: ["https://issuer.example"],
+          methods: ["dynamic", "manual"], metadata_uri: "https://example.org/client.json", scopes: [], adapters },
+      },
+    }, CONNECTION);
+    expect(inspect([option]).clientSetup?.configuration?.adapters).toEqual([option]);
+    for (const invalid of [[option, option], [{ ...option, release_digest: "unbound" }],
+      [{ ...option, extra: "unreviewed" }], Array(65).fill(option)]) {
+      expect(() => inspect(invalid)).toThrow();
+    }
+  });
+
   test("sends explicit plugin and typed consumers with no invented source revision", async () => {
     const id = "11111111-1111-4111-8111-111111111111";
     const post = vi.fn().mockResolvedValue({

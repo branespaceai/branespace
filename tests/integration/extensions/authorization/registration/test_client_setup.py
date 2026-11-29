@@ -5,6 +5,7 @@ import hmac
 import json
 import time
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
@@ -15,6 +16,9 @@ from branespace.app.runtime.oauth.client_setup_http import (
 from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
 from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
 from branespace.app.server.features.governance.connections.oauth import AppOAuthCallbackEndpoint
+from branespace.app.services.extensions.runtime.facets.authorization_metadata import (
+    AuthorizationMetadataRuntimeFacet,
+)
 from branespace.app.services.governance.authorizations.ceremony import callback as callback_attempt
 from branespace.app.services.governance.authorizations.ceremony import (
     discovery as discovery_attempt,
@@ -24,6 +28,10 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
+from branespace.app.services.governance.authorizations.registration.adapters import (
+    adapter_release,
+    client_adapter_option,
+)
 from branespace.app.services.governance.authorizations.registration.clients import (
     inspect_oauth_client_registration,
 )
@@ -70,7 +78,9 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             self.assertEqual(saved.payload["id"], view["request_id"])
             self.assertEqual(saved.payload["state"], "metadata_review")
 
-    def configure_dynamic(self, view, *, method="dynamic", client_id=None, scopes=()):
+    def configure_dynamic(
+        self, view, *, method="dynamic", client_id=None, scopes=(), adapter_digest=None
+    ):
         self.assertEqual(view["client_setup"]["state"], "client_configuration", view)
         return self.setup.select(
             **self.target,
@@ -82,6 +92,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                 "client_id": client_id,
                 "metadata_uri": "https://branespace.ai/oauth/client-metadata.json",
                 "scopes": list(scopes),
+                **({"adapter_release": adapter_digest} if adapter_digest is not None else {}),
             },
         )
 
@@ -153,6 +164,135 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
 
     def test_two_reviews_register_once_and_publish_existing_registration_contract(self):
         self._register_client_and_sign_in()
+
+    def test_registration_validates_both_documents_before_one_post(self):
+        facet = self.runtime.authorization_metadata_adapters[0]
+        option = client_adapter_option(facet)
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            configuration = self.decide(initial)
+        self.assertEqual(configuration["client_setup"]["configuration"]["adapters"], [option])
+        with self.assertRaises(ValueError):
+            self.configure_dynamic(configuration, adapter_digest="sha256:" + "0" * 64)
+        review = self.configure_dynamic(configuration, adapter_digest=option["release_digest"])
+        self.assertIn(option["adapter_id"], review["client_setup"]["display_text"])
+        payload = self.setup._client_setup.inspect(self.connection.connection_id).payload
+        self.assertEqual(payload["selection"]["adapter"], adapter_release(facet))
+        calls = []
+        normalize = facet._normalizer
+
+        def validate(request):
+            document = request.payload["document"]
+            calls.append(document["metadata_role"])
+            if document["metadata_role"] == "authorization_server":
+                self.assertEqual(
+                    document["public_document"]["registration_endpoint"],
+                    "https://issuer.example/register",
+                )
+            return normalize(request)
+
+        def post(transport, body):
+            transport._require_dispatch()
+            calls.append("registration")
+            return 201, json.dumps({**json.loads(body), "client_id": "local-fixture"}).encode()
+
+        with (
+            patch.object(AuthorizationMetadataRuntimeFacet, "_normalizer", staticmethod(validate)),
+            patch.object(OAuthClientRegistrationTransport, "post_once", post),
+        ):
+            result = self.decide(review)
+            self.assertEqual(result["client_setup"]["state"], "ready", result)
+            self.assertEqual(self.decide(review), result)
+        self.assertEqual(calls, ["protected_resource", "authorization_server", "registration"])
+
+    def test_registration_declined_by_selected_adapter_never_posts(self):
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            review = self.configure_dynamic(self.decide(initial))
+        normalize = self.runtime.authorization_metadata_adapters[0]._normalizer
+        seen = []
+
+        def require_endpoint(request):
+            document = request.payload["document"]
+            seen.append(document["metadata_role"])
+            if document["metadata_role"] == "authorization_server" and (
+                document["public_document"].get("registration_endpoint")
+                != "https://issuer.example/registered-clients"
+            ):
+                raise ValueError("fixture_registration_endpoint_mismatch")
+            return normalize(request)
+
+        with (
+            patch.object(
+                AuthorizationMetadataRuntimeFacet, "_normalizer", staticmethod(require_endpoint)
+            ),
+            patch.object(OAuthClientRegistrationTransport, "post_once") as post,
+        ):
+            failed = self.decide(review)
+            self.assertEqual(failed["client_setup"]["state"], "failed_no_effect", failed)
+            self.assertEqual(self.decide(review), failed)
+            post.assert_not_called()
+        self.assertEqual(seen, ["protected_resource", "authorization_server"])
+        current = self.setup._client_setup.inspect(self.connection.connection_id)
+        self.assertEqual([e["role"] for e in current.payload["effects"]], seen)
+        self.assertIsNone(current.payload["registration_id"])
+
+    def test_changed_adapter_artifact_invalidates_review_before_registration(self):
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            review = self.configure_dynamic(self.decide(initial))
+        facet = self.runtime.authorization_metadata_adapters[0]
+        changed = replace(facet, runtime_artifact_revision="sha256:" + "a" * 64)
+        runtime = replace(self.runtime, authorization_metadata_adapters=(changed,))
+        with (
+            patch.object(self.setup._client_setup, "_runtime", return_value=runtime),
+            patch.object(OAuthClientRegistrationTransport, "post_once") as post,
+        ):
+            with self.assertRaises(ValueError):
+                self.decide(review)
+            recovered = self.setup.inspect(**self.target)
+            self.assertEqual(recovered["client_setup"]["state"], "failed_no_effect", recovered)
+            post.assert_not_called()
+
+    def test_historical_unbound_registration_review_is_readable_and_cannot_post(self):
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            self.decide(initial)
+        commands = self.setup._client_setup
+        current = commands.inspect(self.connection.connection_id)
+        old = current.transition(
+            "registration_review",
+            selection={**current.payload["selection"], "method": "dynamic", "scopes": []},
+            nonce="d" * 64,
+        )
+        commands._writer(lambda storage, scope, store: store.publish(scope, current, old))
+        self.assertEqual(commands.inspect(self.connection.connection_id), old)
+        with patch.object(OAuthClientRegistrationTransport, "post_once") as post:
+            old_review = self.setup._client_view(old)
+            with self.assertRaisesRegex(ValueError, "client_setup_adapter_required"):
+                self.decide(old_review)
+            recovered = self.setup.inspect(**self.target)
+            self.assertEqual(recovered["client_setup"]["state"], "failed_no_effect", recovered)
+            post.assert_not_called()
+
+    def test_no_current_adapter_leaves_supplied_client_setup_available(self):
+        initial = self.prepare()
+        runtime = replace(self.runtime, authorization_metadata_adapters=())
+        with (
+            patch.object(self.setup._client_setup, "_runtime", return_value=runtime),
+            patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata),
+            patch.object(OAuthClientRegistrationTransport, "post_once") as post,
+        ):
+            configuration = self.decide(initial)
+            choices = configuration["client_setup"]["configuration"]
+            self.assertEqual(choices["adapters"], [])
+            self.assertEqual(choices["methods"], ["manual"])
+            with self.assertRaisesRegex(ValueError, "client_setup_adapter_required"):
+                self.configure_dynamic(configuration)
+            review = self.configure_dynamic(configuration, method="manual", client_id="supplied-id")
+            result = self.decide(review)
+            self.assertEqual(result["client_setup"]["state"], "ready", result)
+            post.assert_not_called()
 
     def _register_client_and_sign_in(self):
         initial = self.prepare()

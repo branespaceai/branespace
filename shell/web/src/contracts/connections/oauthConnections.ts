@@ -83,6 +83,7 @@ export type OAuthClientSetupInput = { readonly cancel: true } | { readonly issue
   readonly client_id: string | null;
   readonly metadata_uri: string;
   readonly scopes: readonly string[];
+  readonly adapter_release?: string;
 };
 
 export interface OAuthClientSetupView {
@@ -91,6 +92,7 @@ export interface OAuthClientSetupView {
   readonly rendering_digest: string;
   readonly state: "metadata_review" | "reading_metadata" | "issuer_selection" | "client_configuration" | "registration_review" | "registering" | "ready" | "declined" | "failed_no_effect" | "outcome_unknown";
   readonly configuration?: {
+    readonly adapters?: readonly { readonly adapter_id: string; readonly release_digest: string }[];
     readonly issuers: readonly string[];
     readonly issuer: string | null;
     readonly methods: readonly ("metadata_document" | "dynamic" | "manual")[];

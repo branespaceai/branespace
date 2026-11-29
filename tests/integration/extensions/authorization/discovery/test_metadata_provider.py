@@ -34,7 +34,6 @@ from branespace.app.services.governance.authorizations.custody.metadata import (
     OAuthMetadataCustodyUnavailable,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
@@ -90,15 +89,8 @@ class OAuthMetadataProviderTests(unittest.TestCase):
                 manifest=manifest,
                 runtime_artifact_revision=revision,
             )
-        from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-            SQLiteConversationStorageProvider,
-        )
-
-        cls.runtime = load_plugin_runtime_providers(
-            home=home,
-            plugin_source_roots=(plugins,),
-            storage_provider=SQLiteConversationStorageProvider(database_path(home)),
-        )
+        cls.runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(plugins,))
+        cls.addClassCleanup(cls.runtime.close)
         handlers = tuple(
             handler
             for handler in cls.runtime.provider_handlers
@@ -169,7 +161,12 @@ class OAuthMetadataProviderTests(unittest.TestCase):
         )
         self.assertFalse(owner.provider_ids)
         self.assertIs(owner._authorization_metadata_adapters[0], facet)
-        self.assertEqual(len(self.runtime.provider_handlers), 1)
+        self.assertFalse(
+            any(
+                item.provider_plugin_id == facet.plugin_id
+                for item in self.runtime.provider_handlers
+            )
+        )
         changed = OAuthPublicMetadataRequest(
             dict(request.payload, connection_type_declaration_digest="sha256:" + "2" * 64)
         )

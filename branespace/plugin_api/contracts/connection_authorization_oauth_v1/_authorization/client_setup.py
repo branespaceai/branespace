@@ -182,7 +182,24 @@ def _result(role, value):
 
 
 def _selection(value):
-    record(value, {"issuer", "method", "client_id", "metadata_uri", "scopes"})
+    fields = {"issuer", "method", "client_id", "metadata_uri", "scopes"}
+    if isinstance(value, Mapping) and "adapter" in value:
+        fields.add("adapter")
+        ref = record(
+            value["adapter"],
+            {
+                "adapter_id",
+                "descriptor_digest",
+                "activated_manifest_digest",
+                "runtime_artifact_revision",
+            },
+        )
+        text(ref["adapter_id"], 255)
+        for key in ("descriptor_digest", "activated_manifest_digest", "runtime_artifact_revision"):
+            digest(ref[key])
+        if value.get("method") != "dynamic":
+            raise ValueError("client_setup_invalid")
+    record(value, fields)
     if value["issuer"] is not None and canonical_oauth_issuer(value["issuer"]) != value["issuer"]:
         raise ValueError("client_setup_invalid")
     if value["method"] not in (None, "dynamic", "metadata_document", "manual"):
@@ -413,6 +430,8 @@ class OAuthClientSetup:
                 action = f"Use the operator-provided public client ID: {choice['client_id']}."
             else:
                 action = f"Register Branespace as a public native OAuth client at {m['registration_endpoint']}."
+            if choice.get("adapter"):
+                action += "\nMetadata adapter: " + choice["adapter"]["adapter_id"]
             return (
                 action + "\n"
                 f"Issuer: {m['issuer']}\nResource: {m['resource']}\nCallback: {p['callback_uri']}\n"

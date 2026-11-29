@@ -209,7 +209,13 @@ class OAuthRegistrationOptions(_ClosedOAuth):
     items: Annotated[list[OAuthRegistrationOption], Field(min_length=1, max_length=64)]
 
 
+class OAuthClientSetupAdapter(_ClosedOAuth):
+    adapter_id: Annotated[str, Field(min_length=1, max_length=255)]
+    release_digest: Digest
+
+
 class OAuthClientConfiguration(_ClosedOAuth):
+    adapters: list[OAuthClientSetupAdapter] = Field(default_factory=list, max_length=64)
     issuers: Annotated[
         list[Annotated[str, Field(min_length=1, max_length=2048)]], Field(max_length=16)
     ]

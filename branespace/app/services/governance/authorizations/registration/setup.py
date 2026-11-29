@@ -49,6 +49,12 @@ from branespace.plugin_api.runtime.connection_authorization_v1.client_metadata i
 )
 from branespace.plugin_api.runtime.connection_authorization_v1.token import canonical_scopes
 
+from .adapters import (
+    adapter_release,
+    client_adapter_option,
+    current_metadata_adapters,
+    validate_registration_documents,
+)
 from .clients import OAuthClientRegistrationCommands, oauth_callback_uri
 from .effect import ClientSetupEffect
 from .observation import _observe_oauth_sources
@@ -118,12 +124,13 @@ class OAuthClientSetupCommands:
     def _runtime(self):
         return self.mounted.loading_result_for_host(app_home=self.home, source_roots=self.roots)
 
-    def _origin(self, storage, source_id, revision, connection_id):
-        observation = _observe_oauth_sources(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            storage_session=storage,
-        )
+    def _origin(self, storage, source_id, revision, connection_id, *, observation=None):
+        if observation is None:
+            observation = _observe_oauth_sources(
+                home=self.home,
+                plugin_source_roots=self.roots,
+                storage_session=storage,
+            )
         return resolve_oauth_source_origin(
             _source_observation=observation,
             storage_session=storage,
@@ -383,6 +390,17 @@ class OAuthClientSetupCommands:
                             if role == "client_metadata"
                             else value.payload["metadata"]["registration_endpoint"]
                         )
+                        if role == "registration":
+                            if not choice.get("adapter"):
+                                raise ValueError("client_setup_adapter_required")
+
+                            def current_facet():
+                                runtime_scope.ensure_active()
+                                return self.current_adapters(value)[0]
+
+                            validate_registration_documents(
+                                current_facet(), value, require_current=current_facet
+                            )
                         value, registration = self._effect(
                             value,
                             role,
@@ -498,12 +516,11 @@ class OAuthClientSetupCommands:
                     return self._discover(value, runtime_scope, owner, binding)
             finally:
                 owner.close()
-        if state != "client_configuration" or set(configuration) != {
-            "method",
-            "client_id",
-            "metadata_uri",
-            "scopes",
-        }:
+        fields = {"method", "client_id", "metadata_uri", "scopes"}
+        if state != "client_configuration" or set(configuration) not in (
+            fields,
+            fields | {"adapter_release"},
+        ):
             raise ValueError("client_setup_configuration_invalid")
         metadata, method = current.payload["metadata"], configuration["method"]
         if (
@@ -519,6 +536,21 @@ class OAuthClientSetupCommands:
             and not configuration["client_id"]
         ):
             raise ValueError("client_setup_method_unavailable")
+        configuration = dict(configuration)
+        selected_release = configuration.pop("adapter_release", None)
+        if method == "dynamic":
+            facets = self.current_adapters(current, list_adapters=True)
+            if selected_release is not None:
+                facets = tuple(
+                    facet
+                    for facet in facets
+                    if client_adapter_option(facet)["release_digest"] == selected_release
+                )
+            if len(facets) != 1:
+                raise ValueError("client_setup_adapter_required")
+            configuration["adapter"] = adapter_release(facets[0])
+        elif selected_release is not None:
+            raise ValueError("client_setup_configuration_invalid")
         scopes = canonical_scopes(" ".join(configuration["scopes"]))
         now = time.time_ns() // 1_000_000
         successor = current.transition(
@@ -530,19 +562,54 @@ class OAuthClientSetupCommands:
         )
         return self._writer(lambda storage, scope, store: store.publish(scope, current, successor))
 
-    def _require_parents(self, value):
-        def check(storage, scope, store):
-            p = value.payload["parents"]
-            if (
-                self._parents(
-                    storage,
-                    self._origin(storage, p["source_id"], p["source_revision"], p["connection_id"]),
-                )
-                != p
+    def _checked_parents(self, storage, value, *, list_adapters=False):
+        p = value.payload["parents"]
+        observation = _observe_oauth_sources(
+            home=self.home, plugin_source_roots=self.roots, storage_session=storage
+        )
+        origin = self._origin(
+            storage,
+            p["source_id"],
+            p["source_revision"],
+            p["connection_id"],
+            observation=observation,
+        )
+        if self._parents(storage, origin) != p:
+            raise ValueError("client_setup_parents_changed")
+        choice = value.payload.get("selection") or {}
+        selected = choice.get("adapter")
+        if not list_adapters and selected is None:
+            if value.payload["state"] == "registration_review" and choice.get("method") in (
+                None,
+                "dynamic",
             ):
-                raise ValueError("client_setup_parents_changed")
+                raise ValueError("client_setup_adapter_required")
+            return ()
+        runtime = self._runtime()
+        try:
+            facets = current_metadata_adapters(
+                origin,
+                runtime,
+                observation,
+                adapter_id=selected["adapter_id"] if selected is not None else None,
+            )
+        except ValueError:
+            if list_adapters and selected is None:
+                return ()
+            raise
+        if selected is not None and (len(facets) != 1 or adapter_release(facets[0]) != selected):
+            raise ValueError("client_setup_adapter_changed")
+        if list_adapters and len(facets) > 64:
+            return ()
+        return facets
 
-        self._writer(check)
+    def current_adapters(self, value, *, list_adapters=False):
+        with self._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            self._require_history(storage)
+            return self._checked_parents(storage, value, list_adapters=list_adapters)
+
+    def _require_parents(self, value):
+        self._writer(lambda storage, scope, store: self._checked_parents(storage, value))
 
     def _require_presenter(self, value, shell_origin):
         v = value.payload
@@ -705,14 +772,7 @@ class OAuthClientSetupCommands:
         )
 
         def publish(storage, scope, store):
-            if (
-                self._parents(
-                    storage,
-                    self._origin(storage, p["source_id"], p["source_revision"], p["connection_id"]),
-                )
-                != p
-            ):
-                raise ValueError("client_setup_parents_changed")
+            self._checked_parents(storage, value)
             if (
                 expected.revision != p["registration_slot_revision"]
                 or store.current(p["connection_id"]) != value

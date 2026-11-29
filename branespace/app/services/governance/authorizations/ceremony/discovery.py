@@ -21,9 +21,6 @@ from branespace.app.runtime.oauth.registration_terminal import (
 )
 from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
-from branespace.app.services.extensions.runtime.facets.authorization_metadata import (
-    normalize_authorization_metadata,
-)
 from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
@@ -33,6 +30,9 @@ from branespace.app.services.governance.authorizations.custody.metadata import O
 from branespace.app.services.governance.authorizations.custody.pending import (
     OAuthPendingSecrets,
     OAuthPrivateVault,
+)
+from branespace.app.services.governance.authorizations.registration.adapters import (
+    normalize_public_document,
 )
 from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
@@ -44,7 +44,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
     OAuthBrowserLaunchResponse,
     OAuthMetadataReadResponse,
-    OAuthPublicMetadataRequest,
     canonical_oauth_issuer,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
@@ -803,23 +802,7 @@ class _DiscoveryAttempt:
             self._check_current()
             return facet
 
-        request = OAuthPublicMetadataRequest(
-            {
-                "schema_id": OAuthPublicMetadataRequest.SCHEMA_ID,
-                "schema_version": 1,
-                **{
-                    k: facet.descriptor.payload[k]
-                    for k in (
-                        "authorization_profile_id",
-                        "authorization_profile_digest",
-                        "connection_type_id",
-                        "connection_type_declaration_digest",
-                    )
-                },
-                "document": document.payload,
-            }
-        )
-        return normalize_authorization_metadata(facet, request, require_current=current)
+        return normalize_public_document(facet, document, require_current=current)
 
     def _require_resource_document(self):
         if self._resource_document is None:

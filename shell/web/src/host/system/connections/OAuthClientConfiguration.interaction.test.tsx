@@ -87,3 +87,26 @@ test("a fresh client review does not inherit a previous permission-mode choice",
   await chooseConnectionOption(host, "Sign-in permissions", "named");
   expect((host.querySelector('[aria-label="Requested OAuth scopes"]') as HTMLInputElement).value).toBe("account:read user:read");
 });
+
+test("requires a particular metadata adapter for dynamic registration with several installed", async () => {
+  const { host, button, onContinue, client, setCurrent } = mount();
+  const generic = { adapter_id: "mcp.generic", release_digest: "sha256:" + "a".repeat(64) };
+  const vendor = { adapter_id: "mcp.vendor", release_digest: "sha256:" + "b".repeat(64) };
+  setCurrent({ ...client, record_digest: "sha256:" + "d".repeat(64),
+    configuration: { ...client.configuration!, methods: ["dynamic", "manual"], adapters: [generic, vendor] } });
+  await chooseConnectionOption(host, "Sign-in permissions", "provider");
+  expect(button("Review client setup").disabled).toBe(true);
+  await chooseConnectionOption(host, "Metadata adapter", vendor.release_digest);
+  button("Review client setup").click();
+  expect(onContinue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    method: "dynamic", adapter_release: vendor.release_digest,
+  }));
+  setCurrent({ ...client, record_digest: "sha256:" + "e".repeat(64),
+    configuration: { ...client.configuration!, methods: ["dynamic"], adapters: [generic] } });
+  expect(host.querySelector('[aria-label="Metadata adapter"]')).toBeNull();
+  await chooseConnectionOption(host, "Sign-in permissions", "provider");
+  button("Review client setup").click();
+  expect(onContinue).toHaveBeenLastCalledWith(expect.objectContaining({
+    method: "dynamic", adapter_release: generic.release_digest,
+  }));
+});
