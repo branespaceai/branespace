@@ -6,6 +6,10 @@ Date: 2026-08-21
 
 Accepted
 
+Owner-approved in-place amendment, 2026-11-30, coordinated across ADR-081, ADR-133 and ADR-146.
+The six exact providers added to the registration-only delta below may be
+requested from configured sources through the ordinary admission path.
+
 In-place amended with ADR-081/146 on 2026-10-26 at the owner's request: add the
 exact vLLM local provider to the registration-only onboarding set. Its loopback
 connection and optional authentication retain ordinary provider authority.
@@ -125,6 +129,12 @@ ai.branespace.provider.bedrock
 ai.branespace.provider.azure
 ai.branespace.provider.vertex
 ai.branespace.provider.cloudflare
+ai.branespace.provider.deepseek
+ai.branespace.provider.groq
+ai.branespace.provider.lmstudio
+ai.branespace.provider.mistral
+ai.branespace.provider.openrouter
+ai.branespace.provider.xai
 ai.branespace.relevance.local_vector
 ai.branespace.scheduler.local
 ```

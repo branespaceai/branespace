@@ -28,6 +28,11 @@ export function ProviderSetupTable(props: {
             const key = provider.providerKey;
             const id = `${selection.role}-options-${createUniqueId()}`;
             const supported = () => provider.supportState === "supported" && selection.providerId(provider) !== null;
+            const connectionStatus = () => {
+              if (provider.supportState !== "supported") return "Runtime not shipped";
+              if (!selection.providerId(provider)) return selection.role === "embedding" ? "Inference only" : "Embeddings only";
+              return provider.defaultConnectionAvailable ? "Configured" : "Setup needed";
+            };
             const checked = () => selection.selected(key);
             const expanded = () => checked() && selection.draft(key).expanded;
             return (
@@ -45,7 +50,7 @@ export function ProviderSetupTable(props: {
                     </Checkbox>
                   </th>
                   <td><span class="onboarding__provider-kind">{provider.kind === "local" ? "Local runtime" : "Cloud API"}</span>
-                    <small>{!supported() ? "Runtime not shipped" : provider.defaultConnectionAvailable ? "Configured" : "Setup needed"}</small>
+                    <small>{connectionStatus()}</small>
                   </td>
                   <td><input type="radio" class="br-native-choice" name={`${selection.role}-default`} value={key}
                     aria-label={`Use ${provider.label} as the initial ${selection.role === "embedding" ? "embedding " : ""}default`}

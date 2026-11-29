@@ -158,7 +158,7 @@ def onboarding_foundations() -> tuple[OnboardingFoundationDefinition, ...]:
     )
 
 
-ONBOARDING_PROVIDERS = (
+STARTER_ONBOARDING_PROVIDERS = (
     OnboardingProviderDefinition(
         provider_key="openai",
         label="OpenAI",
@@ -289,6 +289,50 @@ ONBOARDING_PROVIDERS = (
         suggested_base_url=None,
     ),
 )
+
+
+def _account_provider(
+    key: str, label: str, *, embeddings: bool = False
+) -> OnboardingProviderDefinition:
+    plugin_id = f"ai.branespace.provider.{key}"
+    return OnboardingProviderDefinition(
+        provider_key=key,
+        label=label,
+        kind="cloud",
+        support_state="supported",
+        plugin_id=plugin_id,
+        model_provider_id=f"{plugin_id}.default",
+        embedding_provider_id=f"{plugin_id}.embedding" if embeddings else None,
+        connection_type_id=f"{plugin_id}.connection.account",
+        required_secret_names=("api_key",),
+        suggested_model_ids=(),
+        suggested_embedding_model_ids=(),
+        suggested_base_url=None,
+    )
+
+
+CATALOG_ONBOARDING_PROVIDERS = (
+    _account_provider("deepseek", "DeepSeek"),
+    _account_provider("groq", "Groq"),
+    OnboardingProviderDefinition(
+        provider_key="lmstudio",
+        label="LM Studio",
+        kind="local",
+        support_state="supported",
+        plugin_id="ai.branespace.provider.lmstudio",
+        model_provider_id="ai.branespace.provider.lmstudio.local",
+        embedding_provider_id="ai.branespace.provider.lmstudio.embedding",
+        connection_type_id="ai.branespace.provider.lmstudio.connection.runtime",
+        required_secret_names=(),
+        suggested_model_ids=(),
+        suggested_embedding_model_ids=(),
+        suggested_base_url="http://127.0.0.1:1234",
+    ),
+    _account_provider("mistral", "Mistral AI", embeddings=True),
+    _account_provider("openrouter", "OpenRouter"),
+    _account_provider("xai", "xAI"),
+)
+ONBOARDING_PROVIDERS = STARTER_ONBOARDING_PROVIDERS + CATALOG_ONBOARDING_PROVIDERS
 
 
 def onboarding_provider_definition(provider_key: str) -> OnboardingProviderDefinition:

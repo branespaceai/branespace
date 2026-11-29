@@ -60,6 +60,76 @@ const savedPrimary: CompositionPreset = {
 };
 
 describe("inference provider table", () => {
+  test("requires a choice when the provider account catalog lists native tools before language models", async () => {
+    const snapshot = state();
+    const cloud = snapshot.providers[0]!;
+    const providerId = "ai.branespace.provider.xai.default";
+    const provider = { ...cloud, providerKey: "xai", pluginId: "ai.branespace.provider.xai", modelProviderId: providerId,
+      label: "xAI", embeddingProviderId: null, suggestedModelIds: [], suggestedEmbeddingModelIds: [],
+      connectionTypeId: "ai.branespace.provider.xai.connection.account" };
+    const account = vi.fn<AgenticViewOperations["listProviderAccountModels"]>().mockResolvedValue({
+      state: "ready", reason: null, requestedProviderId: providerId, providerId, providerPluginId: provider.pluginId,
+      capabilityName: "model.infer", providerClass: "cloud_api", dataEgressClass: "external_provider",
+      connectionTypeId: provider.connectionTypeId, providerArtifactDigest: `sha256:${"a".repeat(64)}`,
+      models: [
+        { modelId: "fixture-image", classification: "adapter_supported", ownedBy: null, createdAt: null },
+        { modelId: "fixture-chat", classification: "account_available", ownedBy: null, createdAt: null },
+      ],
+    });
+    const { host } = await mount({ ...snapshot, providers: [provider, snapshot.providers[1]!] }, {},
+      agenticHost({ listProviderAccountModels: account }));
+    await waitFor(() => account.mock.calls.length === 1 && !buttonByLabel(host, "Fetch inference models from xAI").disabled);
+    expect(labeledControl(host, "Inference model ID").value).toBe("");
+    buttonByLabel(host, "Show inference models").click();
+    const options = Array.from(host.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options.find((item) => item.textContent?.startsWith("fixture-image"))?.textContent).toContain("inference compatibility unconfirmed");
+    const chat = options.find((item) => item.textContent?.startsWith("fixture-chat"))!;
+    chat.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    chat.click();
+    await waitFor(() => labeledControl(host, "Inference model ID").value === "fixture-chat");
+  });
+
+  test("offers catalog providers only for their advertised roles and renders optional local authentication", async () => {
+    const snapshot = state();
+    const labels = { deepseek: "DeepSeek", groq: "Groq", lmstudio: "LM Studio", mistral: "Mistral AI", openrouter: "OpenRouter", xai: "xAI" };
+    const added = Object.entries(labels).map(([key, label]) => {
+      const local = key === "lmstudio";
+      const template = snapshot.providers.find((item) => item.providerKey === (local ? "ollama" : "openai"))!;
+      const pluginId = `ai.branespace.provider.${key}`;
+      return {
+        ...template, providerKey: key, pluginId, label, suggestedModelIds: [], suggestedEmbeddingModelIds: [],
+        modelProviderId: pluginId + (local ? ".local" : ".default"),
+        embeddingProviderId: local || key === "mistral" ? pluginId + ".embedding" : null,
+        connectionTypeId: pluginId + (local ? ".connection.runtime" : ".connection.account"),
+        connectionSecretRequirements: { api_key: { displayName: local ? "API token" : "API key", required: !local } },
+        connectionSettingsSchema: local ? { type: "object", properties: {
+          base_url: { type: "string", title: "LM Studio server URL", default: "http://127.0.0.1:1234" },
+        } } : template.connectionSettingsSchema,
+        suggestedBaseUrl: local ? "http://127.0.0.1:1234" : null,
+        connectionConfigured: false, defaultConnectionAvailable: false,
+      };
+    });
+    const { host, operations } = await mount({ ...snapshot, providers: [...snapshot.providers, ...added] });
+    for (const key of Object.keys(labels)) {
+      expect(choice(host, key).disabled).toBe(false);
+      expect(choice(host, key).checked).toBe(false);
+    }
+    choice(host, "lmstudio").click();
+    expect(labeledControl(row(host, "LM Studio"), "Inference API token").required).toBe(false);
+    expect(labeledControl(row(host, "LM Studio"), "LM Studio server URL").value).toBe("http://127.0.0.1:1234");
+    choice(host, "lmstudio").click();
+    choice(host, "mistral").click();
+    expect(labeledControl(row(host, "Mistral AI"), "Inference API key").required).toBe(true);
+    choice(host, "mistral").click();
+    buttonByLabel(host, "Next: Embeddings").click();
+    for (const item of added) {
+      const checkbox = host.querySelector<HTMLInputElement>(`input[name="embedding-providers"][value="${item.providerKey}"]`)!;
+      expect(checkbox.disabled).toBe(item.embeddingProviderId === null);
+      if (item.embeddingProviderId === null) expect(checkbox.closest("tr")!.textContent).toContain("Inference only");
+    }
+    expect(operations.prepareProvider).not.toHaveBeenCalled();
+  });
+
   test("explains known plugin drift before asking for or submitting credentials", async () => {
     const snapshot = state({ openAiDefaultConnectionAvailable: false });
     const { host, operations } = await mount({

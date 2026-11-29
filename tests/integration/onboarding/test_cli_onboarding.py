@@ -65,6 +65,44 @@ class OnboardingCliTests(LocalCliTestCase):
         self.assertIn("ai.branespace.provider.openai", stdout)
         self.assertIn("ai.branespace.provider.ollama", stdout)
 
+    def test_plan_accepts_exact_catalog_provider_roles(self) -> None:
+        for key in ("deepseek", "groq", "lmstudio", "mistral", "openrouter", "xai"):
+            with self.subTest(provider=key):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "onboarding",
+                        "plan",
+                        "--inference-provider",
+                        key,
+                        "--inference-model",
+                        "exact-chat",
+                        "--embedding-provider",
+                        "mistral" if key == "lmstudio" else "lmstudio",
+                        "--embedding-model",
+                        "exact-embedding",
+                    ]
+                )
+                self.assertEqual(code, 0, stderr)
+                self.assertIn(f"ai.branespace.provider.{key}", stdout)
+                self.assertIn('inference_model_id: "exact-chat"', stdout)
+                self.assertIn('embedding_model_id: "exact-embedding"', stdout)
+                if key not in {"mistral", "lmstudio"}:
+                    code, _, _ = self.run_cli(
+                        [
+                            "onboarding",
+                            "plan",
+                            "--inference-provider",
+                            "mistral",
+                            "--inference-model",
+                            "exact-chat",
+                            "--embedding-provider",
+                            key,
+                            "--embedding-model",
+                            "exact-embedding",
+                        ]
+                    )
+                    self.assertNotEqual(code, 0)
+
     def test_apply_reads_secrets_only_from_stdin_and_calls_shared_service_once(self) -> None:
         stdin = io.TextIOWrapper(
             io.BytesIO(

@@ -6,6 +6,10 @@ Date: 2026-08-27
 
 Accepted
 
+Owner-approved in-place amendment, 2026-11-30, coordinated across ADR-081, ADR-133 and ADR-146.
+The six additional eligible providers below may be selected independently
+from the native starter inventory when their catalog or installation is present.
+
 In-place amended with ADR-081/133 on 2026-10-26 at the owner's request: include
 the exact vLLM local provider in the closed onboarding set, with independent
 inference and embedding selection and no server-management authority.
@@ -215,6 +219,12 @@ ai.branespace.provider.bedrock
 ai.branespace.provider.azure
 ai.branespace.provider.vertex
 ai.branespace.provider.cloudflare
+ai.branespace.provider.deepseek
+ai.branespace.provider.groq
+ai.branespace.provider.lmstudio
+ai.branespace.provider.mistral
+ai.branespace.provider.openrouter
+ai.branespace.provider.xai
 ai.branespace.relevance.local_vector
 ai.branespace.memory.local_vector
 ai.branespace.scheduler.local

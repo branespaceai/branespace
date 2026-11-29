@@ -31,6 +31,99 @@ from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 
 class MultipleModelProvidersTests(unittest.TestCase):
+    def test_catalog_providers_offer_only_their_roles_and_mount_only_after_selection(self) -> None:
+        keys = ("deepseek", "groq", "lmstudio", "mistral", "openrouter", "xai")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = ensure_home(root / "home")
+            initialize_database(home)
+            roots = stage_first_run_bundle_catalogs(root / "starter")
+            vault = RecordingReadWriteVault()
+            with patch(
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
+                return_value="local-secret",
+            ):
+                starter = create_server_app(app_home=home, plugin_source_roots=roots)
+                with TestClient(starter) as client:
+                    listed = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
+                    self.assertTrue(
+                        set(keys).isdisjoint(row["provider_key"] for row in listed["providers"])
+                    )
+                sources = root / "optional"
+                for key in keys:
+                    name = f"provider.{key}"
+                    stage_manifest_plugin(EXTERNAL_PLUGIN_SOURCE_ROOT / name, sources / name)
+                app = create_server_app(app_home=home, plugin_source_roots=(*roots, sources))
+
+            with (
+                patch(
+                    "branespace.app.services.governance.connections.lifecycle.onboarding.default_secret_vault_registry",
+                    return_value=vault,
+                ),
+                TestClient(app) as client,
+            ):
+                snapshot = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
+                for index, key in enumerate(keys):
+                    with self.subTest(provider=key):
+                        local = key == "lmstudio"
+                        plugin_id = f"ai.branespace.provider.{key}"
+                        row = provider(snapshot, key)
+                        self.assertTrue(row["source_discovered"])
+                        self.assertFalse(row["installed"])
+                        self.assertFalse(row["runtime_loaded"])
+                        self.assertEqual(row["plugin_id"], plugin_id)
+                        self.assertEqual(row["support_state"], "supported")
+                        self.assertEqual(row["kind"], "local" if local else "cloud")
+                        self.assertEqual(
+                            row["model_provider_id"],
+                            plugin_id + (".local" if local else ".default"),
+                        )
+                        self.assertEqual(
+                            row["embedding_provider_id"],
+                            plugin_id + ".embedding" if key in {"lmstudio", "mistral"} else None,
+                        )
+                        self.assertEqual(
+                            row["connection_type_id"],
+                            plugin_id + (".connection.runtime" if local else ".connection.account"),
+                        )
+                        self.assertEqual(row["required_secret_names"], [] if local else ["api_key"])
+                        self.assertEqual(
+                            row["connection_secret_requirements"]["api_key"]["required"], not local
+                        )
+                        self.assertEqual(row["suggested_model_ids"], [])
+                        if local:
+                            self.assertEqual(row["suggested_base_url"], "http://127.0.0.1:1234")
+                            self.assertIn(
+                                "authentication_required",
+                                row["connection_settings_schema"]["properties"],
+                            )
+                        request = {
+                            "provider_key": key,
+                            "settings": {},
+                            "secret_values": {}
+                            if local
+                            else {"api_key": "fixture-only-provider-key"},
+                        }
+                        denied = client.post("/api/v1/onboarding/prepare-provider", json=request)
+                        self.assertIn(denied.status_code, (401, 403))
+                        prepared = client.post(
+                            "/api/v1/onboarding/prepare-provider",
+                            headers=AUTHORIZATION,
+                            json=request,
+                        )
+                        self.assertEqual(prepared.status_code, 200, prepared.text)
+                        self.assertFalse(prepared.json()["restart_required"])
+                        snapshot = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
+                        self.assertTrue(provider(snapshot, key)["default_connection_available"])
+                        self.assertEqual(
+                            {name for name in keys if provider(snapshot, name)["runtime_loaded"]},
+                            set(keys[: index + 1]),
+                        )
+                        self.assertIsNone(snapshot["default_inference"])
+                        self.assertIsNone(snapshot["default_embedding"])
+                        self.assertNotIn("fixture-only-provider-key", str(snapshot))
+                self.assertEqual(vault.read_refs, [])
+
     def test_prepare_new_cloud_providers_and_apply_independent_embeddings(self) -> None:
         cases = (("google", "gemini"), ("anthropic", "anthropic"))
         for key, plugin_name in cases:
@@ -73,7 +166,10 @@ class MultipleModelProvidersTests(unittest.TestCase):
                         selected["model_provider_id"],
                         f"ai.branespace.provider.{plugin_name}.default",
                     )
-                    self.assertIsNone(selected["embedding_provider_id"])
+                    self.assertEqual(
+                        selected["embedding_provider_id"],
+                        "ai.branespace.provider.gemini.embedding" if key == "google" else None,
+                    )
                     self.assertFalse(selected["runtime_loaded"])
                     prepared = client.post(
                         "/api/v1/onboarding/prepare-provider",
@@ -278,6 +374,14 @@ class MultipleModelProvidersTests(unittest.TestCase):
                 self.assertEqual(applied.status_code, 200, applied.text)
                 self.assertFalse(applied.json()["restart_required"])
                 status = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
+                profiles = client.get(
+                    "/api/v1/agent-run-composition-presets?limit=100", headers=AUTHORIZATION
+                ).json()
+                primary = next(
+                    item
+                    for item in profiles["presets"]
+                    if item["preset_id"] == applied.json()["inference_preset_id"]
+                )
                 profile = client.post(
                     "/api/v1/agent-run-composition-presets",
                     headers=AUTHORIZATION,
@@ -288,6 +392,8 @@ class MultipleModelProvidersTests(unittest.TestCase):
                         "model_provider_id": OPENAI_INFERENCE_PROVIDER_ID,
                         "model_provider_plugin_id": "ai.branespace.provider.openai",
                         "model_id": "gpt-5.6",
+                        "compaction_provider_id": primary["compaction_provider_id"],
+                        "compaction_provider_plugin_id": primary["compaction_provider_plugin_id"],
                     },
                 )
                 self.assertEqual(profile.status_code, 200, profile.text)

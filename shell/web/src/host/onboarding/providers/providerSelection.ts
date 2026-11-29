@@ -159,10 +159,10 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     const current = draft(key).modelId.trim();
     const next = current && !options.some((option) => option.modelId === current)
       ? [{ modelId: current, availability: "saved_unavailable" }, ...options] : [...options];
-    // Account presence allows an explicit choice but does not recommend an
-    // unchecked target as the initial default.
+    // A general account catalog can also list adapter-supported native tools.
+    // Only a recommendation or a role-specific option can pick an initial model.
     patch(key, { options: next, modelId: current || next.find((option) =>
-      isSelectableModel(option) && option.availability !== "account_available")?.modelId || "" });
+      ["available", "recommended", "adapter_supported_unconfirmed"].includes(option.availability))?.modelId || "" });
   }
 
   function clearSecret(key: string) {
@@ -206,7 +206,7 @@ export function isSelectableModel(option: ModelOption): boolean {
 
 export function providerModelLabel(option: ProviderModelOption): string {
   const descriptions: Record<string, string> = {
-    recommended: "recommended", adapter_supported: "supported by adapter",
+    recommended: "recommended", adapter_supported: "listed by adapter · inference compatibility unconfirmed",
     account_available: "compatibility unconfirmed",
     adapter_supported_unconfirmed: "supported by adapter · account availability unconfirmed",
     saved_unavailable: "saved model unavailable",

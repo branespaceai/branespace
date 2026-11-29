@@ -6,6 +6,10 @@ Date: 2026-07-04
 
 Accepted
 
+Owner-approved in-place amendment, 2026-11-30, coordinated across ADR-081, ADR-133 and ADR-146.
+The six exact first-party providers in the source catalog section below may join
+first-run onboarding through their existing model and connection contracts.
+
 Owner-requested in-place amendment, 2026-10-26, coordinated with ADR-133/146:
 admit the vLLM local provider described below. Its protocol stays plugin-local;
 existing context, image-input, embedding and account-catalog contracts apply.
@@ -358,6 +362,29 @@ identity, image support or function-tool compatibility.
 Registration, discovery and inference do not install a server, start a daemon,
 download models or grant model effects. vLLM-Omni image generation is a separate
 API and is not implied by this adapter's contextual image-input contract.
+
+### Additional model providers from configured catalogs (2026-11-30)
+
+Onboarding admits these additional exact plugins from a configured source catalog
+or an existing installation. The native app's required starter catalog keeps its
+existing membership, so adding an optional provider never makes a previously
+complete bundle unusable. Ordinary source and activation checks apply to setup.
+
+| Plugin | Inference provider suffix | Embedding provider suffix | Connection suffix |
+| --- | --- | --- | --- |
+| `ai.branespace.provider.deepseek` | `.default` | — | `.connection.account` |
+| `ai.branespace.provider.groq` | `.default` | — | `.connection.account` |
+| `ai.branespace.provider.lmstudio` | `.local` | `.embedding` | `.connection.runtime` |
+| `ai.branespace.provider.mistral` | `.default` | `.embedding` | `.connection.account` |
+| `ai.branespace.provider.openrouter` | `.default` | — | `.connection.account` |
+| `ai.branespace.provider.xai` | `.default` | — | `.connection.account` |
+
+Each suffix extends the plugin ID in its row. The five cloud providers use
+scoped API-key connections. LM Studio uses a validated loopback connection
+with an optional scoped token. The provider supplies settings, model options
+and account catalog evidence through its registered declarations. An explicit
+selection and the existing review bind each role independently. Model
+discovery grants no inference, embedding, image or function-tool authority.
 
 ## 2026-10-25 Provider Onboarding And Ollama Setup Amendment
 

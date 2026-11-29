@@ -73,6 +73,7 @@ from .observation import OnboardingObservation, acquire_onboarding_observation
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
+    CATALOG_ONBOARDING_PROVIDERS,
     COMPUTER_RESOURCES_STEWARD_PLUGIN_ID,
     LOCAL_MEMORY_PLUGIN_ID,
     ONBOARDING_COMMON_FOUNDATIONS,
@@ -277,6 +278,10 @@ def _project_onboarding_status(
     providers: list[OnboardingProviderResult] = []
     for provider in ONBOARDING_PROVIDERS:
         plugin = by_plugin_id.get(provider.plugin_id)
+        if provider in CATALOG_ONBOARDING_PROVIDERS and not (
+            plugin and (plugin.source_discovered or plugin.installed)
+        ):
+            continue
         connection_type = connection_types.get((provider.plugin_id, provider.connection_type_id))
         default_available = default_connections[provider.connection_type_id]
         providers.append(
