@@ -100,6 +100,7 @@
 "tests.unit.app.runtime.test_web_shell_supervisor" = "unit"
 "tests.unit.app.runtime.test_web_shell_supervisor_restart_safety" = "unit"
 "tests.unit.app.server.test_domain_record_endpoint_external_recovery" = "unit"
+"tests.unit.app.server.test_http_bounded_buffer_cleanup" = "unit"
 "tests.unit.app.server.test_http_shutdown_diagnostics" = "unit"
 "tests.unit.app.server.test_native_update_control" = "unit"
 "tests.unit.app.server.test_personal_storage_ownership" = "unit"
