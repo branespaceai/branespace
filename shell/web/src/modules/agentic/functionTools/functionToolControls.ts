@@ -254,7 +254,7 @@ export class FunctionToolRunControls {
   }
 
   private async observeInitial(signal: AbortSignal): Promise<void> {
-    let retryingTimedOutRead = false;
+    let retryingRead = false;
     while (!signal.aborted && this.#turnId) {
       try {
         if (this.#recoverQueued) {
@@ -263,6 +263,7 @@ export class FunctionToolRunControls {
             ...this.coordinates(), signal: requestSignal,
           }));
           if (signal.aborted) return;
+          retryingRead = false;
           if (recovered === "pending") { await this.#observations.pause(signal, 500); continue; }
           if (recovered === "unattached") {
             this.unavailable(
@@ -281,12 +282,12 @@ export class FunctionToolRunControls {
         const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeInitial({
           ...this.coordinates(),
           afterRevision: this.#initialRevision,
-          waitMilliseconds: retryingTimedOutRead ? 0 : waitMilliseconds,
+          waitMilliseconds: retryingRead ? 0 : waitMilliseconds,
           signal: boundedSignal(requestSignal, 30_000),
         }));
         if (signal.aborted) return;
         this.#retryInitialOnRunBinding = false;
-        retryingTimedOutRead = false;
+        retryingRead = false;
         this.#initialRevision = observed.revision;
         if (observed.review) this.showReview("initial", observed.review);
         else if (observed.state === "running") {
@@ -325,20 +326,19 @@ export class FunctionToolRunControls {
         }
         await this.#observations.pause(signal, observed.state === "preparing" ? 500 : 0);
       } catch (error) {
-        if (!signal.aborted) {
-          const timedOut = (error instanceof ApiClientError && error.kind === "aborted") ||
-            (error instanceof DOMException && error.name === "TimeoutError");
-          if (timedOut && !retryingTimedOutRead && !this.#review && !this.#deciding && !this.#issue) {
-            retryingTimedOutRead = true;
+        if (signal.aborted || this.#issue) return;
+        if (isTransientReadFailure(error)) {
+          if (!retryingRead && !this.#review && !this.#deciding) {
+            retryingRead = true;
+            await this.#observations.pause(signal, 250);
             continue;
           }
-          this.unavailable(
-            "The latest approval status could not be read. " + queryError(error),
-            "Approval status unavailable",
-          );
-          this.#retryInitialOnRunBinding = true;
-          this.recoverInitialReadAfterRunBinding();
+          this.unavailable("Use Refresh status to check this turn for a pending review.", "Couldn’t refresh approval status");
+          return;
         }
+        this.unavailable("The latest approval status could not be read. " + queryError(error));
+        this.#retryInitialOnRunBinding = true;
+        this.recoverInitialReadAfterRunBinding();
         return;
       }
     }
@@ -658,4 +658,12 @@ export class FunctionToolRunControls {
 
 function boundedSignal(parent: AbortSignal, milliseconds: number): AbortSignal {
   return AbortSignal.any([parent, AbortSignal.timeout(milliseconds)]);
+}
+
+function isTransientReadFailure(error: unknown): boolean {
+  if (error instanceof ApiClientError) {
+    return error.kind === "aborted" || error.kind === "network" ||
+      (error.kind === "http" && (error.status === 502 || error.status === 503 || error.status === 504));
+  }
+  return error instanceof DOMException && error.name === "TimeoutError";
 }

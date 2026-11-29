@@ -1,8 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import type {
-  FunctionToolInitialObservation,
-  FunctionToolDecisionState,
-} from "../../../contracts/functionTools/functionToolRuns";
+import type { FunctionToolDecisionState, FunctionToolInitialObservation } from "../../../contracts/functionTools/functionToolRuns";
 import {
   functionToolOperations,
   untilAborted,
@@ -11,6 +8,7 @@ import {
 import { FunctionToolRunControls } from "./functionToolControls";
 import { buildWorkspace } from "../workspace/view";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
+import { deferred } from "../interactionFixtures/browser.test.fixture";
 import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
 
 const mounted: FunctionToolRunControls[] = [];
@@ -58,16 +56,6 @@ function running(): FunctionToolInitialObservation {
     review: null,
   };
 }
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
 function boundRunView() {
   return sessionWithTurn(emptySession(), {
     ...completedSessionTurn([], completedSubmission()), turnId: "turn", state: "running",
@@ -130,20 +118,25 @@ test("Run binding cannot replay an uncertain initial decision or replace its out
   expect(operations.decideInitial).toHaveBeenCalledTimes(1);
 });
 
-test("a timed-out setup read catches up quietly and hands off the next approval", async () => {
-  const { operations, controls, button } = render();
+test.each([
+  new ApiClientError("timeout", "aborted"), new DOMException("timeout", "TimeoutError"),
+  new ApiClientError("offline", "network"),
+  ...[502, 503, 504].map(status => new ApiClientError("temporary failure", "http", status)),
+])("an interrupted setup read (%s) catches up quietly and hands off the next approval", async error => {
+  const { operations, controls, attention, button } = render();
   const retry = deferred<FunctionToolInitialObservation>();
-  operations.observeInitial.mockRejectedValueOnce(new ApiClientError("timeout", "aborted"))
-    .mockReturnValueOnce(retry.promise);
+  operations.observeInitial.mockRejectedValueOnce(error).mockReturnValueOnce(retry.promise);
   operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: toolReview("current") });
   controls.start("turn");
   await vi.waitFor(() => expect(operations.observeInitial).toHaveBeenCalledTimes(2));
   expect(controls.root.hidden).toBe(true);
+  expect(attention).not.toHaveBeenCalledWith(true);
   expect(operations.observeInitial).toHaveBeenLastCalledWith(expect.objectContaining({ waitMilliseconds: 0 }));
   retry.resolve(running());
   await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
   expect(operations.decideInitial).not.toHaveBeenCalled();
   expect(operations.decideOperation).not.toHaveBeenCalled();
+  expect(operations.submit).not.toHaveBeenCalled();
 });
 
 test("Run setup observation ends after verified handoff to tool approval", async () => {
@@ -570,17 +563,22 @@ test("a pending initial decision receipt waits for read-only confirmation withou
   expect(operations.decideInitial).toHaveBeenCalledTimes(1);
 });
 
-test("an actual unknown initial decision remains visible and is never submitted twice", async () => {
+test("a late status read failure preserves an unknown decision and never resubmits it", async () => {
   const { operations, controls, button } = render();
-  operations.observeInitial.mockResolvedValueOnce(prepared());
+  const read = deferred<FunctionToolInitialObservation>();
+  operations.observeInitial.mockResolvedValueOnce(prepared()).mockReturnValueOnce(read.promise);
   operations.decideInitial.mockResolvedValueOnce("outcome_unknown");
   controls.start("turn");
-  await vi.waitFor(() => expect(controls.root.hidden).toBe(false));
+  await vi.waitFor(() => expect(operations.observeInitial).toHaveBeenCalledTimes(2));
   button("Approve").click();
   await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe("Approval status unavailable"));
+  read.reject(new ApiClientError("busy", "http", 503));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  controls.reconcile(boundRunView());
   expect(controls.root.textContent).toContain("The decision could not be confirmed. It will not be sent again.");
   expect(button("Approve").hidden).toBe(true);
   button("Approve").click();
+  expect(operations.observeInitial).toHaveBeenCalledTimes(2);
   expect(operations.decideInitial).toHaveBeenCalledTimes(1);
 });
 

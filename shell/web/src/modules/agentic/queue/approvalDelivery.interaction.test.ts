@@ -131,13 +131,74 @@ test("an unattached tab explains review after reload and only rechecks on Refres
   expect(operations.decideInitial).not.toHaveBeenCalled();
 });
 
-test("a failed handoff lookup remains a retryable read error", async () => {
-  const { operations, controls, button } = restoredReview();
-  operations.recoverQueuedTurn.mockRejectedValueOnce(new ApiClientError("Queue unavailable", "http", 503));
+test("one interrupted handoff lookup retries quietly and delivers the current review", async () => {
+  const { operations, controls, attention, button, initialReview } = restoredReview();
+  const retry = deferred<"attached">();
+  operations.recoverQueuedTurn.mockRejectedValueOnce(new ApiClientError("Queue unavailable", "http", 503))
+    .mockReturnValueOnce(retry.promise);
+  operations.observeInitial.mockResolvedValueOnce(initialReview);
   controls.start("turn", true);
-  await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe("Approval status unavailable"));
-  expect(button("Refresh status").hidden).toBe(false);
+  await vi.waitFor(() => expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(2));
+  expect(controls.root.hidden).toBe(true);
+  expect(attention).not.toHaveBeenCalledWith(true);
   expect(operations.observeInitial).not.toHaveBeenCalled();
+  retry.resolve("attached");
+  await vi.waitFor(() => expect(button("Approve").hidden).toBe(false));
+  expect(operations.decideInitial).not.toHaveBeenCalled();
+  expect(operations.submit).not.toHaveBeenCalled();
+});
+
+test("an expired connection asks for reconnection on the first failed lookup", async () => {
+  const { operations, controls, button } = restoredReview();
+  operations.recoverQueuedTurn.mockRejectedValue(new ApiClientError("private detail", "http", 401));
+  controls.start("turn", true);
+  await vi.waitFor(() => expect(controls.root.textContent).toContain("This browser needs to reconnect"));
+  expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(1);
+  expect(button("Approve").hidden).toBe(true);
+  expect(operations.decideInitial).not.toHaveBeenCalled();
+});
+
+test("retiring the view cancels a queued retry before it can read the old turn", async () => {
+  const { operations, controls } = restoredReview();
+  vi.useFakeTimers();
+  try {
+    operations.recoverQueuedTurn.mockRejectedValue(new ApiClientError("offline", "network"));
+    controls.start("turn", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(controls.root.hidden).toBe(true);
+    controls.dispose();
+    await vi.runAllTimersAsync();
+    expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(1);
+    expect(operations.observeInitial).not.toHaveBeenCalled();
+    expect(operations.decideInitial).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+test.each(["before", "after"])("a Run binding %s the second failed read does not restart retries", async order => {
+  const { operations, controls, attention, button, initialReview } = restoredReview();
+  const bound = sessionWithTurn(emptySessionFor("session"), {
+    ...functionToolSessionTurn("queued"), sessionId: "session", turnId: "turn", state: "running", jobId: "job", runId: "run",
+  });
+  operations.recoverQueuedTurn.mockRejectedValue(new ApiClientError("private detail", "network"));
+  controls.start("turn", true);
+  if (order === "before") controls.reconcile(bound);
+  await vi.waitFor(() => expect(controls.root.querySelector("h3")?.textContent).toBe("Couldn’t refresh approval status"));
+  controls.reconcile(bound);
+  controls.reconcile(bound);
+  expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(2);
+  expect(controls.root.textContent).not.toMatch(/private detail|restarting/i);
+  expect(attention).not.toHaveBeenCalledWith(true);
+  expect(button("Approve").hidden).toBe(true);
+  expect(button("Refresh status").hidden).toBe(false);
+  operations.recoverQueuedTurn.mockResolvedValueOnce("attached");
+  operations.observeInitial.mockResolvedValueOnce(initialReview);
+  button("Refresh status").click();
+  button("Refresh status").click();
+  await vi.waitFor(() => expect(!controls.root.hidden && !button("Approve").hidden).toBe(true));
+  expect(operations.recoverQueuedTurn).toHaveBeenCalledTimes(3);
+  expect(operations.decideInitial).not.toHaveBeenCalled();
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+  expect(operations.submit).not.toHaveBeenCalled();
 });
 
 test.each(["before", "after"])("a Run binding %s the unattached result can recover a promoted turn", async order => {
