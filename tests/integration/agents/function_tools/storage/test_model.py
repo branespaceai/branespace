@@ -1,8 +1,9 @@
 """Actual selected initial consent and mounted model; outer worker remains a fixture."""
 
 import os
+import sqlite3
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -591,6 +592,102 @@ class SelectedModelContract(SelectedModelFixture):
 class SQLiteModelTests(SelectedModelContract, unittest.TestCase):
     def setUp(self):
         self.setup_model(test_profile.SQLiteProfileTests.setUp)
+
+    @contextmanager
+    def intercept_model_commit(self, commit):
+        from branespace.data_layer.common.transactions.connections.leased_handles import (
+            LeaseConnection,
+        )
+
+        selected = None
+        start = RunStorage.model_start_writer
+
+        @contextmanager
+        def claim(storage):
+            nonlocal selected
+            with start(storage) as phase:
+                selected = phase.session._connection
+                yield phase
+
+        def execute(connection, statement, *args):
+            native = LeaseConnection.__getattr__(connection, "execute")
+            if connection is selected and statement == "COMMIT":
+                return commit(lambda: native(statement, *args))
+            return native(statement, *args)
+
+        with (
+            patch.object(RunStorage, "model_start_writer", claim),
+            patch.object(LeaseConnection, "execute", execute, create=True),
+        ):
+            yield
+
+    def test_model_claim_finishes_after_native_busy_without_replaying_the_move(self):
+        from branespace.data_layer.sqlite.database.manager import database_path
+
+        self.arrange()
+        attempts = []
+        with closing(sqlite3.connect(database_path(self.home), isolation_level=None)) as reader:
+
+            def commit(dispatch):
+                if not attempts:
+                    reader.execute("BEGIN")
+                    reader.execute("SELECT rootpage FROM sqlite_schema").fetchall()
+                try:
+                    result = dispatch()
+                except sqlite3.OperationalError as error:
+                    attempts.append(error.sqlite_errorcode)
+                    reader.rollback()
+                    raise
+                attempts.append("committed")
+                return result
+
+            with self.intercept_model_commit(commit):
+                result = self.invoke()
+
+        self.assertEqual(attempts, [sqlite3.SQLITE_BUSY, "committed"])
+        self.assertEqual(result.move.state, MoveState.COMPLETED)
+        self.assertEqual(self.durable_moves(), (result.move,))
+        self.assertEqual(len(self.requests()), 1)
+
+    def test_persistent_model_commit_contention_rolls_back_without_dispatch(self):
+        from branespace.data_layer.sqlite.database.manager import database_path
+
+        self.arrange()
+        calls = []
+        with closing(sqlite3.connect(database_path(self.home), isolation_level=None)) as reader:
+
+            def commit(dispatch):
+                if not calls:
+                    reader.execute("BEGIN")
+                    reader.execute("SELECT rootpage FROM sqlite_schema").fetchall()
+                calls.append("COMMIT")
+                return dispatch()
+
+            with (
+                self.intercept_model_commit(commit),
+                self.assertRaises(SequentialAgentModelCallbackUnavailable),
+            ):
+                self.invoke()
+        self.assertEqual(calls, ["COMMIT", "COMMIT"])
+        self.assertEqual(self.durable_moves(), ())
+        self.assertEqual(self.requests(), [])
+
+    def test_model_claim_lost_commit_reply_never_retries_or_dispatches(self):
+        self.arrange()
+        calls = []
+
+        def commit(dispatch):
+            calls.append("COMMIT")
+            dispatch()
+            fault = sqlite3.OperationalError("lost acknowledgement")
+            fault.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            raise fault
+
+        with self.intercept_model_commit(commit), self.assertRaises(SequentialMoveOutcomeUnknown):
+            self.invoke()
+        self.assertEqual(calls, ["COMMIT"])
+        self.assertEqual(len(self.durable_moves()), 1)
+        self.assertEqual(self.requests(), [])
 
     reopen = test_profile.SQLiteProfileTests.reopen
 

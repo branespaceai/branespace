@@ -52,6 +52,7 @@ class _SQLiteTransactionScope(TransactionScope):
         "_initial_changes",
         "_initial_schema",
         "_command_depth",
+        "_model_start_commit",
     )
 
     def __init__(
@@ -65,6 +66,7 @@ class _SQLiteTransactionScope(TransactionScope):
         self._thread_id = get_ident()
         self._active = True
         self._outcome = "active"
+        self._model_start_commit = False
         self._initial_changes = (
             connection.total_changes
             if type(native_sqlite_connection(connection)) is sqlite3.Connection
@@ -100,6 +102,10 @@ class SQLiteUnitOfWork(AtomicCommands):
         self._writer_settings = self._writer_timeout = self._writer_timeout_permit = None
         self._writer_setting_changes = 0
         self.observations = TransactionObservations(self._observation_witness)
+
+    def model_start_applied(self, scope):
+        self.require_active(scope)
+        scope._model_start_commit = True
 
     def select_cancellation_writer(self):
         """Reserve exclusion before the next cancellation body on this fresh lease."""
@@ -277,7 +283,12 @@ class SQLiteUnitOfWork(AtomicCommands):
                 ):
                     # The authorizer saw this BEGIN. Admission also checks the native state.
                     self._unstarted_refusal = error
-                raise
+                if statement != "COMMIT" or not self._model_commit_still_pending(error):
+                    raise
+                # A reader refused this COMMIT. SQLite still owns the same active
+                # transaction. Give it one more native wait, without rerunning its body.
+                self._transaction_permit = "COMMIT"
+                result = self._connection.execute(statement)
             if self._transaction_permit is not None:
                 # A cached statement must never become an unobserved boundary.
                 discard_after_unconfirmed_rollback(self._connection, transactions=self)
@@ -286,6 +297,22 @@ class SQLiteUnitOfWork(AtomicCommands):
             return result
         finally:
             self._transaction_permit = None
+
+    def _model_commit_still_pending(self, error):
+        from branespace.data_layer.sqlite.database.manager import DATABASE_BUSY_TIMEOUT_MS
+
+        return (
+            type(error) is sqlite3.OperationalError
+            and getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY
+            and self._scope is not None
+            and self._scope._model_start_commit
+            and self._scope._outcome == "commit_pending"
+            and self._transaction_permit is None
+            and self._phase_transaction is not None
+            and self._writer_timeout == DATABASE_BUSY_TIMEOUT_MS
+            and not self._connection.discarded
+            and self._connection.in_transaction
+        )
 
     def mutation_witness(self):
         """Use local counters only under the permanent phase DDL restriction."""

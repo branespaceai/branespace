@@ -801,9 +801,11 @@ class SQLiteConversationSession(ConversationSessionParticipants, NativeContextJo
         )
 
     def apply_function_tool_model_start(self, command, *, scope):
-        return model_start_command.apply_model_move(
+        result = model_start_command.apply_model_move(
             self, command, scope=scope, dialect="sqlite", write_program=_MODEL_SETTLEMENT
         )
+        self.transactions.model_start_applied(scope)
+        return result
 
     def apply_function_tool_model_settlement(self, command, *, scope):
         return _MODEL_SETTLEMENT.apply(self, command, scope=scope)
