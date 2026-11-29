@@ -59,6 +59,17 @@ class OAuthScopeSelectionTests(fixture.OAuthDiscoveryScenario, unittest.TestCase
         self.assertIsNone(public["diagnostic_code"])
         OAuthAuthorizationResponse.model_validate(public)
 
+    def test_journal_rejects_a_false_scope_change_for_provider_chosen_permissions(self):
+        from branespace.app.services.governance.authorizations.ceremony import exchange
+
+        # A conflicting producer cannot turn an eligible unnamed grant into an
+        # authoritative scope-change rejection after the exchange was dispatched.
+        with patch.object(exchange, "ceremony_allows_granted_scopes", return_value=False):
+            result = self.exchange([])
+        self.assertEqual(result.lifecycle.state, "outcome_unknown")
+        self.assertIsNone(result.pointer)
+        self.assertEqual(result.quarantines[-1]["diagnostic_code"], "exchange_outcome_unknown")
+
     def test_named_request_still_quarantines_extra_permissions_and_exposes_closed_reason(self):
         result = self.exchange(["account:read", "user:read"])
         self.assertEqual(result.lifecycle.state, "action_required")

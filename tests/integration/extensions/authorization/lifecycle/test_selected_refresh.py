@@ -89,13 +89,15 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
         )
 
     @contextmanager
-    def initial(self, *, allow_refresh=True, expires_in=110):
+    def initial(self, *, allow_refresh=True, expires_in=110, granted_scope=None):
         token = dict(
             access_token="synthetic-before-refresh",
             refresh_token="synthetic-refresh-token",
             token_type="Bearer",
             expires_in=expires_in,
         )
+        if granted_scope is not None:
+            token["scope"] = granted_scope
         with self.pending_callback(allow_refresh=allow_refresh, token=token) as (query, uri, vault):
             with self.callback_context(query, uri) as (attempt, validated):
                 before = exchange.exchange_authorization_code(attempt, validated)

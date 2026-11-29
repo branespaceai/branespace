@@ -16,6 +16,7 @@ from branespace.kernel.domain.external_authorizations.operations import (
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
+    ceremony_allows_granted_scopes,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
@@ -350,8 +351,9 @@ def quarantine_event(
             or (
                 tuple(candidate.payload["granted_scopes"]) == tuple(binding["granted_scopes"])
                 if refresh
-                else set(candidate.payload["granted_scopes"])
-                <= set(approval.payload["parents"]["requested_scopes"])
+                else ceremony_allows_granted_scopes(
+                    approval=approval, granted_scopes=candidate.payload["granted_scopes"]
+                )
             )
             or protocol_error_code is not None
         ):

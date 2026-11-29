@@ -125,13 +125,14 @@ class OAuthMcpCatalogTests(unittest.TestCase):
     open_attempt = attempt_fixture.OAuthDiscoveryAttemptTests.open_attempt
     _exchange_case = attempt_fixture.OAuthDiscoveryAttemptTests._exchange_case
 
-    def setup_catalog(self, *, expires_in=3600, allow_refresh=False):
+    def setup_catalog(self, *, expires_in=3600, allow_refresh=False, granted_scope=None):
         authorization, vault = self._exchange_case(
             {
                 "access_token": "oauth.mcp.private.fixture",
                 "token_type": "Bearer",
                 "expires_in": expires_in,
                 **({"refresh_token": "catalog.refresh.fixture"} if allow_refresh else {}),
+                **({"scope": granted_scope} if granted_scope is not None else {}),
             },
             allow_refresh=allow_refresh,
         )
@@ -205,6 +206,31 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         current = self.catalog._read(result.operation_id)
         self.assertEqual(current.record.payload["credential_fences"]["credential_revision"], 1)
         self.assertIsNotNone(current.terminal_fact["response_admission_digest"])
+
+    def test_catalog_uses_only_the_narrower_grant_from_a_named_request(self):
+        registration = self.registration_command
+
+        def request_read_and_write():
+            commands, source, arguments = registration()
+            arguments["fields"].update(
+                default_scopes=["read", "write"], allowed_scopes=["read", "write"]
+            )
+            return commands, source, arguments
+
+        with patch.object(self, "registration_command", side_effect=request_read_and_write):
+            self.setup_catalog(granted_scope="read", allow_refresh=True)
+        self.assertEqual(self.authorization.lifecycle.state, "ready")
+        self.assertEqual(
+            list(self.authorization.approvals[-1].payload["parents"]["requested_scopes"]),
+            ["read", "write"],
+        )
+        self.assertEqual(list(self.authorization.binding["granted_scopes"]), ["read"])
+        with fault_server(
+            self.http, lambda body, _: reply(body, {"tools": [tool("read")]})
+        ) as requests:
+            self.assertEqual(self.discover().status, "observed")
+        self.assertEqual(len(requests), 1)
+        self.check_use()
 
     def test_disconnect_allows_the_existing_dispatch_to_settle_and_blocks_the_next_call(self):
         from branespace.app.services.governance.authorizations.custody import (

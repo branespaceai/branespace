@@ -35,6 +35,9 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import SavedTool
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+    ceremony_allows_granted_scopes,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
@@ -772,8 +775,8 @@ def _resolve_resource_inputs(
             and selection.connection_revision == inputs.origin.connection_revision
             and selection.connection_binding_digest == inputs.origin.connection_digest
         )
-    if not matches or not set(approval.payload["parents"]["requested_scopes"]) <= set(
-        metadata.payload["granted_scopes"]
+    if not matches or not ceremony_allows_granted_scopes(
+        approval=approval, granted_scopes=metadata.payload["granted_scopes"]
     ):
         raise ValueError("oauth_resource_authorization_stale")
     recipient = recipient_acceptance(binding=binding, approval=approval, selection=inputs.selection)

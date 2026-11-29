@@ -40,7 +40,7 @@ from .._operation_records.events import OAuthOperationSnapshot
 from .._protocol.effects import OAUTH_CODE_EXCHANGE, OAUTH_STEWARD_PLUGIN_ID
 from .._protocol.protected_resource import OAuthProtectedResourceCompatibility
 from .._protocol.values import OAuthContractValidationError, bounded_value, digest, identity, record
-from .ceremony_approvals import OAuthCeremonyApproval
+from .ceremony_approvals import OAuthCeremonyApproval, ceremony_allows_granted_scopes
 from .credentials import BINDING_SCHEMA_ID, OAuthCredentialBundleMetadata
 from .source_environment import OAuthSourceEnvironment
 
@@ -378,8 +378,8 @@ class OAuthDirectEnvironment:
             != (binding["authorization_id"], binding["generation"])
             or ceremony_operation.record.payload["operation_id"] != approval.payload["operation_id"]
             or ceremony_effect.record.payload["operation_id"] != approval.payload["operation_id"]
-            or not set(approval.payload["parents"]["requested_scopes"]).issubset(
-                metadata.payload["granted_scopes"]
+            or not ceremony_allows_granted_scopes(
+                approval=approval, granted_scopes=metadata.payload["granted_scopes"]
             )
         ):
             _invalid()

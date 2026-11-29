@@ -203,6 +203,18 @@ class OAuthTokenCustodyTests(unittest.TestCase):
         self.assertEqual(retained["access_token"], "access.test")
         custody.close()
 
+    def test_access_token_needs_a_bounded_disclosed_lifetime(self):
+        token = json.loads(token_body())
+        del token["expires_in"]
+        with self.assertRaisesRegex(ValueError, "^oauth_private_token_response_invalid$"):
+            parse_token_response(status=200, body=json.dumps(token).encode(), requested_scopes=[])
+        for seconds in (1, 86400):
+            with self.subTest(seconds=seconds):
+                result = parse_token_response(
+                    status=200, body=token_body(expires_in=seconds), requested_scopes=[]
+                )
+                self.assertEqual(result["expires_in"], seconds)
+
     def test_scope_evidence_and_expiry_are_strict_and_extensions_are_discarded(self):
         for changes in (
             {"scope": "read read"},

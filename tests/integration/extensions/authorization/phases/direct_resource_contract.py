@@ -263,8 +263,10 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
         )
 
     @contextmanager
-    def ready_resource(self, *, expires_in=3600, allow_refresh=True):
-        with self.initial(expires_in=expires_in, allow_refresh=allow_refresh) as (before, vault):
+    def ready_resource(self, *, expires_in=3600, allow_refresh=True, granted_scope=None):
+        with self.initial(
+            expires_in=expires_in, allow_refresh=allow_refresh, granted_scope=granted_scope
+        ) as (before, vault):
             grant_permission(
                 home=self.home,
                 storage_provider=self.provider,
@@ -413,6 +415,26 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             )
             self.assertEqual(self.inspect().pointer, before.pointer)
             self.assert_resource_settled(before.pointer["binding_digest"])
+
+    def test_typed_read_accepts_only_the_scopes_actually_returned(self):
+        resource, server = self.documents()
+        with (
+            patch.object(
+                self,
+                "documents",
+                return_value=(resource, dict(server, scopes_supported=["offline_access", "read"])),
+            ),
+            self.ready_resource(granted_scope="read") as (current, vault),
+        ):
+            self.assertEqual(
+                list(current.approvals[-1].payload["parents"]["requested_scopes"]),
+                ["offline_access", "read"],
+            )
+            self.assertEqual(list(current.binding["granted_scopes"]), ["read"])
+            invoked, socket, expected = self.invoke_resource(vault)
+            self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
+            self.assertEqual(dict(invoked.response_envelope.data), expected)
+            self.assertEqual(len(socket.sent), 1)
 
     def test_fixed_direct_partial_projection_failure_aborts_entire_command(self):
         from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
