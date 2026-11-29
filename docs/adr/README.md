@@ -447,6 +447,11 @@ capacity, measurement and embedding identity remain provider-owned evidence;
 OpenAI-compatible syntax grants neither tool compatibility nor remote egress.
 Server installation and vLLM-Omni image generation are separate capabilities.
 
+The owner-approved 2026-11-30 ADR-081/133/146 amendment admits DeepSeek, Groq,
+LM Studio, Mistral, OpenRouter and xAI to first-run selection from configured
+provider catalogs. LM Studio and Mistral also supply independent embeddings.
+The native starter inventory remains independently verified.
+
 The owner-requested 2026-10-26 ADR-133/146 amendment includes the first-party
 context compaction runtime in the closed onboarding set alongside the Agentic
 Engine. Fresh instances install both; managed Basic Inference and Agent
@@ -1676,9 +1681,14 @@ one-use reservation/dispatch CAS and terminal trace. Each discovery role has
 one attempt per authorization operation; uncertain acknowledgement never retries.
 The concrete discovery-policy commitment binds the public-address rules and
 bounded DNS/TLS/HTTP behavior used by the host reader.
-Its owner-approved 2026-09-28 response-cookie amendment discards `Set-Cookie`
-fields unread in every Core OAuth reader. Other repeated fields still reject,
-no cookie is kept or sent, and the pinned policy digests are unchanged.
+The owner-approved 2026-11-30 amendment extends the 2026-09-28 response-cookie
+amendment. OAuth readers validate all header lines, discard unconsumed fields,
+and preserve strict media and framing checks and ordered challenge lists.
+Client registration requires the reviewed metadata adapter to validate both
+documents and the exact target before dispatch. Its release identity binds
+the setup review, and multiple matching adapters require an explicit choice.
+Initial named grants may be a subset of the reviewed scopes. Readiness uses
+the published grant, and refresh must preserve its exact scope.
 The discovery-input clarification fixes the derived resource/endpoint preimages
 and exact correspondence with the independently admitted MCP projection.
 The terminal-discovery clarification closes option, rendering and initial
@@ -2547,6 +2557,12 @@ compatibility checks through the registered image/search contracts. Canonical
 metadata receipts survive restart for unchanged model, connection and release;
 uncertain checks never replay and no check creates an Agent grant. ADR-131 and
 ADR-159 retain their separate catalog, model and Profile authority boundaries.
+
+The owner-approved 2026-11-30 ADR-131/148/159 amendment permits a local
+operator to review one native function-tool check for an exact model and
+registered inference package. The receipt binds the provider release, default
+selection and connection revision. Profile and Run admission revalidate this
+scope. A provider catalog listing alone cannot establish compatibility.
 
 ADR-163 separates durable logical computer selection from ADR-122's
 generation-local operation handle. Current sequential preset family v5 stores

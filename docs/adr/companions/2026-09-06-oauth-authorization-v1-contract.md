@@ -185,7 +185,8 @@ projection and resource-endpoint binding, protected-resource metadata, complete
 authorization-server candidate set, authorization-server metadata and issuer-
 selection proof, credential presence and generation, network binding, catalog,
 current bearer-response-guard policy and recipient-confidentiality-acceptance
-revisions for every bearer-response release path, required scopes, and grants.
+revisions for every bearer-response release path, the binding’s actual granted
+scope set, and independent capability grants.
 Exact closed reasons
 include adapter unavailable, adapter-currentness mismatch, registration or
 selection missing, issuer evidence missing, conflicting or stale, endpoint or
@@ -512,7 +513,9 @@ the user chooses permissions at the provider, and the returned set becomes the
 exact granted set for this generation. This does not permit a named request to
 expand, nor does it reinterpret a settled unknown attempt as success. The
 consumed browser approval and all exchange/publication evidence remain required.
-Any later maintenance grant is derived only for the actual granted set.
+A narrower named grant can serve a protected-resource request after ordinary
+capability and recipient checks pass. Readiness uses the exact granted set in
+the binding. Any later maintenance grant is derived only for that set.
 For refresh, the effective returned set is
 the canonical response set, or the prior exact granted set when the standard
 response omits scope; it must be a subset of the prior set, and only exact
@@ -1301,16 +1304,20 @@ name UTF-8. Content-Length, chunked and close-delimited bodies each retain the
 that the rejected wire forms are all forbidden by HTTP. This reader supplies
 neither discovery approval nor permission to select a candidate.
 
-The response-cookie amendment on 2026-09-28 applies to every Core OAuth HTTP
-reader: public metadata, the resource probe, client setup, token exchange,
-refresh and typed protected-resource reads. Each still applies the field-name,
-ASCII and header-size checks to `Set-Cookie`, then discards the field before the
-duplicate rule, so a repeated cookie no longer rejects. A discarded field is
-never stored, returned, logged or sent back; requests still carry no Cookie
-field and no reader keeps a cookie jar. Every other duplicate or folded field
-still rejects, and `WWW-Authenticate` keeps its combining rule. The pinned
-`header_rules` values and policy digests are unchanged because they govern the
-admitted fields. The independent MCP data-plane policy is not changed.
+The 2026-11-30 amendment extends the 2026-09-28 response-cookie rule to every
+unconsumed response header in every Core OAuth HTTP reader, including public
+metadata, resource probes, client setup, token exchange, refresh and protected
+resource reads. Validate the complete bounded header block, field names and
+ASCII values and reject folded lines before discarding a field. Retain only
+`Content-Type`, `Content-Length`, `Transfer-Encoding`, `Content-Encoding`
+and `WWW-Authenticate`. Reject duplicates of the first four names, ignoring
+case. Combine repeated `WWW-Authenticate` values in arrival order for the
+existing challenge parser. Fields such as `Vary` and `Set-Cookie` are
+discarded even when repeated. No cookie jar or request cookie is introduced.
+The pinned `header_rules` values and policy digests continue to govern the
+admitted fields. MCP Gateway independently applies the same syntax and framing
+limits to its data plane and scans the complete raw response for credential
+reflection, including bytes for discarded headers.
 
 User-agent navigation is separate: the trusted presenter may launch only the
 exact sealed authorization endpoint and public parameter commitment under the
@@ -3607,8 +3614,8 @@ classifier, not ordinary configuration, a selectable policy, a destination proof
 or a capability grant. Numeric limits in the host reader are taken from this
 immutable value. The other fields describe the fixed wire/TLS/parser behavior;
 they do not enable switches or alternate transports. Its `header_rules` value
-governs admitted fields; the 2026-09-28 response-cookie amendment discards
-`Set-Cookie` before that rule. The classifier still
+governs admitted fields. The 2026-11-30 amendment discards unused fields
+after syntax validation and before that rule. The classifier still
 requires the standard library's global classification and rejects reserved,
 multicast, unspecified, loopback, link-local and scoped addresses, in addition
 to the explicit excluded networks and IPv6 restriction below.
@@ -4564,7 +4571,9 @@ repaired with predecessor material. Refresh token omission may inherit only
 the same exact authorization generation and unchanged complete bindings.
 Refresh scope omission inherits the exact previous set; explicit returned scope
 must equal it. Exchange scopes are response scope or approved scope, must stay
-inside the registration ceiling, and must include every required scope.
+inside the registration ceiling, and must stay within a named ceremony's
+approved request. Protected-resource readiness and dispatch accept an eligible
+subset under its actual binding. Independent capability grants remain required.
 Unknown predecessor replacement retains unknown for any incomplete/ineligible
 new exchange until new-generation publication is proved. A reconciliation
 operation cannot upgrade, regenerate, or invent a candidate-validation fact.
@@ -4788,6 +4797,19 @@ canonical bytes. The exact earlier schema pair, four effect contract identities
 and two-read budget remain decodable for existing journals; new runtime facets
 require current schemas and live dispatch requires the current package/manifest.
 Historical decoding cannot renew consent, authorize a fallback or release a token.
+
+### Dynamic client registration adapter binding (2026-11-30)
+
+Client configuration uses the existing 64-option presenter bound for exact current metadata adapters
+matching its connection type, declaration and authorization profile. Each option's release digest covers
+its adapter ID, descriptor digest, activated manifest digest and runtime artifact revision under
+`connection.authorization.oauth.client_setup.adapter.v1`.
+A sole match may enter the signed registration review directly. More than one match requires an explicit
+selection. A new dynamic selection records the four release fields in `selection.adapter`; the record digest
+binds them, and the rendered review includes the adapter ID. Before the registration effect Core runs this
+exact adapter on both bounded public discovery documents, verifies the issuer and exact registration endpoint,
+and freshly checks the release at dispatch. Missing validation, a changed release or an older review lacking
+this selection cannot dispatch. Historic terminal records and the existing effect package retain their identities.
 
 ## Frozen reviewed client setup package
 
