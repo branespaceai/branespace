@@ -145,7 +145,7 @@ python -m branespace doctor --home "$HOME/.branespace-dev" --plugin-source-root 
 npm --prefix shell/web ci
 ```
 
-Install the sibling public Web workspace once with `npm ci`. Then start the
+Install dependencies in the sibling `branespace_web` checkout with `npm ci`. Then start the
 three local processes in this order so Vite never begins by proxying to a Core
 listener that does not exist yet.
 
@@ -168,6 +168,7 @@ python -m branespace serve \
   --home "$HOME/.branespace-dev" \
   --plugin-source-root plugins \
   --plugin-source-root ../branespace_plugins \
+  --plugin-source-root ../branespace_plugins/agentic_computer_resource_local/plugins \
   --host 127.0.0.1 \
   --port 8774 \
   --shell-url http://127.0.0.1:5173/
@@ -192,14 +193,14 @@ bootstrap erases the complete fragment before rendering or network access,
 redeems command authority first and presenter material second, and never places
 the resulting bearer or key in browser storage or contribution contexts.
 
-For a clean home, **System → Settings → Onboarding Wizard** owns the complete
-setup. On **Finish setup**, Core installs, enables, activates, and mounts the Agentic
-engine, the selected Ollama or OpenAI provider, and the local vector relevance
-runtime, then compiles the independent inference and embedding defaults. Do
-not manually run lifecycle commands first. Core can expand the live runtime
-generation for initial setup. If an existing release needs repair, use the
-wizard's plugin review action; a successful supported lifecycle change applies
-through controlled Core replacement and automatic browser reconnection.
+For a fresh home, open **System → Settings → Onboarding Wizard** and choose
+your inference and embedding models independently. With the first-party source
+catalog configured, DeepSeek, Groq, LM Studio, Mistral AI, OpenRouter and xAI
+are available for inference. LM Studio and Mistral AI also offer embeddings.
+**Finish setup** installs and activates the selected providers and the standard
+foundation, including the host's computer provider. Core mounts the runtimes
+and saves your exact model choices. If an existing release needs repair, use
+the wizard's plugin review action to apply the change and reconnect the Shell.
 
 The product includes user-facing System management for registries, plugins,
 settings, and profiles. Core diagnostics are confined to the separate developer
