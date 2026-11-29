@@ -447,14 +447,33 @@ def handle(request, context):
     def test_read_denial_has_no_acquisition_or_model_material(self):
         self.exercise(read="deny")
 
-    def check_cancelled_review(self, stage):
+    def check_cancelled_review(self, stage, *, unified=False):
         from branespace.app.runtime.agent_worker import diagnostics
         from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.artifact_source import (
             ComputerArtifactOperationSource,
         )
         from tests.support.substrate.home import sqlite_storage_provider
 
-        fixture = self.arrange()
+        if unified:
+            fixture = self.arrange(actual_engine=True, profile=UNIFIED_FUNCTION_TOOLS_PROFILE)
+            fixture.h.set_response(
+                {
+                    "schema_version": 2,
+                    "response_kind": "tool_proposal",
+                    "proposal": {
+                        "tool_alias": "operation_0004",
+                        "arguments_json": json.dumps(
+                            {
+                                "schema_version": 2,
+                                "path": str(self.path),
+                                "purpose": "preview" if stage == "read" else "inspect",
+                            }
+                        ),
+                    },
+                }
+            )
+        else:
+            fixture = self.arrange()
         turn = fixture.submit().turn
         current, session = self.review_session(fixture, turn)
         job = current["job_id"]
@@ -515,6 +534,14 @@ def handle(request, context):
 
     def test_cancel_pending_file_read_settles_turn_and_rejects_late_approval(self):
         self.check_cancelled_review("read")
+
+    @unittest.skipUnless(os.environ.get(ENGINE_ROOT_ENV), "Explicit supported Engine required")
+    def test_unified_cancel_pending_file_read_settles_without_worker_warning(self):
+        self.check_cancelled_review("read", unified=True)
+
+    @unittest.skipUnless(os.environ.get(ENGINE_ROOT_ENV), "Explicit supported Engine required")
+    def test_unified_cancel_pending_disclosure_keeps_acquisition_without_worker_warning(self):
+        self.check_cancelled_review("disclose", unified=True)
 
     def test_cancel_pending_file_disclosure_keeps_local_file_and_withholds_model_input(self):
         self.check_cancelled_review("disclose")

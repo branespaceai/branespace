@@ -563,18 +563,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                 with self._lock:
                     self._outcome_unknown = True
                 raise
-            if unified_operation:
-                if operation == "computer_execution":
-                    # Materialization belongs to the current delivery window, after
-                    # the computer owner's final one-use custody checks.
-                    custody = _DeferredUnifiedComputerFrame(self, ordinal)
-                    self._deferred_computer = (custody, result, value, prefix)
-                    result = custody
-                else:
-                    self._unified.stage_result(
-                        operation=operation, payload=value, result=result, completed_prefix=prefix
-                    )
-            elif self._unified is None and operation in {
+            if self._unified is None and operation in {
                 "computer_execution",
                 "image_generation",
                 "web_search",
@@ -608,6 +597,21 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     ):
                         raise _HostCallbackStopped
                     raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+                # Cancellation clears unified custody under this same lock.
+                if unified_operation:
+                    if operation == "computer_execution":
+                        # Materialization belongs to the current delivery window, after
+                        # the computer owner's final one-use custody checks.
+                        custody = _DeferredUnifiedComputerFrame(self, ordinal)
+                        self._deferred_computer = (custody, result, value, prefix)
+                        result = custody
+                    else:
+                        self._unified.stage_result(
+                            operation=operation,
+                            payload=value,
+                            result=result,
+                            completed_prefix=prefix,
+                        )
                 self._pending_frame = (operation, ordinal, prefix)
             return result
         except BaseException as exc:
