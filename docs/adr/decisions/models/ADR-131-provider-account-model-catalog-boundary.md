@@ -6,6 +6,10 @@ Date: 2026-08-21
 
 Accepted
 
+Owner-approved amendment, 2026-11-30, coordinated across ADR-131, ADR-148 and ADR-159.
+
+Account-model and adapter-option catalogs continue to describe candidate availability. A person can review an exact model, package, and connection in the Profile editor and authorize the synthetic inference check described by ADR-148 and ADR-159. Listing or refreshing candidates neither runs that check nor establishes tool compatibility.
+
 Owner-requested in-place clarification, 2026-10-25, coordinated with ADR-081/148:
 an exact model/deployment target explicitly configured for a provider-native
 protocol may appear as `adapter_supported`, never `account_available` without

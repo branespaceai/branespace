@@ -26,6 +26,9 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
 )
+from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
+    validate_native_tool_check_scope,
+)
 from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CAPABILITY_NAME
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
@@ -34,7 +37,9 @@ from branespace.kernel.services.capabilities.registry import (
 from branespace.kernel.services.commands.policy import CommandPolicy
 
 NATIVE_TOOL_CHECK_COMMAND = "native_tool.compatibility.check"
-_CAPABILITIES = frozenset((IMAGE_GENERATE_CAPABILITY_NAME, WEB_SEARCH_CAPABILITY_NAME))
+_CAPABILITIES = frozenset(
+    (IMAGE_GENERATE_CAPABILITY_NAME, WEB_SEARCH_CAPABILITY_NAME, "model.infer")
+)
 _COMMANDS = CommandPolicy(
     descriptors=(
         CommandDescriptor(
@@ -116,6 +121,8 @@ class NativeToolCheckPolicy:
                 or type(reservation) is not NativeToolCheckReservation
             ):
                 raise NativeToolCheckDenied
+            if provider.capability_name == "model.infer":
+                validate_native_tool_check_scope(scope)
             validate_scope_digest(scope["template_digest"])
             validate_scope_digest(scope_digest)
             reservation.__post_init__()

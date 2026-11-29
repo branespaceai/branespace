@@ -91,6 +91,29 @@ class NativeToolCatalogRequest(BaseModel):
         return value
 
 
+class FunctionModelSelection(NativeToolOptionResponse):
+    capability_name: Literal["model.infer"] = "model.infer"
+    contract_id: Literal[
+        "model.infer.tools.v1",
+        "model.infer.contextual_tools.v1",
+        "model.infer.contextual_tools.v2",
+        "model.infer.contextual_tools.v3",
+        "model.infer.contextual_tools.v4",
+    ]
+
+    @field_validator("model_id")
+    @classmethod
+    def exact_model(cls, value):
+        if "*" in value or any(ord(char) < 32 for char in value):
+            raise ValueError("An exact model ID is required.")
+        return value
+
+
+class FunctionModelReviewResponse(FunctionModelSelection):
+    connection_id: str = Field(min_length=1, max_length=255)
+    scope_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+
 class NativeToolCheckRequest(NativeToolOptionResponse):
     operation_id: str = Field(
         pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -104,6 +127,10 @@ class NativeToolCheckRequest(NativeToolOptionResponse):
         if value is not True:
             raise ValueError("Explicit check consent is required.")
         return value
+
+
+class FunctionModelCheckRequest(FunctionModelSelection, NativeToolCheckRequest):
+    pass
 
 
 class NativeToolCheckResponse(BaseModel):

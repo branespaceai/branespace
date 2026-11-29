@@ -65,11 +65,14 @@ def check_native_tool_compatibility(
     model_id,
     expected_scope_digest,
     allow_billable_check,
+    contract_id=None,
     vault=None,
 ):
     """Return a closed state, never provider output, raw diagnostics or credentials."""
     consumed = False
     try:
+        if (capability_name == "model.infer") != (contract_id is not None):
+            return "unavailable"
         if type(operation_id) is not str or str(UUID(operation_id)) != operation_id:
             raise ValueError
         if allow_billable_check is not True:
@@ -84,13 +87,17 @@ def check_native_tool_compatibility(
             )
             previous = session.native_tool_checks.get(operation_id)
         if previous is not None:
-            if previous["scope_digest"] != expected_scope_digest or any(
-                previous["scope"][key] != value
-                for key, value in (
-                    ("capability_name", capability_name),
-                    ("provider_id", provider_id),
-                    ("provider_plugin_id", provider_plugin_id),
-                    ("model_id", model_id),
+            if (
+                (contract_id is not None and previous["scope"]["contract_id"] != contract_id)
+                or previous["scope_digest"] != expected_scope_digest
+                or any(
+                    previous["scope"][key] != value
+                    for key, value in (
+                        ("capability_name", capability_name),
+                        ("provider_id", provider_id),
+                        ("provider_plugin_id", provider_plugin_id),
+                        ("model_id", model_id),
+                    )
                 )
             ):
                 return "unavailable"
@@ -101,15 +108,22 @@ def check_native_tool_compatibility(
             or runtime._publication_metadata.history != history
         ):
             raise ValueError
-        route = select_agent_tool_provider_route(
-            app_home=app_home,
-            source_roots=source_roots,
-            runtime=runtime,
-            capability_name=capability_name,
-            provider_id=provider_id,
-            provider_plugin_id=provider_plugin_id,
-            vault=vault,
-        )
+        if capability_name == "model.infer":
+            from .model_checks import model_check_route
+
+            route = model_check_route(
+                runtime, provider_id, contract_id, provider_plugin_id=provider_plugin_id
+            )
+        else:
+            route = select_agent_tool_provider_route(
+                app_home=app_home,
+                source_roots=source_roots,
+                runtime=runtime,
+                capability_name=capability_name,
+                provider_id=provider_id,
+                provider_plugin_id=provider_plugin_id,
+                vault=vault,
+            )
         before = native_tool_check_route(
             storage_provider=storage_provider,
             app_home=app_home,
@@ -131,26 +145,27 @@ def check_native_tool_compatibility(
             contract_digest=route.contract.contract_digest,
             require_context=True,
         )
-        candidates = account_models(
-            app_home=app_home,
-            source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            runtime=runtime,
-            route=route,
-            vault=vault,
-            expected_route=before,
-        )
-        if model_id not in candidates:
-            raise ValueError
-        options = read_agent_tool_candidates(
-            storage_provider=storage_provider,
-            app_home=app_home,
-            source_roots=source_roots,
-            route=route,
-            model_ids=(model_id,),
-        )
-        if len(options) != 1 or options[0].availability not in ("available", "unverified"):
-            raise ValueError
+        if capability_name != "model.infer":
+            candidates = account_models(
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                runtime=runtime,
+                route=route,
+                vault=vault,
+                expected_route=before,
+            )
+            if model_id not in candidates:
+                raise ValueError
+            options = read_agent_tool_candidates(
+                storage_provider=storage_provider,
+                app_home=app_home,
+                source_roots=source_roots,
+                route=route,
+                model_ids=(model_id,),
+            )
+            if len(options) != 1 or options[0].availability not in ("available", "unverified"):
+                raise ValueError
         command = CommandRequest(
             command_name=NATIVE_TOOL_CHECK_COMMAND,
             origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -210,7 +225,7 @@ def check_native_tool_compatibility(
             except Exception:
                 return False
 
-        request = synthetic_request(capability_name, model_id)
+        request = synthetic_request(capability_name, model_id, contract_id)
         envelope = CapabilityInvocationRequestEnvelope(
             invocation_id=operation_id,
             command_name=NATIVE_TOOL_CHECK_COMMAND,
@@ -241,7 +256,17 @@ def check_native_tool_compatibility(
             request_envelope=envelope,
         )
 
+        model_confirmed = False
+
         def validate(payload):
+            nonlocal model_confirmed
+            if capability_name == "model.infer":
+                from branespace.kernel.domain.tools.capabilities.model_compatibility_check import (
+                    confirms_model_check,
+                )
+
+                model_confirmed = confirms_model_check(contract_id, payload)
+                return
             if capability_name == "image.generate":
                 response = ImageGenerationResponse.from_payload(payload)
                 validate_image_generate_response_for_request(request, response)
@@ -262,25 +287,49 @@ def check_native_tool_compatibility(
             envelope=envelope,
             connection_type_id=route.authority.connection_type_id,
         )
-        result = _invoke_provider_handler_membrane(
-            _operational_result_reporter=report_failure,
-            storage_provider=storage_provider,
-            preparation=preparation,
-            request_envelope=envelope,
-            handler_ref=route.handler,
-            plugin_source_roots=source_roots,
-            vault=vault,
-            enforce_bound_connection_type=True,
-            bound_connection_type_id=route.authority.connection_type_id,
-            provider_exception_is_outcome_unknown=True,
-            pre_handler_check=lambda: None if authorized() else "authority_denied",
-            operation_authority_guard=authorized,
-            connection_record_validator=require_captured_connection(before),
-            response_validator=validate,
-        )
-        state = _check_state(result)
+        native = None
+        if capability_name == "model.infer":
+            from .model_checks import prepare_model_check
+
+            try:
+                native = prepare_model_check(
+                    route=route,
+                    envelope=envelope,
+                    app_home=app_home,
+                    roots=source_roots,
+                    storage_provider=storage_provider,
+                    authorized=authorized,
+                    validate_connection=require_captured_connection(before),
+                    vault=vault,
+                )
+            except Exception:
+                # Preparation can perform a provider metadata/count request. Consume the
+                # reservation even when its response is lost; never dispatch this check again.
+                native = None
+        if capability_name == "model.infer" and native is None:
+            state = "outcome_unknown"
+        else:
+            result = _invoke_provider_handler_membrane(
+                _operational_result_reporter=report_failure,
+                storage_provider=storage_provider,
+                preparation=preparation,
+                request_envelope=envelope,
+                handler_ref=route.handler,
+                plugin_source_roots=source_roots,
+                vault=vault,
+                enforce_bound_connection_type=True,
+                bound_connection_type_id=route.authority.connection_type_id,
+                provider_exception_is_outcome_unknown=True,
+                pre_handler_check=lambda: None if authorized() else "authority_denied",
+                operation_authority_guard=authorized,
+                connection_record_validator=require_captured_connection(before),
+                response_validator=validate,
+                native_model_request=native,
+            )
+            state = _check_state(result)
+            if capability_name == "model.infer" and state == "supported" and not model_confirmed:
+                state = "not_confirmed"
         # Successful response bytes are never returned or persisted by this operation.
-        del result
         if state == "supported" and not authorized():
             state = "not_confirmed"
         try:

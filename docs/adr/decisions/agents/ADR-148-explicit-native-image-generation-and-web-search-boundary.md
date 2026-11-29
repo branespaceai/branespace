@@ -6,6 +6,10 @@ Date: 2026-08-29
 
 Accepted
 
+Owner-approved amendment, 2026-11-30, coordinated across ADR-131, ADR-148 and ADR-159.
+
+ADR-159 may use the same one-use operator reservation and receipt for an exact, connection-bound model.infer tools package. Review is local. Positive evidence requires the selected provider to return the one expected inert native proposal from fixed public input. Core never invokes that proposal. One authorization covers one compatibility check and creates no Run or grant.
+
 Clarified with ADR-167 on 2026-11-23 for completed model checks in the Profile editor.
 
 Owner-requested in-place clarification, 2026-10-25: Gemini, Azure, Bedrock, Vertex and Cloudflare may

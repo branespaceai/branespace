@@ -107,8 +107,11 @@ class SQLServerNativeToolCheckStore:
                 raise _invalid()
         return record
 
-    def supported_models(self, route_digest):
+    def supported_models(self, route_digest, *, model_id=None, first_page=False):
         require_digest(route_digest)
+        if model_id is not None and (type(model_id) is not str or not model_id):
+            raise _invalid()
+        maximum = _MAX_SUPPORTED_MODELS if first_page else _MAX_SUPPORTED_MODELS + 1
         with authority_snapshot(self._db, self._transactions):
             records = native_rows(
                 self._db,
@@ -116,7 +119,12 @@ class SQLServerNativeToolCheckStore:
                     f"WITH latest AS (SELECT MAX(sequence) AS sequence FROM events WHERE "
                     f"event_type=%(kind)s AND "
                     f"{identity_match('scope.route_digest', 'route_digest')}"
-                    f" AND ((CASE [__core__].core_json_type(payload_json,N'$',N'state') WHEN 0 "
+                    + (
+                        " AND " + identity_match("scope.model_id", "model_id")
+                        if model_id is not None
+                        else ""
+                    )
+                    + f" AND ((CASE [__core__].core_json_type(payload_json,N'$',N'state') WHEN 0 "
                     f"THEN 'null' WHEN 1 THEN 'string' WHEN 2 THEN 'number' WHEN 3 THEN "
                     f"'boolean' WHEN 4 THEN 'array' WHEN 5 THEN 'object' END)='string' AND "
                     f"CONVERT(varbinary(max),([__core__].core_json_scalar(payload_json,N'$',N'st"
@@ -137,7 +145,8 @@ class SQLServerNativeToolCheckStore:
                 {
                     "kind": _SETTLED,
                     "route_digest": route_digest,
-                    "limit": _MAX_SUPPORTED_MODELS + 1,
+                    "limit": maximum,
+                    **({"model_id": model_id} if model_id is not None else {}),
                 },
             )
             if len(records) > _MAX_SUPPORTED_MODELS:
@@ -148,6 +157,7 @@ class SQLServerNativeToolCheckStore:
                 if (
                     current is None
                     or not terminal
+                    or (model_id is not None and current["scope"]["model_id"] != model_id)
                     or current["state"] != "supported"
                     or (current["scope"]["route_digest"] != route_digest)
                 ):

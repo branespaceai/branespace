@@ -294,6 +294,21 @@ class NativeToolCheckStoreTests(unittest.TestCase):
         ):
             self.store.supported_models(self.scope["route_digest"])
 
+    def test_individual_receipt_lookup_remains_exact_outside_the_options_page(self):
+        selected = ("model-a", "model-b", "model-c")
+        for model in selected:
+            self.operation = str(uuid4())
+            self.scope = check_scope(model_id=model)
+            self._reserve()
+            self._settle()
+        route = self.scope["route_digest"]
+        with patch.object(checks, "_MAX_SUPPORTED_MODELS", 2):
+            self.assertEqual(self.store.supported_models(route, first_page=True), set(selected[1:]))
+            self.assertEqual(
+                self.store.supported_models(route, model_id=selected[0]), {selected[0]}
+            )
+            self.assertEqual(self.store.supported_models(route, model_id="absent"), set())
+
     def test_repeated_success_for_one_model_does_not_exhaust_model_discovery_bound(self):
         for _ in range(257):
             self.operation = str(uuid4())

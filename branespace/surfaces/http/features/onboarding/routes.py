@@ -18,6 +18,9 @@ from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingReaderUnavailable,
 )
 from branespace.surfaces.http.features.onboarding.schemas import (
+    FunctionModelCheckRequest,
+    FunctionModelReviewResponse,
+    FunctionModelSelection,
     NativeToolCandidatesResponse,
     NativeToolCatalogRequest,
     NativeToolCheckRequest,
@@ -93,6 +96,42 @@ async def query_native_tool_options(
     )
 
 
+@router.post("/function-models/review", response_model=FunctionModelReviewResponse)
+async def review_function_model(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    body = await _native_tool_request(request, FunctionModelSelection)
+    try:
+        result = await run_in_threadpool(
+            _require_reader(services).review_function_model,
+            **body.model_dump(exclude={"capability_name"}),
+        )
+        response = FunctionModelReviewResponse(**body.model_dump(), **result)
+    except Exception:
+        raise HTTPException(
+            status_code=409,
+            detail="Model check route is unavailable.",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    return JSONResponse(
+        content=response.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
+    )
+
+
+@router.post("/function-models/check", response_model=NativeToolCheckResponse)
+async def check_function_model(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    body = await _native_tool_request(request, FunctionModelCheckRequest)
+    return await _check_native_tool(services, body)
+
+
 @router.post("/native-tool-options/check", response_model=NativeToolCheckResponse)
 async def check_native_tool_compatibility(
     request: Request,
@@ -101,6 +140,10 @@ async def check_native_tool_compatibility(
 ) -> JSONResponse:
     _require_authority(services, authorization)
     body = await _native_tool_request(request, NativeToolCheckRequest)
+    return await _check_native_tool(services, body)
+
+
+async def _check_native_tool(services, body):
     try:
         result = await run_in_threadpool(
             _require_reader(services).check_native_tool_compatibility, **body.model_dump()

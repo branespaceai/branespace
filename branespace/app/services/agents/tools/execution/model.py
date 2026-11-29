@@ -345,7 +345,7 @@ class _BoundFunctionToolModel:
                     scope=phase.scope,
                 ):
                     self._require_configured_model_identity()
-                    self.prepared._require_loaded_route(self.document)
+                    self.prepared._require_loaded_route(self.document, session=phase.session)
             except Exception:
                 raise FunctionToolModelUnavailable("function_tool_model_stale") from None
         if self.app_run is not None:

@@ -44,6 +44,7 @@ _CORRELATIONS = (
     "turn_id",
     "source_id",
     "plugin_id",
+    "connection_type_id",
 )
 
 
@@ -166,7 +167,7 @@ def event_window_parts(windows, dialect):
         if window.after_sequence is not None:
             predicates.append("sequence>" + value("after_sequence", window.after_sequence))
         selected = "SELECT sequence FROM events WHERE " + " AND ".join(predicates)
-        selected += " ORDER BY sequence"
+        selected += " ORDER BY sequence DESC" if window.latest else " ORDER BY sequence"
         if dialect == "sqlserver":
             selected = selected.replace("SELECT ", f"SELECT TOP ({window.limit}) ", 1)
         elif dialect == "oracle":

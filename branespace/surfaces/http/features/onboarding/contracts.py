@@ -153,6 +153,10 @@ class OnboardingReader(Protocol):
         selections: tuple[dict, ...] = (),
     ) -> NativeToolCandidatePageProjection: ...
 
+    def review_function_model(
+        self, *, provider_id: str, provider_plugin_id: str, model_id: str, contract_id: str
+    ) -> dict[str, str]: ...
+
     def check_native_tool_compatibility(
         self,
         *,
@@ -163,6 +167,7 @@ class OnboardingReader(Protocol):
         model_id: str,
         expected_scope_digest: str,
         allow_billable_check: bool,
+        contract_id: str | None = None,
     ) -> NativeToolCheckProjection: ...
 
 

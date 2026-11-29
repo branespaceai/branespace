@@ -4,7 +4,7 @@ Date: 2026-09-06
 
 ## Status
 Accepted
-
+Owner-approved amendment, 2026-11-30, with ADR-131/148: one explicitly reviewed synthetic check may establish exact connection-bound model/package compatibility. Profile preparation and each model admission revalidate its receipt as specified in the companion.
 Amended 2026-11-27 for unified file acquisition. Showing a file ends at the approved local capture. Model inspection requires separate disclosure under ADR-136. ADR-153 governs presenting the captured version.
 
 Clarified 2026-11-22 with ADR-071. A stateless model provider may present the already authorized, correlated tool exchange as quoted history on a fresh model

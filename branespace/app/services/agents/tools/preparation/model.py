@@ -76,14 +76,18 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
     generation: PluginRuntimeLoadingResult = field(compare=False)
     mounted_runtime: MountedPluginRuntime = field(compare=False)
 
-    def _require_loaded_route(self, document: SequentialAgentRunFunctionToolPresetDocument) -> None:
+    def _require_loaded_route(
+        self, document: SequentialAgentRunFunctionToolPresetDocument, *, session=None
+    ) -> None:
         """Compare mounted route facts without repeating a provider-options callback.
 
         The configured Profile separately owns metadata integrity, dependency
         invalidation and mounted-generation identity. A replaced registration
         must still fail even when the generation object itself is unchanged.
         """
-        current = _resolve(self.generation, document, self.provider_contract.contract_id)
+        current = _resolve(
+            self.generation, document, self.provider_contract.contract_id, session=session
+        )
         expected = _ResolvedFunctionToolModel(
             self.provider,
             self.provider_activation,
@@ -267,12 +271,13 @@ def _prepare_current(
     )
 
 
-def _resolve(runtime, document, contract):
+def _resolve(runtime, document, contract, *, session=None):
     owner, compatibility = resolve_model_tool_contract_compatibility(
         runtime,
         provider_id=document.model_provider_id,
         model_id=document.model_id,
         contract_id=contract,
+        session=session,
     )
     if owner.plugin_id != document.model_provider_plugin_id:
         raise ValueError

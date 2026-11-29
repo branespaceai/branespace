@@ -108,8 +108,11 @@ class SQLiteNativeToolCheckStore:
                 raise _invalid()
         return record
 
-    def supported_models(self, route_digest):
+    def supported_models(self, route_digest, *, model_id=None, first_page=False):
         require_digest(route_digest)
+        if model_id is not None and (type(model_id) is not str or not model_id):
+            raise _invalid()
+        maximum = _MAX_SUPPORTED_MODELS if first_page else _MAX_SUPPORTED_MODELS + 1
         with (
             nullcontext()
             if self._db.in_transaction
@@ -122,12 +125,23 @@ class SQLiteNativeToolCheckStore:
                 """SELECT json_extract(receipt.payload_json, '$.operation_id') AS operation_id
                    FROM events AS receipt JOIN (
                        SELECT MAX(sequence) AS sequence FROM events WHERE event_type = ?
-                       AND json_extract(payload_json, '$.scope.route_digest') = ?
+                       AND json_extract(payload_json, '$.scope.route_digest') = ? """
+                + (
+                    "AND json_extract(payload_json, '$.scope.model_id') = ? "
+                    if model_id is not None
+                    else ""
+                )
+                + """
                        AND json_extract(payload_json, '$.state') = 'supported'
                        GROUP BY json_extract(payload_json, '$.scope.model_id')
                        ORDER BY sequence DESC LIMIT ?
                    ) AS latest ON receipt.sequence = latest.sequence""",
-                (_SETTLED, route_digest, _MAX_SUPPORTED_MODELS + 1),
+                (
+                    _SETTLED,
+                    route_digest,
+                    *((model_id,) if model_id is not None else ()),
+                    maximum,
+                ),
             ).fetchall()
             if len(rows) > _MAX_SUPPORTED_MODELS:
                 raise _invalid()
@@ -137,6 +151,7 @@ class SQLiteNativeToolCheckStore:
                 if (
                     current is None
                     or not terminal
+                    or (model_id is not None and current["scope"]["model_id"] != model_id)
                     or current["state"] != "supported"
                     or current["scope"]["route_digest"] != route_digest
                 ):

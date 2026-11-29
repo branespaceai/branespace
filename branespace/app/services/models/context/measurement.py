@@ -89,6 +89,7 @@ class ModelMeasurementSession:
         reasoning_effort=None,
         vault=None,
         discovery=None,
+        connection_record_validator=None,
     ):
         if (
             type(handler) is not ProviderHandlerReference
@@ -128,6 +129,7 @@ class ModelMeasurementSession:
             require_current if require_dispatch_current is None else require_dispatch_current
         )
         self._dispatch_model_guard = dispatch_model_guard
+        self._connection_validator = connection_record_validator
         self._connection = None
         self._connection_id = None
         self._plan = None
@@ -203,6 +205,8 @@ class ModelMeasurementSession:
             raise ContextBudgetError("model preparation invalidated")
 
     def _connection_record(self, record):
+        if self._connection_validator is not None:
+            self._connection_validator(record)
         digest = connection_binding_digest(record)
         if self._connection is not None and digest != self._connection:
             raise ContextBudgetError("model connection changed during context preparation")

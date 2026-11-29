@@ -560,7 +560,9 @@ class FunctionToolRunAdmission:
                     not has_remote or transfer is not None
                 )
                 if grouped:
-                    self._require_model_contract(runtime, evidence.activated_manifests)
+                    self._require_model_contract(
+                        runtime, evidence.activated_manifests, phase.session
+                    )
                 else:
                     self._require_model(phase, runtime, evidence.activated_manifests)
                 leaf_grants = []
@@ -832,7 +834,7 @@ class FunctionToolRunAdmission:
         runtime: PluginRuntimeLoadingResult,
         manifests: tuple[ActivatedPluginManifest, ...],
     ) -> None:
-        self._require_model_contract(runtime, manifests)
+        self._require_model_contract(runtime, manifests, phase.session)
         require_grant_set(
             self,
             phase,
@@ -842,7 +844,7 @@ class FunctionToolRunAdmission:
             ),
         )
 
-    def _require_model_contract(self, runtime, manifests):
+    def _require_model_contract(self, runtime, manifests, session):
         value = self._binding.payload
         activated = _exact_manifest(
             FunctionToolRuntimeEvidence(runtime, manifests),
@@ -866,6 +868,7 @@ class FunctionToolRunAdmission:
         _require_sidecar(runtime, value, "model", "model.infer")
         owner, compatibility = resolve_model_tool_contract_compatibility(
             runtime,
+            session=session,
             provider_id=provider.provider_id,
             model_id=value["model_id"],
             contract_id=value["model_contract_id"],

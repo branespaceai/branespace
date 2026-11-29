@@ -37,7 +37,6 @@ from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
     AgentToolRemoteSource,
     AgentToolRemoteSourceBinding,
-    ModelToolContractCompatibility,
 )
 from branespace.kernel.domain.tools.agent.declarations.policy import (
     AgentToolProviderPolicy,
@@ -719,7 +718,8 @@ def resolve_model_tool_contract_compatibility(
     provider_id: str,
     model_id: str,
     contract_id: str,
-) -> tuple[FunctionToolRuntimeContribution, ModelToolContractCompatibility]:
+    session=None,
+):
     matches = [
         (owner, item)
         for owner in _current_contributions(runtime)
@@ -727,6 +727,14 @@ def resolve_model_tool_contract_compatibility(
         if (item.payload["provider_id"], item.payload["model_id"], item.payload["contract_id"])
         == (provider_id, model_id, contract_id)
     ]
+    if not matches:
+        from branespace.app.services.agents.tools.native.model_checks import (
+            reviewed_model_compatibility,
+        )
+
+        return reviewed_model_compatibility(
+            runtime, provider_id, model_id, contract_id, session=session
+        )
     if len(matches) != 1:
         raise AgentToolContractValidationError("model_tool_compatibility_unavailable")
     owner, facet = matches[0]

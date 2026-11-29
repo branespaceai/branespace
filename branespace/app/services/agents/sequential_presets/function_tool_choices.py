@@ -1,6 +1,6 @@
 """Momentary, non-authorizing choices for the opt-in function-tool editor.
 
-Only declared model-contract compatibility and exact mounted worker facets are
+Exact declared or operator-checked model compatibility and mounted worker facets are
 offered. This query neither selects a provider nor prepares a Run. Profile save
 and Run admission independently revalidate their respective boundaries.
 """
@@ -135,16 +135,22 @@ def _capture(home, roots, mounted, profile, contract):
         except Exception:
             continue
         agents.append(FunctionToolAgentChoice(provider.provider_id, provider.provider_plugin_id))
-    candidates = set()
+    from branespace.app.services.agents.tools.native.model_checks import reviewed_model_choices
+
+    checked = reviewed_model_choices(runtime, contract)
+    declared = set()
     for owner in contributions:
         for compatibility in owner.model_compatibilities:
             value = compatibility.payload
             if value["contract_id"] == contract:
-                candidates.add((value["provider_id"], value["model_id"]))
-                if len(candidates) > 256:
-                    raise ValueError("function_tool_choices_unavailable")
+                declared.add((value["provider_id"], value["model_id"]))
     models = []
-    for provider_id, model_id in sorted(candidates):
+    # The public projection is bounded. Checked exact selections take precedence;
+    # preparing a saved Profile independently looks up its own exact scope.
+    candidates = sorted(checked) + sorted(declared - checked)
+    for provider_id, model_id in candidates:
+        if len(models) == 256:
+            break
         try:
             pairs = [
                 resolve_model_tool_contract_compatibility(

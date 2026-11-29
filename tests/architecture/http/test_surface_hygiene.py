@@ -624,6 +624,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ): 1,
                 ("features/notifications/routes.py", "/notifications/attention", "post"): 1,
                 ("features/onboarding/routes.py", "/native-tool-options/query", "post"): 1,
+                ("features/onboarding/routes.py", "/function-models/review", "post"): 1,
+                ("features/onboarding/routes.py", "/function-models/check", "post"): 1,
                 ("features/onboarding/routes.py", "/native-tool-options/check", "post"): 1,
             }
         )
@@ -836,7 +838,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            381,  # Includes the two preparation monitor routes and the session creation receipt.
+            383,  # Includes exact model compatibility review and check.
         )
         self.assertEqual(
             tuple(

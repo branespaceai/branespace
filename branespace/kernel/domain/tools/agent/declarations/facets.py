@@ -96,6 +96,11 @@ _MODEL_PACKAGES = {
 }
 
 
+def model_tool_package_digest(contract_id):
+    """Resolve only a closed, Core-owned function-tool inference package."""
+    return _MODEL_PACKAGES.get(contract_id)
+
+
 def validate_agent_tool_projection_declaration(value: Any) -> Mapping[str, Any]:
     value = bounded_json_value(value, maximum_bytes=8192)
     if not isinstance(value, Mapping) or set(value) != _PROJECTION_FIELDS - {

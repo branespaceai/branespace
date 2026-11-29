@@ -29,7 +29,8 @@ class EventReadWindow:
     """One bounded, append-ordered event selection; correlations are exact strings.
 
     A batch retains a separate result for every window, including repeats and
-    empty results. It runs in its caller's snapshot or writer, grants no authority,
+    empty results. A latest window returns the newest matching rows in append order.
+    It runs in its caller's snapshot or writer, grants no authority,
     and must observe writes made before a later call in the same transaction.
     """
 
@@ -49,8 +50,12 @@ class EventReadWindow:
     turn_id: str | None = None
     source_id: str | None = None
     plugin_id: str | None = None
+    connection_type_id: str | None = None
+    latest: bool = False
 
     def __post_init__(self):
+        if type(self.latest) is not bool:
+            raise ValueError("Event window direction is invalid.")
         if type(self.event_types) is not tuple or len(self.event_types) > 32:
             raise ValueError("Event window requires at most 32 event types.")
         if type(self.limit) is not int or not 1 <= self.limit <= 256:
@@ -73,6 +78,7 @@ class EventReadWindow:
             "turn_id",
             "source_id",
             "plugin_id",
+            "connection_type_id",
         ):
             value = getattr(self, field)
             if value is not None:

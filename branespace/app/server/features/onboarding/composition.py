@@ -142,6 +142,22 @@ class AppOnboardingReader:
             next_cursor=page.next_cursor,
         )
 
+    def review_function_model(self, *, provider_id, provider_plugin_id, model_id, contract_id):
+        from branespace.app.services.agents.tools.native.model_checks import review_function_model
+
+        self._require_native_tool_storage()
+        if self._mounted_runtime is None:
+            raise OnboardingReaderUnavailable
+        return review_function_model(
+            app_home=self._app_home,
+            source_roots=self._plugin_source_roots,
+            mounted_runtime=self._mounted_runtime,
+            provider_id=provider_id,
+            provider_plugin_id=provider_plugin_id,
+            model_id=model_id,
+            contract_id=contract_id,
+        )
+
     def check_native_tool_compatibility(self, **request) -> NativeToolCheckProjection:
         from branespace.app.services.agents.tools.native.compatibility_checks import (
             check_native_tool_compatibility,

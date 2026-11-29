@@ -1437,9 +1437,8 @@ function names, call ids, argument strings, message shapes, SDKs, and endpoint
 behavior remain adapter-private. Account model listings and name heuristics do
 not prove compatibility.
 
-Support is carried only by a provider-owned
-`model.infer.tool_contract_compatibility.v1` runtime facet, never by the model
-catalog. Its exact fields are `compatibility_id`, `provider_id`, `model_id`,
+Declared support is carried by a provider-owned
+`model.infer.tool_contract_compatibility.v1` runtime facet. Its exact fields are `compatibility_id`, `provider_id`, `model_id`,
 `contract_id`, `contract_digest`, `semantic_profile_id`,
 `request_schema_digest`, and `response_schema_digest`. Core derives and seals
 the provider plugin, activated-manifest digest, runtime-artifact revision, facet
@@ -1449,6 +1448,27 @@ are separate records. It stages atomically with the exact provider and ADR-118
 sidecar and is revalidated at profile preparation and before each model call.
 Missing, ambiguous, stale, or mismatched compatibility makes the new profile
 unavailable with no inference fallback.
+
+For a connection-bound leaf that implements a registered tools package, the
+operator may instead review one exact model and authorize one potentially
+billable synthetic inference. Local review identifies the selected provider,
+connection, model and package. The check sends a fixed public prompt, one inert
+ordinary function definition and, for required-artifact contextual v1, a fixed
+public artifact. Acceptance requires one native proposal for `tool_0001` with
+exactly `{"value":"confirmed"}`. Core never executes the proposed function.
+Assistant text, malformed or multiple calls, refusals and transport failures
+cannot establish compatibility. The caller cannot supply content or a tool.
+
+Core consumes the operation ID before provider preparation or inference. The
+canonical receipt binds provider and plugin, activated manifest and runtime
+artifact, exact package ID and digest, model ID, public template digest, default
+selection, connection ID, event revision and configuration binding. A repeated
+operation ID reads its receipt. Lost acknowledgements preserve uncertainty.
+Only a supported receipt for the current scope may be selected. Its scope
+digest becomes the saved model compatibility identity, checked again during
+preparation and each admission. This check grants neither model use nor a tool
+action and changes no Profile. Changing model, package, provider release,
+connection, settings, or default selection requires matching fresh evidence.
 
 One contract-valid response contains exactly one discriminator and exactly one
 of: assistant output, one tool proposal, or sanitized malformed-proposal

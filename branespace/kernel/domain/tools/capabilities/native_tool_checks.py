@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.declarations.facets import model_tool_package_digest
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_text
 from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
@@ -13,6 +14,9 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
+)
+from branespace.kernel.domain.tools.capabilities.model_compatibility_check import (
+    model_check_template_digest,
 )
 from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_DIGEST,
@@ -64,14 +68,29 @@ def _invalid():
 
 def validate_native_tool_check_scope(value):
     try:
-        if not isinstance(value, Mapping) or set(value) != _SCOPE_FIELDS:
+        if not isinstance(value, Mapping):
+            raise ValueError
+        model_check = value.get("capability_name") == "model.infer"
+        if set(value) != (
+            _SCOPE_FIELDS | {"default_selection_digest"} if model_check else _SCOPE_FIELDS
+        ):
             raise ValueError
         result = dict(value)
         if result["schema_id"] != _SCOPE_SCHEMA:
             raise ValueError
         for name in ("provider_id", "provider_plugin_id", "capability_name", "contract_id"):
             require_identifier(result[name])
-        if _CONTRACTS.get(result["capability_name"]) != (
+        if model_check:
+            require_digest(result["default_selection_digest"])
+            if (
+                model_tool_package_digest(result["contract_id"]) != result["contract_digest"]
+                or not result["contract_digest"]
+                or result["connection_id"] is None
+                or "*" in result["model_id"]
+                or result["template_digest"] != model_check_template_digest(result["contract_id"])
+            ):
+                raise ValueError
+        elif _CONTRACTS.get(result["capability_name"]) != (
             result["contract_id"],
             result["contract_digest"],
         ):

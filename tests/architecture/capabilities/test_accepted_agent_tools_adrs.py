@@ -45,6 +45,19 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_reviewed_model_compatibility_has_one_exact_operator_reservation(self):
+        for number in (131, 148, 159):
+            (path,) = (ADR_DIRECTORY / "decisions").rglob(f"ADR-{number}-*.md")
+            self.assertIn("2026-11-30", path.read_text())
+        contract = " ".join(companion(159).split())
+        for required in (
+            "operator may instead review one exact model",
+            "Core consumes the operation ID before provider preparation or inference",
+            "Only a supported receipt for the current scope may be selected",
+            "Core never executes the proposed function",
+        ):
+            self.assertIn(required, contract)
+
     def test_request_scoped_web_consent_is_bounded_in_both_contracts(self):
         for filename, phrases in (
             (
