@@ -1,4 +1,4 @@
-# branespace.ai
+# [branespace.ai](https://branespace.ai/)
 
 <img src="shell/web/public/branespace-logo.png" alt="branespace.ai" width="280" />
 
