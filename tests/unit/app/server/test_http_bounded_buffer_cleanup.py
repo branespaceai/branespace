@@ -3,8 +3,11 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import json
-import tracemalloc
+import subprocess
+import sys
+import textwrap
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
@@ -58,15 +61,24 @@ class WipeBytearrayTests(unittest.TestCase):
                 self.assertEqual(snapshot, b"\x00" * size)
 
     def test_bounded_overwrite_does_not_allocate_full_buffer_copy(self) -> None:
-        size = 2 * 1024 * 1024 + 19
-        buf = bytearray(b"\x5a" * size)
-        tracemalloc.start()
-        try:
-            request_validation.wipe_bytearray(buf)
-            _, peak = tracemalloc.get_traced_memory()
-        finally:
+        # The peak is process-wide. Keep the test runner's tracing history intact.
+        probe = textwrap.dedent(
+            """\
+            import tracemalloc
+            from branespace.surfaces.http.transport.request_validation import wipe_bytearray
+
+            buf = bytearray(b"Z") * (2 * 1024 * 1024 + 19)
             tracemalloc.stop()
-        self.assertEqual(len(buf), 0)
+            tracemalloc.start()
+            wipe_bytearray(buf)
+            print(len(buf), tracemalloc.get_traced_memory()[1])
+            """
+        )
+        output = subprocess.check_output(
+            [sys.executable, "-c", probe], cwd=Path(__file__).resolve().parents[4], text=True
+        )
+        length, peak = map(int, output.split())
+        self.assertEqual(length, 0)
         self.assertLess(peak, request_validation._ZERO_WIPE_BLOCK_SIZE)
 
     def test_rejects_non_bytearray_buffer(self) -> None:
