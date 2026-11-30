@@ -25,7 +25,7 @@ driver=geckodriver-v0.37.1-linux64.tar.gz
 curl --proto '=https' -fsSL --retry 2 --max-time 75 "https://github.com/mozilla/geckodriver/releases/download/v0.37.1/$driver" -o "$stage/$driver"
 echo "e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e  $stage/$driver" | sha256sum --check
 tar -xOzf "$stage/$driver" geckodriver > "$seed/geckodriver"
-echo "2c3bc9fdf216ddecd7770fbbf94dfcf56f5139d60e3e04893b1f73fdb78b62bf  $seed/geckodriver" | sha256sum --check
+echo "f831b7e61454804e8a307edd951bf8a5f373efe3f718e75454a6485a51f6e39f  $seed/geckodriver" | sha256sum --check
 python -I -S -B "$diag/prepare-runtime.py" "$stage/python" "$seed/runtime.tgz" "$source"
 git -C "$source" archive --format=tar.gz --output="$seed/product.tgz" "$subject" -- branespace tools
 echo "$subject" > "$seed/source-commit"

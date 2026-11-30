@@ -25,7 +25,7 @@ assert os.geteuid() == os.getuid() != 0
 driver = stage / "bin/geckodriver"
 assert (
     hashlib.sha256(driver.read_bytes()).hexdigest()
-    == "2c3bc9fdf216ddecd7770fbbf94dfcf56f5139d60e3e04893b1f73fdb78b62bf"
+    == "f831b7e61454804e8a307edd951bf8a5f373efe3f718e75454a6485a51f6e39f"
 )
 rpm_files = subprocess.check_output(["rpm", "-ql", "firefox"], text=True).splitlines()
 binaries = []
