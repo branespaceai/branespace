@@ -32,15 +32,13 @@ Builds on ADR-003, ADR-173 and ADR-174.
 
 ## Context
 
-Core needs equivalent persistence on bundled SQLite and selected server databases. Adapter selection cannot depend on the feature-plugin
-lifecycle that requires an open database. Replacement must preserve Core history, atomicity, authority and uncertain outcomes.
+Bundled SQLite and selected server databases must preserve equivalent Core history, atomicity, authority and uncertain outcomes across replacement. Adapter selection precedes the database-backed feature lifecycle.
 
 ## Admission Gate
 
 - **Concrete pressure:** personal SQLite and server engines need equivalent Core behavior.
 - **Durability:** startup trust, namespace, atomicity, migration and replacement authority.
-- **Alternatives:** fixed adapters prevent replacement; feature activation creates a boot
-  cycle; a second registry splits authority; deferral leaves no selection.
+- **Alternatives:** fixed adapters prevent replacement, feature activation creates a boot cycle, a second registry splits authority, and deferral leaves no selection.
 - **Novelty:** ADR-001 SQLite mechanics and ADR-013 feature migrations cannot authorize boot.
 - **Stability:** independent of engine, driver and onboarding; PostgreSQL is a proving adapter.
 - **Ownership:** Core owns logical rules; adapters own persistence; host setup owns boot proof.
@@ -49,12 +47,10 @@ lifecycle that requires an open database. Replacement must preserve Core history
 
 ### Selection and trust before Core opens
 
-SQLite remains bundled and selected by default. Independent Core owners and managed administrators may select an admitted adapter;
-ADR-174 teammates select the service, not its credentials. Storage packages are trusted infrastructure admitted before Core,
-independently of feature activation. Inert discovery, verification and compatibility checks may be reused; DB-backed activation cannot
-open its own DB. No generic pre-Core plugin runtime or ambient handle follows. Factories receive verified revision, destination and
-read-only credential resolution, not private bootstrap types or discovery powers. Their contract owns storage, probes, initialization
-and maintenance; exposing types grants none of those authorities. Setup selects exact artifacts through bounded inert non-secret fields.
+SQLite remains bundled and selected by default. Independent Core owners and managed administrators may select an admitted adapter. ADR-174 teammates select the service only.
+Storage packages receive independent infrastructure admission before Core opens. Inert discovery, verification and compatibility checks may be reused. Database-backed activation cannot open its own database.
+There is no generic pre-Core plugin runtime or ambient handle. Factories receive verified revision, destination and read-only credential resolution, not private bootstrap types or discovery powers.
+The contract owns storage, probes, initialization and maintenance. Merely exposing types grants none of those authorities. Setup selects exact artifacts through bounded inert non-secret fields.
 
 Host-owned bootstrap custody retains provider/contract, destination, credential references, expected store identity and bounded
 setup/maintenance intent, never application data, permissions or Jobs. The DB cannot attest its opener; credentials use an independent
@@ -64,23 +60,17 @@ Startup requires compatible selected artifact/namespace, never an empty SQLite f
 identity. Explicit operator intent, checksummed forward migration and canonical admission receipts govern selection. Interrupted
 publication retains exact intent, not older or arbitrary installed bytes. Only controlled restoration advances history.
 
-Personal maintenance excludes every runtime/command through initialization, shutdown and settlement; supervisor-only locking is
-insufficient. Managed maintenance retains ADR-174's independent operator, drain and transaction barrier. Only bounded native vector
-provisioning permits online preparation. Replacement requires maintenance/restart, never hot switching or feature disable/uninstall.
-These cooperative checks neither isolate administrators nor prove benign code or allow private Core imports. Initialization rejects
-foreign/incompatible namespaces under the cohosting rules below. Intent/receipt reconciliation joins DB initialization and boot
-publication; missing acknowledgement is not abort.
+Personal maintenance excludes all runtimes and commands through initialization, shutdown and settlement. A supervisor lock alone cannot do this. Managed maintenance retains ADR-174's independent operator, drain and transaction barrier.
+Only bounded native vector provisioning permits online preparation. Replacement requires maintenance and restart. Hot switching and feature disable or uninstall cannot replace storage.
+The cooperative checks do not isolate administrators, prove benign code or authorize private Core imports. Initialization rejects foreign or incompatible namespaces under the cohosting rules below.
+Intent and receipt reconciliation joins database initialization with boot publication. Missing acknowledgement leaves the outcome uncertain.
 
-The pre-public baseline cutover replaces five private migration histories with dependency-ordered final schemas, preserving tables,
-values, keys, indexes, guards and seeds. Native receipts and transactional or nontransactional DDL recovery retain their engine-owned
-rules. This one-time cutover admits fresh stores only; it does not rewrite applied receipts, upgrade old stores or restore old backups.
-Reset needs separate selection. Baselines become immutable; subsequent evolution uses checksummed forward migrations.
+The pre-public baseline cutover replaces five private migration histories with dependency-ordered final schemas, preserving tables, values, keys, indexes, guards and seeds. Native receipts and transactional or nontransactional DDL recovery retain their engine-owned rules.
+This one-time cutover admits fresh stores only. It does not rewrite applied receipts, upgrade old stores or restore old backups. Reset needs separate selection. Baselines become immutable and evolve through checksummed forward migrations.
 
-ADR-162 normal updates may delegate exact compatible admission for the same provider/destination/namespace/store. Before file
-replacement, bind old/verified candidate artifacts, forward scope, compatibility and recovery prerequisites. Maintenance exclusion and
-canonical receipts remain; success needs no extra confirmation or Resume. Changed destinations/providers,
-destructive/incompatible/unknown migration, missing maintenance authority or unavailable storage require guided recovery. No downgrade,
-restoration or uncertain replay is delegated.
+ADR-162 normal updates may delegate exact compatible admission for the same provider, destination, namespace and store. Before file replacement, bind the old and verified candidate artifacts, forward scope, compatibility and recovery prerequisites.
+Maintenance exclusion and canonical receipts remain. Success needs no extra confirmation or Resume. Changed destinations or providers, destructive, incompatible or unknown migrations, missing maintenance authority or unavailable storage require guided recovery.
+Delegation excludes downgrade, restoration and uncertain replay.
 
 ### Native-authenticated setup and boot credentials
 
@@ -317,13 +307,10 @@ The GUI offers inspection and explicit recovery from the retained operation.
 
 ### Same-deployment restoration
 
-Restore uses the same selected provider, destination and immutable store under ADR-174 maintenance or the personal native owner, without
-managed enrollment, transfer, cloning, downgrade or missing-tail recovery. A protected anchor outside both the selected database and
-restored home payload holds bounded restore custody, not business data; missing/conflicting state cannot be reconstructed from the
-candidate database. Capture requires settled work and exclusive maintenance. Typed ports provide native exclusion, coherent export and
-schema/archive validation. Capture referenced files and non-secret configuration separately; the manifest binds domains, exact
-selection/history and digests. Utility exit/home copies are insufficient. External plugin DBs, vaults and independent trust retain their
-declared separate scope.
+Restore uses the same selected provider, destination and immutable store under ADR-174 maintenance or the personal native owner. It excludes managed enrollment, transfer, cloning, downgrade and missing-tail recovery.
+A protected anchor outside both the selected database and restored home payload holds only bounded restore custody. Missing or conflicting anchor state cannot be reconstructed from the candidate database.
+Capture requires settled work and exclusive maintenance. Typed ports provide native exclusion, coherent export and schema/archive validation. Capture referenced files and non-secret configuration separately.
+The manifest binds domains, exact selection/history and digests. A utility exit or home copy cannot prove them. External plugin DBs, vaults and independent trust retain their declared separate scope.
 
 Restoration closes admission and binds backup, tail, target history and cutoff. Capture the complete current tail, including ADR-143
 deletion exclusions; unavailable tail keeps recovery closed. Review newer/unresolved work without declaring effects undone. Verify
@@ -376,10 +363,9 @@ PDFs, images, videos, uploads and generated bytes stay in a dedicated file store
 stay in the DB. A future separately selected remote store is possible, not implemented. File/DB effects still require reconciliation; no
 large-file BLOB or cloud implementation follows.
 
-Relational models use at least third normal form (3NF), with candidate keys, typed relationships, FKs, uniqueness and domain constraints
-equivalent across five engines. Serialized documents or key/value substitutes cannot hide entities. Immutable event envelopes, exact
-encodings and opaque values retain their contracts, not replace relational integrity. Events remain canonical; normalized projections
-remain rebuildable. Denormalization names canonical inputs and rebuild semantics. SQL custody transfers no feature behavior.
+Relational models use at least third normal form (3NF), with equivalent candidate keys, typed relationships, FKs, uniqueness and domain constraints across five engines. Serialized documents or key/value substitutes cannot hide entities.
+Immutable event envelopes, exact encodings and opaque values retain their contracts, not replace relational integrity. Events remain canonical; normalized projections remain rebuildable.
+Denormalization names canonical inputs and rebuild semantics. SQL custody transfers no feature behavior.
 
 ADR-121 Memory coordination uses OS shared/exclusive file locks, not independent SQLite databases. Provider-before-scope exclusion,
 private persistent identity, process-death release and post-wait admission apply. Files hold no corpus/permission state. Native corpus
@@ -399,8 +385,7 @@ independent trust custody; recognized restored history remains fenced.
 
 ### Package boundary and precedence
 
-The kernel owns neutral primitives, ports and rules; app composition selects providers. Native DB code stays in `branespace.data_layer`
-or admitted infrastructure, never kernel/surfaces/bootstrap. Bootstrap owns setup/binding/credentials, not integrations.
+The kernel owns neutral primitives, ports and rules. App composition selects providers. Native DB code belongs only in `branespace.data_layer` or admitted infrastructure. Bootstrap owns setup, binding and credentials and excludes integrations.
 
 - ADR-001 specifies plain SQL, `BEGIN IMMEDIATE` and atomic forward migrations for SQLite. Other adapters own checksummed forward migration and recovery without assuming DDL rollback.
 - ADR-002 keeps canonical events append-only. SQLite triggers remain valid. Each adapter enforces append-only and committed-prefix semantics.

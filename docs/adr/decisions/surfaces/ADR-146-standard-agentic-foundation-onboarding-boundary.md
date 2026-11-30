@@ -135,27 +135,19 @@ inspection failure receives no mutation, fallback, authority, or model effect.
 
 ## Context
 
-ADR-133 made model providers, the Agentic Engine, and local spatial semantics
-usable during first-run without restarting Core. It deliberately excluded
-Memory active-generation resolvers and computer-resource facets because those
-contributions need process-local mount and cleanup ownership. ADR-135 made a
-complete model, Memory, and computer selection durable, but onboarding did not
-create that standard sequential composition.
+ADR-133 made model providers, the Agentic Engine and local spatial semantics usable at first run
+without restarting Core. It excluded Memory active-generation resolvers and computer-resource facets, which require
+process-local mount and cleanup ownership. ADR-135 made the full model, Memory and computer selection
+durable, but onboarding did not create its standard sequential composition.
 
-The resulting product state is internally consistent but not acceptable: a
-user can finish onboarding, enter a goal that requires local computation or a
-physical effect, and receive a refusal because the normal first-run path did
-not install or mount the capabilities the shipped Agentic Engine was designed
-to use. Asking a first-time user to discover plugin topology, add a nested
-source root, configure Memory selectors, create a sequential profile, and
-restart Core exposes implementation mechanics as product setup.
+A first-time user could finish setup and still face refusals for local computation or physical effects.
+Using the shipped Engine required finding plugins, adding a nested source root, configuring Memory selectors,
+creating a sequential profile and restarting Core.
 
-The admission gate is met. The change affects activation, process-generation
-ownership, computer cleanup custody, standard durable configuration, and the
-meaning of onboarding readiness. Manual restart, eager startup activation,
-generic hot reload, and one closed monotonic foundation expansion are
-materially different choices. The participating first-party identities and
-their existing contracts are exact.
+The decision covers activation, process-generation ownership, computer cleanup custody, durable
+standard configuration and onboarding readiness. The alternatives include manual restart, eager
+startup activation, generic hot reload and one closed monotonic foundation expansion. Participating
+first-party identities and their existing contracts are exact.
 
 ## Decision
 
