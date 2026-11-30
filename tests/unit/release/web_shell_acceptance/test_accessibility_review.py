@@ -120,24 +120,34 @@ class SignedAccessibilityReviewTests(unittest.TestCase):
             )
 
     def test_repository_review_and_signature_templates_are_canonical_non_evidence(self) -> None:
-        template = (
-            _REPOSITORY_ROOT
-            / "docs/release/web-shell/0.1.0rc1-web-shell-accessibility-owner-review-template.json"
-        ).read_bytes()
+        templates = _REPOSITORY_ROOT / "docs/release/web-shell"
         signature = (
-            _REPOSITORY_ROOT
-            / "docs/release/web-shell/0.1.0rc1-web-shell-accessibility-owner-review-signature-template.sig"
+            templates / "0.1.0rc1-web-shell-accessibility-owner-review-signature-template.sig"
         ).read_bytes()
-        self.assertEqual(template, canonical_json_bytes(json.loads(template)))
         self.assertEqual(signature, b"UNASSIGNED\n")
-        with self.assertRaises(WebShellAcceptanceError):
-            validate_signed_accessibility_owner_review_bytes(
-                template,
-                signature,
-                expected_coordinates=_coordinates(),
-                trust_anchor=self._anchor,
-                now=_NOW,
-            )
+        for version, mac_build, safari_build in (
+            ("0.1.0rc1", "25F84", "21624.2.5.11.8"),
+            ("0.1.0", "26A434", "22625.1.29.11.28"),
+        ):
+            with self.subTest(version=version):
+                template = (
+                    templates / f"{version}-web-shell-accessibility-owner-review-template.json"
+                ).read_bytes()
+                draft = json.loads(template)
+                self.assertEqual(template, canonical_json_bytes(draft))
+                coordinates = draft["coordinates"]
+                self.assertEqual(coordinates["operating_system_build"], mac_build)
+                self.assertEqual(coordinates["safari_build"], safari_build)
+                for run in draft["probe_runs"].values():
+                    self.assertEqual(run["coordinates"], coordinates)
+                with self.assertRaises(WebShellAcceptanceError):
+                    validate_signed_accessibility_owner_review_bytes(
+                        template,
+                        signature,
+                        expected_coordinates=coordinates,
+                        trust_anchor=self._anchor,
+                        now=_NOW,
+                    )
 
     def test_detached_signature_rejects_content_namespace_and_key_drift(self) -> None:
         coordinates = _coordinates()
@@ -424,11 +434,11 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
             )
         }
         safari = SimpleNamespace(
-            safari_version="26.5.2",
-            safari_build="21624.2.5.11.8",
+            safari_version="27.0.1",
+            safari_build="22625.1.29.11.28",
             safari_bundle_identifier="com.apple.Safari",
             safari_executable_sha256=_digest(b"Safari"),
-            safaridriver_version="safaridriver 21624.2.5.11.8",
+            safaridriver_version="safaridriver 22625.1.29.11.28",
             safaridriver_binary_sha256=_digest(b"safaridriver"),
             safaridriver_version_output_sha256=_digest(b"version output"),
             safari_info_plist_sha256=_digest(b"Info.plist"),
@@ -696,13 +706,13 @@ def _observations(motion_mode: str) -> dict[str, str]:
 def _coordinates() -> dict[str, str]:
     constants = {
         "operating_system": "macos",
-        "operating_system_version": "26.5.2",
-        "operating_system_build": "25F84",
+        "operating_system_version": "27.0.1",
+        "operating_system_build": "26A434",
         "architecture": "arm64",
-        "safari_version": "26.5.2",
-        "safari_build": "21624.2.5.11.8",
+        "safari_version": "27.0.1",
+        "safari_build": "22625.1.29.11.28",
         "safari_bundle_identifier": "com.apple.Safari",
-        "safaridriver_version": "safaridriver 21624.2.5.11.8",
+        "safaridriver_version": "safaridriver 22625.1.29.11.28",
     }
     return {
         name: constants.get(name, _digest(name.encode("ascii")))

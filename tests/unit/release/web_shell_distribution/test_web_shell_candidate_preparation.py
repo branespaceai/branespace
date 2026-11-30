@@ -152,8 +152,8 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
                 _source_repository=fixture.source_repository,
                 _project_legal_policy=fixture.project_legal_policy,
                 _safari_coordinates=_coordinates(
-                    safari_version="26.5.2",
-                    safari_build="21624.2.5.11.8",
+                    safari_version="27.0.1",
+                    safari_build="22625.1.29.11.28",
                 ),
                 _validate_host=False,
             )
@@ -214,8 +214,8 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
                     _source_repository=fixture.source_repository,
                     _project_legal_policy=fixture.project_legal_policy,
                     _safari_coordinates=_coordinates(
-                        safari_version="26.5.2",
-                        safari_build="21624.2.5.11.8",
+                        safari_version="27.0.1",
+                        safari_build="22625.1.29.11.28",
                     ),
                     _validate_host=False,
                 )
@@ -291,8 +291,8 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
                     _source_repository=fixture.source_repository,
                     _project_legal_policy=fixture.project_legal_policy,
                     _safari_coordinates=_coordinates(
-                        safari_version="26.5.2",
-                        safari_build="21624.2.5.11.8",
+                        safari_version="27.0.1",
+                        safari_build="22625.1.29.11.28",
                     ),
                     _validate_host=False,
                 )

@@ -387,17 +387,17 @@ def _result_fixture() -> dict[str, object]:
         },
         "host": {
             "operating_system": "macos",
-            "operating_system_version": "26.5.2",
-            "operating_system_build": "25F84",
+            "operating_system_version": "27.0.1",
+            "operating_system_build": "26A434",
             "architecture": "arm64",
             "safari": {
                 "product": "Safari",
                 "channel": "stable",
-                "version": "26.5.2",
-                "build": "21624.2.5.11.8",
+                "version": "27.0.1",
+                "build": "22625.1.29.11.28",
                 "bundle_identifier": "com.apple.Safari",
                 "safari_executable_sha256": DIGEST,
-                "safaridriver_version": "26.5.2",
+                "safaridriver_version": "27.0.1",
                 "safaridriver_binary_sha256": DIGEST,
                 "safaridriver_version_output_sha256": DIGEST,
                 "safari_info_plist_sha256": DIGEST,
@@ -543,11 +543,11 @@ def _rollback_input_bytes() -> dict[str, bytes]:
 
 def _compatibility_closeout_context() -> SimpleNamespace:
     safari = SimpleNamespace(
-        safari_version="26.5.2",
-        safari_build="21624.2.5.11.8",
+        safari_version="27.0.1",
+        safari_build="22625.1.29.11.28",
         safari_bundle_identifier="com.apple.Safari",
         safari_executable_sha256=DIGEST,
-        safaridriver_version="Included with Safari 26.5.2",
+        safaridriver_version="Included with Safari 27.0.1",
         safaridriver_binary_sha256=DIGEST,
         safaridriver_version_output_sha256=DIGEST,
         safari_info_plist_sha256=DIGEST,
