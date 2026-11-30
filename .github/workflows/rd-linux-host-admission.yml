@@ -1,0 +1,31 @@
+name: Native Linux host admission probe (R&D)
+
+on:
+  push:
+    branches:
+      - codex/rd-linux-host-admission-20261130
+    paths:
+      - .github/workflows/rd-linux-host-admission.yml
+      - .github/diagnostics/linux-host-admission/**
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    name: Native process and current admission on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - name: Observe actual native host without privileges or application effects
+        run: python -I -S -B .github/diagnostics/linux-host-admission/probe.py

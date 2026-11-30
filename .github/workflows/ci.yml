@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - "codex/**"
+      - "!codex/rd-linux-host-admission-20261130"
   workflow_dispatch:
     inputs:
       extended_regression:
