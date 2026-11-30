@@ -13,6 +13,9 @@ rpm -q --qf 'CENTOS_VENDOR_FIREFOX %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' fire
 stage=/opt/brane-qa
 install -d -m 755 "$stage/source" "$stage/bin"
 tar -xzf "$seed/product.tgz" --no-same-owner -C "$stage/source"
-tar -xzf "$seed/runtime.tgz" --no-same-owner -C "$stage"
 install -m 0755 "$seed/geckodriver" "$stage/bin/geckodriver"
-runuser -u braneqa -- "$stage/runtime/bin/python3.14" -I -S -B "$seed/observe.py"
+# The packaged interpreter intentionally uses private directory permissions.
+user_stage=/home/braneqa/observation
+install -d -m 0700 -o braneqa -g braneqa "$user_stage"
+runuser -u braneqa -- tar -xzf "$seed/runtime.tgz" --no-same-owner -C "$user_stage"
+runuser -u braneqa -- "$user_stage/runtime/bin/python3.14" -I -S -B "$seed/observe.py"
