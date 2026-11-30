@@ -1,0 +1,3 @@
+instance-id: branespace-centos-browser-010
+local-hostname: brane-qa
+dsmode: local

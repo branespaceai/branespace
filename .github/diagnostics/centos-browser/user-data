@@ -1,0 +1,24 @@
+#cloud-config
+manage_etc_hosts: false
+ssh_pwauth: false
+disable_root: true
+ssh_deletekeys: false
+ssh_genkeytypes: []
+users:
+  - name: braneqa
+    lock_passwd: true
+    shell: /bin/bash
+runcmd:
+  - |
+    set -u
+    mkdir -p /mnt/braneq
+    seed=$(blkid -L cidata || blkid -L CIDATA)
+    mount -o ro "$seed" /mnt/braneq
+    if [ -e /dev/hvc0 ]; then console=/dev/hvc0; else console=/dev/ttyS0; fi
+    systemctl mask --runtime --now "serial-getty@${console##*/}.service" >/dev/null 2>&1 || true
+    rc=0
+    /bin/bash /mnt/braneq/guest-root.sh >/run/brane-result 2>&1 || rc=$?
+    tail -50 /run/brane-result >"$console"
+    echo "CENTOS_OBSERVATION_EXIT $rc" >"$console"
+    sync
+    systemctl poweroff --no-block

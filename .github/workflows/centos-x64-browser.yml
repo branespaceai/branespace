@@ -1,0 +1,35 @@
+name: CentOS Stream 10 x64 vendor Firefox
+on:
+  push:
+    branches: [codex/rd-centos10-x64-browser-010]
+permissions:
+  contents: read
+jobs:
+  centos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: observer
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 547651f1fb5b4339e94a157d846c549d11f8f4ad
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - name: Install native virtualization utilities
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 qemu-utils ovmf genisoimage acl
+      - name: Boot the verified distribution and measure its browser
+        run: bash observer/.github/diagnostics/centos-browser/host.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: centos-stream-10-x86_64-host-and-browser
+          path: results/*.json
+          if-no-files-found: error
+          retention-days: 7
