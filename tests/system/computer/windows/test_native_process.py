@@ -22,7 +22,7 @@ class WindowsProcessTests(unittest.TestCase):
                 "b=socket.socket(fileno=int(sys.argv[2])); "
                 "a.sendall(b'ready'); "
                 "x=b.recv(1); a.sendall(x); "
-                "a.close(); b.close(); sys.exit(23)"
+                "a.shutdown(socket.SHUT_WR); a.close(); b.close(); sys.exit(23)"
             )
             receipt = create_worker(
                 (

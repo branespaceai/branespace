@@ -363,3 +363,32 @@ class RegistryAcquisitionTests(unittest.TestCase):
             self.acquire()
         with self.provider.session(readonly=True) as session:
             self.assertIsNone(session.lifecycle.get(PLUGIN))
+
+    def test_signed_package_requires_the_declared_host_architecture(self):
+        self.trust()
+        compatibility = self.repository.release["compatibility"]
+        compatibility["architectures"] = ["x86_64"]
+        self.repository.publish(version=2)
+        with (
+            patch("platform.machine", return_value="ARM64"),
+            self.assertRaises(AcquisitionRejected),
+        ):
+            self.acquire()
+
+        compatibility["architectures"] = ["arm64"]
+        self.repository.publish(version=3)
+        for machine in ("AMD64", "x86_64", "unknown"):
+            with (
+                self.subTest(machine=machine),
+                patch("platform.machine", return_value=machine),
+                self.assertRaises(AcquisitionRejected),
+            ):
+                self.acquire()
+        self.assertFalse(any("/packages/" in path for path in self.repository.requests))
+        with self.provider.session(readonly=True) as session:
+            self.assertIsNone(session.lifecycle.get(PLUGIN))
+
+        with patch("platform.machine", return_value="ARM64"):
+            installed = self.acquire()
+        self.assertEqual(installed["state"], "installed")
+        self.assertFalse(installed["activation_changed"])

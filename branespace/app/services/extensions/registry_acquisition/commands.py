@@ -207,9 +207,8 @@ def trust_acquisition(
 
 def _compatible(release):
     value = release["compatibility"]
-    architecture = {"aarch64": "arm64", "AMD64": "x86_64"}.get(
-        platform.machine(), platform.machine()
-    )
+    machine = platform.machine()
+    architecture = {"aarch64": "arm64", "ARM64": "arm64", "AMD64": "x86_64"}.get(machine, machine)
     if (
         value["coreVersion"] != __version__
         or value["python"] != f"{sys.version_info.major}.{sys.version_info.minor}"
