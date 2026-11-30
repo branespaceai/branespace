@@ -1,28 +1,28 @@
 {
-  "artifact_name": "windows-native-inputs-249d18b61ee157f4c7580d826f865206230321c6-1",
+  "artifact_name": "windows-native-inputs-216a96454f8119005dad715a0baad2e9fac2d4c5-1",
   "entries": {
     "Branespace.exe": {
-      "bytes": 209768,
-      "sha256": "1af270b9ffefadf65a181c55ba2b5775de0ad48cb80f14dc2c742d430f47388f",
-      "unsigned_sha256": "b5aa43f2ed56432c8969f1924618014f663fd48becd602b78240b30ef7c31d9a"
+      "bytes": 212240,
+      "sha256": "efebaa964254c57aa743d24324e0b6673d79701dbebcfcb8ccc84816823d9d14",
+      "unsigned_sha256": "8b29e8e6f91fef3b86d65533cb6223cbb5409454f7628414e89a71560b4c9354"
     },
     "BranespaceInstaller.exe": {
-      "bytes": 296808,
-      "sha256": "d42c514d959d0668c6944a324b5fe27f120704330477a7775355f3c75d7ab132",
-      "unsigned_sha256": "041a8d728a66181fa867f5036f4b2906c10b08abd623f9818bf070fcf4fe4161"
+      "bytes": 298256,
+      "sha256": "5a5ee6da71cba937f73819a2ce416699a4a6caa1d70d648c8c44a9dbac9c0237",
+      "unsigned_sha256": "482ceece4d4a96bc336c163ef70c27fe1cc507c4cfaf5ce69fa510c2cfe1de5e"
     },
     "BranespaceService.exe": {
-      "bytes": 154472,
-      "sha256": "55026d331e10b3b3f007a4a9f997a3ddeb7cceeeb1ca633948a386a65983b174",
-      "unsigned_sha256": "45c134e5083f9ab2b99376dc775851e8ef2e9915ef37fed8342f66e85285f704"
+      "bytes": 156432,
+      "sha256": "bbdd2b10ae2fbaf546c769f465b9c74c3830e3dc2e2c5ac8153eed80f516aa44",
+      "unsigned_sha256": "c9cff0e3f2f93169792c7825db306e840e8eb32041d19fab7e3592b7c71954f8"
     }
   },
   "publication_eligible": false,
   "qualified": false,
-  "run_id": 40084818742,
+  "run_id": 46463544981,
   "schema": "branespace.windows_signed_entries.v1",
   "signer_sha256": "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af",
-  "source_revision": "249d18b61ee157f4c7580d826f865206230321c6",
+  "source_revision": "216a96454f8119005dad715a0baad2e9fac2d4c5",
   "sources_lf_sha256": {
     "custody/application_files.c": "7a51666e7b1b2af046c9a4b51b676b9c2c3e06d08d0dc1288d56ae0314a2693f",
     "custody/application_files.h": "d48860840b564a1782349fe1c1af749698f6baae549b07ea4900a2314e4e561d",
@@ -46,11 +46,11 @@
     "installation/extract.ps1": "288482dc7215b4d4c4970beed57c9b1b3a5f08d4686bea0e0eed3a27c4930a37",
     "installation/extract.rc": "e63e9fc72c94e97c35096ce2517fcafc3501218351546f4c221f61a260afb1f0",
     "installation/owner_group.c": "f61b240329427f3891db5aace6e5b805f27a819de2e09847b752fe2afde620bf",
-    "installation/owner_inspection.c": "e6995db00f571b01b92b13a3d6e9e804da2e4c272c7a220f57e9450c065df5f3",
+    "installation/owner_inspection.c": "0e2f6876cf3ff11e945c20ec9bd419a0521b23059fdd75ec63f3eb082a3f0e26",
     "installation/owner_inspection.h": "49ecdacd73a4242220843743a58be5eae46a09fffc3bbb5026eb1763e38a3297",
-    "installation/owner_launch.c": "c2619a02c9237a4d59627f23c838db45cd2dd71cb8a8b1da41f444e3996e1bff",
-    "installation/owner_launch.h": "1a38a5be93adef819b92cb49c25d708458e6927d2cbcf2c32ee6efaab4e521b0",
-    "installation/owner_preparation.c": "86d29ed36270863e80a1cfca7d6d0b9a2f8546671517c8b41cb3aae0bcc9f9b4",
+    "installation/owner_launch.c": "b479106c6dbb7d8cabed15e75da75201521cfe441405bca2541b1dc99b054b93",
+    "installation/owner_launch.h": "d2327047d98c31b142e5d125e0c0b957e9396793e2f8b124ed415e340e72d2b2",
+    "installation/owner_preparation.c": "a2e32bf1ade5a0e2c99743fb29a7afbdde6285465d78b2e9b0dd5e4b5a3a6a40",
     "installation/owner_preparation.h": "d42db3f856c8d00a866923d2276852f15508e5fa04d6f263df21f0c087d3a0bf",
     "installation/payload.c": "8340be108bc0a46aba5aaf9d516983a088e2c6a6389331bcb7f98f5dfb9a6150",
     "installation/payload.h": "be72d697ed6d10f12c24fba198f0106100c88b37cfc2d93124408c67d9dd6440",
