@@ -28,10 +28,10 @@ CORE_VERSION: Final = load_source_version_literal()
 QUALIFIED_PYTHON: Final = (3, 14, 5)
 QUALIFIED_PLATFORM: Final = "darwin"
 QUALIFIED_MACHINE: Final = "arm64"
-QUALIFIED_MACOS_VERSION: Final = "26.5.2"
-QUALIFIED_MACOS_BUILD: Final = "25F84"
-# 2026-08-06T00:00:00Z, the fixed 0.1.0rc1 source archive timestamp.
-SOURCE_DATE_EPOCH: Final = 1_785_974_400
+QUALIFIED_MACOS_VERSION: Final = "27.0.1"
+QUALIFIED_MACOS_BUILD: Final = "26A434"
+# Midnight UTC on the 0.1.0 release freeze date.
+SOURCE_DATE_EPOCH: Final = 1_795_996_800
 CONSOLE_ENTRY_POINTS: Final = {
     "branespace": "branespace.app.cli.main:main",
 }
@@ -91,11 +91,12 @@ SERVER_CLEAN_SHUTDOWN_MARKERS: Final = (
     "Finished server process",
 )
 
-SERVER_LOCK: Final = REPOSITORY_ROOT / "docs/release/locks/pylock.server-macos-arm64-py314.toml"
-DEV_LOCK: Final = REPOSITORY_ROOT / "docs/release/locks/pylock.dev-macos-arm64-py314.toml"
-SERVER_LOCK_SHA256: Final = "ed03974eb1f183800c82367cf45f3a48c7ef5a4eb4d45917d84448be6208a6c4"
-DEV_LOCK_SHA256: Final = "143c76369203ec476f824eb9be92d9a1ffda243e3753cf19e75a9e7541c365a9"
-
+SERVER_LOCK: Final = (
+    REPOSITORY_ROOT / "docs/release/locks/0.1.0/pylock.server-macos-arm64-py314.toml"
+)
+DEV_LOCK: Final = REPOSITORY_ROOT / "docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml"
+SERVER_LOCK_SHA256: Final = "f707c876f1b42257c43374267c9dc048334b89424a0ac6700884db878dee3e69"
+DEV_LOCK_SHA256: Final = "b722c18a577d2f0cfde691d16a1bad17bda00e8d987f57619e031e77c3b2bcb3"
 SERVER_LOCKED_VERSIONS: Final = {
     "annotated-doc": "0.0.4",
     "annotated-types": "0.7.0",
@@ -106,33 +107,57 @@ SERVER_LOCKED_VERSIONS: Final = {
     "fastapi": "0.136.3",
     "h11": "0.16.0",
     "idna": "3.18",
+    "pillow": "12.3.0",
     "pycparser": "3.0",
     "pydantic": "2.13.4",
     "pydantic-core": "2.46.4",
+    "pyyaml": "6.0.4",
+    "securesystemslib": "1.5.1",
     "starlette": "1.2.1",
+    "tuf": "7.0.1",
     "typing-extensions": "4.15.0",
     "typing-inspection": "0.4.2",
+    "urllib3": "2.8.0",
     "uvicorn": "0.49.0",
 }
 DEV_LOCKED_VERSIONS: Final = {
     **SERVER_LOCKED_VERSIONS,
+    "authlib": "1.8.0",
     "build": "1.5.0",
     "certifi": "2026.5.20",
     "httpcore": "1.0.9",
     "httpcore2": "2.3.0",
     "httpx": "0.28.1",
     "httpx2": "2.3.0",
+    "joserfc": "1.7.5",
+    "numkong": "7.8.7",
+    "numpy": "2.5.2",
+    "oracledb": "26.0.1",
     "packaging": "26.3",
+    "psycopg": "3.3.6",
+    "psycopg-binary": "3.3.6",
+    "pymysql": "1.2.3",
+    "pyodbc": "5.3.0",
     "pyproject-hooks": "1.2.0",
     "ruff": "0.15.16",
     "setuptools": "83.0.0",
+    "tqdm": "4.70.1",
     "truststore": "0.10.4",
+    "usearch": "2.26.2",
 }
 PLATFORM_WHEELS: Final = {
     "cffi": "macosx_11_0_arm64",
     "cryptography": "macosx_10_9_universal2",
+    "numkong": "macosx_11_0_arm64",
+    "numpy": "macosx_14_0_arm64",
+    "oracledb": "macosx_10_15_universal2",
+    "pillow": "macosx_11_0_arm64",
+    "psycopg-binary": "macosx_11_0_arm64",
     "pydantic-core": "macosx_11_0_arm64",
+    "pyodbc": "macosx_11_0_arm64",
+    "pyyaml": "macosx_11_0_arm64",
     "ruff": "macosx_11_0_arm64",
+    "usearch": "macosx_11_0_arm64",
 }
 # Source/package metadata expectations. These declarations do not qualify a
 # dependency closure: the frozen locks retain their independent gate.
@@ -231,7 +256,7 @@ EXPECTED_BLANK_STATUS_CHECKS: Final = {
     "active capability providers": "0 active providers",
 }
 SHA256_PATTERN: Final = re.compile(r"[0-9a-f]{64}")
-VERSION_PATTERN: Final = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:a|b|rc)[0-9]+")
+VERSION_PATTERN: Final = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?")
 GIT_COMMIT_PATTERN: Final = re.compile(r"[0-9a-f]{40}")
 
 

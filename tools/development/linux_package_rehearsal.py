@@ -49,7 +49,7 @@ def prepare_context(root: Path, manager: str, destination: Path) -> None:
     """No repository metadata, arbitrary working files, keys or homes enter build context."""
     project = tomllib.loads((root / "pyproject.toml").read_text())
     lock = tomllib.loads(
-        (root / "docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text()
+        (root / "docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text()
     )
     recipe = (root / "tools/development" / f"linux-package-{manager}.Dockerfile").read_bytes()
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)

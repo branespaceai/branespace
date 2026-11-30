@@ -359,8 +359,8 @@ def _verify_dependency_lock_sources(
 ) -> None:
     records = _mapping(lock["dependency_locks"], label="dependency_locks")
     sources = {
-        "server_macos_arm64_py314": "docs/release/locks/pylock.server-macos-arm64-py314.toml",
-        "dev_macos_arm64_py314": "docs/release/locks/pylock.dev-macos-arm64-py314.toml",
+        "server_macos_arm64_py314": "docs/release/locks/0.1.0/pylock.server-macos-arm64-py314.toml",
+        "dev_macos_arm64_py314": "docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml",
     }
     for role, source in sources.items():
         record = _mapping(records[role], label=f"dependency_locks.{role}")
@@ -541,8 +541,8 @@ def _stage_dependency_locks(
 ) -> None:
     records = _mapping(lock["dependency_locks"], label="dependency_locks")
     sources = {
-        "server_macos_arm64_py314": "docs/release/locks/pylock.server-macos-arm64-py314.toml",
-        "dev_macos_arm64_py314": "docs/release/locks/pylock.dev-macos-arm64-py314.toml",
+        "server_macos_arm64_py314": "docs/release/locks/0.1.0/pylock.server-macos-arm64-py314.toml",
+        "dev_macos_arm64_py314": "docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml",
     }
     for role, source_relative in sources.items():
         contents = _read_pinned_file(core, PurePosixPath(source_relative))

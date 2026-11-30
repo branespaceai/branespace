@@ -22,11 +22,11 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
 
     def test_build_context_contains_only_declared_dependency_inputs(self):
         (self.root / "tools/development").mkdir(parents=True)
-        (self.root / "docs/release/locks").mkdir(parents=True)
+        (self.root / "docs/release/locks/0.1.0").mkdir(parents=True)
         (self.root / "pyproject.toml").write_text(
             '[project.optional-dependencies]\nserver=["fastapi"]\n'
         )
-        (self.root / "docs/release/locks/pylock.dev-macos-arm64-py314.toml").write_text(
+        (self.root / "docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").write_text(
             '[[packages]]\nname="fastapi"\nversion="1.2.3"\n'
         )
         (self.root / "tools/development/linux-package-apt.Dockerfile").write_text("FROM fixture\n")

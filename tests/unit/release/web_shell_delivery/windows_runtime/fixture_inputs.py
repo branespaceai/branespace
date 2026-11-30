@@ -31,7 +31,7 @@ def prepare(
     root.mkdir()
     repository = Path(__file__).resolve().parents[5]
     development = tomllib.loads(
-        (repository / "docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text()
+        (repository / "docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text()
     )
     constraints = root / "constraints.txt"
     constraints.write_text(

@@ -334,24 +334,24 @@ class ReleaseToolTests(unittest.TestCase):
             patch.object(
                 inputs.platform,
                 "mac_ver",
-                return_value=("26.5.1", ("", "", ""), "arm64"),
+                return_value=("26.5.2", ("", "", ""), "arm64"),
             ),
-            patch.object(inputs, "_macos_build_version", return_value="25F83"),
+            patch.object(inputs, "_macos_build_version", return_value="25F84"),
             self.assertRaises(release.ReleaseValidationError) as raised,
         ):
             inputs.validate_qualified_host()
 
+        self.assertIn("macOS 27.0.1 build 26A434", str(raised.exception))
         self.assertIn("macOS 26.5.2 build 25F84", str(raised.exception))
-        self.assertIn("macOS 26.5.1 build 25F83", str(raised.exception))
 
     def test_qualified_host_accepts_the_exact_recorded_coordinates(self) -> None:
         with (
             patch.object(
                 inputs.platform,
                 "mac_ver",
-                return_value=("26.5.2", ("", "", ""), "arm64"),
+                return_value=("27.0.1", ("", "", ""), "arm64"),
             ),
-            patch.object(inputs, "_macos_build_version", return_value="25F84"),
+            patch.object(inputs, "_macos_build_version", return_value="26A434"),
         ):
             inputs.validate_qualified_host()
 

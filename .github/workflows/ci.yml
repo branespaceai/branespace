@@ -176,7 +176,7 @@ jobs:
           import tomllib
           from pathlib import Path
 
-          lock = tomllib.loads(Path("docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text())
+          lock = tomllib.loads(Path("docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text())
           constraints = Path(os.environ["RUNNER_TEMP"]) / "owner-retirement-constraints.txt"
           constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
           PYTHON
@@ -359,7 +359,7 @@ jobs:
           import tomllib
           from pathlib import Path
 
-          lock = tomllib.loads(Path("docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text())
+          lock = tomllib.loads(Path("docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text())
           constraints = Path(os.environ["RUNNER_TEMP"]) / "owner-preflight-constraints.txt"
           constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
           PYTHON
@@ -549,7 +549,7 @@ jobs:
           assert sys.platform == "win32", sys.platform
           assert platform.machine() == "AMD64", platform.machine()
           assert sys.version_info[:3] == (3, 14, 5), sys.version
-          lock = tomllib.loads(Path("docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text())
+          lock = tomllib.loads(Path("docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text())
           # Reuse versions, not macOS wheels. This is an unqualified test environment.
           constraints = Path(os.environ["RUNNER_TEMP"]) / "native-test-constraints.txt"
           constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
@@ -722,7 +722,7 @@ jobs:
           expected_machine = {"arm64": "arm64", "x64": "x86_64"}[os.environ["TEST_ARCHITECTURE"]]
           assert platform.machine() == expected_machine, platform.machine()
           assert sys.version_info[:3] == (3, 14, 5), sys.version
-          lock = tomllib.loads(Path("docs/release/locks/pylock.dev-macos-arm64-py314.toml").read_text())
+          lock = tomllib.loads(Path("docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text())
           # Versions only: the ephemeral runner uses its own native wheels.
           constraints = Path(os.environ["RUNNER_TEMP"]) / "native-test-constraints.txt"
           constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
@@ -823,7 +823,7 @@ jobs:
           python -m pip install
           --no-deps
           --only-binary=:all:
-          -r docs/release/locks/pylock.dev-macos-arm64-py314.toml
+          -r docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml
 
       - name: Install Core without resolving dependencies
         run: python -m pip install --no-deps --no-build-isolation -e .
