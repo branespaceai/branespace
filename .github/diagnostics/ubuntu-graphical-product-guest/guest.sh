@@ -45,9 +45,15 @@ PY
     echo "NATIVE_ACTUAL_DESKTOP_PACKAGE_RELEASE"
     /usr/bin/python3 -I -B - <<'PYREAD'
 import json,pathlib
-r=json.loads(pathlib.Path('/mnt/braneq/transfer/research.json').read_text())
-keys=('version','source_core','source_plugins','application_sha256','package_sha256','core_wheel_sha256','release_qualified')
-print({k:r[k] for k in keys if k in r})
+root=pathlib.Path('/mnt/braneq')
+selected=json.loads((root/'selected-feed.json').read_bytes())
+receipt=json.loads((root/'transfer/independent-ubuntu-feed.json').read_bytes())
+package=json.loads((root/'transfer/noble-apt.json').read_bytes())
+assert receipt['source_core']==selected['core'] and receipt['source_plugins']==selected['plugins']
+assert receipt['apt_download_sha256']==package['package_sha256']==selected['debSha256']
+assert package['wheel_sha256']==selected['wheelSha256']
+assert receipt['gpgv_valid_fingerprint']==selected['testFingerprint'] and receipt['published'] is False
+print('FROZEN_GUI_FEED',json.dumps({key:selected[key] for key in ('core','plugins','wheelSha256','debSha256','feedSha256','testFingerprint')},sort_keys=True))
 PYREAD
     timeout 25 snap wait system seed.loaded
     snap list firefox

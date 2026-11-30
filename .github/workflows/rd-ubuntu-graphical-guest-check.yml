@@ -1,40 +1,48 @@
-name: Exercise the signed Ubuntu package in GNOME (R&D)
+name: Rehearse frozen Ubuntu package in GNOME and Firefox
 on:
   push:
     branches:
-      - codex/rd-centos-stream-guest-20261130
+      - codex/rd-ubuntu-frozen-gnome-20261130
     paths:
-      - .github/diagnostics/ubuntu-graphical-guest-retry.request
+      - .github/diagnostics/ubuntu-graphical-product-guest/selected-feed.json
+      - .github/workflows/rd-ubuntu-graphical-guest-check.yml
 permissions:
   contents: read
-  actions: read
 jobs:
   whole-desktop:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 17
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/diagnostics/ubuntu-graphical-product-guest
+            .github/diagnostics/ubuntu-installed-package
+            .github/diagnostics/ubuntu-desktop-guest
+            .github/diagnostics/distro-guest
+      - name: Fetch and authenticate the single private test asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cfg=.github/diagnostics/ubuntu-graphical-product-guest/selected-feed.json
+          asset=$(jq -er '.assetId|select(type=="number" and .>0)' "$cfg")
+          digest=$(jq -er '.feedSha256|select(test("^[a-f0-9]{64}$"))' "$cfg")
+          feed="$RUNNER_TEMP/rd-ubuntu-desktop-feed.tgz"
+          gh api "/repos/branespaceai/branespace/releases/assets/$asset" --header 'Accept: application/octet-stream' > "$feed"
+          printf '%s  %s\n' "$digest" "$feed" | sha256sum --strict -c -
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         with:
           python-version: "3.14.8"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          github-token: ${{ github.token }}
-          run-id: "46495275305"
-          artifact-ids: "15414965385"
-          digest-mismatch: error
-          path: ${{ runner.temp }}/graphical-apt
-      - name: Install signed Ubuntu virtualization and image-inspection tools
+      - name: Install Ubuntu virtualization and image-inspection tools
         run: |
           sudo apt-get -qq update
           sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
-      - name: Install and open the real desktop, choose storage, pair, stop and reopen
-        env:
-          EXPECTED_GUI_FEED_SHA: 9f41d4158d787905395088727bc80f50b4f4d3775d842bf9e8984b5486416120
+      - name: Set up, pair Firefox, stop, and reopen through the installed GNOME launcher
         run: |
           set -euo pipefail
-          feed=$(find "$RUNNER_TEMP/graphical-apt" -type f -name ubuntu-noble-graphical-feed.tgz)
-          test -f "$feed"
-          bash .github/diagnostics/ubuntu-graphical-product-guest/runner.sh "$feed" "$EXPECTED_GUI_FEED_SHA"
+          cfg=.github/diagnostics/ubuntu-graphical-product-guest/selected-feed.json
+          digest=$(jq -er '.feedSha256' "$cfg")
+          bash .github/diagnostics/ubuntu-graphical-product-guest/runner.sh "$RUNNER_TEMP/rd-ubuntu-desktop-feed.tgz" "$digest"

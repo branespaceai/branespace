@@ -1,0 +1,31 @@
+{
+  "assetId": 814791900,
+  "core": "c37ade4223ad5e30bd1bbbf1345feabdb13693c8",
+  "debSha256": "286f6867287aedf49408e09f5e0b594e4f185f9e2ed7cc7442c346ddba692c9a",
+  "exportReceiptSha256": "40e619519a5bfb91df3d9958873f822b1df2c490d4d6f6e4c32bd2909d233838",
+  "feedSha256": "a7b8a1584cd2d7c2aa0b83cc14ada05beb4939a53b0c40e7b2a8c609083c84c4",
+  "independentSha256": "f2d556adb2ff4033284289abcb1b88fdba49d036447c03282293f9c1cb62b5ab",
+  "members": {
+    "before-local-signing.json": "e6b83f7bb227b732bbcf9fb558486bd9d13655947f3b210491c88b9447a079ab",
+    "compatibility-lock.json": "fc584c7619806a1bc91559e9e1a8e8e5a1c6dbb9957ee3704e74223a504a37b7",
+    "distribution.json": "57dc29bb0193c01e4bc782984188e6ffe1d70760062ea9afe2d18d94300f719e",
+    "independent-ubuntu-feed.json": "f2d556adb2ff4033284289abcb1b88fdba49d036447c03282293f9c1cb62b5ab",
+    "install.sh": "e8b223c4b63f2be0146b75e25ca0c70081bb24cc115f46d1df89fcd05b269ec2",
+    "noble-apt.json": "966b51c32fe6fe37ebcafb68be18696e9e9e45cc6f1e2e668870c018f06a172c",
+    "public/production/application-key.asc": "3320f2a69fbdf0b3c25c7780d70fa0aa28c6ed166b0a6ec5db3c6b39b18af149",
+    "public/production/apt/ubuntu/24.04/x86_64/dists/production/InRelease": "3b2f82cf742ce51251b44d532e9925584d6caf0f3b9313923d0f1c3f0948efdc",
+    "public/production/apt/ubuntu/24.04/x86_64/dists/production/Release": "cc70ac0ff1c1fb67c2439b1504ab6ac29b8acf288b0e9a24c1c29296d8ab262c",
+    "public/production/apt/ubuntu/24.04/x86_64/dists/production/main/binary-amd64/Packages": "57b71a67dbfa056b17b9434225724c072588bdb5ab4f8aa27eff652010c7a740",
+    "public/production/apt/ubuntu/24.04/x86_64/dists/production/main/binary-amd64/Packages.gz": "21cc2ef8d8b904ff5cd158ad0326b7c05b810326ebe32853bd1826cc4d2eaeda",
+    "public/production/apt/ubuntu/24.04/x86_64/dists/production/main/binary-amd64/by-hash/SHA256/21cc2ef8d8b904ff5cd158ad0326b7c05b810326ebe32853bd1826cc4d2eaeda": "21cc2ef8d8b904ff5cd158ad0326b7c05b810326ebe32853bd1826cc4d2eaeda",
+    "public/production/apt/ubuntu/24.04/x86_64/dists/production/main/binary-amd64/by-hash/SHA256/57b71a67dbfa056b17b9434225724c072588bdb5ab4f8aa27eff652010c7a740": "57b71a67dbfa056b17b9434225724c072588bdb5ab4f8aa27eff652010c7a740",
+    "public/production/apt/ubuntu/24.04/x86_64/pool/286f6867287aedf49408e09f5e0b594e4f185f9e2ed7cc7442c346ddba692c9a.deb": "286f6867287aedf49408e09f5e0b594e4f185f9e2ed7cc7442c346ddba692c9a",
+    "repository.json": "bc86e6d5f03d2ebb2908a63df4bc8906e4fe6acb82b2ba12d3b464649d988d4b",
+    "shell-compatibility.json": "1644511193525526296cb75c35c4e34256210a4a853ae8bafc740f3772d05ebf",
+    "test-public-pins.json": "0052e37c50fce1d013a83ceb64a9572200b85295770038faa48529702ce4fa7d"
+  },
+  "plugins": "373e1df55f23d9d34179f73c5576c310e3348b6a",
+  "repositorySha256": "bc86e6d5f03d2ebb2908a63df4bc8906e4fe6acb82b2ba12d3b464649d988d4b",
+  "testFingerprint": "59897DF9DBA16C007A923FA317C89822363B865A",
+  "wheelSha256": "429ae8c1601380a03e85a4b1510efa2c9a577874fc83253142b11e4487ac4dc4"
+}

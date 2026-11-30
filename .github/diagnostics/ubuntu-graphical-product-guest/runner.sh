@@ -40,9 +40,10 @@ done < <(find "$stage/cd/casper" -maxdepth 1 -name '*.squashfs' -print0)
 python -I -S -B "$input/select_desktop_status.py" "$stage/status" "$stage/live.status"
 sudo umount "$stage/cd"
 printf '%s  %s\n' "$feedhash" "$feed" | sha256sum -c -
-tar -xzf "$feed" -C "$seed" --no-same-owner
-test -f "$seed/transfer/research.json" && test -f "$seed/transfer/staging/application-key.asc"
-deb=$(find "$seed/transfer/staging/apt/x86_64/pool" -name '*.deb')
+python -I -S -B "$product/frozen_feed.py" "$feed" "$product/selected-feed.json" "$seed"
+cp "$product/selected-feed.json" "$seed/selected-feed.json"
+debsha=$(python -I -S -B -c 'import json,sys; print(json.load(open(sys.argv[1]))["debSha256"])' "$product/selected-feed.json")
+deb="$seed/transfer/public/production/apt/ubuntu/24.04/x86_64/pool/$debsha.deb"
 test -f "$deb"
 mkdir "$stage/archives" "$stage/archives/partial" "$seed/ubuntu-dependencies"
 sudo apt-get -o Dir::State::status="$stage/live.status" -o Debug::NoLocking=true -o Dir::Cache::archives="$stage/archives" -o APT::Get::AllowUnauthenticated=false --download-only --no-remove --no-install-recommends -y install "$deb" xdotool wmctrl x11-utils tesseract-ocr tesseract-ocr-eng python3-gi python3-tk gir1.2-gtk-3.0
@@ -66,8 +67,11 @@ timeout -k 5 780 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -
   -drive if=virtio,format=raw,readonly=on,file="$stage/seed.iso" -drive if=virtio,format=raw,file="$stage/scratch.raw" >"$stage/desktop.log" 2>&1
 status=$?
 set -e
-tr -d '\r' <"$stage/proof.log" | tail -170
+# Retain the native artifact, login and browser evidence even when dependency output fills the tail.
+tr -d '\r' <"$stage/proof.log" >"$stage/proof-public.log"
+grep -E '^(SIGNED_DESKTOP |FROZEN_GUI_FEED |ORDINARY_GRAPHICAL_LOGIN |PRODUCT_ACTUAL_BROWSER |BROWSER_BINDING_(BEFORE|AFTER)_REOPEN |INSTALLED_CORE_STOP_CONFIRMED$|SQLITE_HOME_AND_ORIGIN_REUSED |INSTALLED_SHELL_AND_BROWSER_ROUTE_VERIFIED |INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED$|SAME_BROWSER_CLOSED_HOST_API_BEHAVIORS |OPTIONAL_BROWSER_OBSERVATION |BRANE_DESKTOP_GUEST_DONE )' "$stage/proof-public.log" || true
 if ! tr -d '\r' <"$stage/proof.log" | grep -F 'BRANE_DESKTOP_GUEST_DONE 0' >/dev/null; then
+    tail -170 "$stage/proof-public.log"
     tail -70 "$stage/desktop.log" | cut -c1-400
     exit 1
 fi
