@@ -1,0 +1,26 @@
+name: Private Windows unsigned source check
+on:
+  push:
+    branches: [codex/windows-010-unsigned-native]
+permissions:
+  contents: read
+jobs:
+  compile:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private && github.ref == 'refs/heads/codex/windows-010-unsigned-native'
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Compile and compare current x64 native images twice
+        shell: powershell
+        run: .\native-build.ps1
+      - name: Retain unsigned applications and public hashes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-native-${{ github.run_id }}
+          path: ${{ runner.temp }}/branespace-native-unsigned
+          if-no-files-found: error
+          retention-days: 7
