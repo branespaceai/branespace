@@ -26,6 +26,7 @@ def render_installer(
     rpm_release: str,
     package: str = "branespace",
     apt_distributions: tuple[str, ...] = (),
+    dnf_distributions: tuple[str, ...] = (),
 ) -> str:
     """Pin one release/architecture and one channel, without executing inputs."""
     if channel not in {"staging", "production"}:
@@ -45,6 +46,12 @@ def render_installer(
             or len(set(apt_distributions)) != len(apt_distributions)
         ):
             raise ValueError("Select distinct supported APT distributions for the production feed.")
+    if dnf_distributions and (
+        channel != "production" or tuple(dnf_distributions) != ("centos/10",)
+    ):
+        raise ValueError(
+            "Select the supported enterprise DNF distribution for the production feed."
+        )
     if not re.fullmatch(r"(?:[A-F0-9]{40}|[A-F0-9]{64})", fingerprint):
         raise ValueError("A complete uppercase OpenPGP fingerprint is required.")
     parts = urlsplit(base_url)
@@ -76,6 +83,7 @@ def render_installer(
         "KEY_FINGERPRINT": fingerprint,
         "ARCHITECTURE": architecture,
         "APT_DISTRIBUTIONS": " ".join(sorted(apt_distributions)),
+        "DNF_DISTRIBUTIONS": " ".join(dnf_distributions),
         "RELEASE_VERSION": release_version,
         "DEB_VERSION": deb_version,
         "RPM_VERSION": rpm_version,
@@ -109,6 +117,7 @@ def main() -> int:
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--package", default="branespace")
     parser.add_argument("--apt-distribution", dest="apt_distributions", action="append", default=[])
+    parser.add_argument("--dnf-distribution", dest="dnf_distributions", action="append", default=[])
     parser.add_argument("--output", type=Path, required=True)
     args = vars(parser.parse_args())
     output = args.pop("output")

@@ -109,6 +109,11 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
             self.render(channel="staging", apt_distributions=targets)
 
     def test_rejects_transport_and_configuration_injection(self):
+        for scopes in (("rhel/10",), ("debian/13",), ("centos/10", "centos/10")):
+            with self.subTest(scopes=scopes), self.assertRaises(ValueError):
+                self.render(channel="production", dnf_distributions=scopes)
+        with self.assertRaises(ValueError):
+            self.render(channel="staging", dnf_distributions=("centos/10",))
         for url in (
             "http://example.test/linux",
             "https://user:password@example.test/linux",
@@ -127,3 +132,17 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
             for value in ("", "latest", "0.1;touch /tmp/unwanted", "0.1\n", "--nogpgcheck"):
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                     self.render(**{field: value})
+
+    def test_enterprise_bootstrap_authenticates_and_uses_one_native_transaction_cache(self):
+        script = self.render(channel="production", dnf_distributions=("centos/10",))
+        self.assertIn("readonly DNF_DISTRIBUTIONS=centos/10", script)
+        self.assertEqual(self.run_script("--help", script=script).returncode, 0)
+        steps = [
+            'rpm --dbpath "$work/rpm-keys" --import "$work/key.asc"',
+            'repoquery --location --available "$name-$evr"',
+            'rpmkeys --dbpath "$work/rpm-keys" --checksig "$candidate"',
+            '"$dnf" -y --cacheonly "${cache_options[@]}" repository-packages',
+        ]
+        positions = [script.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn('install "$PACKAGE-$evr" "$helper-$evr"', script)

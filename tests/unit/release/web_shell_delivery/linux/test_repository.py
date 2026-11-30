@@ -237,6 +237,65 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             repository._verify_rpm(self.root / "package.rpm", key, self.root)
         self.assertEqual(run.call_args_list[1].args[0][-2:], ["--import", str(key)])
 
+    def test_enterprise_helper_inputs_cannot_substitute_for_another_rpm_or_key(self):
+        pins = self.root / "channel-keys.json"
+        pins.write_text(
+            json.dumps(
+                {
+                    "staging": {"origin": "https://stage.example", "fingerprint": "B" * 40},
+                    "production": {"origin": "https://branespace.ai", "fingerprint": "A" * 40},
+                }
+            )
+        )
+        options = dict(
+            channel="production",
+            channel_pins=pins,
+            package_name="branespace",
+            package_revision=1,
+            package_format="rpm",
+            expected_channel_pins_sha256=hashlib.sha256(pins.read_bytes()).hexdigest(),
+        )
+        pair = dict(
+            dnf4_helper_artifact=self.root / "helper.rpm",
+            expected_dnf4_helper_sha256="1" * 64,
+            expected_dnf4_library_sha256="2" * 64,
+        )
+        cases = (
+            {"expected_dnf4_library_sha256": None},
+            {"expected_dnf4_helper_sha256": "short"},
+            {"dnf4_helper_artifact": None},
+            {"package_format": "deb"},
+            {"expected_dnf_plugin_sha256": "3" * 64},
+            {"channel": "staging", "channel_pins": None, "expected_channel_pins_sha256": None},
+        )
+        for i, changes in enumerate(cases):
+            self.workspace = self.root / f"bad-pair-{i}"
+            with (
+                self.subTest(changes=changes),
+                patch.object(repository, "inspect_package") as inspect,
+                patch.object(repository, "run_step") as native,
+                self.assertRaises(ReleaseValidationError),
+            ):
+                self.prepare(**(options | pair | changes))
+            inspect.assert_not_called()
+            native.assert_not_called()
+        unsigned = self.root / "input.rpm"
+        unsigned.write_bytes(b"changed after inspection")
+        with (
+            patch.object(repository, "run_step") as native,
+            self.assertRaises(ReleaseValidationError),
+        ):
+            repository._sign_rpm(
+                unsigned,
+                "1" * 64,
+                packages=self.root,
+                workspace=self.root / "sign",
+                signing_home=self.key,
+                fingerprint="A" * 40,
+                public_key=self.root / "key.asc",
+            )
+        native.assert_not_called()
+
     def test_apt_catalog_binds_package_bytes_expiry_and_content_addressed_indexes(self):
         root = self.root / "public/staging/apt/arm64"
         root.mkdir(parents=True)

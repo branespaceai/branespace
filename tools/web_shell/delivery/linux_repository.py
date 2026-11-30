@@ -26,6 +26,7 @@ from email.utils import format_datetime
 from pathlib import Path
 
 from branespace.app.runtime.desktop.files import directory
+from branespace.app.runtime.inspection import linux_update_distribution
 from branespace.app.runtime.inspection.application_updates import read_distribution
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
@@ -188,6 +189,44 @@ def _verify_rpm(rpm: Path, public_key: Path, workspace: Path) -> None:
             raise ReleaseValidationError("RPM verification did not confirm a signature")
 
 
+def _sign_rpm(
+    captured: Path,
+    expected_digest: str,
+    *,
+    packages: Path,
+    workspace: Path,
+    signing_home: Path,
+    fingerprint: str,
+    public_key: Path,
+) -> Path:
+    """Sign a private copy, verify its signature and name it by its final bytes."""
+    workspace.mkdir(mode=0o700)
+    rpm = workspace / "selected.rpm"
+    shutil.copyfile(captured, rpm)
+    if _digest(rpm) != expected_digest:
+        raise ReleaseValidationError("Inspected RPM changed before signing")
+    run_step(
+        [
+            "/usr/bin/rpmsign",
+            "--define",
+            f"_gpg_name {fingerprint}",
+            "--define",
+            f"_gpg_path {signing_home}",
+            "--define",
+            "_gpg_digest_algo sha256",
+            "--addsign",
+            str(rpm),
+        ],
+        workspace=workspace,
+        label="sign-rpm",
+    )
+    _verify_rpm(rpm, public_key, workspace)
+    destination = packages / (_digest(rpm) + ".rpm")
+    if destination.exists():
+        raise ReleaseValidationError("Package roles must have distinct authenticated bytes")
+    return rpm.rename(destination)
+
+
 def prepare_repository(
     *,
     app: Path,
@@ -201,6 +240,9 @@ def prepare_repository(
     valid_until: int,
     expected_dnf_plugin_sha256: str | None = None,
     expected_apt_hook_sha256: str | None = None,
+    dnf4_helper_artifact: Path | None = None,
+    expected_dnf4_helper_sha256: str | None = None,
+    expected_dnf4_library_sha256: str | None = None,
     package_name: str = "branespace-rd",
     package_revision: int | None = None,
     channel: str = "staging",
@@ -252,6 +294,34 @@ def prepare_repository(
         raise ReleaseValidationError("The selected key home must be private to this user")
     workspace.mkdir(mode=0o700)
     try:
+        paired = any(
+            value is not None
+            for value in (
+                dnf4_helper_artifact,
+                expected_dnf4_helper_sha256,
+                expected_dnf4_library_sha256,
+            )
+        )
+        helper_inputs = {}
+        if paired:
+            if (
+                package_format != "rpm"
+                or channel != "production"
+                or dnf4_helper_artifact is None
+                or expected_dnf_plugin_sha256 is not None
+                or not all(
+                    type(digest) is str and re.fullmatch(r"[0-9a-f]{64}", digest)
+                    for digest in (expected_dnf4_helper_sha256, expected_dnf4_library_sha256)
+                )
+            ):
+                raise ReleaseValidationError(
+                    "Select the enterprise helper RPM and both exact digests"
+                )
+            helper_inputs = dict(
+                dnf4_helper_artifact=dnf4_helper_artifact,
+                expected_dnf4_helper_sha256=expected_dnf4_helper_sha256,
+                expected_dnf4_library_sha256=expected_dnf4_library_sha256,
+            )
         facts = inspect_package(
             app=app,
             artifact=artifact,
@@ -263,6 +333,7 @@ def prepare_repository(
             expected_apt_hook_sha256=expected_apt_hook_sha256,
             package_name=package_name,
             package_revision=package_revision,
+            **helper_inputs,
         )
         identity = package_identity(facts)
         manager = "apt" if package_format == "deb" else "dnf"
@@ -273,6 +344,18 @@ def prepare_repository(
             apt_distribution = facts.get("apt_distribution")
             if type(apt_distribution) is not str or apt_distribution not in APT_DISTRIBUTIONS:
                 raise ReleaseValidationError("Inspected DEB must name a supported APT distribution")
+        dnf_distribution = facts.get("dnf_distribution")
+        if paired != (dnf_distribution is not None) or (
+            paired
+            and (
+                type(dnf_distribution) is not str
+                or dnf_distribution not in linux_update_distribution.DISTRIBUTIONS["dnf"]
+                or facts.get("dnf4_helper_package_sha256") != expected_dnf4_helper_sha256
+                or facts.get("dnf4_library_sha256") != expected_dnf4_library_sha256
+            )
+        ):
+            raise ReleaseValidationError("The selected enterprise distribution and helper differ")
+        native_distribution = apt_distribution or dnf_distribution
         if approved_origin is not None:
             selected = read_distribution(app)
             if (
@@ -285,7 +368,7 @@ def prepare_repository(
                 or selected.version != identity.release_version
                 or selected.revision != identity.revision
                 or selected.compatibility_sha256 != "sha256:" + facts["compatibility_sha256"]
-                or selected.linux_distribution != apt_distribution
+                or selected.linux_distribution != native_distribution
             ):
                 raise ReleaseValidationError(
                     "Application distribution differs from the selected feed"
@@ -320,13 +403,14 @@ def prepare_repository(
             ),
         )
         base = public / channel / manager
-        if apt_distribution is not None:
-            base /= apt_distribution
+        if native_distribution is not None:
+            base /= native_distribution
         root = base / facts["architecture"]
         root.mkdir(parents=True, mode=0o700)
         captured = workspace / "inspection" / ("application." + package_format)
         if _digest(captured) != expected_package_sha256:
             raise ReleaseValidationError("Inspected package changed before signing")
+        helper_receipt = {}
         if package_format == "deb":
             catalog = _apt_catalog(root, captured, facts, issued, expires, channel=channel)
             signed = catalog.with_name("InRelease")
@@ -334,25 +418,43 @@ def prepare_repository(
         else:
             packages = root / "packages"
             packages.mkdir(mode=0o700)
-            rpm = packages / "selected.rpm"
-            shutil.copyfile(captured, rpm)
-            run_step(
-                [
-                    "/usr/bin/rpmsign",
-                    "--define",
-                    f"_gpg_name {fingerprint}",
-                    "--define",
-                    f"_gpg_path {signing_home}",
-                    "--define",
-                    "_gpg_digest_algo sha256",
-                    "--addsign",
-                    str(rpm),
-                ],
-                workspace=workspace,
-                label="sign-rpm",
+            signing = dict(
+                packages=packages,
+                signing_home=signing_home,
+                fingerprint=fingerprint,
+                public_key=public / channel / "application-key.asc",
             )
-            # Validate with an isolated RPM key database, never a host-wide import.
-            _verify_rpm(rpm, public / channel / "application-key.asc", workspace)
+            rpm = _sign_rpm(
+                captured,
+                expected_package_sha256,
+                workspace=workspace / "sign-application",
+                **signing,
+            )
+            if paired:
+                helper = _sign_rpm(
+                    workspace / "inspection/dnf4-helper/helper.rpm",
+                    expected_dnf4_helper_sha256,
+                    workspace=workspace / "sign-helper",
+                    **signing,
+                )
+                helper_inputs.update(
+                    dnf4_helper_artifact=helper, expected_dnf4_helper_sha256=helper.stem
+                )
+                helper_receipt = {
+                    "transaction_helper": {
+                        "name": "branespace-dnf4-transaction",
+                        "architecture": {"arm64": "aarch64", "x86_64": "x86_64"}[
+                            facts["architecture"]
+                        ],
+                        "version": identity.native_version,
+                        "release": identity.rpm_release,
+                        "input_package_sha256": expected_dnf4_helper_sha256,
+                        "signed_package_sha256": helper.stem,
+                        "signed_bytes": helper.stat().st_size,
+                    },
+                    "dnf_distribution": dnf_distribution,
+                    "dnf4_library_sha256": expected_dnf4_library_sha256,
+                }
             inspect_package(
                 app=app,
                 artifact=rpm,
@@ -363,8 +465,8 @@ def prepare_repository(
                 expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
                 package_name=package_name,
                 package_revision=package_revision,
+                **helper_inputs,
             )
-            rpm.rename(packages / (_digest(rpm) + ".rpm"))
             run_step(
                 [
                     "/usr/bin/createrepo_c",
@@ -399,6 +501,7 @@ def prepare_repository(
             "mode": "production-signing" if channel == "production" else "R&D",
             "channel": channel,
             **({"apt_distribution": apt_distribution} if apt_distribution is not None else {}),
+            **helper_receipt,
             **({"channel_pins_sha256": expected_channel_pins_sha256} if approved_origin else {}),
             "package": identity.name,
             "package_coordinates": identity.record(),
@@ -407,9 +510,11 @@ def prepare_repository(
             "compatibility_sha256": facts["compatibility_sha256"],
             "input_package_sha256": expected_package_sha256,
             **(
-                {"dnf_plugin_sha256": expected_dnf_plugin_sha256}
-                if package_format == "rpm"
-                else {"apt_hook_sha256": expected_apt_hook_sha256}
+                {"apt_hook_sha256": expected_apt_hook_sha256}
+                if package_format == "deb"
+                else {}
+                if paired
+                else {"dnf_plugin_sha256": expected_dnf_plugin_sha256}
             ),
             "application_sha256": expected_application_sha256,
             "fingerprint": fingerprint,
@@ -449,6 +554,11 @@ def main() -> int:
     parser.add_argument(
         "--expected-apt-hook-sha256", help="Required for DEB: exact built native APT hook"
     )
+    parser.add_argument(
+        "--dnf4-helper-artifact", type=Path, help="The matching native enterprise helper RPM"
+    )
+    parser.add_argument("--expected-dnf4-helper-sha256")
+    parser.add_argument("--expected-dnf4-library-sha256")
     for name in ("expected-application-sha256", "expected-package-sha256", "fingerprint"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument(
