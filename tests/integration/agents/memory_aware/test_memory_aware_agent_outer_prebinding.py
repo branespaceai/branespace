@@ -27,6 +27,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
+from branespace.kernel.domain.model_context.contracts import CONTEXT_COMPACT_CAPABILITY
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_CONTRACT_DIGEST,
@@ -388,6 +389,41 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                     f"^{UNAVAILABLE}$",
                 ):
                     _prepare(fixture, mounted_runtime=mounted)
+
+    def test_separate_compaction_dependency_requires_its_exact_contract(self) -> None:
+        for declared in (True, False):
+            with self.subTest(declared=declared), tempfile.TemporaryDirectory() as tmpdir:
+                fixture = _build_fixture(Path(tmpdir), compaction_contract=declared)
+                if declared:
+                    prebinding = _prepare(fixture)
+                    prebinding._revalidate_currentness()
+                    prebinding._revalidate_outer_binding_roles(_zero_lane_binding(fixture))
+                    expected = (CONTEXT_COMPACT_CAPABILITY, MODEL_INFER_CAPABILITY_NAME)
+                    for requirements in (
+                        (CONTEXT_COMPACT_CAPABILITY,),
+                        (MODEL_INFER_CAPABILITY_NAME,),
+                        (*expected, MEMORY_RECALL_CAPABILITY_NAME),
+                        (*expected, MEMORY_OBSERVE_CAPABILITY_NAME),
+                        (*expected, "fixture.unrelated"),
+                    ):
+                        with self.subTest(requirements=requirements):
+                            runtime = replace(
+                                fixture.runtime,
+                                active_capabilities=_registry_with_agent_requirements(
+                                    fixture.runtime, requirements
+                                ),
+                            )
+                            mounted = mount_plugin_runtime(
+                                home=fixture.app_home,
+                                loading_result=runtime,
+                                source_roots=(fixture.source_root,),
+                            )
+                            with self.assertRaises(_AgentRunMemoryAwareOuterPrebindingUnavailable):
+                                _prepare(fixture, mounted_runtime=mounted)
+                else:
+                    with self.assertRaises(_AgentRunMemoryAwareOuterPrebindingUnavailable):
+                        _prepare(fixture)
+                self.assertFalse(fixture.call_log.exists())
 
     def test_terminal_model_requires_exact_real_sidecar_and_noncomposite_authority(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

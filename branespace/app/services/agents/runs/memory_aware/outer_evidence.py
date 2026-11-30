@@ -46,10 +46,20 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements impo
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
 )
+from branespace.kernel.domain.capabilities.contract_declarations import (
+    CapabilityContractReference,
+    RequiredCapabilityContractRequirement,
+)
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractReferenceDirection,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.model_context.contracts import (
+    CONTEXT_COMPACT_CAPABILITY,
+    CONTEXT_COMPACT_CONTRACT,
+    CONTEXT_COMPACT_DIGEST,
+    CONTEXT_COMPACT_STEWARD,
+)
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_CONTRACT_DIGEST,
@@ -79,6 +89,15 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
 )
 
 __all__: tuple[str, ...] = ()
+
+_COMPACTION_REQUIREMENT = RequiredCapabilityContractRequirement(
+    CONTEXT_COMPACT_CAPABILITY,
+    (
+        CapabilityContractReference(
+            CONTEXT_COMPACT_STEWARD, CONTEXT_COMPACT_CONTRACT, CONTEXT_COMPACT_DIGEST
+        ),
+    ),
+)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -250,12 +269,21 @@ def _resolve_agent_role(
     plugin_id = provider.provider_plugin_id
     if runtime_admission_unavailable_reason(runtime, caller_plugin_id=plugin_id) is not None:
         raise _unavailable()
-    if runtime.active_capabilities.required_by_plugin(plugin_id) != (MODEL_INFER_CAPABILITY_NAME,):
-        raise _unavailable()
-
     activation = _exact_activation(runtime, plugin_id=plugin_id, require_artifact=True)
     record = _require_source_activation(source=source, activation=activation)
-    if record.manifest.capabilities.requires != (MODEL_INFER_CAPABILITY_NAME,):
+    capabilities = record.manifest.capabilities
+    registered = runtime.active_capabilities.required_by_plugin(plugin_id)
+    # One plugin can also serve a Profile with separately authorized compaction.
+    # This Memory-aware role still binds only the terminal model and Memory lanes.
+    if registered != tuple(sorted(capabilities.requires)) or registered not in (
+        (MODEL_INFER_CAPABILITY_NAME,),
+        (CONTEXT_COMPACT_CAPABILITY, MODEL_INFER_CAPABILITY_NAME),
+    ):
+        raise _unavailable()
+    if (
+        CONTEXT_COMPACT_CAPABILITY in registered
+        and _COMPACTION_REQUIREMENT not in capabilities.contract_requirements
+    ):
         raise _unavailable()
     _require_exact_model_contract_reference(
         catalog=source.catalog,

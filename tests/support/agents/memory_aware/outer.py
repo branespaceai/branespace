@@ -73,6 +73,7 @@ def _build_fixture(
     *,
     include_unrelated_contract_conflict: bool = False,
     model_provider_id: str = MODEL_PROVIDER_ID,
+    compaction_contract: bool | None = None,
 ) -> _Fixture:
     app_home = initialized_home(root)
     source_root = root / "plugins"
@@ -88,7 +89,41 @@ def _build_fixture(
     )
     _write_agent_provider(source_root, call_log=call_log)
     install_enable_activate_plugin(app_home, MODEL_PLUGIN_ID, source_root)
-    install_enable_activate_plugin(app_home, AGENT_PLUGIN_ID, source_root)
+    if compaction_contract is not None:
+        from branespace.kernel.domain.model_context.contracts import (
+            CONTEXT_COMPACT_CAPABILITY,
+            CONTEXT_COMPACT_CONTRACT,
+            CONTEXT_COMPACT_DIGEST,
+            CONTEXT_COMPACT_STEWARD,
+        )
+        from tests.integration.models.context.test_basic_runtime import COMPACTOR, write_fixture
+
+        staged = root / "compaction-fixture"
+        write_fixture(staged, call_log)
+        for name in ("core.context_assembly", "context_fixture"):
+            shutil.copytree(staged / name, source_root / name)
+        install_enable_activate_plugin(app_home, COMPACTOR, source_root, require_activated=True)
+        path = source_root / "memory_aware_outer_agent" / "plugin.json"
+        manifest = json.loads(path.read_text())
+        capabilities = manifest["capabilities"]
+        capabilities["requires"].append(CONTEXT_COMPACT_CAPABILITY)
+        if compaction_contract:
+            capabilities["contract_requirements"].append(
+                {
+                    "name": CONTEXT_COMPACT_CAPABILITY,
+                    "accepts": [
+                        {
+                            "steward_plugin_id": CONTEXT_COMPACT_STEWARD,
+                            "contract_id": CONTEXT_COMPACT_CONTRACT,
+                            "contract_digest": CONTEXT_COMPACT_DIGEST,
+                        }
+                    ],
+                }
+            )
+        _write_json(path, manifest)
+    install_enable_activate_plugin(
+        app_home, AGENT_PLUGIN_ID, source_root, require_activated=compaction_contract is not None
+    )
     runtime = load_plugin_runtime_providers(
         home=app_home,
         plugin_source_roots=(source_root,),
