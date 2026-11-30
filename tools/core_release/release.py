@@ -94,6 +94,17 @@ def _add_runtime_pin_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_gate_inputs(parser: argparse.ArgumentParser) -> None:
+    _add_runtime_pin_argument(parser)
+    parser.add_argument("--compatibility-lock", required=True, type=Path)
+    parser.add_argument("--evidence-dir", required=True, type=Path)
+    parser.add_argument("--diagnostic-dir", required=True, type=Path)
+    parser.add_argument("--dependency-wheelhouse", required=True, type=Path)
+    parser.add_argument("--runtime-python", required=True, type=Path)
+    parser.add_argument("--external-python", required=True, type=Path)
+    _add_external_repository_arguments(parser)
+
+
 def _add_closeout_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--closeout-repository", required=True, type=Path)
     parser.add_argument("--closeout-pin", required=True)
@@ -318,15 +329,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "run-gate",
         help="execute one exact direct acceptance procedure and publish its evidence",
     )
-    _add_runtime_pin_argument(run_gate)
+    _add_gate_inputs(run_gate)
     run_gate.add_argument("--gate", required=True)
-    run_gate.add_argument("--compatibility-lock", required=True, type=Path)
-    run_gate.add_argument("--evidence-dir", required=True, type=Path)
-    run_gate.add_argument("--diagnostic-dir", required=True, type=Path)
-    run_gate.add_argument("--dependency-wheelhouse", required=True, type=Path)
-    run_gate.add_argument("--runtime-python", required=True, type=Path)
-    run_gate.add_argument("--external-python", required=True, type=Path)
-    _add_external_repository_arguments(run_gate)
     run_gate.add_argument("--artifact-dir", type=Path)
     run_gate.add_argument("--verified-rebuild-dir", type=Path)
     run_gate.add_argument("--web-shell-archive", type=Path)
@@ -339,6 +343,12 @@ def _build_parser() -> argparse.ArgumentParser:
     run_gate.add_argument("--accessibility-review", type=Path)
     run_gate.add_argument("--accessibility-review-signature", type=Path)
     run_gate.add_argument("--rollback-record", type=Path)
+    batch = subparsers.add_parser(
+        "run-independent-gates", help="run independent direct gates with bounded parallelism"
+    )
+    _add_gate_inputs(batch)
+    batch.add_argument("--artifact-dir", type=Path, required=True)
+    batch.add_argument("--jobs", type=int, choices=range(1, 5), default=2)
     web_shell_candidate = subparsers.add_parser(
         "web-shell-prepare-candidate",
         help="derive and atomically publish the initial strict Web Shell receipt/archive pair",
@@ -584,6 +594,35 @@ def main(argv: Sequence[str] | None = None) -> int:
                 embedding_target_model_id=args.embedding_target_model,
             )
             print(f"Canonical compatibility lock written to {output}.")
+            return 0
+        if args.command == "run-independent-gates":
+            from tools.release_gate_runner.batch import run_batch
+
+            common = []
+            for field in (
+                "runtime_pin",
+                "compatibility_lock",
+                "evidence_dir",
+                "diagnostic_dir",
+                "dependency_wheelhouse",
+                "runtime_python",
+                "external_python",
+                "ollama_provider_repository",
+                "openai_provider_repository",
+                "public_text_link_filter_repository",
+                "spatial_local_lexical_repository",
+                "agentic_engine_repository",
+                "memory_repository",
+                "macos_computer_repository",
+            ):
+                common.extend(("--" + field.replace("_", "-"), str(getattr(args, field))))
+            run_batch(
+                runtime_pin=args.runtime_pin,
+                lock=args.compatibility_lock,
+                artifact_dir=args.artifact_dir,
+                jobs=args.jobs,
+                common=common,
+            )
             return 0
         if args.command == "run-gate":
             output = run_direct_acceptance_gate(

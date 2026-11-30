@@ -11,7 +11,7 @@ import stat
 import sys
 import tomllib
 import unittest
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
@@ -344,11 +344,14 @@ def partition_test_ids(
 
 def _test_module_name(
     test_id: str,
-    module_names: Iterable[str],
+    module_names: Collection[str],
 ) -> str:
-    matches = tuple(
-        module_name for module_name in module_names if test_id.startswith(f"{module_name}.")
-    )
+    matches = []
+    prefix, separator, _ = test_id.rpartition(".")
+    while separator:
+        if prefix in module_names:
+            matches.append(prefix)
+        prefix, separator, _ = prefix.rpartition(".")
     if len(matches) != 1:
         raise TestTierManifestError(
             f"test ID {test_id!r} must have exactly one rooted module owner; "

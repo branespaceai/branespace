@@ -11,6 +11,52 @@ from tools.web_shell.acceptance.web_shell_acceptance import WebShellAcceptanceSp
 
 
 class ReleaseGateCliTests(unittest.TestCase):
+    def test_parallel_schedule_preserves_the_canonical_gate_owners(self) -> None:
+        import json
+        from threading import Barrier, Lock
+
+        from tools.release_gate_runner.batch import dispatch, independent_procedures
+        from tools.release_gate_runner.coordinates import PROCEDURE_REGISTRY
+
+        registry = json.loads(PROCEDURE_REGISTRY.read_bytes())
+        gates = dict(independent_procedures(registry))
+        expected = {
+            name
+            for name, item in registry["procedures"].items()
+            if item["evidence_source"] == "direct" and item["details_kind"] == "generic"
+        } - {"core_artifact_build", "pre_closeout_clean_source_worktrees"}
+        self.assertEqual(gates.keys(), expected)
+        self.assertTrue(gates["cli_sigint"])
+        self.assertFalse(gates["adr_corpus"])
+        barrier = Barrier(2, timeout=5)
+        observed = []
+        mutex = Lock()
+
+        def run(gate: str, artifacts: bool) -> bool:
+            barrier.wait()
+            with mutex:
+                observed.append((gate, artifacts))
+            return True
+
+        dispatch([("first", True), ("second", False)], 2, run)
+        self.assertCountEqual(observed, [("first", True), ("second", False)])
+
+    def test_parallel_gate_collection_stops_on_failure(self) -> None:
+        from tools.release_foundation.errors import ReleaseValidationError
+        from tools.release_gate_runner.batch import dispatch
+
+        seen = []
+
+        def fail(gate: str, needs_artifacts: bool) -> bool:
+            seen.append(gate)
+            return False
+
+        with self.assertRaisesRegex(ReleaseValidationError, "canonical gate failures: first"):
+            dispatch([("first", False), ("second", False)], 1, fail)
+        self.assertEqual(seen, ["first"])
+        with self.assertRaisesRegex(ReleaseValidationError, "one and four"):
+            dispatch([], 0, fail)
+
     def test_web_shell_acceptance_cli_is_fixed_and_has_no_caller_runner(self) -> None:
         argv = (
             "web-shell-acceptance",

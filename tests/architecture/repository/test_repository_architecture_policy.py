@@ -140,6 +140,22 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             "tests.unit.synthetic.test_unit": "unit",
         }
 
+        # A class suffix can itself contain dots. A valid inventory still needs
+        # exactly one module owner, including when two prefixes are registered.
+        from tools.repository.test_tiers import _test_module_name
+
+        owners = {"tests.unit.test_alpha", "tests.unit.test_alphabet"}
+        self.assertEqual(
+            _test_module_name("tests.unit.test_alpha.Outer.Inner.test_x", owners),
+            "tests.unit.test_alpha",
+        )
+        with self.assertRaisesRegex(TestTierManifestError, "exactly one"):
+            _test_module_name("tests.unit.test_alphanumeric.Case.test_x", owners)
+        with self.assertRaisesRegex(TestTierManifestError, "exactly one"):
+            _test_module_name(
+                "tests.unit.test_alpha.Outer.Inner.test_x", owners | {"tests.unit.test_alpha.Outer"}
+            )
+
         def expectation(*test_ids: str) -> LaneExpectation:
             return LaneExpectation(
                 test_count=len(test_ids),
