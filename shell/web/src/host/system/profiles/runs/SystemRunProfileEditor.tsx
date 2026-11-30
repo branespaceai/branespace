@@ -55,10 +55,17 @@ export function SystemRunProfileEditor(props: {
   const [requestedCheckMode, setRequestedCheckMode] = createSignal<FunctionToolExecutionProfile>();
   const [checkedModel, setCheckedModel] = createSignal<{ providerId: string; modelId: string; mode: FunctionToolExecutionProfile }>();
   const selectedModel = () => ({ providerId: controller.modelProviderId(), modelId: controller.modelId().trim() });
-  const checkedInputMode = () => {
+  const currentModelCheck = () => {
     const checked = checkedModel(), selected = selectedModel();
-    return checked?.providerId === selected.providerId && checked.modelId === selected.modelId ? checked.mode : undefined;
+    return checked?.providerId === selected.providerId && checked.modelId === selected.modelId ? checked : undefined;
   };
+  async function refreshCheckedModel(mode: FunctionToolExecutionProfile) {
+    const target = selectedModel();
+    await controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode);
+    if (target.providerId === controller.modelProviderId() && target.modelId === controller.modelId().trim()) {
+      setCheckedModel({ ...target, mode });
+    }
+  }
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
   const [nativeBusy, setNativeBusy] = createSignal(false);
   const disabled = () =>
@@ -254,10 +261,7 @@ export function SystemRunProfileEditor(props: {
           <FunctionModelCheck operations={props.nativeToolOperations!} providers={controller.agenticProviders()?.modelProviders ?? []}
             selectedModel={selectedModel()} initialMode={requestedCheckMode()} disabled={disabled()}
             onWorking={busy => { setModelCheckWorking(busy); props.onBusyChange?.(busy || nativeWorking() || toolsBusy()); }}
-            onSupported={mode => {
-              setCheckedModel({ ...selectedModel(), mode });
-              void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode);
-            }} />
+            onSupported={mode => void refreshCheckedModel(mode)} />
         </Show>
         <p class="profile-wizard__hint">Providers use their saved connections. Remote models receive the context needed for your request and may charge for usage.</p>
       </section>
@@ -312,7 +316,7 @@ export function SystemRunProfileEditor(props: {
               agentProviderId={controller.agentProviderId()}
               modelProviderId={controller.modelProviderId()}
               modelId={controller.modelId()}
-              reviewedMode={checkedInputMode()}
+              reviewedInput={currentModelCheck()}
               presetId={props.preset?.presetId}
               presetRevision={props.preset?.revision}
               disabled={disabled() || nativeWorking()}

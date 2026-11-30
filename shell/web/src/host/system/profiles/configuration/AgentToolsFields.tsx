@@ -25,7 +25,7 @@ export function AgentToolsFields(props: {
   readonly agentProviderId: string;
   readonly modelProviderId: string;
   readonly modelId: string;
-  readonly reviewedMode?: FunctionToolExecutionProfile;
+  readonly reviewedInput?: { readonly mode: FunctionToolExecutionProfile };
   readonly presetId?: string;
   readonly presetRevision?: string;
   readonly disabled: boolean;
@@ -77,8 +77,8 @@ export function AgentToolsFields(props: {
       } : undefined,
     });
   });
-  createEffect(on(() => [props.services?.profiles, props.agentProviderId, props.modelProviderId, props.modelId, props.reviewedMode], () => {
-    if (props.reviewedMode) setSelectedInputMode(props.reviewedMode);
+  createEffect(on(() => [props.services?.profiles, props.agentProviderId, props.modelProviderId, props.modelId, props.reviewedInput], () => {
+    if (props.reviewedInput) setSelectedInputMode(props.reviewedInput.mode);
     setCompatibleMode(undefined);
     queueMicrotask(() => {
       if (!disposed && !catalogBusy() && props.agentProviderId && props.modelProviderId && props.modelId) void loadTools();

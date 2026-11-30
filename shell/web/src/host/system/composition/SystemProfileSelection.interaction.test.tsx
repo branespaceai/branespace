@@ -21,7 +21,7 @@ import {
 describe("saved Agent model selection", () => {
   setupSystemSurfaceFixtures();
 
-  test("a new Agent can review its selected inference model before any function-tool profile exists", async () => {
+  test("a new Agent refreshes its open tool picker after the checked model becomes available", async () => {
     const choices = sequentialCompositionOptions(), list = vi.fn().mockResolvedValue(choices);
     const review = vi.fn<NonNullable<OnboardingOperations["reviewFunctionModel"]>>().mockImplementation(async target =>
       ({ ...target, connectionId: "checked-route", scopeDigest: `sha256:${"7".repeat(64)}` }));
@@ -31,7 +31,19 @@ describe("saved Agent model selection", () => {
     const createPreset = vi.fn<OnboardingOperations["createSequentialCompositionPreset"]>();
     const operations = { ...onboardingOperations({ listSequentialCompositionOptions: list, createSequentialCompositionPreset: createPreset }),
       reviewFunctionModel: review, checkFunctionModel: check };
-    const { host } = renderSystem(undefined, undefined, operations);
+    const selectedModel = choices.modelOptions[0]!;
+    const toolChoices = vi.fn().mockImplementation(async query => ({
+      ...CHOICES, executionProfile: query.executionProfile,
+      agentOptions: [{ providerId: SEQUENTIAL_AGENT_PROVIDER_ID, providerPluginId: "fixture.agent" }],
+      modelOptions: check.mock.calls.length ? [{ ...CHOICES.modelOptions[0]!, providerId: selectedModel.modelProviderId, modelId: selectedModel.modelId }] : [],
+    }));
+    const availableTools = vi.fn().mockResolvedValue({ ...OPTIONS, options: [] });
+    const profiles = { listFunctionToolProfiles: vi.fn().mockResolvedValue({ presets: [], nextAfterPresetId: null }),
+      listFunctionToolCompositionOptions: toolChoices, listFunctionToolOptions: availableTools } as unknown as FunctionToolProfileOperations;
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined} pluginSettings={undefined}
+      compositionPresets={operations} functionToolProfiles={profiles} />, host));
     clickButton(host, "Profiles");
     await waitFor(() => !buttonByLabel(document, "Create profile").disabled);
     clickButton(host, "Create profile");
@@ -42,15 +54,23 @@ describe("saved Agent model selection", () => {
     clickButton(document, "Next");
     await waitFor(() => document.querySelector('h3')?.textContent === "Agent & model" ||
       document.querySelector('[role="dialog"] h3')?.textContent === "Agent & model");
-    clickButton(document, "Check an unlisted model");
+    profileStep(document, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    clickButton(document, "Browse tools");
+    await waitFor(() => document.body.textContent?.includes("Review this model"));
+    clickButton(document, "Review this model");
     const selected = profileValue(profileControl(document, "Autonomous inference model"));
     expect(selected).toBeTruthy();
     clickButton(document, "Review model check");
     await waitFor(() => document.body.textContent?.includes("checked-route"));
     expect(review).toHaveBeenCalledWith(expect.objectContaining({ modelId: selected, contractId: "model.infer.contextual_tools.v2" }));
     expect(check).not.toHaveBeenCalled();
+    let finishDiscovery!: (value: typeof choices) => void;
+    list.mockImplementationOnce(() => new Promise(resolve => { finishDiscovery = resolve; }));
     clickButton(document, "Allow one model check");
     await waitFor(() => list.mock.calls.length === 2);
+    expect(availableTools).not.toHaveBeenCalled();
+    finishDiscovery(choices);
+    await waitFor(() => availableTools.mock.calls.length === 1);
     expect(check).toHaveBeenCalledOnce();
     expect(profileValue(profileControl(document, "Autonomous inference model"))).toBe(selected);
     expect(createPreset).not.toHaveBeenCalled();
