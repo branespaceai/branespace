@@ -13,6 +13,16 @@ cutover replaces fixed semantic context limits in the model packages below.
 Fresh-binding vectors use the revised package and selection identities; stored
 facts and grants are neither migrated nor transferred to those selections.
 
+Branespace 0.1.0 establishes the first public compatibility baseline for the
+five function-tool Agent packages in the frozen inventory below and the two
+ordinary conversation Agent packages in ADR-123. Their existing contract,
+execution profile, semantic profile and request-schema names retain their
+roles. This one pre-public correction replaces their inline history field
+with the closed history descriptor held by Core. Previously
+recorded development digests do not match these packages or convey a grant.
+Publicly released component bytes and digests remain fixed under their
+published identities.
+
 ## Contract rules
 
 ### Live workspace app tools (2026-11-23)
@@ -129,9 +139,10 @@ Only `agent.run.sequential.conversation_contextual_function_tools_trusted_host.v
 uses `model.infer.contextual_tools.v4`, semantic profile
 `model.infer.semantics.contextual_tools.v4`, request
 `model.infer.request.contextual_tools.v4`, and response
-`model.infer.response.tools.v2`. Agent request
-`agent.run.request.sequential_conversation_contextual.v4` and provider result
-remain byte-exact. Model request fields equal v3 with schema_version 4; model
+`model.infer.response.tools.v2`. Function-tool profiles v2, v3 and v4 share
+the exact `agent.run.request.sequential_conversation_contextual.v4` and
+`agent.run.provider_result.v1` components in the 0.1.0 inventory below.
+Model request fields equal v3 with schema_version 4; model
 response fields equal tools v1 with schema_version 2 and the proposal limit below.
 Instructions, current goal, optional accepted artifacts and model selection keep
 v3 custody. Assistant output in v4 is final text, never an effect-action envelope.
@@ -1623,9 +1634,10 @@ This amendment does not reinterpret either original function-tool profile.
 The model response remains `model.infer.response.tools.v1`; the Agent provider
 response remains `agent.run.provider_result.v1`. The complete new package objects
 and four component/package digests are additional rows in the inventory below.
-All six earlier package rows remain exact, including contextual-tools v1's
-required-artifact semantics and input minimum. The new request-schema identities
-do not replace bytes under an existing identity. Providers must claim the new
+The optional-attachment amendment preserved the six earlier rows, including
+contextual-tools v1's required-artifact semantics and input minimum. Its new
+request-schema identities were additive. The 0.1.0 baseline above fixes the
+exact Agent history descriptor for the retained names. Providers must claim the new
 complete exact packages, sidecars and per-model compatibility; support for v1,
 a model listing or physical ability to accept text is insufficient.
 
@@ -2808,8 +2820,9 @@ invoker, or transport client, and no cross-plugin import path.
 ### Compatibility And Initial Scope
 
 All existing model contracts, bindings, provider context v1, callback errors,
-conversation tool profiles v2 through v5, fixed image/Web-search roles, Move
-rules, and historical inspection remain exact. Old Engines and model providers
+fixed image/Web-search roles, Move rules and historical inspection remain
+exact. The 0.1.0 Agent history descriptor applies to the seven current
+conversation packages only. Old Engines and model providers
 remain eligible only for old profiles. A function-tool profile is unavailable
 until its exact Engine and selected model provider support the new contracts;
 there is no text-prompt emulation or silent fallback.
@@ -2830,8 +2843,10 @@ rewritten as a prerequisite.
 The JSON below is the exact package data, including semantic document bytes.
 ADR-117 computes the four recorded digests; implementations must match every
 component. JSON formatting outside strings is immaterial. These are additive
-packages, revised in place by the owner-approved 2026-10-25 pre-public cutover.
-Response schemas and per-effect limits keep their exact bytes.
+packages. The 2026-10-25 pre-public model cutover and the seven-package Agent
+correction for 0.1.0 govern their respective rows. The five Agent rows here
+match the steward's 0.1.0 baseline. Their response schemas, model contracts and
+per-effect limits keep their exact bytes.
 
 ```json
 [
@@ -3571,7 +3586,7 @@ Response schemas and per-effect limits keep their exact bytes.
       "semantic_profile": {
         "profile_id": "agent.run.semantics.sequential.conversation_function_tools_trusted_host.v1",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# agent.run.semantics.sequential.conversation_function_tools_trusted_host.v1\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the published conversation request and provider_result schemas are unchanged. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.tools.v1 with text-only input. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        "document": "# agent.run.semantics.sequential.conversation_function_tools_trusted_host.v1\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the request uses `agent.run.request.sequential_conversation.v2`. Provider success uses `agent.run.provider_result.v1`. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.tools.v1 with text-only input. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
       },
       "request_schema": {
         "schema_id": "agent.run.request.sequential_conversation.v2",
@@ -3677,70 +3692,28 @@ Response schemas and per-effect limits keep their exact bytes.
                   ],
                   "additionalProperties": false
                 },
-                "branespace.conversation_context.v1": {
+                "branespace.conversation_context.v2": {
                   "type": "object",
                   "properties": {
                     "schema_version": {
                       "type": "integer",
-                      "const": 1
+                      "const": 2
                     },
-                    "truncated": {
-                      "type": "boolean"
+                    "message_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9223372036854775807
                     },
-                    "messages": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "role": {
-                            "type": "string",
-                            "enum": [
-                              "user",
-                              "assistant"
-                            ],
-                            "minLength": 1,
-                            "unpadded": true
-                          },
-                          "content": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "const": "text",
-                                  "minLength": 1,
-                                  "unpadded": true
-                                },
-                                "text": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 262144
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "text"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "minItems": 1,
-                            "maxItems": 64
-                          }
-                        },
-                        "required": [
-                          "role",
-                          "content"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "maxItems": 64
+                    "coverage_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
                     }
                   },
                   "required": [
                     "schema_version",
-                    "truncated",
-                    "messages"
+                    "message_count",
+                    "coverage_digest"
                   ],
                   "additionalProperties": false
                 },
@@ -3816,7 +3789,7 @@ Response schemas and per-effect limits keep their exact bytes.
               },
               "required": [
                 "branespace.conversation_turn.v1",
-                "branespace.conversation_context.v1",
+                "branespace.conversation_context.v2",
                 "branespace.operation_workspace.v1"
               ],
               "additionalProperties": false
@@ -3871,10 +3844,10 @@ Response schemas and per-effect limits keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:b003150d9aa42405b258c45c776ab8c00f95ecb5880e32ebd2b819302c56702c",
-    "request_schema_digest": "sha256:e0d50d71fd4e5573bc597105585cd6cb0cacc1812f29604486373a4a5487a84a",
+    "semantic_profile_digest": "sha256:71c0b5681f7afbc64e48ad7edd0f3746094797c09a4c4f8650b6cf0d9a27ead7",
+    "request_schema_digest": "sha256:f1b5e05b7ba09fa2b20433857a8e249a4cd65dc4a49615473019beb00b956911",
     "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
-    "contract_digest": "sha256:42d82807e8dec6946f7c96a89fde15ffd1a3251f959eb8d4b746cda820d896e5"
+    "contract_digest": "sha256:81b0c6e90edbe69a63e44b3d820a97cf18eae6e99182112fdba76c4d940e0808"
   },
   {
     "steward_plugin_id": "ai.branespace.core.agent_runtime",
@@ -3884,7 +3857,7 @@ Response schemas and per-effect limits keep their exact bytes.
       "semantic_profile": {
         "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v1",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v1\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the published conversation request and provider_result schemas are unchanged. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v1 with Core-private accepted artifact custody. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v1\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the request uses `agent.run.request.sequential_conversation_contextual.v3`. Provider success uses `agent.run.provider_result.v1`. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v1 with Core-private accepted artifact custody. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
       },
       "request_schema": {
         "schema_id": "agent.run.request.sequential_conversation_contextual.v3",
@@ -3990,70 +3963,28 @@ Response schemas and per-effect limits keep their exact bytes.
                   ],
                   "additionalProperties": false
                 },
-                "branespace.conversation_context.v1": {
+                "branespace.conversation_context.v2": {
                   "type": "object",
                   "properties": {
                     "schema_version": {
                       "type": "integer",
-                      "const": 1
+                      "const": 2
                     },
-                    "truncated": {
-                      "type": "boolean"
+                    "message_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9223372036854775807
                     },
-                    "messages": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "role": {
-                            "type": "string",
-                            "enum": [
-                              "user",
-                              "assistant"
-                            ],
-                            "minLength": 1,
-                            "unpadded": true
-                          },
-                          "content": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "const": "text",
-                                  "minLength": 1,
-                                  "unpadded": true
-                                },
-                                "text": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 262144
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "text"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "minItems": 1,
-                            "maxItems": 64
-                          }
-                        },
-                        "required": [
-                          "role",
-                          "content"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "maxItems": 64
+                    "coverage_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
                     }
                   },
                   "required": [
                     "schema_version",
-                    "truncated",
-                    "messages"
+                    "message_count",
+                    "coverage_digest"
                   ],
                   "additionalProperties": false
                 },
@@ -4129,7 +4060,7 @@ Response schemas and per-effect limits keep their exact bytes.
               },
               "required": [
                 "branespace.conversation_turn.v1",
-                "branespace.conversation_context.v1",
+                "branespace.conversation_context.v2",
                 "branespace.operation_workspace.v1"
               ],
               "additionalProperties": false
@@ -4184,10 +4115,10 @@ Response schemas and per-effect limits keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:96e1c9025c4c10bb3bb41529b26b2cc0ab2e568456926e8dea39569cdf72b45c",
-    "request_schema_digest": "sha256:0da774a0fd7a1fc5f3e3fd1bd833c4384f881d63ffb37e33370be161c0651121",
+    "semantic_profile_digest": "sha256:3208351140731afabb69a8a712b957c4dcdc091ec954b8a9875fa8e841a5a18c",
+    "request_schema_digest": "sha256:0acedef25074e00286fb00317e8332f5bcbddda74c86a008535b83ab9f0731f4",
     "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
-    "contract_digest": "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6"
+    "contract_digest": "sha256:487aa5124ea0788e7cdfddb28004660504105dd9e279ec2a08ccc3e4c1726ee5"
   },
   {
     "steward_plugin_id": "ai.branespace.core.tools",
@@ -4820,7 +4751,7 @@ Response schemas and per-effect limits keep their exact bytes.
       "semantic_profile": {
         "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v2",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v2\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: agent.run.request.sequential_conversation_contextual.v4 retains the closed goal and metadata fields with no inline artifact bytes; the provider_result schema is unchanged. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v2 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v2\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the request uses `agent.run.request.sequential_conversation_contextual.v4`. Provider success uses `agent.run.provider_result.v1`. Core retains accepted artifact bytes. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v2 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
       },
       "request_schema": {
         "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
@@ -4926,70 +4857,28 @@ Response schemas and per-effect limits keep their exact bytes.
                   ],
                   "additionalProperties": false
                 },
-                "branespace.conversation_context.v1": {
+                "branespace.conversation_context.v2": {
                   "type": "object",
                   "properties": {
                     "schema_version": {
                       "type": "integer",
-                      "const": 1
+                      "const": 2
                     },
-                    "truncated": {
-                      "type": "boolean"
+                    "message_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9223372036854775807
                     },
-                    "messages": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "role": {
-                            "type": "string",
-                            "enum": [
-                              "user",
-                              "assistant"
-                            ],
-                            "minLength": 1,
-                            "unpadded": true
-                          },
-                          "content": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "const": "text",
-                                  "minLength": 1,
-                                  "unpadded": true
-                                },
-                                "text": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 262144
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "text"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "minItems": 1,
-                            "maxItems": 64
-                          }
-                        },
-                        "required": [
-                          "role",
-                          "content"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "maxItems": 64
+                    "coverage_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
                     }
                   },
                   "required": [
                     "schema_version",
-                    "truncated",
-                    "messages"
+                    "message_count",
+                    "coverage_digest"
                   ],
                   "additionalProperties": false
                 },
@@ -5065,7 +4954,7 @@ Response schemas and per-effect limits keep their exact bytes.
               },
               "required": [
                 "branespace.conversation_turn.v1",
-                "branespace.conversation_context.v1",
+                "branespace.conversation_context.v2",
                 "branespace.operation_workspace.v1"
               ],
               "additionalProperties": false
@@ -5120,10 +5009,10 @@ Response schemas and per-effect limits keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:5fd7f134ecc31f7585b5f99dae940696654dc9d1d70bbd2439aefefbf799a3a2",
-    "request_schema_digest": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+    "semantic_profile_digest": "sha256:8f995b7e64e8b988a90bd86c00ecb3a4269125b8878785bdf00ac29fcff34c3c",
+    "request_schema_digest": "sha256:4dbf67eef293c2a8f15786c7aa67b82412feef343fdf4477519662c4beac7333",
     "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
-    "contract_digest": "sha256:5998b02048cdac48d59957704f2f88b09f06fdd60e41e234fa397da8e0bc7ea2"
+    "contract_digest": "sha256:395fd434d5c424215d0e9daaae357e3b0ac41998ae9e9d3f6d34084b93c9ad73"
   },
   {
     "steward_plugin_id": "ai.branespace.core.models",
@@ -5525,7 +5414,7 @@ Response schemas and per-effect limits keep their exact bytes.
       "semantic_profile": {
         "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: agent.run.request.sequential_conversation_contextual.v4 retains the closed goal and metadata fields with no inline artifact bytes; the provider_result schema is unchanged. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v3 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Instructions: the exact installed Engine explicitly seals bounded authored instructions separately from the ordered context layout for planning and finalization. Core preserves origin and custody without inferring trust from text, positions, or handle types. History, Memory, skills, workspace facts, tool evidence, and the current goal remain contextual input. Provider-native instruction mapping is required; no legacy flattening fallback is admitted.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the request uses `agent.run.request.sequential_conversation_contextual.v4`. Provider success uses `agent.run.provider_result.v1`. Core retains accepted artifact bytes. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v3 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Instructions: the exact installed Engine explicitly seals bounded authored instructions separately from the ordered context layout for planning and finalization. Core preserves origin and custody without inferring trust from text, positions, or handle types. History, Memory, skills, workspace facts, tool evidence, and the current goal remain contextual input. Provider-native instruction mapping is required; no legacy flattening fallback is admitted.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
       },
       "request_schema": {
         "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
@@ -5631,70 +5520,28 @@ Response schemas and per-effect limits keep their exact bytes.
                   ],
                   "additionalProperties": false
                 },
-                "branespace.conversation_context.v1": {
+                "branespace.conversation_context.v2": {
                   "type": "object",
                   "properties": {
                     "schema_version": {
                       "type": "integer",
-                      "const": 1
+                      "const": 2
                     },
-                    "truncated": {
-                      "type": "boolean"
+                    "message_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9223372036854775807
                     },
-                    "messages": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "role": {
-                            "type": "string",
-                            "enum": [
-                              "user",
-                              "assistant"
-                            ],
-                            "minLength": 1,
-                            "unpadded": true
-                          },
-                          "content": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "const": "text",
-                                  "minLength": 1,
-                                  "unpadded": true
-                                },
-                                "text": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 262144
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "text"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "minItems": 1,
-                            "maxItems": 64
-                          }
-                        },
-                        "required": [
-                          "role",
-                          "content"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "maxItems": 64
+                    "coverage_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
                     }
                   },
                   "required": [
                     "schema_version",
-                    "truncated",
-                    "messages"
+                    "message_count",
+                    "coverage_digest"
                   ],
                   "additionalProperties": false
                 },
@@ -5770,7 +5617,7 @@ Response schemas and per-effect limits keep their exact bytes.
               },
               "required": [
                 "branespace.conversation_turn.v1",
-                "branespace.conversation_context.v1",
+                "branespace.conversation_context.v2",
                 "branespace.operation_workspace.v1"
               ],
               "additionalProperties": false
@@ -5825,10 +5672,10 @@ Response schemas and per-effect limits keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:545b01b4e93b69bbc25ab6046c48f3c756099e09e637d75caa2554ad61338100",
-    "request_schema_digest": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+    "semantic_profile_digest": "sha256:d642348675717c88d67b75c747256a06abe373e724c42762c599a86dc94feed4",
+    "request_schema_digest": "sha256:4dbf67eef293c2a8f15786c7aa67b82412feef343fdf4477519662c4beac7333",
     "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
-    "contract_digest": "sha256:b0674ce7bc57e2819e693d73493199dd8db38030076a64c677e78e826975c7fc"
+    "contract_digest": "sha256:7eac9a53e3374088857ca1dd4617cc1828268f74a060af6020e529ce4fc47961"
   },
   {
     "steward_plugin_id": "ai.branespace.core.models",
@@ -6230,7 +6077,7 @@ Response schemas and per-effect limits keep their exact bytes.
       "semantic_profile": {
         "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run retaining exact Job, Run, Move, worker, currentness and uncertainty ownership.\n- Input and output: agent.run.request.sequential_conversation_contextual.v4 and agent.run.provider_result.v1 remain byte-exact. Only the current submitted turn is operative. Goal, history, Memory, skills, artifacts, workspace and observations remain context.\n- Model: exclusively model.infer.contextual_tools.v4 with model.infer.response.tools.v2, exact provider/model compatibility, separate egress authority, required explicit Engine instructions and unchanged private accepted-artifact custody. Zero-artifact requests remain in this contract.\n- Catalogue: the host seals one ordered union of the saved finite function-tool definitions and available exact Run-bound computer, image, Web, artifact-acquisition and skill-read roles. Saved bindings retain their identities. Native aliases are host presentation bindings, never synthetic saved tools, independent providers or new grants. The catalogue digest commits both the saved binding set and Agent Run binding.\n- Proposals: exactly one saved-tool proposal retains opaque custody handles, or one typed native operation proposal retains its unchanged arguments and host correlation until consumed by its exact existing callback. No unrelated callback can consume a pending proposal. Assistant output is final text, never an Engine-private effect-action envelope.\n- Execution: Engine strategy chooses and invokes proposals; Core dispatches only through the existing exact selected owner. Providerless critical tool-use authority applies only to existing saved tools. Computer, image, Web, acquisition and skill owners retain their exact contracts, permissions, approvals, per-owner limits, provenance, byte custody and failure semantics. No duplicate journal or generic invoker is added.\n- Exchange: the host correlates all model-facing callable proposals and owner-confirmed results in one ordered untrusted exchange. Fresh source/model disclosure and settlement readback precede release; Engine text cannot fabricate owner evidence. Image/artifact bytes remain in existing private custody. Native known failures remain terminal; uncertain effects stop without settlement fabrication or replay.\n- Strategy: Memory, response construction, computer predicates and stopping preferences remain independently owned. Skills remain inert Run-bound guidance. Expanded representation limits confer no extra effects and do not replace per-owner invocation budgets or captured/current model-round policy.\n- Compatibility: no implicit Profile migration, copied grant, model fallback, effect-grammar fallback, provider-selected routing, ambient registry, parallel effects or durable continuation. All prior package bytes and meanings remain exact.\n"
+        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run retaining exact Job, Run, Move, worker, currentness and uncertainty ownership.\n- Input and output: the request uses `agent.run.request.sequential_conversation_contextual.v4`. Provider success uses `agent.run.provider_result.v1`. Only the current submitted turn is operative. Goal, history, Memory, skills, artifacts, workspace and observations remain context.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Model: exclusively model.infer.contextual_tools.v4 with model.infer.response.tools.v2, exact provider/model compatibility, separate egress authority, required explicit Engine instructions and unchanged private accepted-artifact custody. Zero-artifact requests remain in this contract.\n- Catalogue: the host seals one ordered union of the saved finite function-tool definitions and available exact Run-bound computer, image, Web, artifact-acquisition and skill-read roles. Saved bindings retain their identities. Native aliases are host presentation bindings, never synthetic saved tools, independent providers or new grants. The catalogue digest commits both the saved binding set and Agent Run binding.\n- Proposals: exactly one saved-tool proposal retains opaque custody handles, or one typed native operation proposal retains its unchanged arguments and host correlation until consumed by its exact existing callback. No unrelated callback can consume a pending proposal. Assistant output is final text, never an Engine-private effect-action envelope.\n- Execution: Engine strategy chooses and invokes proposals; Core dispatches only through the existing exact selected owner. Providerless critical tool-use authority applies only to existing saved tools. Computer, image, Web, acquisition and skill owners retain their exact contracts, permissions, approvals, per-owner limits, provenance, byte custody and failure semantics. No duplicate journal or generic invoker is added.\n- Exchange: the host correlates all model-facing callable proposals and owner-confirmed results in one ordered untrusted exchange. Fresh source/model disclosure and settlement readback precede release; Engine text cannot fabricate owner evidence. Image/artifact bytes remain in existing private custody. Native known failures remain terminal; uncertain effects stop without settlement fabrication or replay.\n- Strategy: Memory, response construction, computer predicates and stopping preferences remain independently owned. Skills remain inert Run-bound guidance. Expanded representation limits confer no extra effects and do not replace per-owner invocation budgets or captured/current model-round policy.\n- Compatibility: no implicit Profile migration, copied grant, model fallback, effect-grammar fallback, provider-selected routing, ambient registry, parallel effects or durable continuation.\n"
       },
       "request_schema": {
         "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
@@ -6336,70 +6183,28 @@ Response schemas and per-effect limits keep their exact bytes.
                   ],
                   "additionalProperties": false
                 },
-                "branespace.conversation_context.v1": {
+                "branespace.conversation_context.v2": {
                   "type": "object",
                   "properties": {
                     "schema_version": {
                       "type": "integer",
-                      "const": 1
+                      "const": 2
                     },
-                    "truncated": {
-                      "type": "boolean"
+                    "message_count": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9223372036854775807
                     },
-                    "messages": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "role": {
-                            "type": "string",
-                            "enum": [
-                              "user",
-                              "assistant"
-                            ],
-                            "minLength": 1,
-                            "unpadded": true
-                          },
-                          "content": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "const": "text",
-                                  "minLength": 1,
-                                  "unpadded": true
-                                },
-                                "text": {
-                                  "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 262144
-                                }
-                              },
-                              "required": [
-                                "type",
-                                "text"
-                              ],
-                              "additionalProperties": false
-                            },
-                            "minItems": 1,
-                            "maxItems": 64
-                          }
-                        },
-                        "required": [
-                          "role",
-                          "content"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "maxItems": 64
+                    "coverage_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
                     }
                   },
                   "required": [
                     "schema_version",
-                    "truncated",
-                    "messages"
+                    "message_count",
+                    "coverage_digest"
                   ],
                   "additionalProperties": false
                 },
@@ -6475,7 +6280,7 @@ Response schemas and per-effect limits keep their exact bytes.
               },
               "required": [
                 "branespace.conversation_turn.v1",
-                "branespace.conversation_context.v1",
+                "branespace.conversation_context.v2",
                 "branespace.operation_workspace.v1"
               ],
               "additionalProperties": false
@@ -6530,10 +6335,10 @@ Response schemas and per-effect limits keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:88fabb73b8c17616f97726975b846649071b522b5f8a82c2f7c42a5ad0c45e6d",
-    "request_schema_digest": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+    "semantic_profile_digest": "sha256:602d6e03a80dfae4379c4b927cead6bd460dd9759b6fbdd610cc9627b6c9c86e",
+    "request_schema_digest": "sha256:4dbf67eef293c2a8f15786c7aa67b82412feef343fdf4477519662c4beac7333",
     "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
-    "contract_digest": "sha256:a5d4528908c959b79323e39997bff8018e1eb19c5865e413a8855025d33fc7aa"
+    "contract_digest": "sha256:fd56dd67b141da6ef5db2d3e92a3de10f1e157f7b029d7cdaca355fc46b100d7"
   }
 ]
 ```

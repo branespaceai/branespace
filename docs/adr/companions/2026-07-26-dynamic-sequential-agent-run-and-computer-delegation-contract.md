@@ -126,7 +126,9 @@ or dispatch. The generic sequential and contextual v1 packages listed above
 remain separately live and byte-exact for their already-admitted CLI/HTTP
 callers; their generic request schemas still admit no conversation metadata.
 
-The intended free-form history rule uses only these current identities:
+The first public release, 0.1.0, binds the following two ordinary conversation
+profiles to the host-owned history descriptor defined below. The five current
+function-tool profiles use the same descriptor under ADR-159.
 
 | Variant | Contract and execution profile | Semantic profile | Request schema | Bound model contract |
 | --- | --- | --- | --- | --- |
@@ -172,8 +174,8 @@ The current pair reproduces these exact component/package vectors:
 
 | Profile | Semantic digest | Request digest | Provider-result digest | Package digest |
 | --- | --- | --- | --- | --- |
-| text v4 | `sha256:88ff85560fe4c95f986d9a39e87c7698119434f444ac9bafaa6cec32a5321a1d` | `sha256:e0d50d71fd4e5573bc597105585cd6cb0cacc1812f29604486373a4a5487a84a` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:6678deddf8650658e2be8030a6a8eaae9812f374874b96f5930a3d6e084d02eb` |
-| contextual v5 | `sha256:11d08d4b541d96cc5dc32781ce00919b40cb541864d6bcc9c7f86988b542c53d` | `sha256:0da774a0fd7a1fc5f3e3fd1bd833c4384f881d63ffb37e33370be161c0651121` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:f2fbd06e444113f12bc998137a10a1236f95dcd9112c4ab84bf3826f32afc0d0` |
+| text v4 | `sha256:dd9adf6c034bf10e5358693740760bdb8e2fa9e434d7226cc976014bc732b873` | `sha256:f1b5e05b7ba09fa2b20433857a8e249a4cd65dc4a49615473019beb00b956911` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:d96b15136d82933a62cfe00199e876d365210e0ddbef7ceb85844f5a5b483454` |
+| contextual v5 | `sha256:10d8e54cb39407796d54ec361d7d9184582cb6c56cd3c2d1bfcdcb491d43a945` | `sha256:0acedef25074e00286fb00317e8332f5bcbddda74c86a008535b83ab9f0731f4` | `sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70` | `sha256:129bdadad499982b74261eb470129c54bba1efc1dc6b3951ea5f8aab32492443` |
 
 The conversation-v1, tool-capable v2/v3, and contextual v4 packages preserve their exact
 component digests and request-schema bytes. V2/v3 request-schema-v1 bytes differ
@@ -221,8 +223,13 @@ conversation-v1 vectors are now equally normative. The steward must publish
 each current closed package and its independently reproduced release-bound digests
 in a new immutable release; a provider must claim those exact references,
 sidecars, and pins in its own new immutable release before either current
-profile is eligible. Replacing any published package's component bytes or
-digest under its existing identity is forbidden.
+profile is eligible. For Branespace 0.1.0 only, `core.agent_runtime` 0.1.15
+replaces the development inline-history declarations for the two current rows
+above and the five current function-tool rows named by ADR-159. Their contract,
+execution profile, semantic profile and request-schema names retain their roles.
+Their pre-release digests cannot satisfy a new exact binding. Historical records
+retain their recorded digests and confer no new authority. Once public, each
+package's component bytes and digests are fixed under its published identity.
 
 The closed `agent.run.request.sequential_conversation.v1` object contains
 exactly:
@@ -230,7 +237,7 @@ exactly:
 ```text
 schema_version: 1
 goal: one or more exact ordered {type: text, text: non-empty string} blocks
-metadata: exact non-empty conversation metadata object below
+metadata: exact non-empty historical conversation metadata object below
 ```
 
 The closed `agent.run.request.sequential_conversation_contextual.v1` object
@@ -245,22 +252,20 @@ the conversation schema adds no artifact selector, ambient lookup, or routing
 field. Both complete conversation requests remain subject to the 1,048,576
 canonical-byte ceiling.
 
-Request-schema-v2 text and contextual variants retain those respective closed
-outer shapes and differ only in the free-form prior-message rule below. The
-current closed `agent.run.request.sequential_conversation_contextual.v3`
-instead contains exactly `schema_version`, `goal`, and `metadata`, with the
-same meanings and bounds as contextual v2 but no `attachments` field or
-artifact bytes. Its conversation-turn metadata commits the exact accepted
-turn; Core separately revalidates that turn's durable artifact identities and
-keeps the corresponding exact blocks in private transient custody. Neither the
-worker nor the fixed-size Agent request receives a selector, object-store
-handle, ambient lookup, or base64 copy.
+The historical contextual-v4 package's contextual-v2 request retains its
+original inline artifacts and permits non-empty free-form prior text. The
+current text-v2, contextual-v3 and contextual-v4 requests contain exactly
+`schema_version=1`, `goal` and `metadata`. Their conversation-turn metadata
+commits the exact accepted turn. Core separately revalidates the turn's
+artifact identities and retains the exact accepted blocks in private custody.
+No attachment selector, object-store handle or artifact bytes enter the
+bounded Agent request.
 
-The required `metadata` object in either conversation request contains exactly:
+The current conversation requests have exactly these three metadata keys:
 
 ```text
 branespace.conversation_turn.v1
-branespace.conversation_context.v1
+branespace.conversation_context.v2
 branespace.operation_workspace.v1
 ```
 
@@ -274,16 +279,32 @@ branespace.operation_workspace.v1
 lineage material only. The Agent strategy must not place it in Memory input,
 model input, computer input, generated artifacts, activity, or public output.
 
-`branespace.conversation_context.v1` contains exactly `schema_version=1`,
-Boolean `truncated`, and `messages`. `messages` is an ordered list of at most 64
-whole completed messages. Each message contains exactly `role=user|assistant`
-and one to 64 ordered text blocks; each block contains exactly `type=text` and
-a non-empty unpadded string of at most 262,144 UTF-8 bytes in either frozen v1
-request schema. The request-schema-v2 and contextual-v3 counterparts omit only that text field's
-`unpadded` constraint, so leading/trailing whitespace and whitespace-only
-non-empty prior text are valid. They change no other schema field or semantic
-rule. The complete outer request ceiling remains authoritative, so nested
-maxima cannot combine beyond it.
+`branespace.conversation_context.v2` is a closed object with exactly
+`schema_version` (integer 2), `message_count` (integer 0 through
+9,223,372,036,854,775,807) and `coverage_digest` (a 71-character string).
+The semantic validator requires `sha256:` followed by 64 lowercase hexadecimal
+digits. Neither integer accepts a Boolean. Core counts the selected messages in
+canonical order. For each, it appends the UTF-8 bytes of
+`message_id:content_object_id:role` followed by one LF byte to the SHA-256
+input, in that order. The empty selection has count 0 and digest
+`sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+Core rejoins the bound turn and its authorized history and verifies the
+descriptor before using that source. The Engine places every opaque handle
+from `conversation_history_handles` exactly once in the bound model layout.
+Core resolves the selected sources there under current model-disclosure
+authority. Message bodies, ordered identifiers and content reads stay with
+the host. A caller-supplied handle or digest grants no history access or
+model disclosure.
+
+The frozen historical rows use `branespace.conversation_context.v1` alongside
+the other two metadata keys. Its only fields are `schema_version=1`, Boolean
+`truncated` and an ordered `messages` list of at most 64 whole completed
+messages. Each has exactly `role=user|assistant` and `content`, an ordered
+array of one to 64 blocks. Each block contains exactly `type=text` and
+non-empty `text` of at most 262,144 UTF-8 bytes. The two original
+conversation-v1 schemas require unpadded prior text. Recognize each later
+retired schema's original whitespace rule only under its exact historical
+package. The complete outer request ceiling also applies.
 
 `branespace.operation_workspace.v1` contains exactly `schema_version=1`,
 non-empty NUL-free platform-absolute `working_directory`, `input_directory`,
@@ -4109,9 +4130,9 @@ other state are metadata-only.
 - The two conversation-v1 packages independently reproduce Section 2.1's
   first-published component/package vectors and still reject padded or
   whitespace-only prior-message text. The current text-v4/contextual-v5 pair
-  accepts that non-empty free-form history; contextual v5 carries no artifact
-  bytes in the bounded Agent request and receives the exact blocks only through
-  Core-private callback custody.
+  admits the host's v2 count and coverage digest, rejects inline messages,
+  and preserves free-form prior text in the authorized host source. Contextual
+  v5 receives exact artifact blocks only through Core-private callback custody.
 - The live source catalog contains no conversation-v1, tool-capable v2/v3, or contextual-v4
   package. Historical validation accepts only Section 2.1's complete immutable
   recorded vectors and is unreachable from provider registration,
