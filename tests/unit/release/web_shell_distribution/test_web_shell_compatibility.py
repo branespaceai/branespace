@@ -75,6 +75,16 @@ class WebShellCompatibilityTests(unittest.TestCase):
             RuntimeHost("macos", "26.5.2", "arm64", "CPython", "3.14.5"),
             RuntimeHost(
                 "linux",
+                "6.12.0-289.el10.aarch64",
+                "aarch64",
+                "CPython",
+                "3.14.8",
+                "glibc",
+                "2.39",
+                systemd_version=257,
+            ),
+            RuntimeHost(
+                "linux",
                 "6.12.8-amd64",
                 "x86_64",
                 "CPython",
@@ -85,9 +95,19 @@ class WebShellCompatibilityTests(unittest.TestCase):
             ),
         )
         for host in hosts:
-            with self.subTest(host=host.operating_system):
+            with self.subTest(host=host.operating_system, architecture=host.architecture):
                 raw, preparation, starter = _desktop_input_fixture(host)
                 record = json.loads(raw)
+                canonical_cpu = "arm64" if host.architecture in ("aarch64", "arm64") else "x86_64"
+                self.assertEqual(record["observed_host"]["architecture"], canonical_cpu)
+                self.assertEqual(json.loads(preparation)["architecture"], host.architecture)
+                foreign_cpu = "x86_64" if canonical_cpu == "arm64" else "arm64"
+                for refused_cpu in (foreign_cpu, "riscv64", "x64"):
+                    with (
+                        self.subTest(prepared_cpu=refused_cpu),
+                        self.assertRaises(WebShellReleaseError),
+                    ):
+                        _desktop_input_fixture(host, prepared_architecture=refused_cpu)
                 self.assertEqual(record["observed_host"]["operating_system"], host.operating_system)
                 self.assertNotIn("qualified_host", record)
                 schema = json.loads(
@@ -802,7 +822,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def _desktop_input_fixture(host, *, core_commit="a" * 40):
+def _desktop_input_fixture(host, *, core_commit="a" * 40, prepared_architecture=None):
     core, dependency_lock = b"captured Core wheel fixture", b"captured dependency lock fixture"
     starter = canonical_json_bytes(
         {
@@ -813,7 +833,9 @@ def _desktop_input_fixture(host, *, core_commit="a" * 40):
     preparation = canonical_json_bytes(
         {
             "schema": "branespace.desktop_runtime_preparation.v1",
-            "architecture": "x86_64" if host.architecture == "AMD64" else host.architecture,
+            "architecture": host.architecture
+            if prepared_architecture is None
+            else prepared_architecture,
             "dependency_lock_sha256": hashlib.sha256(dependency_lock).hexdigest(),
             "starter_inventory_sha256": hashlib.sha256(starter).hexdigest(),
             "packages": {

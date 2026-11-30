@@ -521,6 +521,8 @@ def validate_desktop_runtime_binding(
     record: Mapping[str, object], *, preparation_bytes: bytes, starter_bytes: bytes
 ) -> None:
     """Bind the exact prepared interpreter/dependencies and starter plugin inventory."""
+    from branespace.app.runtime.web_shell.runtime_support import architecture
+
     validate_desktop_release_inputs(record)
     artifacts = record["artifacts"]
     if (
@@ -533,7 +535,7 @@ def validate_desktop_runtime_binding(
         starter = json.loads(starter_bytes, object_pairs_hook=_unique_object)
         if (
             prepared["schema"] != "branespace.desktop_runtime_preparation.v1"
-            or prepared["architecture"] != record["observed_host"]["architecture"]
+            or architecture(prepared["architecture"]) != record["observed_host"]["architecture"]
             or prepared["dependency_lock_sha256"]
             != artifacts["dependency_lock"]["sha256"].removeprefix("sha256:")
             or prepared["starter_inventory_sha256"]
