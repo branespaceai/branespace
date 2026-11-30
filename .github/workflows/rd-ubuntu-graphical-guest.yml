@@ -1,0 +1,27 @@
+name: Ubuntu Desktop native graphical session and stock Firefox (R&D)
+on:
+  push:
+    branches:
+      - codex/rd-centos-stream-guest-20261130
+    paths:
+      - .github/workflows/rd-ubuntu-graphical-guest.yml
+      - .github/diagnostics/ubuntu-graphical-guest/**
+permissions:
+  contents: read
+jobs:
+  desktop-kvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - name: Install signed Ubuntu emulator utilities on the private runner
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage
+      - name: Open the signed Ubuntu stock desktop and exercise a real Firefox window
+        run: bash .github/diagnostics/ubuntu-graphical-guest/runner.sh
