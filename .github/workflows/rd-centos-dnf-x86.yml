@@ -1,0 +1,26 @@
+name: CentOS x86-64 signed DNF lifecycle (private R&D)
+on:
+  push:
+    branches: [codex/rd-centos-dnf-x86-20261130]
+    paths:
+      - '.github/workflows/rd-centos-dnf-x86.yml'
+      - '.github/diagnostics/dnf4-x86/**'
+permissions:
+  contents: read
+jobs:
+  native-centos-x86:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - name: Install the signed distribution's VM tools
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 qemu-utils ovmf genisoimage acl
+      - name: Build signed RPMs and boot two isolated CentOS guests
+        run: bash .github/diagnostics/dnf4-x86/host.sh

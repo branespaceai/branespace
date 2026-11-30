@@ -1,0 +1,2 @@
+FROM quay.io/centos/centos@sha256:6f44e96a48cd7387c2e8c2f26c41347a8d6ea9056b339c5c53c73303424b2327
+RUN dnf -y --enablerepo=crb --setopt=timeout=25 --setopt=retries=2 --setopt=install_weak_deps=0 install rpm-build rpm-sign gnupg2 createrepo_c gcc gcc-c++ libdnf-devel rpm-devel libarchive-devel openssl-devel cpio && dnf clean all

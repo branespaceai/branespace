@@ -1,0 +1,23 @@
+#cloud-config
+manage_etc_hosts: false
+ssh_pwauth: false
+disable_root: true
+ssh_deletekeys: false
+ssh_genkeytypes: []
+users:
+  - name: braneqa
+    lock_passwd: true
+    shell: /bin/bash
+runcmd:
+  - |
+    mkdir -p /mnt/braneq
+    seed="$(blkid -L cidata || blkid -L CIDATA)"
+    mount -o ro "$seed" /mnt/braneq
+    console=/dev/hvc0
+    systemctl mask --runtime --now serial-getty@hvc0.service >/dev/null 2>&1 || true
+    rc=0
+    /bin/bash /mnt/braneq/guest-root.sh >/run/branespace-rd.log 2>&1 || rc=$?
+    cat /run/branespace-rd.log > "$console"
+    echo "BRANE_GUEST_DONE $rc" > "$console"
+    sync
+    systemctl poweroff --no-block

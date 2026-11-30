@@ -8,6 +8,7 @@ on:
       - "codex/**"
       - "!codex/rd-linux-host-admission-20261130"
       - "!codex/rd-centos-stream-guest-20261130"
+      - "!codex/rd-centos-dnf-x86-20261130"
   workflow_dispatch:
     inputs:
       extended_regression:
