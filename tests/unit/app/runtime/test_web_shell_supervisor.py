@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -435,7 +436,11 @@ class WebShellSupervisorTests(unittest.TestCase):
                     0.1,
                 ),
             ):
-                session = start_web_shell(_spec(root), trusted_launch_sink=captured.append)
+                open_origin = Mock()
+                session = start_web_shell(
+                    _spec(root), trusted_launch_sink=captured.append, paired_origin_sink=open_origin
+                )
+                open_origin.assert_not_called()
                 self.assertEqual(reserve.call_args_list[0].kwargs, {"reuse_address": True})
                 self.assertEqual([item.url for item in captured], [TRUSTED_URL])
                 self.assertNotIn(TRUSTED_URL, repr(session))
@@ -456,6 +461,36 @@ class WebShellSupervisorTests(unittest.TestCase):
             self.assertTrue(load_installed_runtime_metadata(root / "home").initial_pairing_issued)
 
     def test_restart_with_completed_cutover_does_not_mint_or_disclose(self) -> None:
+        trusted = Mock()
+        with (
+            self._paired_restart() as (spec, _),
+            start_web_shell(spec, trusted_launch_sink=trusted),
+        ):
+            pass
+        trusted.assert_not_called()
+
+    def test_foreground_open_navigates_once_to_ready_paired_origin(self) -> None:
+        trusted = Mock()
+        with self._paired_restart() as (spec, probe):
+            opener = Mock(side_effect=lambda origin: probe.assert_called_once_with(49152))
+            with start_web_shell(spec, trusted_launch_sink=trusted, paired_origin_sink=opener):
+                pass
+        opener.assert_called_once_with(SHELL_ORIGIN)
+        trusted.assert_not_called()
+
+    def test_paired_browser_open_failure_settles_without_a_new_grant(self) -> None:
+        trusted = Mock()
+        opener = Mock(side_effect=OSError("private browser diagnostic"))
+        with (
+            self._paired_restart() as (spec, _),
+            self.assertRaisesRegex(WebShellLaunchError, "Web Shell browser open failed"),
+        ):
+            start_web_shell(spec, trusted_launch_sink=trusted, paired_origin_sink=opener)
+        opener.assert_called_once_with(SHELL_ORIGIN)
+        trusted.assert_not_called()
+
+    @contextmanager
+    def _paired_restart(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             app_home = ensure_home(root / "home")
@@ -468,7 +503,7 @@ class WebShellSupervisorTests(unittest.TestCase):
             materialized = MaterializedWebShell(root=materialized_root)
             core = _sleeping_child("Core")
             shell = _sleeping_child("Shell")
-            sink = Mock()
+            self.addCleanup(_shutdown_children, [core, shell])
             with (
                 patch(
                     "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
@@ -504,20 +539,20 @@ class WebShellSupervisorTests(unittest.TestCase):
                 patch(
                     "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
-                patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
+                patch("branespace.app.runtime.web_shell.supervisor._probe_shell") as probe,
                 patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
                     "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
             ):
-                session = start_web_shell(_spec(root), trusted_launch_sink=sink)
+                yield _spec(root), probe
                 self.assertEqual(reserve.call_args_list[0].args, (49152,))
                 self.assertEqual(reserve.call_args_list[0].kwargs, {"reuse_address": True})
-                session.stop()
-
-            sink.assert_not_called()
             self.assertFalse(spawn_core.call_args.kwargs["issue_initial_pairing"])
+            self.assertEqual(load_installed_runtime_metadata(app_home), metadata)
+            self.assertIsNotNone(core.process.poll())
+            self.assertIsNotNone(shell.process.poll())
 
     def test_confirmed_origin_rebind_revokes_old_bindings_and_pairs_new_origin(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

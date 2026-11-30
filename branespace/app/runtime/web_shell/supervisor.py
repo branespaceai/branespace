@@ -681,6 +681,7 @@ def launch_web_shell(
     trusted_launch_sink: Callable[[TrustedWebShellLaunch], None],
     setup_launch_sink: Callable[[str], None] | None = None,
     recovery_launch_sink: Callable[[str], None] | None = None,
+    paired_origin_sink: Callable[[str], None] | None = None,
 ) -> int:
     """Verify, start, disclose once, and supervise one exact Core/Shell pair."""
 
@@ -689,6 +690,7 @@ def launch_web_shell(
         trusted_launch_sink=trusted_launch_sink,
         setup_launch_sink=setup_launch_sink,
         recovery_launch_sink=recovery_launch_sink,
+        paired_origin_sink=paired_origin_sink,
     )
     if session is None:
         return 0
@@ -726,6 +728,7 @@ def start_web_shell(
     trusted_launch_sink: Callable[[TrustedWebShellLaunch], None],
     setup_launch_sink: Callable[[str], None] | None = None,
     recovery_launch_sink: Callable[[str], None] | None = None,
+    paired_origin_sink: Callable[[str], None] | None = None,
     native_custody: NativeRuntimeCustody | None = None,
 ) -> WebShellSession | None:
     """Start one verified pair and return explicit, idempotent stop custody."""
@@ -921,6 +924,13 @@ def start_web_shell(
         if installed_runtime.initial_pairing_issued:
             if initial_launch is not None:
                 raise WebShellLaunchError("unexpected initial trusted launch was issued.")
+            if paired_origin_sink is not None and not setup_requested and retained is None:
+                # Foreground Open navigates to the ready, stable origin. Setup
+                # and recovery already own their browser handoffs.
+                try:
+                    paired_origin_sink(shell_origin)
+                except Exception:
+                    raise WebShellLaunchError("Web Shell browser open failed.") from None
         else:
             if initial_launch is None:
                 raise WebShellLaunchError("initial trusted launch was not issued.")

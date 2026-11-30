@@ -282,7 +282,41 @@ class DesktopStorageReviewTests(unittest.TestCase):
         storage.assert_not_called()
         self.assertEqual(launch.call_args.args, (reviewed,))
         self.assertTrue(callable(launch.call_args.kwargs["setup_launch_sink"]))
+        self.assertIsNone(launch.call_args.kwargs["paired_origin_sink"])
         self.assertEqual(json.loads(output.getvalue()), {"state": "opened"})
+
+    def test_native_open_hands_the_ready_paired_origin_to_the_default_browser(self):
+        paths, selected = prepared(self)
+        origin = "http://127.0.0.1:49152"
+
+        def launch(spec, *, paired_origin_sink, **options):
+            self.assertEqual(spec, selected.spec)
+            paired_origin_sink(origin)
+            return 0
+
+        for error, code, reply in (
+            (None, 0, {"state": "opened"}),
+            (
+                OSError("private browser detail"),
+                1,
+                {"state": "needs_attention", "reason": "operation_failed"},
+            ),
+        ):
+            with (
+                self.subTest(unavailable=error is not None),
+                patch.object(command, "paths_for", return_value=paths),
+                patch.object(application, "app_spec", return_value=selected.spec),
+                patch.object(application, "open_running", return_value=False),
+                patch.object(command, "launch_web_shell", side_effect=launch),
+                patch(
+                    "branespace.app.cli.commands.common.web_shell._open_browser_url",
+                    side_effect=error,
+                ) as browser,
+                contextlib.redirect_stdout(io.StringIO()) as output,
+            ):
+                self.assertEqual(self.invoke("open", paths), code)
+                self.assertEqual(json.loads(output.getvalue()), reply)
+                browser.assert_called_once_with(origin, browser="default")
 
     def test_cli_uncertain_review_stop_does_not_launch_or_expose_private_text(self):
         paths, selected = prepared(self)

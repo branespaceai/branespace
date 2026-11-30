@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import signal
+from functools import partial
 from pathlib import Path
 
 from branespace.app.runtime.custody import direct_repair, direct_update, personal_backup
@@ -153,20 +154,16 @@ def run_app_command(args) -> int:
                 )
             elif review:
                 spec = application.storage_review_spec(paths, spec)
-            if review or not application.open_running(
-                paths, spec, open_url=lambda url: _open_browser_url(url, browser="default")
-            ):
+            open_browser = partial(_open_browser_url, browser="default")
+            if review or not application.open_running(paths, spec, open_url=open_browser):
                 code = launch_web_shell(
                     spec,
                     trusted_launch_sink=lambda launch: _open_trusted_launch(
                         launch, browser="default"
                     ),
-                    setup_launch_sink=lambda url: _open_browser_url(url, browser="default"),
-                    recovery_launch_sink=(
-                        (lambda url: _open_browser_url(url, browser="default"))
-                        if args.action == "open"
-                        else None
-                    ),
+                    setup_launch_sink=open_browser,
+                    recovery_launch_sink=None if review else open_browser,
+                    paired_origin_sink=None if review else open_browser,
                 )
                 if code:
                     raise DesktopServiceError("startup_failed")
