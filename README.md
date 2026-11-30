@@ -31,7 +31,7 @@ Choose the installation method for your platform. Each tagged release identifies
 | macOS | Download [install.sh](https://branespace.ai/install.sh) and run it with Bash. When the release lists Homebrew, use `brew install --cask branespaceai/tap/branespace` with Homebrew 7.0.10 or later. |
 | Debian-family Linux | Use [install.sh](https://branespace.ai/install.sh) for initial setup of the signed APT repository. Once configured, use `sudo apt install branespace`. |
 | Fedora-family Linux | Use [install.sh](https://branespace.ai/install.sh) for initial setup of the signed DNF repository. Once configured, use `sudo dnf install branespace`. |
-| Windows | Download [install.ps1](https://branespace.ai/install.ps1) and run it in PowerShell, or use `choco install branespace` from the release’s Chocolatey source. |
+| Windows | Run [install.ps1](https://branespace.ai/install.ps1) in administrator PowerShell. For Chocolatey, save the release’s signed `.nupkg` in an empty folder, then run `choco install branespace --source .` from that folder. |
 
 Download the script to a file so you can inspect it before running it. For the 0.1.0 release on macOS, use your ordinary account.
 
@@ -53,6 +53,8 @@ On Windows, open an administrator PowerShell window.
 Invoke-WebRequest https://branespace.ai/install.ps1 -OutFile install.ps1
 .\install.ps1 -Action Install
 ```
+
+After installation, sign in with a standard Windows account outside the Administrators group and open Branespace. First-run Agentic setup uses the local computer provider, which requires that account type even when PowerShell is running without elevation.
 
 ## Install from source
 
