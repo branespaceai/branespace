@@ -205,43 +205,13 @@ EXPECTED_SDIST_REQUIRES: Final = "".join(
     for extra, requirements in sorted(CORE_OPTIONAL_REQUIREMENTS.items())
 ).encode("utf-8")
 
-EXPECTED_MIGRATIONS: Final = tuple(
-    f"{number:04}_{name}.sql"
-    for number, name in (
-        (1, "baseline"),
-        (2, "plugin_lifecycle"),
-        (3, "permission_grants"),
-        (4, "command_idempotency"),
-        (5, "permission_grant_lifecycle"),
-        (6, "connections"),
-        (7, "scoped_permission_grants"),
-        (8, "relation_adjacency"),
-        (9, "memory_revectorization_job_authorizations"),
-        (10, "command_idempotency_profile_namespace"),
-        (11, "computer_execution"),
-        (12, "agent_run_sequential_delegations"),
-        (13, "agent_run_delegated_computer_execution"),
-        (14, "agent_run_sequential_initial_challenges"),
-        (15, "agent_run_sequential_response_construction_challenges"),
-        (16, "agent_run_model_only_composition_presets"),
-        (17, "model_embedding_target_presets"),
-        (18, "plugin_registry_sources"),
-        (19, "conversation_agent_turns"),
-        (20, "durable_agent_session_workspace"),
-        (21, "agent_run_sequential_composition_presets"),
-        (22, "conversation_turn_contextual_attachments"),
-        (23, "conversation_turn_execution_profile"),
-    )
-)
 EXPECTED_BLANK_STATUS_CHECKS: Final = {
     "home directories": "present",
-    "database": "reachable",
-    "migrations": (
-        f"{len(EXPECTED_MIGRATIONS)} applied, latest {EXPECTED_MIGRATIONS[-1].split('_', 1)[0]}"
-    ),
-    "event ledger": "table present",
-    "brane registry": "present",
-    "runtime tables": "present",
+    "database": "selected store reachable",
+    "migrations": "selected schema current",
+    "event ledger": "selected ledger readable",
+    "brane registry": "selected graph readable",
+    "runtime tables": "selected runtime readable",
     "object store": "configured",
     "source plugin manifests": "0 discovered, 0 invalid, 0 conflicts",
     "installed plugins": "0 installed",

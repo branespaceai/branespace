@@ -506,6 +506,16 @@ class ReleaseToolTests(unittest.TestCase):
         payload = self._blank_status_payload()
 
         smoke._validate_installed_server_status(payload)
+        database = next(check for check in payload["checks"] if check["name"] == "database")
+        self.assertEqual(database["detail"], "selected store reachable")
+        for detail in ("reachable", "selected Core storage unavailable; recovery required"):
+            with self.subTest(detail=detail):
+                database["detail"] = detail
+                with self.assertRaisesRegex(
+                    release.ReleaseValidationError, "mismatched=.*database"
+                ):
+                    smoke._validate_installed_server_status(payload)
+        database["detail"] = "selected store reachable"
         payload["checks"].pop()
 
         with self.assertRaisesRegex(release.ReleaseValidationError, "missing=.*active"):
@@ -617,10 +627,17 @@ class ReleaseToolTests(unittest.TestCase):
             encoding="utf-8"
         )
 
-        self.assertIn("timeout-minutes: 240", workflow)
-        self.assertIn("python tools/core_release/release.py regression", workflow)
+        import yaml
+
+        job = yaml.safe_load(workflow)["jobs"]["macos-arm64-python314"]
+        self.assertEqual(job["timeout-minutes"], 240)
+        self.assertIn(
+            "python tools/core_release/release.py regression",
+            [step.get("run", "").strip() for step in job["steps"]],
+        )
         self.assertNotIn("python tools/core_release/release.py all", workflow)
-        self.assertNotIn("actions/upload-artifact", workflow)
+        for step in job["steps"]:
+            self.assertFalse(step.get("uses", "").startswith("actions/upload-artifact@"))
 
     def test_checksum_validation_detects_artifact_tampering(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
