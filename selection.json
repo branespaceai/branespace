@@ -1,0 +1,27 @@
+{
+  "schema": "branespace.private_windows_native_selection.v1",
+  "tag": "internal-windows-sign-native-b83a666ff3cf-20261130",
+  "signature_limit": 3,
+  "signer_sha256": "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af",
+  "build_run": 46461125504,
+  "build_commit": "b7a99ad6e43e5c2826e0b554d60fa92765b7229d",
+  "artifact_id": 15399076460,
+  "artifact_bytes": 667698,
+  "artifact_sha256": "b83a666ff3cf0ca4c187e993cbc55b25e79d795dcc61ee4d9073a9902803b8de",
+  "source_lf_sha256": "ef05e26e384ae396d0af3770d3a1296ffe4753f6ba8219b518f0f090a2927231",
+  "inventory_sha256": "6611a63c84f63f2a67ec7dc9bd4bb389dd7a20d579c5c510e8eac25bfa3dfc5e",
+  "entries": {
+    "Branespace.exe": {
+      "sha256": "8b29e8e6f91fef3b86d65533cb6223cbb5409454f7628414e89a71560b4c9354",
+      "bytes": 202752
+    },
+    "BranespaceService.exe": {
+      "sha256": "c9cff0e3f2f93169792c7825db306e840e8eb32041d19fab7e3592b7c71954f8",
+      "bytes": 146944
+    },
+    "BranespaceInstaller.exe": {
+      "sha256": "482ceece4d4a96bc336c163ef70c27fe1cc507c4cfaf5ce69fa510c2cfe1de5e",
+      "bytes": 288768
+    }
+  }
+}
