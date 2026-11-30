@@ -174,7 +174,7 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(vault.values, {})
 
     def test_disconnect_fences_use_before_deletion_and_proves_the_complete_inventory(self):
-        before, vault = self._exchange_case(
+        _, vault = self._exchange_case(
             {
                 "access_token": "access.disconnect.fixture",
                 "refresh_token": "refresh.disconnect.fixture",
@@ -183,6 +183,7 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
             },
             allow_refresh=True,
         )
+        before = self.inspect()
         connection_id = before.operations[0].record.payload["connection_id"]
         expected = (before.authorization_id, before.lifecycle.revision, before.lease.generation)
         for stale in (
