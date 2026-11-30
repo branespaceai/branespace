@@ -107,12 +107,26 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 ignore = ["E111", "E114", "E117"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/fixtures/plugin_catalog/provider.openai/openai_provider.py" = ["I001"]
+# These fixture files reproduce exact external Git blobs. Import grouping differs
+# when Ruff sees the surrounding Core checkout rather than the provider project.
+"tests/fixtures/plugin_catalog/provider.ollama/ollama_provider/runtime.py" = ["I001", "E501"]
+"tests/fixtures/plugin_catalog/provider.openai/openai_function_tools.py" = ["I001"]
+"tests/fixtures/plugin_catalog/provider.openai/openai_provider/__init__.py" = ["I001"]
+"tests/fixtures/plugin_catalog/provider.openai/openai_provider/context.py" = ["I001"]
+"tests/fixtures/plugin_catalog/provider.openai/openai_responses_tools.py" = ["I001"]
 
 [tool.ruff.lint.pycodestyle]
 max-line-length = 120
 
 [tool.ruff.format]
+exclude = [
+    "tests/fixtures/plugin_catalog/provider.ollama/ollama_provider/protocol.py",
+    "tests/fixtures/plugin_catalog/provider.ollama/ollama_provider/runtime.py",
+    "tests/fixtures/plugin_catalog/provider.openai/openai_function_tools.py",
+    "tests/fixtures/plugin_catalog/provider.openai/openai_provider/__init__.py",
+    "tests/fixtures/plugin_catalog/provider.openai/openai_provider/context.py",
+    "tests/fixtures/plugin_catalog/provider.openai/openai_provider/registration.py",
+]
 quote-style = "double"
 indent-style = "space"
 line-ending = "auto"

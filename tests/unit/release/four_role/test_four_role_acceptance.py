@@ -642,7 +642,9 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             lock_value = _lock_fixture()
-            server_lock = PROJECT_ROOT / "docs/release/locks/0.1.0/pylock.server-macos-arm64-py314.toml"
+            server_lock = (
+                PROJECT_ROOT / "docs/release/locks/0.1.0/pylock.server-macos-arm64-py314.toml"
+            )
             server_bytes = server_lock.read_bytes()
             dev_lock = PROJECT_ROOT / "docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml"
             dev_bytes = dev_lock.read_bytes()

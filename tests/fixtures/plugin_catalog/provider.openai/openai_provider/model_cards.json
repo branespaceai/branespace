@@ -1,0 +1,694 @@
+{
+  "chat-latest": {
+    "aliases": [],
+    "default_snapshot": "chat-latest",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [],
+    "responses": true,
+    "source_sha256": "bbe28f816e28a5cc4542f393e6128ec9338b6c9b4bf580790285467e20ef5a0e",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.2": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.2-2025-12-11",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "f07c463ebc1108f8e71b4d53ffa5341c96556d270479d52df683daa559e5c516",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.2-pro": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.2-pro-2025-12-11",
+    "features": [
+      "function_calling"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [],
+    "responses": true,
+    "source_sha256": "3ec60ee70452ff5e2349e2a8e8cbc87eb6d3aaeb5353034bb097bea7008a14ab",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.4": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.4-2026-03-05",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "e9b36be0b1f4b1c3c74dbafdee288cd73767af4befd8895850e8cc3571d75b2d",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.4-mini": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.4-mini-2026-03-17",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "f0573705cc885a9de21bbc13c9d504eae364f65834ac7a48b8686a1ef7988e85",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.4-pro": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.4-pro-2026-03-05",
+    "features": [
+      "function_calling"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "medium",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "c9dff72fc4859be8ada08899fb7e9843614eea041e600820f084c254c676cdcb",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.5": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.5-2026-04-23",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "5c508a781addc036a8d03475e7b7e22587258fe298a8fe95d59631c3b142d0f6",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.5-pro": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.5-pro-2026-04-23",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "medium",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "12fe3cbacb51cbdd712becc7264a37385c11709f7fba96094c20988814f71ac5",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.6-cyber": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.6-cyber",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [],
+    "responses": true,
+    "source_sha256": "6f232d4153cc4ce4b25b24fd7ee3334b7854fc341e9cea8f4c41856b870811cf",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.6-luna": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.6-luna",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "8e4c2cc03c86804b4f5a0bf73ebb9508666ab712db32b6e2b4723a67d053ede4",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.6-sol": {
+    "aliases": [
+      "gpt-5.6"
+    ],
+    "default_snapshot": "gpt-5.6-sol",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "c0c7f9a635a572335cfe0ba4ea9b920d9b3d2b40aa1ba9f31f3adff203834637",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-5.6-terra": {
+    "aliases": [],
+    "default_snapshot": "gpt-5.6-terra",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "77a5b6c2fcf0b921354158199e2a76f6e90abf895e09c6d30fdc9dc6b56c3702",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-6-astra": {
+    "aliases": [],
+    "default_snapshot": "gpt-6-astra",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "31d55873985379d2b4e129fd41f974e8511b9de1a5105dc4e0692b53b504a8cb",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-6-cyber": {
+    "aliases": [],
+    "default_snapshot": "gpt-6-cyber",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [],
+    "responses": true,
+    "source_sha256": "4ef808a763bda3cc7b65ed7cd9cd247deb34fcd5f27e9b03a82bf75b0f9d3553",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-6-luna": {
+    "aliases": [],
+    "default_snapshot": "gpt-6-luna",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "dacc9870e67c0d68e4272f8394d4296ffe7cf70f18d3f4675ee6bd4c666966b7",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-6-sol": {
+    "aliases": [],
+    "default_snapshot": "gpt-6-sol",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "8e3cd3378f0686313dd489ed37347d481d24d4b791e7bd28b1538c4df7762fc4",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-6.1-sol": {
+    "aliases": [],
+    "default_snapshot": "gpt-6.1-sol",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "02dff9ef937bbc97fb24ba7c936269a549563cfb8a49b91a6ba1c1575d2b77c0",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-6.1-terra": {
+    "aliases": [],
+    "default_snapshot": "gpt-6.1-terra",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "none",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "b7db94c4ba947e82ef8cf72df3e4fec7212f085bce310557085f048b7314bce6",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-6.2-astra": {
+    "aliases": [],
+    "default_snapshot": null,
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "b12e61471fed60c843626fdee3dea09c86babae84ea779a5f5eb9193cb62720f",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-6.2-sol": {
+    "aliases": [],
+    "default_snapshot": null,
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "image",
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "xhigh"
+    ],
+    "responses": true,
+    "source_sha256": "551d09dbb7e6f64a1af314446b8d5a72ab9bf66daa4407060007d11ce54acf43",
+    "tools": [
+      "image_generation",
+      "web_search"
+    ]
+  },
+  "gpt-audio-1.5": {
+    "aliases": [],
+    "default_snapshot": "gpt-audio-1.5",
+    "responses": false,
+    "source_sha256": "24c0509644b80f180eb1d4b55f9d27b698dc990cc916dc7629d8d2a0e47297ac"
+  },
+  "gpt-image-2.5-flare": {
+    "aliases": [],
+    "default_snapshot": "gpt-image-2.5-flare-2026-09-08",
+    "responses": false,
+    "source_sha256": "fc0e635e9ce73f11efcd52fb1687701f4403787ee0e6495fc36d9a0128fc0e98"
+  },
+  "gpt-image-2.5-sunburst": {
+    "aliases": [],
+    "default_snapshot": "gpt-image-2.5-sunburst-2026-09-08",
+    "responses": false,
+    "source_sha256": "6fcc5580b4ee2e62504466f1a1eedafce367e783ddfd764afa788d9d8191dd2d"
+  },
+  "gpt-image-2.6-flare": {
+    "aliases": [],
+    "default_snapshot": "gpt-image-2.6-flare",
+    "responses": false,
+    "source_sha256": "f3fe213ed849fda17ef940665c5acd3ac5f105e08982a2547a6f7abf1c4a5f28"
+  },
+  "gpt-image-2.6-sunburst": {
+    "aliases": [],
+    "default_snapshot": "gpt-image-2.6-sunburst",
+    "responses": false,
+    "source_sha256": "d2cd79c636d6dba6ed0dbf1cc5bc9b6dada80a5c7cf25ebbfdc1af3606f8c27f"
+  },
+  "gpt-live-1": {
+    "aliases": [],
+    "default_snapshot": "gpt-live-1",
+    "responses": false,
+    "source_sha256": "847b982c61b9838b1fef15f1252e626b43e7bb06a888fc14eb757d1153747c68"
+  },
+  "gpt-live-1.1": {
+    "aliases": [],
+    "default_snapshot": "gpt-live-1.1",
+    "responses": false,
+    "source_sha256": "ec33bd7cbe3dfa9db1c56be1072e3aeea2f61c8496e6b21de2da1adbebba4b9a"
+  },
+  "gpt-live-transcribe": {
+    "aliases": [],
+    "default_snapshot": "gpt-live-transcribe",
+    "responses": false,
+    "source_sha256": "3623fd7e37c362802af9feef82a1b107b99772c247ea10f759c3b47855cb9f26"
+  },
+  "gpt-oss-120b": {
+    "aliases": [],
+    "default_snapshot": "gpt-oss-120b",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [],
+    "responses": true,
+    "source_sha256": "49c2a870d7960b810a56c5a7fc24950ae24678b5860ed67c9466aa4528e56f0d",
+    "tools": [
+      "web_search"
+    ]
+  },
+  "gpt-oss-20b": {
+    "aliases": [],
+    "default_snapshot": "gpt-oss-20b",
+    "features": [
+      "function_calling",
+      "structured_outputs"
+    ],
+    "inputs": [
+      "text"
+    ],
+    "outputs": [
+      "text"
+    ],
+    "reasoning_efforts": [],
+    "responses": true,
+    "source_sha256": "767b92c9b5fd0992605d025fe048fe9ee186c40c8a5dd526056cb8fcc5a2aa90",
+    "tools": [
+      "web_search"
+    ]
+  },
+  "gpt-realtime-1.5": {
+    "aliases": [],
+    "default_snapshot": "gpt-realtime-1.5",
+    "responses": false,
+    "source_sha256": "46b96a545e6a474154e284a5264e8c81d15dd41697e5fc461aba2ad2d482a94b"
+  },
+  "gpt-realtime-2": {
+    "aliases": [],
+    "default_snapshot": "gpt-realtime-2",
+    "responses": false,
+    "source_sha256": "0b68bd279d49fea306e8e7215716d12e7ffc315bdc4ef5071d12a5b73728016b"
+  },
+  "gpt-realtime-2.1": {
+    "aliases": [],
+    "default_snapshot": "gpt-realtime-2.1",
+    "responses": false,
+    "source_sha256": "258065c64053cff3561f18f8fc9ec982d46844f77bcc10dd8081e63b56ae40ff"
+  },
+  "gpt-realtime-2.1-mini": {
+    "aliases": [],
+    "default_snapshot": "gpt-realtime-2.1-mini",
+    "responses": false,
+    "source_sha256": "675660ed96cbbc5e80a6bc5f3641e77d84280e497c53c59effad845c6fa72659"
+  },
+  "gpt-realtime-translate": {
+    "aliases": [],
+    "default_snapshot": "gpt-realtime-translate",
+    "responses": false,
+    "source_sha256": "98024bcf26545c3b76af9b34b15a8e0beaff836b1d4f961724730e6ab80a15b3"
+  },
+  "gpt-realtime-whisper": {
+    "aliases": [],
+    "default_snapshot": "gpt-realtime-whisper",
+    "responses": false,
+    "source_sha256": "aa8ba273ff8667ec016e46ef23e69b10af2c0b780e6c784b388b757b1a090e51"
+  },
+  "gpt-transcribe": {
+    "aliases": [],
+    "default_snapshot": "gpt-transcribe",
+    "responses": false,
+    "source_sha256": "7dcbcdec94895504716818870a84deeeedc1b86ba5c7b288410c7e16f71c54c5"
+  },
+  "omni-moderation-latest": {
+    "aliases": [],
+    "default_snapshot": "omni-moderation-2024-09-26",
+    "responses": false,
+    "source_sha256": "412d11d4286f8b619196b4ee2d95499823faaa64bc4029564fb2a1391c736374"
+  },
+  "text-embedding-3-large": {
+    "aliases": [],
+    "default_snapshot": "text-embedding-3-large",
+    "responses": false,
+    "source_sha256": "a31c3224540c7b950f33c89456915c5c720c5c278e667fd1cc0b7b254bbd0721"
+  },
+  "text-embedding-3-small": {
+    "aliases": [],
+    "default_snapshot": "text-embedding-3-small",
+    "responses": false,
+    "source_sha256": "b51b7b46a781e2114ba4ba543a687b424f765e3f3ceefe2db34ea2d184f374e9"
+  },
+  "text-embedding-ada-002": {
+    "aliases": [],
+    "default_snapshot": "text-embedding-ada-002",
+    "responses": false,
+    "source_sha256": "dbf3595dc62728b216403a13cb4414706203a79f3fa2b10499321f52a9a6fea0"
+  }
+}

@@ -9,10 +9,6 @@ import urllib.request
 from collections.abc import Mapping, Sequence
 
 from branespace.plugin_api.contracts.models.embed_v1 import (
-    MODEL_EMBED_CAPABILITY_NAME,
-    MODEL_EMBED_CONTRACT_DIGEST,
-    MODEL_EMBED_CONTRACT_ID,
-    MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
     ModelEmbeddingContractValidationError,
     ModelEmbeddingRequest,
     ModelEmbeddingResponse,
@@ -20,17 +16,11 @@ from branespace.plugin_api.contracts.models.embed_v1 import (
     validate_model_embed_response_for_vector_space,
 )
 from branespace.plugin_api.contracts.models.infer_contextual_v1 import (
-    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
-    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
     MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
     ContextualModelInferenceContractValidationError,
     ContextualModelInferenceRequest,
 )
 from branespace.plugin_api.contracts.models.infer_v1 import (
-    MODEL_INFER_CAPABILITY_NAME,
-    MODEL_INFER_CONTRACT_DIGEST,
-    MODEL_INFER_CONTRACT_ID,
-    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
     ModelInferenceContractValidationError,
@@ -38,13 +28,17 @@ from branespace.plugin_api.contracts.models.infer_v1 import (
     ModelInferenceResponse,
     selected_model_id,
 )
+from branespace.plugin_api.model_context import model_native_payload, requested_reasoning_effort
 from branespace.plugin_api.runtime.provider_failure_v1 import (
     CapabilityProviderFailure,
     CapabilityProviderFailureCode,
 )
 
 from branespace_openai_http_transport import (
-    HTTP_MAX_RESPONSE_BYTES as OPENAI_MAX_RESPONSE_BYTES,
+    HTTP_DEFAULT_MAX_RESPONSE_BYTES as OPENAI_DEFAULT_MAX_RESPONSE_BYTES,
+)
+from branespace_openai_http_transport import (
+    HTTP_UNIFIED_MAX_INPUT_BYTES as OPENAI_UNIFIED_MAX_INPUT_BYTES,
 )
 from branespace_openai_http_transport import (
     OpenAIHttpTransportError,
@@ -52,43 +46,88 @@ from branespace_openai_http_transport import (
 from branespace_openai_http_transport import (
     run_openai_http_transport_process as _run_openai_http_transport_process,
 )
-
-OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
-OPENAI_PROVIDER_ID = "ai.branespace.provider.openai.default"
-OPENAI_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.openai.embedding"
-OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
-OPENAI_PROVIDER_CLASS = "cloud_api"
-OPENAI_DATA_EGRESS_CLASS = "external_provider"
-OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
-OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings"
-OPENAI_MODELS_URL = "https://api.openai.com/v1/models"
-OPENAI_TIMEOUT_SECONDS = 30
-OPENAI_CATALOG_TIMEOUT_SECONDS = 10
-OPENAI_CATALOG_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-OPENAI_EMBEDDING_PREPROCESSING_ID = "openai.embedding.raw_text.v1"
-OPENAI_EMBEDDING_MODELS = (
-    ("text-embedding-3-small", 1_536),
-    ("text-embedding-3-large", 3_072),
+from openai_responses_tools import (
+    OpenAINativeToolTranslationError,
+    image_generation_request_payload,
+    image_generation_response_payload,
+    parse_image_generation_request,
+    report_web_search_failure,
 )
-OPENAI_INFERENCE_MODELS = ("gpt-5.6", "gpt-5.5")
-MODEL_PROVIDER_OPTIONS_SCHEMA_ID = "model.provider_options.v1"
-MODEL_PROVIDER_ACCOUNT_CATALOG_QUERY_SCHEMA_ID = "model.provider_account_catalog.query.v1"
-MODEL_PROVIDER_ACCOUNT_CATALOG_SCHEMA_ID = "model.provider_account_catalog.v1"
-_OPENAI_EMBEDDING_DIMENSIONS = dict(OPENAI_EMBEDDING_MODELS)
-_MODEL_PROVIDER_OPTIONS_MAX_OPTIONS = 256
-_OPENAI_MAX_STREAM_EVENT_BYTES = 1024 * 1024
-_ACTIVITY_TEXT_DELTA_BYTES = 8 * 1024
+from openai_token_usage import report_token_usage
 
+from .discovery import (
+    _MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+    _OPENAI_EMBEDDING_DIMENSIONS,
+    AGENT_TOOL_PROVIDER_OPTIONS_QUERY_SCHEMA_ID,
+    AGENT_TOOL_PROVIDER_OPTIONS_SCHEMA_ID,
+    MODEL_PROVIDER_ACCOUNT_CATALOG_QUERY_SCHEMA_ID,
+    MODEL_PROVIDER_ACCOUNT_CATALOG_SCHEMA_ID,
+    MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
+    OPENAI_CATALOG_MAX_RESPONSE_BYTES,
+    OPENAI_CATALOG_TIMEOUT_SECONDS,
+    OPENAI_CONNECTION_TYPE_ID,
+    OPENAI_DATA_EGRESS_CLASS,
+    OPENAI_EMBEDDING_MODELS,
+    OPENAI_EMBEDDING_PREPROCESSING_ID,
+    OPENAI_EMBEDDING_PROVIDER_ID,
+    OPENAI_EMBEDDING_TIMEOUT_SECONDS,
+    OPENAI_EMBEDDINGS_URL,
+    OPENAI_INFERENCE_TIMEOUT_SECONDS,
+    OPENAI_MODELS_URL,
+    OPENAI_NATIVE_TOOL_TIMEOUT_SECONDS,
+    OPENAI_PLUGIN_ID,
+    OPENAI_PROVIDER_CLASS,
+    OPENAI_PROVIDER_ID,
+    OPENAI_RESPONSES_URL,
+    OpenAIProviderRuntimeError,
+    _openai_account_catalog_envelope,
+    _openai_account_catalog_query,
+    _openai_agent_tool_options_envelope,
+    _openai_agent_tool_options_query,
+    _openai_model_options_envelope,
+    _openai_model_options_query,
+    _openai_responses_model_id_supported,
+    resolve_openai_account_catalog,
+    resolve_openai_embedding_options,
+    resolve_openai_embedding_target,
+    resolve_openai_image_generation_options,
+    resolve_openai_inference_options,
+    resolve_openai_web_search_options,
+)
+from .model_evidence import reasoning_options
+from .streaming import (
+    _ACTIVITY_TEXT_DELTA_BYTES as _ACTIVITY_TEXT_DELTA_BYTES,
+)
+from .streaming import (
+    _OPENAI_MAX_STREAM_EVENT_BYTES,
+    _OpenAIResponsesStreamParser,
+)
+from .streaming import (
+    _emit_output_text_delta as _emit_output_text_delta,
+)
 
-class OpenAIProviderRuntimeError(RuntimeError):
-    """Raised for sanitized OpenAI provider runtime failures."""
+_OPENAI_IMAGE_MAX_STREAM_EVENT_BYTES = 16 * 1024 * 1024
+_OPENAI_IMAGE_MAX_STREAM_TOTAL_BYTES = 32 * 1024 * 1024
+_OPENAI_NATIVE_IMAGE_MEDIA_TYPES = frozenset(("image/gif", "image/jpeg", "image/png", "image/webp"))
+_OPENAI_SVG_MEDIA_TYPE = "image/svg+xml"
 
 
 def handle_model_infer(request, context):
     try:
+        # Imported only by inference. Embedding's artifact identity is independent
+        # of native and function-tool translation modules.
+        from openai_function_tools import is_tool_request
+
+        if isinstance(request.payload, Mapping) and "result_schema" in request.payload:
+            return _handle_model_infer_structured(request, context)
+
+        if is_tool_request(request.payload):
+            return _handle_model_infer_tools(request, context)
         return _handle_model_infer(request, context)
     except OpenAIHttpTransportError as exc:
         return _provider_failure(exc.failure_code)
+    except TimeoutError:
+        return _provider_failure(CapabilityProviderFailureCode.TIMEOUT)
     except OpenAIProviderRuntimeError:
         return _provider_failure(CapabilityProviderFailureCode.PROVIDER_FAILED)
 
@@ -96,27 +135,27 @@ def handle_model_infer(request, context):
 def _handle_model_infer(request, context):
     model_request = _model_inference_request(request.payload)
     connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-    organization_id = _openai_organization_id(connection.settings)
-    api_key = connection.require_secret("api_key").reveal()
-    provider_payload = _openai_request_payload(model_request)
-    if getattr(context, "activity_available", False) is True:
+    body = _openai_request_payload(model_request)
+    body.update(reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings)))
+    provider_payload = model_native_payload(context, request.payload, body)
+    from .context import send_inference
+
+    streaming = (provider_payload.get("stream") is True if getattr(context, "model_request_prepared", False) is True
+                 else getattr(context, "activity_available", False) is True)
+    if streaming:
         provider_payload["stream"] = True
-        provider_response = _post_openai_streaming_response(
-            url=OPENAI_RESPONSES_URL,
-            payload=provider_payload,
-            api_key=api_key,
-            organization_id=organization_id,
-            timeout=OPENAI_TIMEOUT_SECONDS,
-            context=context,
+
+    def send(native, timeout, current):
+        options = dict(
+            url=OPENAI_RESPONSES_URL, payload=native, api_key=current.require_secret("api_key").reveal(),
+            organization_id=_openai_organization_id(current.settings), timeout=timeout,
         )
-    else:
-        provider_response = _post_openai_json(
-            url=OPENAI_RESPONSES_URL,
-            payload=provider_payload,
-            api_key=api_key,
-            organization_id=organization_id,
-            timeout=OPENAI_TIMEOUT_SECONDS,
-        )
+        if streaming:
+            return _post_openai_streaming_response(**options, context=context)
+        return _post_openai_json(**options)
+
+    provider_response = send_inference(request, context, provider_payload, connection, send)
+    report_token_usage(context, provider_response)
     return _model_response_from_openai_response(
         provider_response,
         request_schema_id=(
@@ -125,6 +164,96 @@ def _handle_model_infer(request, context):
             else MODEL_INFER_REQUEST_SCHEMA_ID
         ),
     )
+
+
+def _handle_model_infer_structured(request, context):
+    from openai_structured_outputs import (
+        StructuredTranslationError,
+        decode_response,
+        parse_request,
+        responses_payload,
+    )
+
+    try:
+        model_request = parse_request(request.payload)
+        body = responses_payload(model_request)
+    except StructuredTranslationError:
+        return _provider_failure(CapabilityProviderFailureCode.REQUEST_REJECTED)
+    connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+    body.update(reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings)))
+    provider_payload = model_native_payload(context, request.payload, body)
+    organization_id = _openai_organization_id(connection.settings)
+    api_key = connection.require_secret("api_key").reveal()
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+    if organization_id is not None:
+        headers["OpenAI-Organization"] = organization_id
+    _require_openai_endpoint_url(OPENAI_RESPONSES_URL)
+    http_request = urllib.request.Request(
+        OPENAI_RESPONSES_URL,
+        data=json.dumps(provider_payload, separators=(",", ":")).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    raw = _run_openai_http_transport_process(http_request, timeout=OPENAI_INFERENCE_TIMEOUT_SECONDS)
+    report_token_usage(context, raw)
+    try:
+        return decode_response(raw, request=model_request).payload
+    except StructuredTranslationError:
+        return _provider_failure(CapabilityProviderFailureCode.PROVIDER_FAILED)
+
+
+def _handle_model_infer_tools(request, context):
+    from branespace.plugin_api.contracts.model_infer_tools_v1 import (
+        AgentToolContractValidationError,
+    )
+
+    from openai_function_tools import (
+        decode_response,
+        parse_request,
+        responses_payload,
+        validated_tool_schemas,
+    )
+
+    try:
+        tools_request, base_payload = parse_request(request.payload)
+        validated = validated_tool_schemas(tools_request)
+        model_request = _model_inference_request(base_payload)
+        body = _openai_request_payload(model_request)
+    except AgentToolContractValidationError:
+        return _provider_failure(CapabilityProviderFailureCode.REQUEST_REJECTED)
+    connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+    body.update(reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings)))
+    native = responses_payload(tools_request, body, validated=validated)
+    provider_payload = model_native_payload(context, request.payload, native)
+    _require_openai_endpoint_url(OPENAI_RESPONSES_URL)
+    from .context import send_inference
+
+    def send(native, timeout, current):
+        api_key = current.require_secret("api_key").reveal()
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
+        organization_id = _openai_organization_id(current.settings)
+        if organization_id is not None:
+            headers["OpenAI-Organization"] = organization_id
+        http_request = urllib.request.Request(
+            OPENAI_RESPONSES_URL,
+            data=json.dumps(native, separators=(",", ":")).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        transport_options = (
+            {"max_input_bytes": OPENAI_UNIFIED_MAX_INPUT_BYTES} if tools_request["schema_version"] == 4 else {}
+        )
+        return _run_openai_http_transport_process(http_request, timeout=timeout, **transport_options)
+
+    raw = send_inference(request, context, provider_payload, connection, send)
+    report_token_usage(context, raw)
+    return decode_response(
+        raw,
+        expected_model_id=provider_payload["model"],
+        request_schema_version=tools_request["schema_version"],
+        accepts_reasoning=provider_payload.get("reasoning") != {"effort": "none"},
+        tool_definitions=tools_request["tool_definitions"],
+    ).payload
 
 
 def handle_model_embed(request, context):
@@ -153,13 +282,62 @@ def _handle_model_embed(request, context):
         payload=_openai_embedding_request_payload(model_request),
         api_key=api_key,
         organization_id=organization_id,
-        timeout=OPENAI_TIMEOUT_SECONDS,
+        timeout=OPENAI_EMBEDDING_TIMEOUT_SECONDS,
     )
+    report_token_usage(context, provider_response, embedding=True)
     return _model_embedding_response_from_openai_response(
         provider_response,
         model_request=model_request,
         vector_space=vector_space,
     )
+
+
+def handle_image_generate(request, context):
+    try:
+        return _handle_image_generate(request, context)
+    except OpenAIHttpTransportError as exc:
+        return _provider_failure(exc.failure_code)
+    except OpenAINativeToolTranslationError, OpenAIProviderRuntimeError:
+        return _provider_failure(CapabilityProviderFailureCode.PROVIDER_FAILED)
+
+
+def _handle_image_generate(request, context):
+    image_request = parse_image_generation_request(request.payload)
+    connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+    organization_id = _openai_organization_id(connection.settings)
+    api_key = connection.require_secret("api_key").reveal()
+    provider_payload = image_generation_request_payload(image_request)
+    provider_payload["stream"] = True
+    provider_response = _post_openai_streaming_response(
+        url=OPENAI_RESPONSES_URL,
+        payload=provider_payload,
+        api_key=api_key,
+        organization_id=organization_id,
+        timeout=OPENAI_NATIVE_TOOL_TIMEOUT_SECONDS,
+        context=context,
+        max_event_bytes=_OPENAI_IMAGE_MAX_STREAM_EVENT_BYTES,
+        max_response_bytes=_OPENAI_IMAGE_MAX_STREAM_TOTAL_BYTES,
+        emit_text_deltas=False,
+    )
+    return image_generation_response_payload(provider_response, request=image_request)
+
+
+def handle_web_search(request, context):
+    try:
+        from .web_search import execute_web_search
+
+        return execute_web_search(
+            request,
+            context,
+            post_response=_post_openai_streaming_response,
+            organization_id_from_settings=_openai_organization_id,
+        )
+    except OpenAIHttpTransportError as exc:
+        report_web_search_failure(request, exc)
+        return _provider_failure(exc.failure_code)
+    except (OpenAINativeToolTranslationError, OpenAIProviderRuntimeError) as exc:
+        report_web_search_failure(request, exc)
+        return _provider_failure(CapabilityProviderFailureCode.PROVIDER_FAILED)
 
 
 def _provider_failure(code: object) -> CapabilityProviderFailure:
@@ -169,228 +347,6 @@ def _provider_failure(code: object) -> CapabilityProviderFailure:
         except TypeError, ValueError:
             code = CapabilityProviderFailureCode.PROVIDER_FAILED
     return CapabilityProviderFailure(code)
-
-
-def resolve_openai_inference_options(query, context):
-    del context
-    return _openai_model_options_envelope(
-        query=query,
-        provider_id=OPENAI_PROVIDER_ID,
-        capability_name=MODEL_INFER_CAPABILITY_NAME,
-        supported_models=OPENAI_INFERENCE_MODELS,
-        embedding_dimensions=None,
-        explicit_model_predicate=_openai_responses_model_id_supported,
-    )
-
-
-def resolve_openai_embedding_options(query, context):
-    del context
-    return _openai_model_options_envelope(
-        query=query,
-        provider_id=OPENAI_EMBEDDING_PROVIDER_ID,
-        capability_name=MODEL_EMBED_CAPABILITY_NAME,
-        supported_models=tuple(model_id for model_id, _dimensions in OPENAI_EMBEDDING_MODELS),
-        embedding_dimensions=_OPENAI_EMBEDDING_DIMENSIONS,
-        explicit_model_predicate=None,
-    )
-
-
-def resolve_openai_account_catalog(query, context):
-    max_models = _openai_account_catalog_query(query)
-    connection = context.require_bound_connection()
-    organization_id = _openai_organization_id(connection.settings)
-    api_key = connection.require_secret("api_key").reveal()
-    response = _get_openai_json(
-        url=OPENAI_MODELS_URL,
-        api_key=api_key,
-        organization_id=organization_id,
-        timeout=OPENAI_CATALOG_TIMEOUT_SECONDS,
-        max_response_bytes=OPENAI_CATALOG_MAX_RESPONSE_BYTES,
-    )
-    return _openai_account_catalog_envelope(response, max_models=max_models)
-
-
-def resolve_openai_embedding_target(model_id: str) -> dict[str, object]:
-    try:
-        dimensions = _OPENAI_EMBEDDING_DIMENSIONS[model_id]
-    except KeyError, TypeError:
-        raise OpenAIProviderRuntimeError("OpenAI embedding model is unsupported") from None
-    return {
-        "revision_kind": "provider_managed",
-        "revision_id": model_id,
-        "dimensions": dimensions,
-        "query_preprocessing_id": OPENAI_EMBEDDING_PREPROCESSING_ID,
-        "document_preprocessing_id": OPENAI_EMBEDDING_PREPROCESSING_ID,
-        "normalization": "unit_l2",
-    }
-
-
-def _openai_model_options_envelope(
-    *,
-    query,
-    provider_id: str,
-    capability_name: str,
-    supported_models: tuple[str, ...],
-    embedding_dimensions: Mapping[str, int] | None,
-    explicit_model_predicate,
-) -> dict[str, object]:
-    requested_model_id, max_options = _openai_model_options_query(query)
-    selected_models = (
-        supported_models[:max_options] if requested_model_id is None else (requested_model_id,)
-    )
-
-    options: list[dict[str, object]] = []
-    for model_id in selected_models:
-        # Inference is a pass-through to the Responses API. An exact requested id
-        # is adapter-supported, not a claim about the configured account's entitlement.
-        available = model_id in supported_models or (
-            requested_model_id is not None
-            and explicit_model_predicate is not None
-            and explicit_model_predicate(model_id)
-        )
-        resolved_target = None
-        if available and embedding_dimensions is not None:
-            resolved_target = resolve_openai_embedding_target(model_id)
-        options.append(
-            {
-                "model_id": model_id,
-                "availability": "available" if available else "unavailable",
-                "resolved_target": resolved_target,
-            }
-        )
-    return {
-        "schema_id": MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
-        "provider_id": provider_id,
-        "capability_name": capability_name,
-        "options": tuple(options),
-    }
-
-
-def _openai_model_options_query(query) -> tuple[str | None, int]:
-    try:
-        requested_model_id = query.requested_model_id
-        max_options = query.max_options
-    except AttributeError:
-        raise OpenAIProviderRuntimeError("invalid model provider options query") from None
-    if type(max_options) is not int or not 1 <= max_options <= _MODEL_PROVIDER_OPTIONS_MAX_OPTIONS:
-        raise OpenAIProviderRuntimeError("invalid model provider options query")
-    if requested_model_id is not None and (
-        type(requested_model_id) is not str
-        or not requested_model_id
-        or requested_model_id != requested_model_id.strip()
-        or len(requested_model_id) > 255
-        or any(0xD800 <= ord(character) <= 0xDFFF for character in requested_model_id)
-    ):
-        raise OpenAIProviderRuntimeError("invalid model provider options query")
-    return requested_model_id, max_options
-
-
-def _openai_account_catalog_query(query) -> int:
-    try:
-        schema_id = query.schema_id
-        max_models = query.max_models
-    except AttributeError:
-        raise OpenAIProviderRuntimeError("invalid model provider account catalog query") from None
-    if (
-        schema_id != MODEL_PROVIDER_ACCOUNT_CATALOG_QUERY_SCHEMA_ID
-        or type(schema_id) is not str
-        or type(max_models) is not int
-        or not 1 <= max_models <= _MODEL_PROVIDER_OPTIONS_MAX_OPTIONS
-    ):
-        raise OpenAIProviderRuntimeError("invalid model provider account catalog query")
-    return max_models
-
-
-def _openai_account_catalog_envelope(
-    response: Mapping[str, object],
-    *,
-    max_models: int,
-) -> dict[str, object]:
-    if type(response) is not dict or response.get("object") != "list":
-        raise OpenAIProviderRuntimeError("provider model catalog was invalid")
-    data = response.get("data")
-    if type(data) is not list:
-        raise OpenAIProviderRuntimeError("provider model catalog was invalid")
-    models: list[dict[str, object]] = []
-    seen_model_ids: set[str] = set()
-    for raw_model in data:
-        if type(raw_model) is not dict or raw_model.get("object") != "model":
-            raise OpenAIProviderRuntimeError("provider model catalog was invalid")
-        model_id = raw_model.get("id")
-        if (
-            type(model_id) is not str
-            or not model_id
-            or model_id != model_id.strip()
-            or len(model_id) > 255
-            or any(0xD800 <= ord(character) <= 0xDFFF for character in model_id)
-            or model_id in seen_model_ids
-        ):
-            raise OpenAIProviderRuntimeError("provider model catalog was invalid")
-        seen_model_ids.add(model_id)
-        owned_by = raw_model.get("owned_by")
-        if owned_by is not None and (
-            type(owned_by) is not str
-            or not owned_by
-            or owned_by != owned_by.strip()
-            or len(owned_by) > 255
-            or any(0xD800 <= ord(character) <= 0xDFFF for character in owned_by)
-        ):
-            raise OpenAIProviderRuntimeError("provider model catalog was invalid")
-        created_at = raw_model.get("created")
-        if created_at is not None and (
-            type(created_at) is not int or created_at < 0 or created_at > 9_999_999_999
-        ):
-            raise OpenAIProviderRuntimeError("provider model catalog was invalid")
-        if model_id in OPENAI_INFERENCE_MODELS:
-            classification = "recommended"
-        elif _openai_responses_model_id_supported(model_id):
-            classification = "adapter_supported"
-        else:
-            classification = "account_available"
-        models.append(
-            {
-                "model_id": model_id,
-                "classification": classification,
-                "owned_by": owned_by,
-                "created_at": created_at,
-            }
-        )
-    classification_order = {
-        "recommended": 0,
-        "adapter_supported": 1,
-        "account_available": 2,
-    }
-    models.sort(
-        key=lambda model: (
-            classification_order[model["classification"]],
-            model["model_id"],
-        )
-    )
-    return {
-        "schema_id": MODEL_PROVIDER_ACCOUNT_CATALOG_SCHEMA_ID,
-        "provider_id": OPENAI_PROVIDER_ID,
-        "capability_name": MODEL_INFER_CAPABILITY_NAME,
-        "models": tuple(models[:max_models]),
-    }
-
-
-def _openai_responses_model_id_supported(model_id: object) -> bool:
-    if type(model_id) is not str:
-        return False
-    if model_id.startswith(
-        (
-            "gpt-image-",
-            "gpt-audio-",
-            "gpt-realtime-",
-            "gpt-4o-audio-",
-            "gpt-4o-realtime-",
-            "gpt-4o-transcribe",
-            "gpt-4o-mini-transcribe",
-            "gpt-4o-mini-tts",
-        )
-    ):
-        return False
-    return model_id.startswith(("gpt-", "o1", "o3", "o4"))
 
 
 def _openai_embedding_vector_space(
@@ -460,13 +416,38 @@ def _openai_request_payload(
         for block in model_request.payload["input"]:
             if block["type"] == "text":
                 content.append({"type": "input_text", "text": block["text"]})
-            elif block["media_type"].startswith("image/"):
+            elif block["media_type"] in _OPENAI_NATIVE_IMAGE_MEDIA_TYPES:
                 content.append(
                     {
                         "type": "input_image",
                         "image_url": (f"data:{block['media_type']};base64,{block['data']}"),
                     }
                 )
+            elif block["media_type"] == _OPENAI_SVG_MEDIA_TYPE:
+                try:
+                    svg_bytes = base64.b64decode(block["data"], validate=True)
+                except ValueError:
+                    raise OpenAIProviderRuntimeError(
+                        "contextual SVG artifact is not valid UTF-8"
+                    ) from None
+                try:
+                    svg_source = svg_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise OpenAIProviderRuntimeError(
+                        "contextual SVG artifact is not valid UTF-8"
+                    ) from None
+                content.append(
+                    {
+                        "type": "input_text",
+                        "text": (
+                            f"Attached artifact {block['display_name']} "
+                            f"({block['media_type']}). Its complete UTF-8 SVG source follows:\n\n"
+                            f"{svg_source}"
+                        ),
+                    }
+                )
+            elif block["media_type"].startswith("image/"):
+                raise OpenAIProviderRuntimeError("contextual image media type is unsupported")
             else:
                 content.append(
                     {
@@ -478,7 +459,11 @@ def _openai_request_payload(
         provider_input: object = [{"role": "user", "content": content}]
     else:
         provider_input = "\n\n".join(model_request.text_inputs)
-    payload: dict[str, object] = {"model": model_id, "input": provider_input}
+    payload: dict[str, object] = {
+        "model": model_id,
+        "input": provider_input,
+        "store": False,
+    }
     generation = model_request.payload.get("generation")
     if isinstance(generation, Mapping) and "max_output_tokens" in generation:
         payload["max_output_tokens"] = generation["max_output_tokens"]
@@ -556,6 +541,9 @@ def _post_openai_streaming_response(
     organization_id: str | None,
     timeout: int,
     context,
+    max_event_bytes: int = _OPENAI_MAX_STREAM_EVENT_BYTES,
+    max_response_bytes: int | None = None,
+    emit_text_deltas: bool = True,
 ) -> Mapping[str, object]:
     _require_openai_endpoint_url(url)
     headers = {
@@ -571,107 +559,16 @@ def _post_openai_streaming_response(
         headers=headers,
         method="POST",
     )
-    parser = _OpenAIResponsesStreamParser(context)
-    _run_openai_http_transport_process(
-        request,
-        timeout=timeout,
-        on_chunk=parser.feed,
+    parser = _OpenAIResponsesStreamParser(
+        context,
+        max_event_bytes=max_event_bytes,
+        emit_text_deltas=emit_text_deltas,
     )
+    transport_kwargs = {"timeout": timeout, "on_chunk": parser.feed}
+    if max_response_bytes is not None:
+        transport_kwargs["max_response_bytes"] = max_response_bytes
+    _run_openai_http_transport_process(request, **transport_kwargs)
     return parser.finish()
-
-
-class _OpenAIResponsesStreamParser:
-    __slots__ = ("_buffer", "_context", "_response")
-
-    def __init__(self, context) -> None:
-        self._buffer = bytearray()
-        self._context = context
-        self._response: Mapping[str, object] | None = None
-
-    def feed(self, chunk: bytes) -> None:
-        if type(chunk) is not bytes or not chunk:
-            raise OpenAIProviderRuntimeError("provider returned invalid event stream")
-        self._buffer.extend(chunk)
-        while True:
-            extracted = _extract_sse_event(self._buffer)
-            if extracted is None:
-                if len(self._buffer) > _OPENAI_MAX_STREAM_EVENT_BYTES:
-                    raise OpenAIProviderRuntimeError("provider returned invalid event stream")
-                return
-            event = _decode_sse_event(extracted)
-            if event is None:
-                continue
-            if self._response is not None:
-                raise OpenAIProviderRuntimeError("provider returned invalid event stream")
-            event_type = event.get("type")
-            if event_type == "response.output_text.delta":
-                delta = event.get("delta")
-                if type(delta) is not str:
-                    raise OpenAIProviderRuntimeError("provider returned invalid event stream")
-                _emit_output_text_delta(self._context, delta)
-            elif event_type in ("response.completed", "response.incomplete"):
-                response = event.get("response")
-                if not isinstance(response, Mapping):
-                    raise OpenAIProviderRuntimeError("provider returned invalid event stream")
-                self._response = dict(response)
-            elif event_type in ("error", "response.failed"):
-                raise OpenAIProviderRuntimeError("provider response was not successful")
-
-    def finish(self) -> Mapping[str, object]:
-        if bytes(self._buffer).strip():
-            raise OpenAIProviderRuntimeError("provider returned invalid event stream")
-        if self._response is None:
-            raise OpenAIProviderRuntimeError("provider stream had no terminal response")
-        return self._response
-
-
-def _extract_sse_event(buffer: bytearray) -> bytes | None:
-    separators = tuple(
-        (index, separator)
-        for separator in (b"\r\n\r\n", b"\n\n")
-        if (index := buffer.find(separator)) >= 0
-    )
-    if not separators:
-        return None
-    index, separator = min(separators, key=lambda item: item[0])
-    event = bytes(buffer[:index])
-    del buffer[: index + len(separator)]
-    return event
-
-
-def _decode_sse_event(raw_event: bytes) -> Mapping[str, object] | None:
-    data_lines: list[bytes] = []
-    for raw_line in raw_event.splitlines():
-        if raw_line.startswith(b"data:"):
-            data_lines.append(raw_line[5:].lstrip(b" "))
-    if not data_lines:
-        return None
-    raw_data = b"\n".join(data_lines)
-    if raw_data == b"[DONE]":
-        return None
-    try:
-        decoded = json.loads(raw_data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise OpenAIProviderRuntimeError("provider returned invalid event stream") from exc
-    if not isinstance(decoded, Mapping):
-        raise OpenAIProviderRuntimeError("provider returned invalid event stream")
-    return decoded
-
-
-def _emit_output_text_delta(context, text: str) -> None:
-    remaining = text
-    while remaining:
-        encoded = remaining.encode("utf-8")
-        if len(encoded) <= _ACTIVITY_TEXT_DELTA_BYTES:
-            piece = remaining
-            remaining = ""
-        else:
-            raw_piece = encoded[:_ACTIVITY_TEXT_DELTA_BYTES]
-            piece = raw_piece.decode("utf-8", errors="ignore")
-            if not piece:
-                raise OpenAIProviderRuntimeError("provider returned invalid event stream")
-            remaining = remaining[len(piece) :]
-        context.emit_activity("output_text_delta", {"text": piece})
 
 
 def _get_openai_json(
@@ -706,7 +603,13 @@ def _get_openai_json(
 
 def _require_openai_endpoint_url(value: object) -> None:
     if (
-        value not in (OPENAI_RESPONSES_URL, OPENAI_EMBEDDINGS_URL, OPENAI_MODELS_URL)
+        value
+        not in (
+            OPENAI_RESPONSES_URL,
+            OPENAI_EMBEDDINGS_URL,
+            OPENAI_MODELS_URL,
+            "https://api.openai.com/v1/responses/input_tokens",
+        )
         or type(value) is not str
     ):
         raise OpenAIHttpTransportError("transport_failed")
@@ -729,7 +632,7 @@ def _read_openai_response_body(
     max_bytes: int | None = None,
 ) -> bytes:
     if max_bytes is None:
-        max_bytes = OPENAI_MAX_RESPONSE_BYTES
+        max_bytes = OPENAI_DEFAULT_MAX_RESPONSE_BYTES
     raw_body = response.read(max_bytes + 1)
     if not isinstance(raw_body, bytes):
         raise OpenAIProviderRuntimeError("provider response body was invalid")
@@ -923,58 +826,57 @@ def _aggregate_output_text(
     return "\n".join(texts)
 
 
+def __getattr__(name):
+    if name == "OPENAI_INFERENCE_MODELS":
+        from .model_evidence import text_responses_model_ids
+
+        return text_responses_model_ids()
+    raise AttributeError(name)
+
+
 def register(context) -> None:
-    context.provide_capability(
-        provider_id=OPENAI_PROVIDER_ID,
-        capability_name=MODEL_INFER_CAPABILITY_NAME,
-        risk_class="high",
-        handler=handle_model_infer,
-    )
-    context.declare_provider_contract(
-        provider_id=OPENAI_PROVIDER_ID,
-        steward_plugin_id=MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-        contract_id=MODEL_INFER_CONTRACT_ID,
-        contract_digest=MODEL_INFER_CONTRACT_DIGEST,
-    )
-    context.declare_provider_contract(
-        provider_id=OPENAI_PROVIDER_ID,
-        steward_plugin_id=MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-        contract_id=MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
-        contract_digest=MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
-    )
-    context.declare_model_inference_authority(
-        provider_id=OPENAI_PROVIDER_ID,
-        provider_class=OPENAI_PROVIDER_CLASS,
-        data_egress_class=OPENAI_DATA_EGRESS_CLASS,
-        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-    )
-    context.declare_model_provider_options(
-        provider_id=OPENAI_PROVIDER_ID,
-        resolver=resolve_openai_inference_options,
-    )
-    context.declare_model_provider_account_catalog(
-        provider_id=OPENAI_PROVIDER_ID,
-        resolver=resolve_openai_account_catalog,
-    )
-    context.provide_capability(
-        provider_id=OPENAI_EMBEDDING_PROVIDER_ID,
-        capability_name=MODEL_EMBED_CAPABILITY_NAME,
-        risk_class="high",
-        handler=handle_model_embed,
-    )
-    context.declare_provider_contract(
-        provider_id=OPENAI_EMBEDDING_PROVIDER_ID,
-        steward_plugin_id=MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
-        contract_id=MODEL_EMBED_CONTRACT_ID,
-        contract_digest=MODEL_EMBED_CONTRACT_DIGEST,
-    )
-    context.declare_model_embedding_authority(
-        provider_id=OPENAI_EMBEDDING_PROVIDER_ID,
-        provider_class=OPENAI_PROVIDER_CLASS,
-        data_egress_class=OPENAI_DATA_EGRESS_CLASS,
-        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-    )
-    context.declare_model_provider_options(
-        provider_id=OPENAI_EMBEDDING_PROVIDER_ID,
-        resolver=resolve_openai_embedding_options,
-    )
+    from .registration import register as register_provider
+
+    register_provider(context)
+
+
+__all__ = (
+    "_MODEL_PROVIDER_OPTIONS_MAX_OPTIONS",
+    "_OPENAI_EMBEDDING_DIMENSIONS",
+    "AGENT_TOOL_PROVIDER_OPTIONS_QUERY_SCHEMA_ID",
+    "AGENT_TOOL_PROVIDER_OPTIONS_SCHEMA_ID",
+    "MODEL_PROVIDER_ACCOUNT_CATALOG_QUERY_SCHEMA_ID",
+    "MODEL_PROVIDER_ACCOUNT_CATALOG_SCHEMA_ID",
+    "MODEL_PROVIDER_OPTIONS_SCHEMA_ID",
+    "OPENAI_CATALOG_MAX_RESPONSE_BYTES",
+    "OPENAI_CATALOG_TIMEOUT_SECONDS",
+    "OPENAI_CONNECTION_TYPE_ID",
+    "OPENAI_DATA_EGRESS_CLASS",
+    "OPENAI_EMBEDDING_MODELS",
+    "OPENAI_EMBEDDING_PREPROCESSING_ID",
+    "OPENAI_EMBEDDING_PROVIDER_ID",
+    "OPENAI_EMBEDDING_TIMEOUT_SECONDS",
+    "OPENAI_EMBEDDINGS_URL",
+    "OPENAI_INFERENCE_MODELS",
+    "OPENAI_INFERENCE_TIMEOUT_SECONDS",
+    "OPENAI_MODELS_URL",
+    "OPENAI_NATIVE_TOOL_TIMEOUT_SECONDS",
+    "OPENAI_PLUGIN_ID",
+    "OPENAI_PROVIDER_CLASS",
+    "OPENAI_PROVIDER_ID",
+    "OPENAI_RESPONSES_URL",
+    "OpenAIProviderRuntimeError",
+    "_openai_account_catalog_envelope",
+    "_openai_account_catalog_query",
+    "_openai_agent_tool_options_envelope",
+    "_openai_agent_tool_options_query",
+    "_openai_model_options_envelope",
+    "_openai_model_options_query",
+    "_openai_responses_model_id_supported",
+    "resolve_openai_account_catalog",
+    "resolve_openai_embedding_options",
+    "resolve_openai_embedding_target",
+    "resolve_openai_image_generation_options",
+    "resolve_openai_inference_options",
+    "resolve_openai_web_search_options",
+)

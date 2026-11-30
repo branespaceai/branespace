@@ -1,14 +1,41 @@
 {
   "id": "ai.branespace.provider.openai",
   "name": "OpenAI Provider",
-  "version": "0.1.12",
+  "version": "0.1.51",
   "type": "provider",
   "entrypoints": {
     "python": "openai_provider:register"
   },
   "runtime_artifacts": [
-    "openai_provider.py",
-    "branespace_openai_http_transport.py"
+    "openai_provider/__init__.py",
+    "openai_provider/discovery.py",
+    "openai_provider/registration.py",
+    "openai_provider/tool_schemas.py",
+    "openai_provider/web_search.py",
+    "openai_responses_tools.py",
+    "branespace_openai_http_transport.py",
+    "openai_function_tools.py",
+    "openai_structured_outputs.py",
+    "openai_token_usage.py",
+    "openai_provider/context.py",
+    "openai_provider/streaming.py",
+    "openai_provider/model_evidence.py",
+    "openai_provider/model_cards.json"
+  ],
+  "provider_runtime_artifacts": [
+    {
+      "provider_id": "ai.branespace.provider.openai.embedding",
+      "capability_name": "model.embed",
+      "artifact_paths": [
+        "openai_provider/__init__.py",
+        "openai_provider/discovery.py",
+        "openai_provider/registration.py",
+        "branespace_openai_http_transport.py",
+        "openai_token_usage.py",
+        "openai_provider/context.py",
+        "openai_provider/streaming.py"
+      ]
+    }
   ],
   "capabilities": {
     "provides": [
@@ -25,6 +52,36 @@
             "steward_plugin_id": "ai.branespace.core.models",
             "contract_id": "model.infer.contextual.v1",
             "contract_digest": "sha256:40b02e8518d103cf3fd3a879f8c52c6f96093ef61f065347c6bcd4f871df1147"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.tools.v1",
+            "contract_digest": "sha256:51f863ff7ef23c0546abf6cd3f93819a2f17127be81246a84ad484fe7f1ddda9"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.contextual_tools.v1",
+            "contract_digest": "sha256:8499261f12bc32761f27a67db60dc0542bc8bc7c5c2065eb37e10c69016ed6af"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.contextual_tools.v2",
+            "contract_digest": "sha256:70aba9ac0a17fec557b4f773d1e3c1ad4e1d9b1ae6b524ae514776131fce6934"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.contextual_tools.v3",
+            "contract_digest": "sha256:a01c4d6cb891ce07fa2bf996c912d76832b580a9ffb710b216a865e5a06edc28"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.contextual_tools.v4",
+            "contract_digest": "sha256:0ff1e7d108a70a4baff6fdd101a9b414a349a17c2fb835bf3b578f5afc28b185"
+          },
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.structured.v1",
+            "contract_digest": "sha256:2c5d1b99ef9d226fbaeb719efacbc54fdc8b8e38b7f28b095417c531cd8b854d"
           }
         ]
       },
@@ -36,6 +93,28 @@
             "steward_plugin_id": "ai.branespace.core.models",
             "contract_id": "model.embed.v1",
             "contract_digest": "sha256:1d47e3947e2c1b0e077af3d49fd68eb038c8cfccf9ec02b948c89a9776a1cc33"
+          }
+        ]
+      },
+      {
+        "name": "image.generate",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.tools",
+            "contract_id": "image.generate.v2",
+            "contract_digest": "sha256:1667c849d3ac0ea6fcb2088ebe2fe818fe311e809ca32ddd0b1123d0473653ad"
+          }
+        ]
+      },
+      {
+        "name": "web.search",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.tools",
+            "contract_id": "web.search.v1",
+            "contract_digest": "sha256:9e8298d087b08ca3f51e9a92ded965a5bdf2d4db119a26051c902740246a9f4f"
           }
         ]
       }
@@ -53,12 +132,41 @@
     {
       "id": "ai.branespace.provider.openai.connection.account",
       "display_name": "OpenAI",
-      "aliases": ["openai"],
+      "aliases": [
+        "openai"
+      ],
       "settings_schema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "organization_id": {"type": "string"}
+          "organization_id": {
+            "type": "string",
+            "title": "Organization ID"
+          },
+          "web_search_action_budget": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32,
+            "default": 8,
+            "title": "Web search action budget",
+            "description": "Requested maximum searches, page opens, and find-in-page actions per Web search invocation (default 8, range 1\u201332). This is a requested cost control, not a guaranteed execution limit."
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "title": "Reasoning effort",
+            "enum": [
+              "default",
+              "none",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "default": "default",
+            "description": "Default for profiles using this connection. The model uses its own default when a level is unavailable."
+          }
         },
         "required": []
       },
@@ -69,7 +177,11 @@
           "display_name": "API key"
         }
       },
-      "advertised_roles": ["model.infer"],
+      "advertised_roles": [
+        "model.infer",
+        "image.generate",
+        "web.search"
+      ],
       "default_recommended": true
     }
   ]

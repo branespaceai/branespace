@@ -16,11 +16,16 @@ from collections.abc import Callable
 from contextlib import suppress
 from time import monotonic
 
-HTTP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+HTTP_DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+HTTP_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 _HTTP_RESPONSE_READ_CHUNK_BYTES = 64 * 1024
 _HTTP_TRANSPORT_FRAME_HEADER = struct.Struct(">cQ")
 _HTTP_TRANSPORT_INPUT_LENGTH = struct.Struct(">Q")
 _HTTP_TRANSPORT_MAX_INPUT_BYTES = 32 * 1024 * 1024
+# Retain 32 MiB for the contextual base; add base64(3 * (16 MiB exchange
+# + 1 MiB catalogue) + 1024 * 256 + 37 * 128 bytes of native framing).
+# This is below 101 MiB; 104 MiB is the finite v4-only parent allowance.
+HTTP_UNIFIED_MAX_INPUT_BYTES = 104 * 1024 * 1024
 _HTTP_TRANSPORT_SUCCESS = b"S"
 _HTTP_TRANSPORT_CHUNK = b"C"
 _HTTP_TRANSPORT_TIMEOUT = b"T"
@@ -39,6 +44,7 @@ _ALLOWED_URLS = frozenset(
         "https://api.openai.com/v1/embeddings",
         "https://api.openai.com/v1/models",
         "https://api.openai.com/v1/responses",
+        "https://api.openai.com/v1/responses/input_tokens",
     )
 )
 
@@ -80,6 +86,10 @@ class OpenAIHttpTransportError(RuntimeError):
             message = _TRANSPORT_FAILURE_MESSAGES[failure_code]
         self.failure_code = failure_code
         super().__init__(message)
+
+
+class OpenAIImageInputUnsupported(OpenAIHttpTransportError):
+    """The endpoint explicitly refused image input before generation."""
 
 
 class _TransportSpawnTimeout(Exception):
@@ -213,8 +223,9 @@ def run_openai_http_transport_process(
     request: urllib.request.Request,
     *,
     timeout: int | float,
-    max_response_bytes: int = HTTP_MAX_RESPONSE_BYTES,
+    max_response_bytes: int = HTTP_DEFAULT_MAX_RESPONSE_BYTES,
     on_chunk: Callable[[bytes], None] | None = None,
+    max_input_bytes: int = _HTTP_TRANSPORT_MAX_INPUT_BYTES,
 ) -> bytes:
     """Run one request in an owned process bounded by one absolute deadline."""
 
@@ -227,6 +238,7 @@ def run_openai_http_transport_process(
         timeout_seconds=timeout_seconds,
         max_response_bytes=max_response_bytes,
         stream_response=on_chunk is not None,
+        max_input_bytes=max_input_bytes,
     )
     try:
         custody_read_fd, custody_write_fd = os.pipe()
@@ -264,7 +276,7 @@ def run_openai_http_transport_process(
 
             if process.returncode != 0:
                 raise OpenAIHttpTransportError("provider network failure")
-            return _parse_output(output)
+            return _parse_output(output, max_response_bytes=max_response_bytes)
 
         return _read_streaming_output(
             process,
@@ -279,22 +291,49 @@ def run_openai_http_transport_process(
 
 
 def _spawn_transport_process(custody_read_fd: int) -> subprocess.Popen[bytes]:
-    return subprocess.Popen(
-        (
-            sys.executable,
-            "-I",
-            "-B",
-            "-c",
-            _HTTP_TRANSPORT_CHILD_PROGRAM,
-            str(custody_read_fd),
-        ),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        shell=False,
-        close_fds=True,
-        pass_fds=(custody_read_fd,),
-    )
+    custody_token = custody_read_fd
+    windows_handle = None
+    options = {"pass_fds": (custody_read_fd,)}
+    if os.name == "nt":
+        import msvcrt
+
+        windows_handle = msvcrt.get_osfhandle(custody_read_fd)
+        startup = subprocess.STARTUPINFO()
+        startup.lpAttributeList = {"handle_list": [windows_handle]}
+        options = {"startupinfo": startup}
+        custody_token = windows_handle
+    process = None
+    try:
+        if windows_handle is not None:
+            # Only the acquisition thread owns this read end. The parent-only
+            # write end stays noninheritable, preserving EOF on parent death.
+            os.set_handle_inheritable(windows_handle, True)
+        process = subprocess.Popen(
+            (
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                _HTTP_TRANSPORT_CHILD_PROGRAM,
+                str(custody_token),
+            ),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            shell=False,
+            close_fds=True,
+            **options,
+        )
+        return process
+    finally:
+        if windows_handle is not None:
+            try:
+                os.set_handle_inheritable(windows_handle, False)
+            except BaseException:
+                # A failed reset must not lose custody of an already born child.
+                if process is not None:
+                    _kill_and_reap(process)
+                raise
 
 
 def _validated_timeout(value: object) -> float:
@@ -309,6 +348,7 @@ def _input_frame(
     timeout_seconds: float,
     max_response_bytes: int,
     stream_response: bool,
+    max_input_bytes: int = _HTTP_TRANSPORT_MAX_INPUT_BYTES,
 ) -> bytes:
     _require_openai_url(request.full_url)
     body = request.data
@@ -346,7 +386,11 @@ def _input_frame(
         sort_keys=True,
         separators=(",", ":"),
     ).encode("ascii")
-    if len(payload) > _HTTP_TRANSPORT_MAX_INPUT_BYTES:
+    if (
+        type(max_input_bytes) is not int
+        or max_input_bytes not in (_HTTP_TRANSPORT_MAX_INPUT_BYTES, HTTP_UNIFIED_MAX_INPUT_BYTES)
+        or len(payload) > max_input_bytes
+    ):
         raise OpenAIHttpTransportError("provider network failure")
     return _HTTP_TRANSPORT_INPUT_LENGTH.pack(len(payload)) + payload
 
@@ -394,14 +438,18 @@ def _read_streaming_output(
         reader.start()
         collected: list[bytes] = []
         total_bytes = 0
+        pending_frame = None
         while True:
             remaining = deadline - monotonic()
             if remaining <= 0.0:
                 raise subprocess.TimeoutExpired(process.args, timeout_seconds)
-            try:
-                frame = frames.get(timeout=remaining)
-            except queue.Empty as exc:
-                raise subprocess.TimeoutExpired(process.args, timeout_seconds) from exc
+            if pending_frame is None:
+                try:
+                    frame = frames.get(timeout=remaining)
+                except queue.Empty as exc:
+                    raise subprocess.TimeoutExpired(process.args, timeout_seconds) from exc
+            else:
+                frame, pending_frame = pending_frame, None
             if isinstance(frame, BaseException):
                 raise frame
             status, body = frame
@@ -411,6 +459,28 @@ def _read_streaming_output(
                 total_bytes += len(body)
                 if total_bytes > max_response_bytes:
                     raise OpenAIHttpTransportError("provider response exceeded size limit")
+                batch = [body]
+                batch_bytes = len(body)
+                # Combine only bytes already received while the previous callback
+                # ran. Never wait to fill a batch or move callbacks off their owner.
+                while batch_bytes < _HTTP_RESPONSE_READ_CHUNK_BYTES:
+                    try:
+                        candidate = frames.get_nowait()
+                    except queue.Empty:
+                        break
+                    if (
+                        isinstance(candidate, BaseException)
+                        or candidate[0] != _HTTP_TRANSPORT_CHUNK
+                        or not candidate[1]
+                        or batch_bytes + len(candidate[1]) > _HTTP_RESPONSE_READ_CHUNK_BYTES
+                        or total_bytes + len(candidate[1]) > max_response_bytes
+                    ):
+                        pending_frame = candidate
+                        break
+                    batch.append(candidate[1])
+                    batch_bytes += len(candidate[1])
+                    total_bytes += len(candidate[1])
+                body = b"".join(batch)
                 collected.append(body)
                 try:
                     on_chunk(body)
@@ -420,6 +490,8 @@ def _read_streaming_output(
             if body:
                 raise OpenAIHttpTransportError("provider_failed")
             if status != _HTTP_TRANSPORT_SUCCESS:
+                if status == b"I" and not collected:
+                    raise OpenAIImageInputUnsupported("request_rejected")
                 try:
                     failure_code = _TRANSPORT_ERRORS[status]
                 except KeyError:
@@ -465,17 +537,23 @@ def _require_openai_url(value: object) -> None:
         raise OpenAIHttpTransportError("provider network failure")
 
 
-def _parse_output(output: object) -> bytes:
+def _parse_output(output: object, *, max_response_bytes: int) -> bytes:
     if type(output) is not bytes or len(output) < _HTTP_TRANSPORT_FRAME_HEADER.size:
         raise OpenAIHttpTransportError("provider_failed")
     status, body_length = _HTTP_TRANSPORT_FRAME_HEADER.unpack_from(output)
     body = output[_HTTP_TRANSPORT_FRAME_HEADER.size :]
-    if body_length != len(body) or body_length > HTTP_MAX_RESPONSE_BYTES:
+    if (
+        body_length != len(body)
+        or body_length > max_response_bytes
+        or body_length > HTTP_MAX_RESPONSE_BYTES
+    ):
         raise OpenAIHttpTransportError("provider_failed")
     if status == _HTTP_TRANSPORT_SUCCESS:
         return body
     if body:
         raise OpenAIHttpTransportError("provider_failed")
+    if status == b"I":
+        raise OpenAIImageInputUnsupported("request_rejected")
     try:
         failure_code = _TRANSPORT_ERRORS[status]
     except KeyError:
@@ -515,8 +593,10 @@ import urllib.request
 
 FRAME_HEADER = struct.Struct(">cQ")
 INPUT_LENGTH = struct.Struct(">Q")
-MAX_INPUT_BYTES = 32 * 1024 * 1024
-MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+# Parent enforces 32 MiB by default; only validated v4 opts into 104 MiB.
+# This absolute read ceiling precedes parsing and trusts the owned parent pipe.
+MAX_INPUT_BYTES = 104 * 1024 * 1024
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 READ_CHUNK_BYTES = 64 * 1024
 SUCCESS = b"S"
 CHUNK = b"C"
@@ -535,6 +615,7 @@ ALLOWED_URLS = frozenset((
     "https://api.openai.com/v1/embeddings",
     "https://api.openai.com/v1/models",
     "https://api.openai.com/v1/responses",
+    "https://api.openai.com/v1/responses/input_tokens",
 ))
 
 class RedirectRejected(Exception):
@@ -613,6 +694,21 @@ def read_input():
         raise ValueError
     return payload
 
+def custody_descriptor(value):
+    token = int(value)
+    if os.name == "nt":
+        import msvcrt
+        if token <= 0:
+            raise ValueError
+        descriptor = msvcrt.open_osfhandle(token, os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
+        if descriptor < 3:
+            os.close(descriptor)
+            raise ValueError
+        return descriptor
+    if token < 3:
+        raise ValueError
+    return token
+
 def custody_monitor(file_descriptor):
     try:
         while os.read(file_descriptor, 1):
@@ -651,6 +747,41 @@ def read_body(response, max_response_bytes, stream_response):
         else:
             chunks.append(chunk)
 
+def rejects_model_image_input(error, request, body):
+    if error.code not in (400, 422) or request.get_method() != "POST":
+        return False
+    if not request.full_url.split("?", 1)[0].endswith(("/v1/responses", "/v1/responses/input_tokens")):
+        return False
+    try:
+        native = json.loads(body)
+        model = native["model"]
+        items = native.get("input")
+        if not isinstance(items, list) or not any(
+            isinstance(item, dict) and item.get("role") == "user" and isinstance(item.get("content"), list)
+            and any(isinstance(part, dict) and part.get("type") == "input_image" for part in item["content"])
+            for item in items
+        ):
+            return False
+        raw = error.read(4097)
+        if len(raw) > 4096:
+            return False
+        detail = json.loads(raw)
+        detail = detail["error"]
+        if not isinstance(detail, dict) or detail.get("type") != "invalid_request_error":
+            return False
+        if detail.get("code") in ("image_input_not_supported", "unsupported_image_input"):
+            return True
+        message = detail.get("message")
+        return message in (
+            "Invalid content type. image_url is only supported by certain models.",
+            "Image inputs are not supported by this model.",
+            "This model does not support image inputs.",
+            f"The model '{model}' does not support image inputs.",
+            f"Invalid input type: 'input_image'. Model '{model}' does not support image input.",
+        )
+    except (http.client.HTTPException, AttributeError, KeyError, OSError, ValueError, TypeError, RecursionError):
+        return False
+
 def perform(payload):
     try:
         body = base64.b64decode(payload["body_base64"], validate=True)
@@ -675,9 +806,12 @@ def perform(payload):
     except TimeoutError:
         return TIMEOUT, b""
     except urllib.error.HTTPError as error:
-        status = http_failure_status(error.code)
-        error.close()
-        return status, b""
+        try:
+            if rejects_model_image_input(error, request, body):
+                return b"I", b""
+            return http_failure_status(error.code), b""
+        finally:
+            error.close()
     except urllib.error.URLError as error:
         return (TIMEOUT if isinstance(error.reason, TimeoutError) else NETWORK_FAILURE), b""
     except RedirectRejected:
@@ -693,9 +827,7 @@ def main():
     if len(sys.argv) != 2:
         return 2
     try:
-        custody_fd = int(sys.argv[1])
-        if custody_fd < 3:
-            raise ValueError
+        custody_fd = custody_descriptor(sys.argv[1])
         threading.Thread(target=custody_monitor, args=(custody_fd,), daemon=True).start()
         status, body = perform(read_input())
     except BaseException:
@@ -711,6 +843,8 @@ raise SystemExit(main())
 
 
 __all__ = (
+    "HTTP_UNIFIED_MAX_INPUT_BYTES",
+    "HTTP_DEFAULT_MAX_RESPONSE_BYTES",
     "HTTP_MAX_RESPONSE_BYTES",
     "OpenAIHttpTransportError",
     "run_openai_http_transport_process",

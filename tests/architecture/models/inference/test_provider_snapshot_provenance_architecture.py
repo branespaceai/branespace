@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import stat
 import tomllib
 import unittest
@@ -104,13 +105,17 @@ class ProviderSnapshotProvenanceArchitectureTests(unittest.TestCase):
             with self.subTest(statement=statement):
                 self.assertTrue(_provider_execution_references(metadata + statement))
 
-    def test_byte_locked_openai_snapshot_has_one_exact_lint_context_exception(self) -> None:
+    def test_provider_snapshot_style_exceptions_are_exact_provenance_files(self) -> None:
         pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-
-        self.assertEqual(
-            pyproject["tool"]["ruff"]["lint"]["per-file-ignores"],
-            {"tests/fixtures/plugin_catalog/provider.openai/openai_provider.py": ["I001"]},
-        )
+        ruff = pyproject["tool"]["ruff"]
+        declared = set()
+        for name in provenance.SNAPSHOT_NAMES:
+            record = PROJECT_ROOT / provenance.PROVENANCE_RELATIVE_ROOT / f"{name}.json"
+            fixture = json.loads(record.read_bytes())["fixture"]
+            declared.update(f"{fixture['root']}/{item['path']}" for item in fixture["files"])
+        ignores = ruff["lint"]["per-file-ignores"]
+        self.assertTrue(set(ignores) | set(ruff["format"]["exclude"]) <= declared)
+        self.assertTrue(all(set(rules) <= {"I001", "E501"} for rules in ignores.values()))
 
     def test_receipt_directory_can_contain_only_the_two_closed_sidecars(self) -> None:
         root = PROJECT_ROOT / provenance.PROVENANCE_RELATIVE_ROOT
