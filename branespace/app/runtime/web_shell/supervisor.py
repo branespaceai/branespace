@@ -81,10 +81,14 @@ from .installed_endpoints import (
     _reserve_different_loopback_listener,
     _reserve_loopback_listener,
 )
+from .installed_endpoints import (
+    wait_for_web_shell_runtime_exit as wait_for_web_shell_runtime_exit,
+)
 from .processes import (
-    CORE_SHUTDOWN_SECONDS,
+    CORE_SHUTDOWN_SECONDS as CORE_SHUTDOWN_SECONDS,
+)
+from .processes import (
     WEB_SHELL_PROCESS_POLL_SECONDS,
-    WEB_SHELL_SHUTDOWN_SECONDS,
     PreparedUpdateShutdown,
     _Child,
     _shutdown_children,
@@ -92,6 +96,9 @@ from .processes import (
     _spawn_shell,
     complete_record_preparation,
     pending_record_preparation,
+)
+from .processes import (
+    WEB_SHELL_SHUTDOWN_SECONDS as WEB_SHELL_SHUTDOWN_SECONDS,
 )
 from .processes import (
     WebShellLaunchError as WebShellLaunchError,
@@ -696,30 +703,6 @@ def launch_web_shell(
         return 0
     with session:
         return session.wait()
-
-
-def wait_for_web_shell_runtime_exit(
-    home: Path,
-    *,
-    timeout_seconds: float = CORE_SHUTDOWN_SECONDS + WEB_SHELL_SHUTDOWN_SECONDS + 5.0,
-) -> None:
-    if (
-        type(timeout_seconds) not in {int, float}
-        or isinstance(timeout_seconds, bool)
-        or not 0 < timeout_seconds <= 300
-    ):
-        raise WebShellLaunchError("Web Shell shutdown wait is invalid.")
-    deadline = time.monotonic() + float(timeout_seconds)
-    while True:
-        try:
-            runtime_lock = _acquire_installed_runtime_lock(home)
-        except WebShellRuntimeAlreadyActiveError:
-            if time.monotonic() >= deadline:
-                raise WebShellLaunchError("installed Web Shell shutdown timed out.") from None
-            time.sleep(WEB_SHELL_PROCESS_POLL_SECONDS)
-            continue
-        runtime_lock.close()
-        return
 
 
 def start_web_shell(

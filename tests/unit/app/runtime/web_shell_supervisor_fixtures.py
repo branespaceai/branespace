@@ -5,13 +5,23 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+from unittest import TestCase
+from unittest.mock import Mock, patch
 
 from branespace.app.runtime.web_shell.processes import (
-    _child,
-)
-from branespace.app.runtime.web_shell.supervisor import (
     WebShellLaunchSpec,
+    _child,
+    _shutdown_children,
+)
+from branespace.app.runtime.web_shell.protocol import WebShellCoreReadyV2
+from branespace.app.runtime.web_shell.release_custody import MaterializedWebShell
+from branespace.bootstrap.home.installed_runtime import (
+    InstalledRuntimeMetadata,
+    load_installed_runtime_metadata,
+    persist_installed_runtime_metadata,
 )
 from branespace.bootstrap.home.paths import ensure_home
 
@@ -71,3 +81,67 @@ class _FakeControlListener:
 
     def close(self) -> None:
         self.closed = True
+
+
+@contextmanager
+def _paired_restart(case: TestCase):
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary).resolve()
+        app_home = ensure_home(root / "home")
+        metadata = InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued()
+        persist_installed_runtime_metadata(app_home, metadata)
+        materialized_root = root / "materialized"
+        materialized_root.mkdir()
+        materialized = MaterializedWebShell(root=materialized_root)
+        core = _sleeping_child("Core")
+        shell = _sleeping_child("Shell")
+        case.addCleanup(_shutdown_children, [core, shell])
+        with (
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
+                return_value=_FakeControlListener(),
+            ),
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
+                return_value=Mock(),
+            ),
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
+                return_value=materialized,
+            ),
+            patch(
+                "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
+                side_effect=[_FakeListener(49152), _FakeListener(49153)],
+            ) as reserve,
+            patch(
+                "branespace.app.runtime.web_shell.supervisor._spawn_core",
+                return_value=(core, 1001),
+            ) as spawn_core,
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
+                return_value=WebShellCoreReadyV2(
+                    core_origin="http://127.0.0.1:49153",
+                    initial_trusted_launch=None,
+                ),
+            ),
+            patch(
+                "branespace.app.runtime.web_shell.supervisor._spawn_shell",
+                return_value=(shell, 1002),
+            ),
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
+            ),
+            patch("branespace.app.runtime.web_shell.supervisor._probe_shell") as probe,
+            patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
+            patch(
+                "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
+                0.1,
+            ),
+        ):
+            yield _spec(root), probe
+            case.assertEqual(reserve.call_args_list[0].args, (49152,))
+            case.assertEqual(reserve.call_args_list[0].kwargs, {"reuse_address": True})
+        case.assertFalse(spawn_core.call_args.kwargs["issue_initial_pairing"])
+        case.assertEqual(load_installed_runtime_metadata(app_home), metadata)
+        case.assertIsNotNone(core.process.poll())
+        case.assertIsNotNone(shell.process.poll())
