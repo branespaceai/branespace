@@ -2,8 +2,12 @@
 set -euo pipefail
 test "$(uname -m)" = x86_64
 test -c /dev/kvm
+echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm-group.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger --name-match=kvm
+sudo udevadm settle
 sudo chgrp kvm /dev/kvm
-sudo chmod 0660 /dev/kvm
+sudo chmod 0666 /dev/kvm
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 python - <<'PY'
 import fcntl,os
@@ -11,6 +15,8 @@ with open('/dev/kvm','rb+') as kvm:
     assert fcntl.ioctl(kvm,0xAE00,0)==12
     os.close(fcntl.ioctl(kvm,0xAE01,0))
 PY
+printf 'quit\n' | /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 128 -S -nodefaults -display none -monitor stdio
+echo BRANE_X86_NATIVE_QEMU_KVM_OPENED
 diag="$(realpath .github/diagnostics/dnf4-x86)"
 old="$(realpath .github/diagnostics/distro-guest)"
 stage="$(mktemp -d)"
