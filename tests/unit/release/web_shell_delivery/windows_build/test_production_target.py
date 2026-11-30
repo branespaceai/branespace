@@ -8,11 +8,16 @@ import tempfile
 import unittest
 import zipfile
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.runtime.web_shell.installed_core import canonical_json_bytes
 from branespace.app.runtime.web_shell.runtime_support import RuntimeHost, SupportProfileError
 from tests.unit.release.web_shell_delivery.windows_build import test_inputs, test_release_inputs
+from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.distribution.web_shell_compatibility import INTEGRATION_CONTRACT_PATH
 from tools.web_shell.windows.pipeline import inputs, production_target, release_inputs
 from tools.web_shell.windows.preparation import starter
 
@@ -183,7 +188,7 @@ class ProductionTargetTests(unittest.TestCase):
             ):
                 production_target.verify_assembly(self.target, altered, pin, host)
 
-    def test_release_capture_binds_the_actual_bytes_of_the_original_starter_archive(self):
+    def selected_inputs(self):
         arguments = test_release_inputs.ReleaseInputTests().fixture(self.root)
         payload = b"read-only manifest"
         name = "plugins/sample/plugin.json"
@@ -211,7 +216,9 @@ class ProductionTargetTests(unittest.TestCase):
         def select(files, record):
             files["windows-starter.zip"] = packed.getvalue()
             record.update(
-                plugins_commit=self.plugins, starter_sha256=test_inputs.sha(packed.getvalue())
+                core_commit=self.core,
+                plugins_commit=self.plugins,
+                starter_sha256=test_inputs.sha(packed.getvalue()),
             )
             record["files"]["windows-starter.zip"] = record["starter_sha256"]
 
@@ -220,14 +227,24 @@ class ProductionTargetTests(unittest.TestCase):
         source, digest, _, _ = test_inputs.BuildInputTests().fixture(source_dir, change=select)
         path = arguments["desktop_inputs"]
         lock = json.loads(path.read_bytes())
+        lock["release"]["version"] = self.target["version"]
+        lock["source_pins"]["core"]["commit"] = self.core
         lock["observed_host"].update(
             operating_system_version=self.host.os_version, windows_kind="client"
         )
         lock["artifacts"]["starter_inventory"]["sha256"] = "sha256:" + test_inputs.sha(encoded)
-        path.write_text(json.dumps(lock))
+        path.write_bytes(canonical_json_bytes(lock))
         arguments.update(
-            source_archive=source, source_sha256=digest, desktop_inputs_sha256=inputs.digest(path)
+            source_archive=source,
+            source_sha256=digest,
+            desktop_inputs_sha256=inputs.digest(path),
+            core_commit=self.core,
         )
+        return arguments, lock
+
+    def test_release_capture_binds_the_actual_bytes_of_the_original_starter_archive(self):
+        arguments, lock = self.selected_inputs()
+        path = arguments["desktop_inputs"]
         self.assertEqual(
             release_inputs.capture(**arguments, production=self.load(self.target))[2], lock
         )
@@ -255,3 +272,72 @@ class ProductionTargetTests(unittest.TestCase):
         with self.assertRaises(ReleaseValidationError):
             release_inputs.capture(**arguments, production=self.load(wrong_source))
         self.assertFalse((self.root / "unused").exists())
+
+    def test_stable_client_package_retains_exact_observations_and_contract(self):
+        fixture = WebShellArtifactFixture()
+        self.addCleanup(fixture.close)
+        fixture.add_public_legal_files()
+        self.core = fixture.source_commit
+        self.target.update(core_commit=self.core, version="0.1.0")
+        self.load(self.target)
+        arguments, lock = self.selected_inputs()
+        shell_output = arguments["shell_output"]
+        receipt = shell_output / "disposable-build-receipt.json"
+        receipt.write_bytes(fixture.qualified_build_receipt.read_bytes())
+        spec = fixture.spec("client.tar.gz", strict_public=True)
+        report_path = shell_output / "result.json"
+        report = json.loads(report_path.read_bytes())
+        report.update(
+            source_commit=self.core,
+            receipt_sha256=inputs.digest(receipt),
+            source=str(fixture.source_repository),
+            dist=str(fixture.dist),
+            legal=str(fixture.dependency_legal_bundle),
+            node_modules=str(fixture.node_modules),
+            npm_cache=str(fixture.npm_cache),
+            node=spec.node,
+            npm=spec.npm,
+            build_target={key: spec.node[key] for key in ("platform", "architecture")},
+        )
+        report_path.write_text(json.dumps(report))
+        target = self.root / "target.json"
+        output = self.root / "stable"
+        legal = {"_project_legal_policy": fixture.project_legal_policy}
+        with (
+            patch.object(
+                release_inputs, "build_artifact", partial(release_inputs.build_artifact, **legal)
+            ),
+            patch.object(
+                release_inputs,
+                "create_web_shell_compatibility_record_bytes",
+                partial(release_inputs.create_web_shell_compatibility_record_bytes, **legal),
+            ),
+        ):
+            result = release_inputs.prepare(
+                **arguments,
+                output=output,
+                production_target_path=target,
+                production_target_sha256=inputs.digest(target),
+            )
+        release = output / "release"
+        record_path = release / "shell-compatibility.json"
+        envelope = json.loads(record_path.read_bytes())["envelope"]
+        self.assertEqual(
+            (release / "integration-contract.md").read_bytes(),
+            INTEGRATION_CONTRACT_PATH.with_name("0.1.0-web-shell-integration-v2.md").read_bytes(),
+        )
+        self.assertEqual(
+            (release / "compatibility-lock.json").read_bytes(),
+            arguments["desktop_inputs"].read_bytes(),
+        )
+        self.assertEqual(result["target_sha256"], inputs.digest(target))
+        self.assertEqual(result["compatibility_sha256"], "sha256:" + inputs.digest(record_path))
+        self.assertEqual(
+            envelope["operating_system"]["version"],
+            lock["observed_host"]["operating_system_version"],
+        )
+        self.assertEqual(envelope["browser"], self.target["browser_observation"]["identity"])
+        self.assertEqual(envelope["support_profile"], self.target["profile"])
+        production_target.verify_assembly(
+            self.target, envelope, self.target["signer_sha256"], self.host
+        )

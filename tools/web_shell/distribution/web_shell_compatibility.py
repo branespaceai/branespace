@@ -843,15 +843,16 @@ def _require_digest(value: object, *, label: str) -> str:
     return value
 
 
-def _require_canonical_integration_contract(contents: bytes, artifact_version: object) -> None:
+def canonical_integration_contract_bytes(artifact_version: object) -> bytes:
+    """Capture the repository contract selected for this Shell artifact version."""
     path = INTEGRATION_CONTRACT_PATH
     if artifact_version == "0.1.0":
         path = path.with_name("0.1.0-web-shell-integration-v2.md")
-    canonical = _capture_file(
-        path,
-        role="canonical Web Shell integration contract v2",
-    )
-    if contents != canonical.contents:
+    return _capture_file(path, role="canonical Web Shell integration contract v2").contents
+
+
+def _require_canonical_integration_contract(contents: bytes, artifact_version: object) -> None:
+    if contents != canonical_integration_contract_bytes(artifact_version):
         raise WebShellCompatibilityError(
             "Web Shell integration-contract bytes differ from the canonical v2 bundle"
         )

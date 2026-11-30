@@ -19,7 +19,7 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.artifact.web_shell_artifact import ArtifactSpec, build_artifact
 from tools.web_shell.artifact.web_shell_build_receipt import COMMANDS
 from tools.web_shell.distribution.web_shell_compatibility import (
-    INTEGRATION_CONTRACT_PATH,
+    canonical_integration_contract_bytes,
     create_web_shell_compatibility_record_bytes,
 )
 from tools.web_shell.windows.pipeline import production_target
@@ -161,7 +161,7 @@ def prepare(
         ),
         _source_repository_root=Path(build["source"]),
     )
-    contract = INTEGRATION_CONTRACT_PATH.read_bytes()
+    contract = canonical_integration_contract_bytes(core["release"]["version"])
     record = create_web_shell_compatibility_record_bytes(
         compatibility_lock_bytes=raw,
         shell_archive_bytes=archive.read_bytes(),
