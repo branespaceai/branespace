@@ -48,7 +48,7 @@ jobs:
       - name: Install distribution-signed virtualization utilities
         run: |
           sudo apt-get -qq update
-          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 qemu-utils ovmf genisoimage e2fsprogs acl
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 qemu-utils ovmf genisoimage e2fsprogs acl guestfish
       - name: Build and verify the RPM pair, install in a clean VM, and restart
         run: bash .github/diagnostics/centos-package/host.sh "$RUNNER_TEMP/centos-native-seed/centos-native-input.tgz"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -38,6 +39,8 @@ def run_cli(*arguments):
 def boot():
     address = "127.0.0.1"
     port = 18861
+    with socket.socket() as sock:
+        assert sock.connect_ex((address, port)) != 0, "Previous listener still active"
     with open(os.devnull, "wb") as silent:
         proc = subprocess.Popen(
             [str(cli), "serve", "--home", str(home), "--host", address, "--port", str(port)],
@@ -75,6 +78,8 @@ def boot():
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait(timeout=5)
                 raise
+            with socket.socket() as sock:
+                assert sock.connect_ex((address, port)) != 0, "Stopped CLI left its listener active"
 
 
 def facts(path):
@@ -111,6 +116,7 @@ receipt = {
     "architecture": "x86_64",
     "uid": os.getuid(),
     "healthy_cold_boots": 2,
+    "listeners_closed_after_both": True,
     "status_checks_per_boot": len(first),
     "sqlite_same_inode_and_initial_event": True,
     "sqlite_integrity": "ok",

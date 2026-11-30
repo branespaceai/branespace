@@ -21,13 +21,23 @@ curl --proto '=https' -fsSL --max-time 45 "$source_url/$image_name.SHA256SUM" -o
 grep -Fx "SHA256 ($image_name) = $image_sha" "$stage/vendor.sum"
 echo "$image_sha  $stage/base.qcow2" | sha256sum --check
 test "$(stat -c %s "$stage/base.qcow2")" = 1091698688
+# The rolling CentOS mirror may have updated systemd, OpenSSL and RPM since
+# this cloud image was built. Resolve against the actual installed database.
+mkdir "$stage/guest-db"
+if ! sudo env LIBGUESTFS_BACKEND=direct guestfish --ro -a "$stage/base.qcow2" -i \
+    copy-out /usr/lib/sysimage/rpm "$stage/guest-db"; then
+  sudo env LIBGUESTFS_BACKEND=direct guestfish --ro -a "$stage/base.qcow2" -i \
+    copy-out /var/lib/rpm "$stage/guest-db"
+fi
+sudo test -s "$stage/guest-db/rpm/rpmdb.sqlite"
 cp "$packet" "$seed/inputs.tgz"
 cp "$cfg" "$seed/"
 cp "$diag"/{guest.sh,material.py,installed.py,user-data} "$seed/"
 cp "$old"/{meta-data,network-config} "$seed/"
 image=quay.io/centos/centos@sha256:6f44e96a48cd7387c2e8c2f26c41347a8d6ea9056b339c5c53c73303424b2327
 docker run --rm --platform=linux/amd64 --cpus=2 --memory=3g --pids-limit=256 \
-  -v "$seed/vendor:/transfer" -v "$diag/vendor.sh:/vendor.sh:ro" "$image" /bin/bash /vendor.sh
+  -v "$seed/vendor:/transfer" -v "$diag/vendor.sh:/vendor.sh:ro" \
+  -v "$stage/guest-db/rpm:/guest-rpmdb:ro" "$image" /bin/bash /vendor.sh
 # Transfer only public signed output from the builder into the separate consumer.
 truncate -s 1400M "$stage/transport.raw"
 mkfs.ext4 -q -L BRANEFEED "$stage/transport.raw"
