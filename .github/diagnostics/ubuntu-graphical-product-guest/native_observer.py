@@ -54,7 +54,7 @@ def snapshot(stage):
     native=RESOURCES/'bin/branespace'
     rc,s=output([str(native),'shell','desktop','status','--resources',str(RESOURCES),'--home',str(HOME_DIR/'.branespace')],native_env(),12)
     try:
-        q=json.loads(s);facts['desktop_status']={k:v for k,v in q.items() if k in ('state','reason') and isinstance(v,str) and re.fullmatch('[a-z_]*',v)}
+        q=json.loads(s);facts['desktop_status_exit']=rc;facts['desktop_status']={k:v for k,v in q.items() if k in ('state','reason') and isinstance(v,str) and re.fullmatch('[a-z_]*',v)}
     except ValueError:facts['desktop_status']={'code':rc}
     facts['home_exists']=(HOME_DIR/'.branespace').is_dir();facts['database_exists']=(HOME_DIR/'.branespace/data/branespace.sqlite3').is_file()
     signals=[]

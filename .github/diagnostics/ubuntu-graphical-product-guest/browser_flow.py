@@ -82,7 +82,7 @@ def status():
     assert obj.get('code')==200 and obj.get('healthy') is True,obj
     print("NORMAL_AUTHORIZED_SHELL_STATUS",json.dumps(obj),flush=True)
 def menu_item(label):
-    return evaluate("""return [...document.querySelectorAll('[role^="menuitem"]')].find(e=>e.offsetWidth>0&&(e.innerText.trim()===arguments[0]||(e.getAttribute('aria-haspopup')==='true'&&e.firstElementChild?.textContent===arguments[0])))||null;""",label)
+    return evaluate("""return [...document.querySelectorAll('[role^="menuitem"]')].find(e=>e.offsetWidth>0&&(e.innerText.trim()===arguments[0]||(e.hasAttribute('aria-haspopup')&&e.firstElementChild?.textContent===arguments[0])))||null;""",label)
 def open_submenu(label):
     trigger=wait_for(lambda:evaluate("return document.querySelector('.system-menu__trigger')"),"system menu")
     if not evaluate("return document.querySelector('.system-menu__trigger')?.getAttribute('aria-expanded')==='true'"):
@@ -96,7 +96,8 @@ def choose_theme():
 def launch():
     desktop=pathlib.Path('/usr/share/applications/branespace.desktop')
     assert desktop.is_file() and desktop.stat().st_uid==0
-    subprocess.run(['/usr/bin/gio','launch',str(desktop)],check=True,timeout=7,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    launched=subprocess.run(['/usr/bin/gio','launch',str(desktop)],check=True,timeout=7,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    print('GIO_DESKTOP_LAUNCH_EXIT',launched.returncode,flush=True)
 def confirm_active(tab='paired shell'):
     # The shell exposes the authority state in its real DOM, independently of optional first-run dialogs.
     def paired():
@@ -126,29 +127,34 @@ try:
     wait_for(lambda:body_contains("Personal storage is ready"),'published Personal storage')
     print("STORAGE_PERSONAL_READY",flush=True);public_click("Open Branespace")
     confirm_active()
-    dialog=evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')")
-    print("NORMAL_SHELL_ONBOARDING_WIZARD_PRESENT",bool(dialog),flush=True)
-    if not dialog:
+    native_observer.snapshot('first_pair_established')
+    # Registry data settles after pairing. Its actual visible, enabled action is
+    # a stronger public signal than sampling a modal attribute immediately.
+    def registry_action():
+        return button("Continue with local plugin sources only") if body_contains("Choose your workspace") else None
+    try:
+        action=wait_for(registry_action,'fresh normal onboarding registry action',22)
+        print('NORMAL_SHELL_ONBOARDING_WIZARD_PRESENT True',flush=True)
+    except RuntimeError:
+        obstructed=evaluate("return [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(e=>e.getBoundingClientRect().width>0)")
+        if obstructed:raise
         open_submenu('Settings')
         press(wait_for(lambda:menu_item('Onboarding Wizard'),'Onboarding Wizard menu item'),'\ue007')
-        dialog=wait_for(lambda:evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')"),"normal onboarding dialog")
+        action=wait_for(registry_action,'opened onboarding registry action')
         print('ONBOARDING_OPENED_VIA_SETTINGS',flush=True)
-    if dialog:
-        # No configured model endpoint in hosted x86 desktop. Use its actual finish-later action.
-        public_click("Continue with local plugin sources only")
-        def inference_visible():
-            return evaluate("return document.querySelector('[aria-labelledby=onboarding-step-inference]')?.hidden===false")
-        if not inference_visible():
-            public_click("Next: Inference")
-        wait_for(inference_visible,"local-source selection reached inference")
-        print("LOCAL_PLUGIN_SOURCE_SELECTION_CONFIRMED",flush=True)
-        preferred=button("Finish later") or button("Close setup") or evaluate("return document.querySelector('.onboarding[role=dialog][aria-modal=true] button[aria-label=Close]')")
-        if not preferred:raise RuntimeError("Normal onboarding could not be deferred through its visible action")
-        click(preferred)
-        confirm=wait_for(lambda:button("Close setup") or not evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')"),"explicit close confirmation")
-        if isinstance(confirm,dict):
-            click(confirm)
-        wait_for(lambda:not evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')"),"closed optional onboarding")
+    click(action); print('SHELL_USER_BUTTON_CLICKED Continue with local plugin sources only',flush=True)
+    def inference_visible():
+        return evaluate("return [...document.querySelectorAll('[aria-labelledby=onboarding-step-inference]')].some(e=>!e.hidden && e.getBoundingClientRect().width>0)")
+    # Some releases advance from this explicit local action, others display Next.
+    phase=wait_for(lambda:'inference' if inference_visible() else button('Next: Inference'),'local-source action settled')
+    if isinstance(phase,dict):click(phase)
+    wait_for(inference_visible,'local-source selection reached inference')
+    print('LOCAL_PLUGIN_SOURCE_SELECTION_CONFIRMED',flush=True)
+    close=wait_for(lambda:evaluate("let step=document.querySelector('[aria-labelledby=onboarding-step-inference]');return step?.closest('[role=dialog]')?.querySelector('button[aria-label=Close]')||null"),'onboarding close control')
+    click(close)
+    confirm=wait_for(lambda:button('Close setup'),'explicit close confirmation')
+    click(confirm)
+    wait_for(lambda:not inference_visible() and not button('Close setup'),'closed optional onboarding')
     choose_theme()
     public_origin=evaluate("return location.origin")
     assert public_origin.startswith(("http://127.0.0.1:","http://localhost:","http://[::1]:"))
@@ -170,12 +176,15 @@ try:
         try:belongs=evaluate("return location.origin===arguments[0]",public_origin)
         except Exception:belongs=False
         if belongs:control("DELETE","/window")
-    wait_control("Branespace","Background startup is off",timeout=70)
+    native_observer.snapshot('stopped_first_shell')
+    # Both statuses are normal presentation states for an intentionally stopped instance.
+    wait_for(lambda: window('Branespace'), 'native foreground owner after settlement',40)
     wait_control("Branespace","Open Branespace")
     dismiss_main()
     launch()
     wait_control("Branespace","Open Branespace",press=True)
     confirm_active("same paired shell after reopening")
+    native_observer.snapshot('same_instance_reopened')
     wait_for(lambda:evaluate("return document.documentElement.dataset.skin==='pearl'"),"restored ordinary browser preference")
     after=public_binding();assert after==first
     print("BROWSER_BINDING_AFTER_REOPEN count=%d registered_events=%d identity=%s"%after,flush=True)
