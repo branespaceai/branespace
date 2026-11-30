@@ -101,6 +101,8 @@ MEMORY_SERVICE_MODULES = {
         "native_layouts.py",
         "__init__.py",
         "acquisition.py",
+        "dispatch_fence.py",
+        "drive_results.py",
         "driver.py",
         "handler_results.py",
         "reacquisition.py",
