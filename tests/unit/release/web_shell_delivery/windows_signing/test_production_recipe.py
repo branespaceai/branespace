@@ -116,8 +116,10 @@ class ProductionRecipeTests(unittest.TestCase):
         package = self.root / "branespace.0.1.0.1.nupkg"
         nuspec = ET.fromstring((self.output / "branespace.nuspec").read_bytes())
         nuspec.remove(nuspec[-1])
+        # Chocolatey 2.7.4 emits the 2010/07 schema for a numeric stable version.
+        packed_nuspec = ET.tostring(nuspec).replace(b"/2015/06/nuspec.xsd", b"/2010/07/nuspec.xsd")
         with zipfile.ZipFile(package, "w") as archive:
-            archive.writestr("branespace.nuspec", ET.tostring(nuspec))
+            archive.writestr("branespace.nuspec", packed_nuspec)
             archive.writestr("_rels/.rels", b"fixture")
             archive.writestr("[Content_Types].xml", b"fixture")
             archive.writestr(

@@ -112,6 +112,17 @@ class RecipeSigningInputsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             capture_recipe(recipe=self.recipe, package=package)
 
+    def test_unrecognized_nuspec_namespace_is_refused_before_signing(self):
+        package = self.packed(
+            lambda entries: {
+                "branespace.nuspec": entries["branespace.nuspec"].replace(
+                    b"/2015/06/nuspec.xsd", b"/2010/08/nuspec.xsd"
+                )
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "Unsupported package metadata namespace"):
+            capture_recipe(recipe=self.recipe, package=package)
+
     def test_extra_script_is_refused_before_signing(self):
         package = self.packed(extra={"tools/extra.ps1": b"unselected"})
         with self.assertRaises(ValueError):

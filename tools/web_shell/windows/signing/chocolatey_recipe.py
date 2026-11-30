@@ -86,6 +86,7 @@ def _metadata(raw: bytes, *, packed: bool = False) -> dict[str, str]:
     if (
         namespace
         not in {
+            "{http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd}",
             "{http://schemas.microsoft.com/packaging/2011/10/nuspec.xsd}",
             "{http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd}",
         }
