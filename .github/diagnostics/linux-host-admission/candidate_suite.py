@@ -46,7 +46,7 @@ runtime.register(probe)
 if [name for name, _ in probe.calls] != ["provider", "resolver", "contract"]:
     raise ValueError("missing native declarations")
 suite = unittest.defaultTestLoader.discover(str(tests))
-if suite.countTestCases() != 40:
+if suite.countTestCases() != 41:
     raise ValueError("owner inventory changed")
 result = unittest.TextTestRunner(verbosity=2).run(suite)
 print("CANDIDATE_NATIVE_RESULT", json.dumps({
@@ -54,5 +54,5 @@ print("CANDIDATE_NATIVE_RESULT", json.dumps({
     "skips": len(result.skipped), "expected_failures": len(result.expectedFailures),
     "unexpected_successes": len(result.unexpectedSuccesses),
 }), flush=True)
-if result.testsRun != 40 or not result.wasSuccessful() or result.skipped or result.expectedFailures:
+if result.testsRun != 41 or not result.wasSuccessful() or result.skipped or result.expectedFailures:
     raise SystemExit(1)

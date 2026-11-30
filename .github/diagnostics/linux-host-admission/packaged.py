@@ -36,14 +36,14 @@ with tempfile.TemporaryDirectory(prefix="rd-packaged-") as directory:
         binary_digest = hashlib.file_digest(handle, "sha256").hexdigest()
     with (runtime / "lib/python3.14/subprocess.py").open("rb") as handle:
         module_digest = hashlib.file_digest(handle, "sha256").hexdigest()
-    print("PINNED_INPUT", target.source_sha256, "EXECUTABLE", binary_digest,
+    print("PINNED_INPUT", target.source_sha256, "EXECUTABLE", binary_digest, "BYTES", binary.stat().st_size,
           "SUBPROCESS_MODULE", module_digest, flush=True)
     result = subprocess.run([str(binary), "-I", "-S", "-B", str(here / "probe.py")],
                             cwd=state, timeout=20, check=False)
     if result.returncode:
         raise SystemExit(result.returncode)
     candidate_archive = here / "candidate-native.tar.gz"
-    if hashlib.sha256(candidate_archive.read_bytes()).hexdigest() != "13414d226c48c141d9c6b91d3244c060223875191a302e0744a506ffa93f350e":
+    if hashlib.sha256(candidate_archive.read_bytes()).hexdigest() != "baa2920578e612c050c4cc663d677e388e5879867c14ab24efd516f1a5cba481":
         raise ValueError("candidate test or provider fixture changed")
     with tarfile.open(candidate_archive, mode="r:gz") as candidate:
         candidate.extractall(path=state / "candidate", filter="data")
