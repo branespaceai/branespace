@@ -84,6 +84,14 @@ REMOTE_EFFECT_COMPOSITION = {
 }
 
 
+def kernel_connection_lifecycle_paths() -> tuple[Path, ...]:
+    return (
+        PACKAGE_ROOT / "kernel/domain/substrate/connections.py",
+        PACKAGE_ROOT / "kernel/ports/substrate/connections.py",
+        *sorted((PACKAGE_ROOT / "kernel/services/connections/service").rglob("*.py")),
+    )
+
+
 class ConnectionLifecycleArchitectureTests(unittest.TestCase):
     def test_connection_services_require_explicit_storage_dependencies(self):
         import ast
@@ -243,19 +251,16 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         )
 
     def test_connection_lifecycle_guard_includes_sqlite_connection_store(self) -> None:
+        paths = self._connection_lifecycle_and_cli_paths()
+        self.assertIn(PACKAGE_ROOT / "kernel/services/connections/service/__init__.py", paths)
         self.assertIn(
             PACKAGE_ROOT / "data_layer/sqlite/governance/connections/store.py",
-            self._connection_lifecycle_and_cli_paths(),
+            paths,
         )
 
     def test_kernel_connection_lifecycle_remains_provider_runtime_and_concrete_layer_inert(
         self,
     ) -> None:
-        kernel_connection_paths = (
-            PACKAGE_ROOT / "kernel" / "domain" / "substrate" / "connections.py",
-            PACKAGE_ROOT / "kernel" / "ports" / "substrate" / "connections.py",
-            PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
-        )
         forbidden_prefixes = ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES + (
             "branespace.app.runtime",
             "branespace.app.server",
@@ -264,7 +269,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         )
         offenders = []
 
-        for path in kernel_connection_paths:
+        for path in kernel_connection_lifecycle_paths():
             for reference in import_references_with_package_context(path, PACKAGE_ROOT):
                 if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
                     offenders.append(
@@ -420,11 +425,6 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
 
     @staticmethod
     def _connection_lifecycle_and_cli_paths() -> tuple[Path, ...]:
-        kernel_paths = (
-            PACKAGE_ROOT / "kernel" / "domain" / "substrate" / "connections.py",
-            PACKAGE_ROOT / "kernel" / "ports" / "substrate" / "connections.py",
-            PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
-        )
         connection_root = PACKAGE_ROOT / "app/services/governance/connections"
         app_service_paths = tuple(
             path
@@ -440,7 +440,12 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         data_layer_paths = tuple(
             sorted((PACKAGE_ROOT / "data_layer/sqlite/governance/connections").glob("*.py"))
         )
-        return (*kernel_paths, *app_service_paths, *data_layer_paths, *ADMIN_CLI_PATHS)
+        return (
+            *kernel_connection_lifecycle_paths(),
+            *app_service_paths,
+            *data_layer_paths,
+            *ADMIN_CLI_PATHS,
+        )
 
 
 class SecretLifecycleArchitectureTests(unittest.TestCase):
