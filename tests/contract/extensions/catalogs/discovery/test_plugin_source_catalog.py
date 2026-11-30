@@ -65,28 +65,28 @@ CORE_ARTIFACT_VERSION_BRANE_TYPE = "core.artifact.version"
 CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE = "core.artifact.has_version"
 CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.artifact.has_content_object"
 CORE_CONVERSATIONS_PLUGIN_ID = "ai.branespace.core.conversations"
-CORE_CONVERSATION_BRANE_TYPE = "core.conversation"
-CORE_MESSAGE_BRANE_TYPE = "core.message"
-CORE_CONVERSATION_TURN_BRANE_TYPE = "core.conversation.turn"
-CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE = "core.conversation.has_message"
-CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.message.has_content_object"
-CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE = (
-    "core.message.used_as_model_invocation_input"
+CORE_CONVERSATION_BRANE_TYPES = (
+    "core.conversation.routing_attempt.v1",
+    "core.conversation",
+    "core.message",
+    "core.conversation.turn",
+    "channel.route",
+    "channel.admission",
+    "channel.delivery",
+    "channel.control",
+    "channel.review",
 )
-CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE = (
-    "core.message.generated_by_model_invocation"
-)
-CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE = (
-    "core.conversations.local_main_conversation"
-)
-CORE_MESSAGE_AUTHORED_BY_RELATION_TYPE = "core.message.authored_by"
-CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE = (
-    "core.message.generated_by_capability_invocation"
-)
-CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE = (
-    "core.model_invocation.requested_capability_invocation"
-)
-CORE_CONVERSATION_TURN_RELATION_TYPES = (
+CORE_CONVERSATION_RELATION_TYPES = (
+    "core.conversation.routing_attempt.conversation",
+    "core.conversation.routing_attempt.turn",
+    "core.conversation.has_message",
+    "core.message.has_content_object",
+    "core.message.used_as_model_invocation_input",
+    "core.message.generated_by_model_invocation",
+    "core.conversations.local_main_conversation",
+    "core.message.authored_by",
+    "core.message.generated_by_capability_invocation",
+    "core.model_invocation.requested_capability_invocation",
     "core.conversation.has_turn",
     "core.conversation.turn.submitted_message",
     "core.conversation.turn.generated_message",
@@ -94,8 +94,15 @@ CORE_CONVERSATION_TURN_RELATION_TYPES = (
     "core.message.generated_by_agent_run",
     "core.conversation.turn.input_artifact_version",
     "core.conversation.turn.generated_artifact_version",
+    "channel.conversation",
+    "channel.profile",
+    "channel.route",
+    "channel.result",
+    "channel.source",
+    "core.conversation.turn.acquired_artifact_version",
 )
 CORE_CONVERSATION_EVENT_TYPES = (
+    "kernel.profile_routing.attempt.updated",
     "kernel.conversation.session.renamed",
     "kernel.conversation.session.archived",
     "kernel.conversation.session.restored",
@@ -109,8 +116,13 @@ CORE_CONVERSATION_EVENT_TYPES = (
     "kernel.conversation.turn.completed",
     "kernel.conversation.turn.failed",
     "kernel.conversation.turn.outcome_unknown",
+    "kernel.remote_channel.recorded",
+    "kernel.remote_channel.control_received",
+    "kernel.conversation.turn.artifact_acquired",
+    "kernel.conversation.turn.artifact_disclosure_admitted",
 )
 CORE_CONVERSATION_PROJECTIONS = (
+    "conversation_routing_attempts",
     "conversation_agent_turns",
     "conversation_agent_sessions",
     "conversation_agent_turn_attachments",
@@ -474,7 +486,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
 
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(len(manifest.capabilities.contracts), 9)
+        self.assertEqual(len(manifest.capabilities.contracts), 10)
         self.assertEqual(
             tuple(contract.contract_id for contract in manifest.capabilities.contracts),
             (
@@ -487,6 +499,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 "model.infer.structured.v1",
                 "model.infer.contextual_tools.v2",
                 "model.infer.contextual_tools.v3",
+                "model.infer.contextual_tools.v4",
             ),
         )
         self.assertEqual(manifest.capabilities.requires, ())
@@ -539,13 +552,20 @@ class PluginSourceCatalogTests(unittest.TestCase):
             MODEL_INFER_CAPABILITY,
         )
         self.assertEqual(declarations, ())
-        self.assertEqual(capability_contract_catalog.package_count(), 9)
+        self.assertEqual(capability_contract_catalog.package_count(), 10)
         packages_by_id = {
             package.contract_id: package for package in capability_contract_catalog.packages()
         }
         self.assertEqual(
             packages_by_id["model.infer.v1"].contract_digest,
             "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+        )
+        contextual_tools = packages_by_id["model.infer.contextual_tools.v4"]
+        self.assertEqual(contextual_tools.declared_steward_plugin_id, CORE_MODELS_PLUGIN_ID)
+        self.assertEqual(contextual_tools.capability_name, MODEL_INFER_CAPABILITY)
+        self.assertEqual(
+            contextual_tools.contract_digest,
+            "sha256:0ff1e7d108a70a4baff6fdd101a9b414a349a17c2fb835bf3b578f5afc28b185",
         )
         self.assertEqual(active_registry.providers_for(MODEL_INFER_CAPABILITY), ())
         self.assertEqual(capability_catalog.providers_for(MODEL_EMBED_CAPABILITY), ())
@@ -733,137 +753,65 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(discovery.errors, ())
         self.assertEqual(discovery.conflicts, ())
         self.assertIn(CORE_CONVERSATIONS_PLUGIN_ID, records_by_id)
-        manifest = records_by_id[CORE_CONVERSATIONS_PLUGIN_ID].manifest
+        record = records_by_id[CORE_CONVERSATIONS_PLUGIN_ID]
+        manifest = record.manifest
         contract_catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
+        capability_contracts = DeclaredCapabilityContractCatalog.from_source_records([record])
 
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
         self.assertEqual(manifest.capabilities.requires, ())
-        self.assertEqual(
-            manifest.brane_types,
-            (
-                CORE_CONVERSATION_BRANE_TYPE,
-                CORE_MESSAGE_BRANE_TYPE,
-                CORE_CONVERSATION_TURN_BRANE_TYPE,
-            ),
+        channel_capabilities = (
+            "channel.inspect",
+            "channel.receive_text",
+            "channel.send_text",
+            "channel.setup.inspect",
+            "channel.setup.action",
         )
         self.assertEqual(
-            manifest.relation_types,
-            (
-                CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-                CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-                CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
-                CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
-                CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
-                CORE_MESSAGE_AUTHORED_BY_RELATION_TYPE,
-                CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
-                CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
-                *CORE_CONVERSATION_TURN_RELATION_TYPES,
-            ),
+            tuple(contract.contract_id for contract in manifest.capabilities.contracts),
+            tuple(f"{name}.v1" for name in channel_capabilities),
         )
+        self.assertCountEqual(
+            [
+                (item.declared_steward_plugin_id, item.capability_name, item.contract_id)
+                for item in capability_contracts.packages()
+            ],
+            [(CORE_CONVERSATIONS_PLUGIN_ID, name, f"{name}.v1") for name in channel_capabilities],
+        )
+        capability_catalog = CapabilityCatalog.from_manifests([manifest])
+        for name in channel_capabilities:
+            with self.subTest(capability=name):
+                self.assertEqual(capability_catalog.providers_for(name), ())
+
+        self.assertEqual(manifest.brane_types, CORE_CONVERSATION_BRANE_TYPES)
+        self.assertEqual(manifest.relation_types, CORE_CONVERSATION_RELATION_TYPES)
         self.assertEqual(manifest.event_types, CORE_CONVERSATION_EVENT_TYPES)
         self.assertEqual(manifest.projections, CORE_CONVERSATION_PROJECTIONS)
         self.assertEqual(manifest.streams, ())
         self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
+        expected_names = (
+            (PluginContractKind.BRANE_TYPE, CORE_CONVERSATION_BRANE_TYPES),
+            (PluginContractKind.RELATION_TYPE, CORE_CONVERSATION_RELATION_TYPES),
+            (PluginContractKind.EVENT_TYPE, CORE_CONVERSATION_EVENT_TYPES),
+            (PluginContractKind.PROJECTION, CORE_CONVERSATION_PROJECTIONS),
+            (PluginContractKind.STREAM, ()),
+        )
         self.assertEqual(
             [
                 (declaration.kind, declaration.contract_name, declaration.plugin_id)
                 for declaration in contract_catalog.declarations()
             ],
             [
-                (
-                    PluginContractKind.BRANE_TYPE,
-                    CORE_CONVERSATION_BRANE_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.BRANE_TYPE,
-                    CORE_MESSAGE_BRANE_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.BRANE_TYPE,
-                    CORE_CONVERSATION_TURN_BRANE_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.RELATION_TYPE,
-                    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.RELATION_TYPE,
-                    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.RELATION_TYPE,
-                    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.RELATION_TYPE,
-                    CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.RELATION_TYPE,
-                    CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.RELATION_TYPE,
-                    CORE_MESSAGE_AUTHORED_BY_RELATION_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.RELATION_TYPE,
-                    CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                (
-                    PluginContractKind.RELATION_TYPE,
-                    CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
-                    CORE_CONVERSATIONS_PLUGIN_ID,
-                ),
-                *[
-                    (
-                        PluginContractKind.RELATION_TYPE,
-                        relation_type,
-                        CORE_CONVERSATIONS_PLUGIN_ID,
-                    )
-                    for relation_type in CORE_CONVERSATION_TURN_RELATION_TYPES
-                ],
-                *[
-                    (
-                        PluginContractKind.EVENT_TYPE,
-                        event_type,
-                        CORE_CONVERSATIONS_PLUGIN_ID,
-                    )
-                    for event_type in CORE_CONVERSATION_EVENT_TYPES
-                ],
-                *[
-                    (
-                        PluginContractKind.PROJECTION,
-                        projection,
-                        CORE_CONVERSATIONS_PLUGIN_ID,
-                    )
-                    for projection in CORE_CONVERSATION_PROJECTIONS
-                ],
+                (kind, name, CORE_CONVERSATIONS_PLUGIN_ID)
+                for kind, names in expected_names
+                for name in names
             ],
         )
-        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 3)
-        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 15)
-        self.assertEqual(
-            contract_catalog.count_for_kind(PluginContractKind.EVENT_TYPE),
-            len(CORE_CONVERSATION_EVENT_TYPES),
-        )
-        self.assertEqual(
-            contract_catalog.count_for_kind(PluginContractKind.PROJECTION),
-            len(CORE_CONVERSATION_PROJECTIONS),
-        )
-        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.STREAM), 0)
+        for kind, names in expected_names:
+            with self.subTest(kind=kind):
+                self.assertEqual(contract_catalog.count_for_kind(kind), len(names))
 
 
 def write_manifest(

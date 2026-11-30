@@ -521,7 +521,13 @@ class PluginRelevanceManifestTests(unittest.TestCase):
         self.assertTrue(manifest.relevance_routes)
         self.assertEqual(
             {package.contract_id for package in manifest.capabilities.contracts},
-            {"channel.inspect.v1", "channel.receive_text.v1", "channel.send_text.v1"},
+            {
+                "channel.inspect.v1",
+                "channel.receive_text.v1",
+                "channel.send_text.v1",
+                "channel.setup.inspect.v1",
+                "channel.setup.action.v1",
+            },
         )
 
     def test_activation_identity_tracks_exact_relevance_sets_per_plugin_release(self) -> None:
