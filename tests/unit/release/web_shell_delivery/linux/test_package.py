@@ -19,6 +19,7 @@ from tools.web_shell.delivery import linux_package as package
 from tools.web_shell.delivery import linux_package_inspection as inspection
 from tools.web_shell.delivery import linux_repository as repository
 from tools.web_shell.delivery.linux_package_payload import copy_payload, inventory, inventory_digest
+from tools.web_shell.package_apt import build as apt_build
 
 
 class LinuxPackagePreparationTests(unittest.TestCase):
@@ -118,7 +119,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         self.digest = inventory_digest(self.original)
 
     def prepare(self):
-        with patch.object(package.sys, "platform", "linux"):
+        with (
+            patch.object(package.sys, "platform", "linux"),
+            patch.object(apt_build, "host_distribution", return_value="debian/13"),
+        ):
             return package.prepare(
                 app=self.app,
                 workspace=self.output,
@@ -127,8 +131,6 @@ class LinuxPackagePreparationTests(unittest.TestCase):
             )
 
     def fake_build(self, app, workspace, facts, selected):
-        from tools.web_shell.package_apt import build as apt_build
-
         extracted = workspace / "extracted"
         (extracted / "opt").mkdir(parents=True)
         copy_payload(app, extracted / package.TARGET.relative_to("/"), selected)
@@ -417,7 +419,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
     def test_normal_package_labels_are_derived_from_the_exact_selected_lock(self):
         facts = package.coordinates(self.app, package_name="branespace", package_revision=3)
         self.assertEqual(facts["package_coordinates"]["release_version"], "0.1.0rc1")
-        self.assertIn("Package: branespace\nVersion: 0.1.0~rc1-3\n", package.deb_control(facts))
+        control = package.deb_control(
+            {**facts, "apt_distribution": "debian/13"}, ("libapt-pkg7.0",)
+        )
+        self.assertIn("Package: branespace\nVersion: 0.1.0~rc1-3\n", control)
         self.assertIn("Name: branespace\nVersion: 0.1.0~rc1\nRelease: 3\n", package.rpm_spec(facts))
         self.assertIn(
             "/opt/branespace/bin/branespace", package.deb_postinst(package.package_identity(facts))
@@ -448,15 +453,59 @@ class LinuxPackagePreparationTests(unittest.TestCase):
             with patch.object(platform, "machine", return_value=machine):
                 self.select_native_architecture()
             self.assertIn(
-                f"Architecture: {expected}\n", package.deb_control(package.coordinates(self.app))
+                f"Architecture: {expected}\n",
+                package.deb_control(
+                    {**package.coordinates(self.app), "apt_distribution": "debian/13"},
+                    ("libapt-pkg7.0",),
+                ),
             )
         facts = package.coordinates(self.app)
         self.assertIn("glibc >= 2.41, systemd >= 257", package.rpm_spec(facts))
-        self.assertIn("libc6 (>= 2.41), systemd (>= 257)", package.deb_control(facts))
+        self.assertIn(
+            "libc6 (>= 2.41), systemd (>= 257)",
+            package.deb_control({**facts, "apt_distribution": "debian/13"}, ("libapt-pkg7.0",)),
+        )
         self.record["envelope"]["support_profile"]["operating_system"]["libc"]["family"] = "musl"
         self.write_record()
         with self.assertRaises(ReleaseValidationError):
             package.coordinates(self.app)
+
+    def test_apt_distribution_requires_its_native_abi_and_compatible_application(self):
+        for distro, version, loader, glibc, systemd, lower, upper in (
+            ("debian", "13", "libapt-pkg7.0", "2.41", 257, "3.0.3", "4~"),
+            ("ubuntu", "24.04", "libapt-pkg6.0t64", "2.39", 255, "2.8.4ubuntu0.1", "3~"),
+            ("ubuntu", "26.04", "libapt-pkg7.0", "2.43", 259, "3.2.1ubuntu0.1", "4~"),
+        ):
+            with (
+                self.subTest(distro=distro, version=version),
+                patch.object(
+                    platform,
+                    "freedesktop_os_release",
+                    return_value={"ID": distro, "VERSION_ID": version},
+                ),
+            ):
+                facts = {
+                    **package.coordinates(self.app),
+                    "glibc_minimum": glibc,
+                    "systemd_minimum": systemd,
+                }
+                apt_build.add_distribution(facts)
+                control = package.deb_control(facts, (loader + " (>= 1.0)",))
+                self.assertIn(f"X-Branespace-APT-Distribution: {distro}/{version}\n", control)
+                self.assertIn(f"apt (>= {lower}), apt (<< {upper})", control)
+                for requirements in ((), ("libapt-pkg9.0",), (loader, "libapt-pkg9.0")):
+                    with self.assertRaises(ReleaseValidationError):
+                        package.deb_control(facts, requirements)
+                for update in ({"systemd_minimum": systemd + 1}, {"glibc_minimum": "100.0"}):
+                    with self.assertRaises(ReleaseValidationError):
+                        apt_build.add_distribution({**facts, **update})
+        for release in (
+            {},
+            {"ID": "ubuntu", "VERSION_ID": "25.10"},
+            {"ID": "linuxmint", "VERSION_ID": "24.04", "ID_LIKE": "ubuntu"},
+        ):
+            with self.assertRaises(ReleaseValidationError):
+                apt_build.distribution_from_os_release(release)
 
     def test_rpm_update_does_not_reinitialize_the_held_consumer_registry(self):
         for argument, status in (("2", 0), ("0", 1), ("3", 1), ("", 1)):
@@ -503,6 +552,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         "explicit disposable unprivileged native DEB build only",
     )
     def test_native_deb_includes_exact_hook_and_dependencies(self):
+        selected = apt_build.APT_DISTRIBUTIONS[apt_build.host_distribution()]
+        profile = self.record["envelope"]["support_profile"]
+        profile["operating_system"]["libc"]["minimum"] = selected.glibc
+        profile["service"]["minimum"] = selected.systemd
         self.select_native_architecture()
         for package_name, revision in (("branespace-rd", None), ("branespace", 2)):
             with self.subTest(package=package_name):
@@ -537,6 +590,8 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         )
         inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
         self.assertTrue(result["apt_update_hook"])
+        self.assertEqual(inspected["apt_distribution"], apt_build.host_distribution())
+        self.assertEqual(result["apt_distribution"], inspected["apt_distribution"])
         self.assertEqual(inspected["apt_hook_sha256"], result["apt_hook_sha256"])
         self.assertTrue(
             any(row.startswith("libapt-pkg") for row in inspected["apt_native_requirements"])
@@ -703,6 +758,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
             )
             self.assertIn(
                 f"Package: branespace\nVersion: {identity.deb_version}\n", index.read_text()
+            )
+            self.assertIn(
+                f"X-Branespace-APT-Distribution: {apt_build.host_distribution()}\n",
+                index.read_text(),
             )
         else:
             self.assertNotEqual(packaged["sha256"], arguments["expected_package_sha256"])

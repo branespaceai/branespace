@@ -186,17 +186,20 @@ install -D -m 644 "$RPM_SOURCE_DIR/{identity.name}.conf" "%{{buildroot}}{identit
 """
 
 
-def deb_control(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
+def deb_control(facts: dict, native_requires: tuple[str, ...]) -> str:
     identity = package_identity(facts)
     arch = {"arm64": "arm64", "x86_64": "amd64"}[facts["architecture"]]
     dependencies = apt_build.validate_requirements(native_requires)
+    distribution = facts.get("apt_distribution")
+    managers = apt_build.manager_requirements(distribution, dependencies)
     return (
         f"Package: {identity.name}\nVersion: {identity.deb_version}\nSection: utils\nPriority: optional\n"
         f"Architecture: {arch}\nMaintainer: Branespace <noreply@branespace.ai>\n"
+        f"X-Branespace-APT-Distribution: {distribution}\n"
         f"Depends: libc6 (>= {facts['glibc_minimum']}), systemd (>= {facts['systemd_minimum']}), "
         "libgcc-s1, libstdc++6, zlib1g, libx11-6, libxft2, libfontconfig1, libfreetype6, "
-        "libxrender1, xdg-utils, dbus, xterm, pkexec, apt (>= 3.0.3)"
-        + (", " + ", ".join(dependencies) if dependencies else "")
+        "libxrender1, xdg-utils, dbus, xterm, pkexec, "
+        + ", ".join((*managers, *dependencies))
         + "\nDescription: Branespace personal AI operating space\n"
         " First-party AGPL-3.0-only and third-party notices remain unchanged.\n"
         " No instances or services are registered. Existing instances use normal update controls.\n"
@@ -500,6 +503,8 @@ def prepare(
     if inventory_digest(selected) != expected_sha256:
         raise ReleaseValidationError("Application differs from the explicitly inspected digest")
     facts = coordinates(app, package_name=package_name, package_revision=package_revision)
+    if package_format == "deb":
+        apt_build.add_distribution(facts)
     identity = package_identity(facts)
     require_selection(app, identity, package_format)
     workspace.mkdir(mode=0o700)

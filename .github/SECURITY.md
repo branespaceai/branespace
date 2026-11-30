@@ -953,7 +953,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   control-record reader. It rejects unsupported formats, unrelated paths,
   duplicate entries, hard links, escaping links and privileged modes. The optional
   native hook and its fixed APT configuration must appear together. Archive
-  staging is inert and grants no trust by itself. Its separate APT authentication
+  preparation binds the native distribution and release to the control record
+  and signed package index. The hook records its build target and checks that
+  same distribution and release before staging an update. Package inspection
+  also checks the hook's native APT loader dependency for that target.
+  Staging is inert and grants no trust by itself. Its separate APT authentication
   component uses the manager's effective v3 hook configuration and exact selected
   coordinates. Cache records only locate inputs: the component captures scoped
   owner-protected keys and InRelease, invokes APT's native signature verifier,

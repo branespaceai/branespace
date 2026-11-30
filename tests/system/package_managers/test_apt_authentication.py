@@ -14,6 +14,8 @@ from email.utils import format_datetime
 from pathlib import Path
 from uuid import uuid4
 
+from tools.web_shell.package_apt import build as apt_build
+
 
 @unittest.skipUnless(
     sys.platform == "linux"
@@ -56,6 +58,7 @@ class AptAuthenticationTests(unittest.TestCase):
                 "-Wextra",
                 "-Werror",
                 str(Path(__file__).with_name("apt_authentication_fixture.cpp")),
+                f'-DBRANE_APT_DISTRIBUTION="{apt_build.host_distribution()}"',
                 str(source / "tools/web_shell/package_apt/signature.cpp"),
                 str(source / "tools/web_shell/package_apt/authentication.cpp"),
                 str(source / "tools/web_shell/package_apt/deb_stage.cpp"),
@@ -189,6 +192,7 @@ class AptAuthenticationTests(unittest.TestCase):
         control = (
             "Package: branespace-rd\nVersion: 1\n"
             f"Architecture: {self.arch}\nMaintainer: Fixture <fixture@example.invalid>\n"
+            f"X-Branespace-APT-Distribution: {apt_build.host_distribution()}\n"
             "Description: signed acquisition fixture\n"
         )
         (payload / "DEBIAN/control").write_text(control)

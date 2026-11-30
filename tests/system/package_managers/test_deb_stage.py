@@ -81,6 +81,7 @@ class DebStageTests(unittest.TestCase):
         self.control = control / "control"
         self.control.write_text(
             "Package: branespace-rd\nVersion: 1\nArchitecture: arm64\n"
+            "X-Branespace-APT-Distribution: debian/13\n"
             "Maintainer: Fixture <noreply@example.invalid>\nDescription: Inert staging test\n"
         )
         (control / "postinst").write_text(f"#!/bin/sh\ntouch '{self.root}/script-ran'\n")
@@ -103,7 +104,9 @@ class DebStageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         return package
 
-    def stage(self, package, *, success=True, digest=None, version="1", uid=None):
+    def stage(
+        self, package, *, success=True, digest=None, version="1", distribution="debian/13", uid=None
+    ):
         workspace = self.root / ("staged-" + str(uuid4()))
 
         def as_user():
@@ -120,6 +123,7 @@ class DebStageTests(unittest.TestCase):
                 "branespace-rd",
                 version,
                 "arm64",
+                distribution,
             ],
             capture_output=True,
             timeout=15,
@@ -263,6 +267,13 @@ class DebStageTests(unittest.TestCase):
 
     def test_hash_and_identity_mismatch_refuse_publication(self):
         package = self.package()
+        self.stage(package, distribution="ubuntu/24.04", success=False)
+        self.stage(package, distribution="", success=False)
+        self.control.write_text(
+            self.control.read_text().replace("X-Branespace-APT-Distribution: debian/13\n", "")
+        )
+        self.stage(self.package(), success=False)
+        self.stage(package)
         self.stage(package, success=False, digest="a" * 64)
         self.stage(package, success=False, version="2")
 

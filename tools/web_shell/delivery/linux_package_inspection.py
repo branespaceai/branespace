@@ -545,6 +545,8 @@ def inspect_package(
     if inventory_digest(selected) != expected_application_sha256:
         _reject("Application differs from the selected inventory")
     facts = package.coordinates(app, package_name=package_name, package_revision=package_revision)
+    if package_format == "deb":
+        apt_build.add_distribution(facts)
     identity = package_identity(facts)
     require_selection(app, identity, package_format)
     workspace.mkdir(mode=0o700)

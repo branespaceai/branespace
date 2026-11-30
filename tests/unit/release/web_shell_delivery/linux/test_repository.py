@@ -26,6 +26,7 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             "architecture": "arm64",
             "glibc_minimum": "2.41",
             "systemd_minimum": 257,
+            "apt_distribution": "debian/13",
             "apt_native_requirements": ["libapt-pkg7.0 (>= 3.0~)", "libarchive13t64 (>= 3.7.4)"],
         }
 
