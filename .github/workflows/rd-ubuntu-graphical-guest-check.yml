@@ -22,8 +22,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: "46469512468"
-          artifact-ids: "15402202551"
+          run-id: "46495275305"
+          artifact-ids: "15414965385"
           digest-mismatch: error
           path: ${{ runner.temp }}/graphical-apt
       - name: Install signed Ubuntu virtualization and image-inspection tools
@@ -32,7 +32,7 @@ jobs:
           sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
       - name: Install and open the real desktop, choose storage, pair, stop and reopen
         env:
-          EXPECTED_GUI_FEED_SHA: 83788e93d04f1a20959d223cced99b11d202c05b2f8a9e813983d18b40eeba7a
+          EXPECTED_GUI_FEED_SHA: 9f41d4158d787905395088727bc80f50b4f4d3775d842bf9e8984b5486416120
         run: |
           set -euo pipefail
           feed=$(find "$RUNNER_TEMP/graphical-apt" -type f -name ubuntu-noble-graphical-feed.tgz)

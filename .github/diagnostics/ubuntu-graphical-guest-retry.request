@@ -1,1 +1,1 @@
-Measure native Stop and reopening immediately after the first actual pairing, with a verified pointer hit-test on the installed window, and only then run ancillary browser checks.
+Check the integrated 0.1.0-3 Ubuntu installer using actual keyboard focus in GNOME, then verify the saved browser registration and native cold reopen.

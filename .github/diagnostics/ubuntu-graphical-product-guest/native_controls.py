@@ -128,6 +128,49 @@ def pointer_reaches(wid,point):
     time.sleep(.15)
     return wid in pointer_target.current()
 
+def submit_normal_control(wid,title,label,point):
+    # The window manager and Tk must agree on the real user's focused control
+    # before any activating key is sent. Tab only moves the visible focus.
+    if try_focus(wid):
+        for _ in range(20):
+            state=_geometry.button_state(title,label,point)
+            if not state or not state[0] or not try_focus(wid):break
+            if state[1]:
+                again=_geometry.button_state(title,label,point)
+                if not again or not (again[0] and again[1]):break
+                mark_gesture(title,label)
+                run('/usr/bin/xdotool','key','space',timeout=2)
+                print('PHYSICAL_XTEST_TK_FOCUSED_SPACE',repr(label),flush=True)
+                return True
+            run('/usr/bin/xdotool','key','Tab',timeout=2)
+            time.sleep(.10)
+    # If keyboard focus was unattainable, no activation has been sent. A
+    # physical release is submitted only after the actual ttk button reports
+    # its real pressed state. Move off-control before releasing an unarmed press.
+    if not pointer_reaches(wid,point):return False
+    state=_geometry.button_state(title,label,point)
+    if not state or not state[0] or not state[2] or state[3] is None:return False
+    run('/usr/bin/xdotool','mousedown','1',timeout=2)
+    armed=False
+    try:
+        until=time.monotonic()+1.8
+        while time.monotonic()<until:
+            state=_geometry.button_state(title,label,point)
+            if state and state[0] and state[2] and state[3] and wid in pointer_target.current():
+                armed=True;mark_gesture(title,label);break
+            time.sleep(.04)
+    finally:
+        if not armed:
+            run('/usr/bin/xdotool','mousemove','0','0',timeout=2)
+        run('/usr/bin/xdotool','mouseup','1',timeout=2)
+    if not armed:return False
+    print('PHYSICAL_XTEST_TK_PRESSED_RELEASE',repr(label),flush=True)
+    return True
+
+def mark_gesture(title,label):
+    global gestures
+    gestures+=1;gesture_labels.append((title,label))
+
 def wait_control(title,label,*,press=False,timeout=65):
     global gestures
     deadline=time.monotonic()+timeout
@@ -149,15 +192,9 @@ def wait_control(title,label,*,press=False,timeout=65):
             if previous==(wid,method) and wid in windows(title):
                 if press:
                     point=absolute_point(wid,x,y,method)
-                    if point is None or not pointer_reaches(wid,point):time.sleep(.15);continue
-                    if method=='Tk geometry':
-                        if (wid,x,y) not in controls_for(title,label,True,windows(title)):continue
-                    elif target(words(wid),label)!=(x,y):continue
-                    if wid not in pointer_target.current():continue
-                    gestures+=1;gesture_labels.append((title,label))
-                    run('/usr/bin/xdotool','click','1')
-                    print('PHYSICAL_XTEST_VERIFIED_INPUT_PATH',repr(label),flush=True)
-                print('NATIVE_VISIBLE_CONTROL',repr(title),repr(label),'clicked' if press else 'observed',method,flush=True)
+                    if method!='Tk geometry' or point is None or not submit_normal_control(wid,title,label,point):
+                        time.sleep(.15);continue
+                print('NATIVE_VISIBLE_CONTROL',repr(title),repr(label),'activated' if press else 'observed',method,flush=True)
                 return
             previous=wid,method
         else:previous=None;wid=None

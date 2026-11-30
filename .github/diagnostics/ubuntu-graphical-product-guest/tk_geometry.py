@@ -6,6 +6,7 @@ class InstalledGeometry:
     def __init__(self,owner=None):
         self.owner=owner or self.packaged_owner
         self.root=None
+        self.matches={}
 
     @staticmethod
     def packaged_owner(pid):
@@ -38,6 +39,25 @@ class InstalledGeometry:
                     if button and ((cls=='TButton' and int(read(path,'instate','disabled'))) or (cls=='Button' and str(read(path,'cget','-state'))=='disabled')):continue
                     wx,wy,ww,wh=[int(read('winfo',x,path)) for x in ('rootx','rooty','width','height')]
                     if ww<3 or wh<3:continue
-                    out.append((int(str(read('winfo','id',top)),0),wx+ww//2,wy+wh//2))
+                    point=(wx+ww//2,wy+wh//2)
+                    self.matches[title,label,point]=(interp,path)
+                    out.append((int(str(read('winfo','id',top)),0),*point))
             except (TclError,ValueError,OSError):continue
         return sorted(set(out))
+
+    def button_state(self,title,label,point):
+        pair=self.matches.get((title,label,point))
+        if pair is None:return None
+        interp,path=pair;root=self.root
+        def read(*query):return root.tk.call('send',interp,root.tk.call('list',*query))
+        try:
+            if not self.owner(int(read('pid'))) or not int(read('winfo','viewable',path)):return None
+            if str(read('wm','title',read('winfo','toplevel',path)))!=title:return None
+            if str(read(path,'cget','-text')).strip().rstrip('…')!=label:return None
+            cls=str(read('winfo','class',path))
+            if cls not in ('Button','TButton'):return None
+            enabled=(not int(read(path,'instate','disabled')) if cls=='TButton' else str(read(path,'cget','-state'))!='disabled')
+            return (enabled,str(read('focus','-displayof',path))==path,
+                    str(read('winfo','containing','-displayof',path,*point))==path,
+                    bool(int(read(path,'instate','pressed'))) if cls=='TButton' else None)
+        except (TclError,ValueError,OSError):return None

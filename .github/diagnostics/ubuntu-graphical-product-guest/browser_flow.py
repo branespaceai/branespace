@@ -172,6 +172,8 @@ try:
         native_observer.snapshot('no_initial_gesture_before_recovery')
         routes['setup']='public desktop open after zero GUI gestures'
         owned.append(installed_cli_probe.invoke_open(routes['setup']))
+    wait_for(installed_cli_probe.running_open,'installed desktop-open process after genuine setup action',48)
+    print('NATIVE_SETUP_COMMAND_RECEIVED',flush=True)
     wait_for(lambda:across(lambda:button('Next: Review') and body_contains('SQLite')),'default local Personal SQLite selection',135)
     assert evaluate("return /sqlite/i.test(document.querySelector('.storage-setup__databases input[type=radio]:checked')?.getAttribute('aria-label') || '')") and body_contains('Your personal Branespace')
     public_click("Next: Review")
