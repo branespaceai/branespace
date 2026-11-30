@@ -142,7 +142,7 @@ class PreHandlerRevalidationTests(unittest.TestCase):
         ):
             with self.subTest(code=code):
                 result = invoke_native_model(
-                    lambda _request, _context: CapabilityProviderFailure(code),
+                    lambda _request, _context, failure=code: CapabilityProviderFailure(failure),
                     unexpected_authority_check,
                 )
                 self.assertEqual(result.invocation_state, "provider_failed")
