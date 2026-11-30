@@ -61,6 +61,9 @@ CONVERSATION_TOOLS_CONTRACT_ID = "agent.run.sequential.conversation_tools_truste
 CONVERSATION_CONTEXTUAL_TOOLS_CONTRACT_ID = (
     "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
 )
+UNIFIED_FUNCTION_TOOLS_CONTRACT_ID = (
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v4"
+)
 
 ARTIFACT_SEMANTIC_PROFILE_DIGEST = (
     "sha256:5269e41c565e2f579ce12addafd9f6cd12d1b66a37fdf69a579f5358f3eb67ef"
@@ -207,10 +210,10 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             }
         }
 
-    def test_steward_manifest_publishes_ten_inert_exact_packages(self) -> None:
+    def test_steward_manifest_publishes_exact_inert_packages(self) -> None:
         self.assertEqual(self.discovery.errors, ())
         self.assertEqual(self.discovery.conflicts, ())
-        self.assertEqual(self.manifest.version, "0.1.13")
+        self.assertEqual(self.manifest.version, "0.1.14")
         self.assertEqual(self.manifest.entrypoints, {})
         self.assertEqual(self.manifest.capabilities.provides, ())
         self.assertEqual(self.manifest.capabilities.requires, ())
@@ -227,7 +230,22 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
                 "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
                 "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2",
                 "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3",
+                UNIFIED_FUNCTION_TOOLS_CONTRACT_ID,
             ),
+        )
+        unified = next(
+            package
+            for package in self.raw_manifest["capabilities"]["contracts"]
+            if package["contract_id"] == UNIFIED_FUNCTION_TOOLS_CONTRACT_ID
+        )
+        self.assertEqual(
+            _independent_digest_vector(steward_plugin_id=STEWARD_PLUGIN_ID, package=unified),
+            {
+                "semantic_profile": "sha256:88fabb73b8c17616f97726975b846649071b522b5f8a82c2f7c42a5ad0c45e6d",
+                "request_schema": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+                "response_schema": RESPONSE_SCHEMA_DIGEST,
+                "package": "sha256:a5d4528908c959b79323e39997bff8018e1eb19c5865e413a8855025d33fc7aa",
+            },
         )
         self.assertEqual(self.artifact_package.capability_name, "agent.run")
         self.assertEqual(
