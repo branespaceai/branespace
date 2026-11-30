@@ -9,7 +9,7 @@ from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery.linux_coordinates import package_identity
 from tools.web_shell.native.commands import run_step
-from tools.web_shell.package_dnf4 import build
+from tools.web_shell.package_linux.dnf.dnf4 import build
 
 CACHES = tuple(
     build.PLUGIN.parent / "__pycache__" / f"branespace_transaction.cpython-312{suffix}.pyc"
