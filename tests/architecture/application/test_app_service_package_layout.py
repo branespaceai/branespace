@@ -201,6 +201,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/extensions/management/lifecycle"): {"admission.py"},
             Path("app/services/operational_failures"): {
                 "archived_queries.py",
+                "memory_native_evidence.py",
+                "memory_revectorization.py",
                 "reporting.py",
                 "native_cleanup.py",
                 "storage.py",
@@ -508,6 +510,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "check_scope.py",
                 "compatibility_checks.py",
                 "discovery.py",
+                "model_checks.py",
                 "provider_options.py",
             },
             "agents/tools/preparation": {
@@ -560,6 +563,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "refresh_waiters.py",
             },
             "governance/authorizations/registration": {
+                "adapters.py",
                 "clients.py",
                 "effect.py",
                 "observation.py",
