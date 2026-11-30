@@ -1,0 +1,877 @@
+{
+  "ai.branespace.channel.discord": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.channel.email": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.channel.googlechat": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.channel.imessage": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.channel.mattermost": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.channel.signal": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.channel.slack": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.channel.teams": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.channel.telegram": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.channel.whatsapp": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.context.compaction": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.core.agentic_engine": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.core.connections": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.crm.simple": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.cutroom": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.device.home_assistant": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.erp.simple": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.integration.atlassian": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.integration.hubspot": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.integration.linear": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.integration.mcp": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.integration.salesforce": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.integration.stripe": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.integration.zapier": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.memory.local_vector": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.profile.router": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.anthropic": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.azure": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.bedrock": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.cloudflare": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.computer.local_linux": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "linux"
+    ]
+  },
+  "ai.branespace.provider.computer.local_macos": {
+    "architectures": [
+      "arm64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.provider.computer.local_windows": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.deepseek": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.gemini": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.groq": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.lmstudio": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.mcp": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.mistral": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.ollama": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.openai": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.openrouter": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.public_text_link_filter": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.vertex": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.vllm": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.provider.xai": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.relevance.local_vector": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.scheduler.local": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.search.brave": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.search.perplexity": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.search.searxng": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.search.tavily": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.shumbark": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.skill.asana": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.canva": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.clickup": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.figma": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.firecrawl": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.github": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.gitlab": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.gmail": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.google_calendar": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.google_contacts": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.google_drive": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.google_sheets": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.higgsfield": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.hostinger_mail": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.mailopoly": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.monday": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.notion": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.obsidian": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.onedrive": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.outlook_calendar": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.outlook_mail": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.quickbooks": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.runway": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.shopify": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.shumbark": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  },
+  "ai.branespace.skill.supabase": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.superhuman_mail": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin"
+    ]
+  },
+  "ai.branespace.skill.todoist": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.whisper": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.skill.zoom": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux"
+    ]
+  },
+  "ai.branespace.spatial.local_lexical": {
+    "architectures": [
+      "arm64",
+      "x86_64"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ]
+  }
+}

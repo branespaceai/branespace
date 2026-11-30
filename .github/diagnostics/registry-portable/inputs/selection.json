@@ -1,0 +1,10 @@
+{
+  "core": "98228132fb50baa2061b337fc3a110c341c577d6",
+  "hostMapSha256": "8c996590447594a2a26a7840c947f8c5078d64dac353f28cb63bc70e74f85856",
+  "plugins": "c73677b736b98bcb35c188d082a51eeaca6b25bc",
+  "publicBundleSha256": "d7d56d704d9ada2def52c58a0d1190fc5e86adcb7e70ff300e9d83caccfcee00",
+  "tufRootSha256": "5a0a7bc37dc151032183ef4faa6ca304b60ec3b3281f76b704964a4cd66b76a1",
+  "verifiedInstalledWheelFiles": 4178,
+  "web": "7129fdaecf409b42cfa18a9a6fe37d1a6ee6c9ea",
+  "wheelSha256": "6fd855a84836b23b76fb0b281a6f84452bdbf239bd1dda38ff81ab893af4543c"
+}

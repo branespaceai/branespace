@@ -9,6 +9,7 @@ on:
       - "!codex/rd-linux-host-admission-20261130"
       - "!codex/rd-centos-stream-guest-20261130"
       - "!codex/rd-registry-portable-20261130"
+      - "!codex/rd-registry-reviewed-posix-20261130"
   workflow_dispatch:
     inputs:
       extended_regression:
