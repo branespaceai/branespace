@@ -34,18 +34,30 @@ class WindowsSupervisorTests(unittest.TestCase):
                     fixture.close()
 
     def test_duplicate_response_and_nonzero_teardown_are_unknown(self):
-        for mode in ("duplicate", "nonzero"):
+        self._assert_unknown_without_replay(("duplicate", "nonzero"))
+
+    def test_partial_response_and_reset_after_valid_response_are_unknown(self):
+        self._assert_unknown_without_replay(("partial", "reset"))
+
+    def _assert_unknown_without_replay(self, modes):
+        for mode in modes:
             with self.subTest(mode=mode):
                 fixture = WindowsSupervisorFixture(mode=mode)
                 try:
                     with ComputerProviderSupervisorManager(app_home=fixture.app_home) as manager:
-                        lease = fixture.launch(manager).freeze_for_operation(OPERATION)
-                        with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                            lease.invoke(
-                                request=fixture.request(),
-                                deadline_monotonic_ns=time.monotonic_ns() + 2_000_000_000,
-                                limits=fixture.declaration.limits,
-                            )
+                        proxy = fixture.launch(manager)
+                        lease = proxy.freeze_for_operation(OPERATION)
+                        request = fixture.request()
+                        deadline = time.monotonic_ns() + 2_000_000_000
+                        for _ in range(2):
+                            with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
+                                lease.invoke(
+                                    request=request,
+                                    deadline_monotonic_ns=deadline,
+                                    limits=fixture.declaration.limits,
+                                )
+                        with self.assertRaises(ComputerProviderSupervisorUnavailableError):
+                            manager.restart_readiness(proxy)
                 finally:
                     fixture.close()
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import os
 import socket
+import sys
 import threading
 import time
 import types
@@ -13,6 +14,7 @@ from branespace.app.runtime.computer import worker as worker_module
 from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
 )
+from branespace.app.runtime.computer.supervisor import ComputerProviderSupervisorManager
 from branespace.app.runtime.computer.worker import (
     _PARENT_LIVENESS_POLL_SECONDS,
     _PARENT_LOSS_EXIT_SECONDS,
@@ -121,6 +123,45 @@ class _EqualitySpoof:
 
 
 class ComputerSupervisorWorkerTests(unittest.TestCase):
+    def test_terminal_response_has_eof_even_if_launcher_retains_a_socket_duplicate(self) -> None:
+        if sys.platform == "win32":
+            from tests.system.computer.windows.support import WindowsSupervisorFixture
+
+            fixture = WindowsSupervisorFixture()
+            request = fixture.request()
+        else:
+            from tests.support.computer.supervision.supervisor import _request, _SupervisorFixture
+
+            fixture = _SupervisorFixture()
+            request = _request()
+        self.addCleanup(fixture.close)
+        manager = self.enterContext(ComputerProviderSupervisorManager(app_home=fixture.app_home))
+        original_pair = socket.socketpair
+        retained = []
+
+        def socketpair(*args, **kwargs):
+            parent, child = original_pair(*args, **kwargs)
+            if not retained:
+                retained.append(self.enterContext(child.dup()))
+            return parent, child
+
+        with patch.object(socket, "socketpair", side_effect=socketpair):
+            proxy = manager.launch(
+                recipe=fixture.recipe,
+                mounted_resource=fixture.mounted,
+                binding=fixture.binding,
+                declaration=fixture.declaration,
+            )
+        self.assertEqual(len(retained), 1)
+        lease = proxy.freeze_for_operation("00000000-0000-4000-8000-000000000013")
+        result = lease.invoke(
+            request=request,
+            deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
+            limits=fixture.declaration.limits,
+        )
+        self.assertEqual(result.outcome, "completed")
+        self.assertTrue(proxy._custody.snapshot().is_clean_exit)
+
     def test_main_uses_captured_process_exit_after_worker_finally(self) -> None:
         with (
             patch.object(worker_module.sys, "argv", ["worker", "3", "4", "123"]),

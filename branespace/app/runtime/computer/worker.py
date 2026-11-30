@@ -831,21 +831,24 @@ def _worker_main(
                     maximum_bytes=limits,
                     deadline_monotonic_ns=_response_transport_deadline(operation_deadline),
                 )
-                return 0
-            response = _validate_worker_callback_result(
-                response,
-                contract_id=launch.recipe.contract_id,
-                operation_deadline_monotonic_ns=operation_deadline,
-                observed_monotonic_ns=_MONOTONIC_NS(),
-            )
-            _send_execution_response(
-                control,
-                identity=identity,
-                operation_id=operation_id,
-                response=response,
-                limits=limits,
-                deadline_monotonic_ns=_response_transport_deadline(operation_deadline),
-            )
+            else:
+                response = _validate_worker_callback_result(
+                    response,
+                    contract_id=launch.recipe.contract_id,
+                    operation_deadline_monotonic_ns=operation_deadline,
+                    observed_monotonic_ns=_MONOTONIC_NS(),
+                )
+                _send_execution_response(
+                    control,
+                    identity=identity,
+                    operation_id=operation_id,
+                    response=response,
+                    limits=limits,
+                    deadline_monotonic_ns=_response_transport_deadline(operation_deadline),
+                )
+        # A launcher can retain another handle to this socket after the worker
+        # closes its copy. Mark the end of the single response on the socket itself.
+        control.shutdown(socket.SHUT_WR)
         return 0
     except BaseException:
         return 71

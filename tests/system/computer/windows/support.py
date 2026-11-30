@@ -118,13 +118,21 @@ def register(context):
         os._exit(9)
     if {mode!r} == "competing_thread":
         threading.Thread(target=time.sleep, args=(10,), daemon=True).start()
-    if {mode!r} in ("duplicate", "nonzero"):
+    if {mode!r} in ("duplicate", "nonzero", "partial", "reset"):
         owner = sys.modules["__main__"]
         send = owner._send_execution_response
         def changed_send(*args, **kwargs):
+            if {mode!r} == "partial":
+                args[0].sendall(bytes(2))
+                return
             send(*args, **kwargs)
             if {mode!r} == "nonzero":
                 os._exit(9)
+            if {mode!r} == "reset":
+                import socket, struct
+                args[0].setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH", 1, 0))
+                args[0].close()
+                os._exit(0)
             send(*args, **kwargs)
         owner._send_execution_response = changed_send
     context.provide_capability(provider_id={PROVIDER!r}, capability_name="computer.execute",
