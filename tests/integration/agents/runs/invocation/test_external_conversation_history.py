@@ -45,7 +45,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnSelection,
     AgentSessionTurnState,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_CONTRACT_DIGEST,
@@ -64,7 +67,6 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from tests.support.plugins.lifecycle import (
     initialized_home,
-    install_enable_activate_plugin,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[5]
@@ -112,21 +114,7 @@ class ExternalAgenticEngineConversationHistoryIntegrationTests(unittest.TestCase
             _write_capturing_model_provider(fixture_source_root, call_log=call_log)
             app_home = initialized_home(root)
 
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_PLUGIN_ID,
-                fixture_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                EXTERNAL_AGENT_PLUGIN_ID,
-                EXTERNAL_PLUGIN_SOURCE_ROOT,
-            )
-            source_roots = (
-                CORE_PLUGIN_SOURCE_ROOT,
-                fixture_source_root,
-                EXTERNAL_PLUGIN_SOURCE_ROOT,
-            )
+            source_roots = _install_external_engine(app_home, fixture_source_root)
             runtime = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=source_roots,
@@ -246,17 +234,7 @@ class ExternalAgenticEngineConversationHistoryIntegrationTests(unittest.TestCase
             call_log = root / "model-calls.jsonl"
             _write_capturing_model_provider(fixture_source_root, call_log=call_log)
             app_home = initialized_home(root)
-            install_enable_activate_plugin(app_home, MODEL_PLUGIN_ID, fixture_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                EXTERNAL_AGENT_PLUGIN_ID,
-                EXTERNAL_PLUGIN_SOURCE_ROOT,
-            )
-            source_roots = (
-                CORE_PLUGIN_SOURCE_ROOT,
-                fixture_source_root,
-                EXTERNAL_PLUGIN_SOURCE_ROOT,
-            )
+            source_roots = _install_external_engine(app_home, fixture_source_root)
             runtime = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=source_roots,
@@ -395,6 +373,28 @@ def _queued_sequential_turn(*, contextual: bool) -> AgentSessionTurnRecord:
         conversation_authority_agent_provider_id=EXTERNAL_AGENT_PROVIDER_ID,
         conversation_authority_agent_provider_plugin_id=EXTERNAL_AGENT_PLUGIN_ID,
     )
+
+
+def _install_external_engine(home: Path, fixture_source_root: Path) -> tuple[Path, ...]:
+    from branespace.app.services.extensions.management.lifecycle.commands import (
+        activate_plugin,
+        enable_plugin,
+        install_plugin,
+    )
+
+    roots = (CORE_PLUGIN_SOURCE_ROOT, fixture_source_root, EXTERNAL_PLUGIN_SOURCE_ROOT)
+    for plugin_id in (
+        MODEL_PLUGIN_ID,
+        "ai.branespace.context.compaction",
+        EXTERNAL_AGENT_PLUGIN_ID,
+    ):
+        command = dict(home=home, plugin_id=plugin_id, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+        install_plugin(**command, plugin_source_roots=roots)
+        enable_plugin(**command)
+        activated = activate_plugin(**command, plugin_source_roots=roots)
+        if not activated.activated:
+            raise AssertionError(f"{plugin_id}: {activated.failure_detail}")
+    return roots
 
 
 def _write_capturing_model_provider(source_root: Path, *, call_log: Path) -> None:
