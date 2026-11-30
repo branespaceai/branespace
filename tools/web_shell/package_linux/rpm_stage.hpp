@@ -10,6 +10,8 @@ struct RpmStageRequest {
     std::filesystem::path package, workspace;
     std::string sha256, name, version, release, architecture;
     std::uint32_t epoch{};
+    // In DNF4 the manager hook belongs to a separately signed RPM.
+    bool separate_manager{};
 };
 
 struct RpmStageResult {
@@ -33,7 +35,7 @@ void verify_retained_rpm(const RpmStageRequest &, const std::filesystem::path &w
 // before publishing application completion. No code is loaded by this check.
 void verify_rpm_installation(const RpmStageRequest &, const RpmStageResult &);
 // Fresh native database readback plus absence of fixed package integration.
-void verify_rpm_removal(const std::string &name);
+void verify_rpm_removal(const std::string &name, bool separate_manager = false);
 
 }
 #endif
