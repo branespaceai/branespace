@@ -464,9 +464,14 @@ def real_release(root, home):
 
 
 def real_session(paths, spec, **kwargs):
+    from tests.unit.release.web_shell_runtime.windows_ready_observation import observe_startup
+
     release, _ = real_release(paths.home.parent, paths.home)
     try:
-        with patch.object(supervisor, "verify_web_shell_release", return_value=release):
+        with (
+            observe_startup(paths.home),
+            patch.object(supervisor, "verify_web_shell_release", return_value=release),
+        ):
             session = supervisor.start_web_shell(spec, **kwargs)
     except BaseException:
         # Only this fresh synthetic instance; preserve startup failure evidence.
@@ -918,6 +923,9 @@ class WindowsRunningResumeNativeTests(WindowsServiceResumeNativeFixture):
     def prepare_home(self):
         from branespace.app.runtime.custody.registrations import _owner_preflight_temporary
         from branespace.app.runtime.storage.selection import initialize_selected_core
+        from tests.unit.release.web_shell_runtime.windows_ready_observation import report
+
+        self.addCleanup(report, self.paths.home)
 
         # The fixture's credentialed launch deliberately clears inherited TEMP.
         # Match the real native owner's private temporary-file environment.
