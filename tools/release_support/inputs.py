@@ -70,17 +70,38 @@ def validate_release_inputs(
 
 def validate_qualified_dependency_coverage() -> None:
     """A coherent package declaration cannot qualify missing or mismatched wheels."""
-    # packaging is already part of the frozen development toolchain through build.
-    from packaging.requirements import Requirement
-    from packaging.utils import canonicalize_name
+    # This runs before a wheel can be trusted, in the system interpreter with -I -S.
+    numeric = r"[0-9]+(?:\.[0-9]+)*"
+    declaration = re.compile(rf"([A-Za-z0-9][A-Za-z0-9_.-]*)(==|>=)({numeric})(?:,<({numeric}))?")
+
+    def numeric_release(version: str) -> tuple[int, ...]:
+        parts = [int(part) for part in version.split(".")]
+        while len(parts) > 1 and parts[-1] == 0:
+            parts.pop()
+        return tuple(parts)
 
     for scope, versions in (("server", SERVER_LOCKED_VERSIONS), ("dev", DEV_LOCKED_VERSIONS)):
         inadmissible = []
         for value in CORE_OPTIONAL_REQUIREMENTS[scope]:
-            requirement = Requirement(value)
-            name = canonicalize_name(requirement.name)
+            match = declaration.fullmatch(value)
+            if match is None:
+                raise ReleaseValidationError(f"unsupported release dependency declaration: {value}")
+            project, operator, lower, upper = match.groups()
+            if (operator == "==") != (upper is None):
+                raise ReleaseValidationError(f"unsupported release dependency declaration: {value}")
+            name = re.sub(r"[-_.]+", "-", project).lower()
             found = versions.get(name)
-            if found is None or not requirement.specifier.contains(found, prereleases=False):
+            if found is None or re.fullmatch(numeric, found) is None:
+                inadmissible.append(name)
+                continue
+            version = numeric_release(found)
+            lower_bound = numeric_release(lower)
+            covered = (
+                version == lower_bound
+                if upper is None
+                else lower_bound <= version < numeric_release(upper)
+            )
+            if not covered:
                 inadmissible.append(name)
         if inadmissible:
             raise ReleaseValidationError(

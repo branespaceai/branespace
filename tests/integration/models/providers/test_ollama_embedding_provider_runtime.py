@@ -28,7 +28,7 @@ from branespace.kernel.domain.models.model_embedding import (
     ModelEmbeddingResponse,
 )
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import initialized_home
 
 OLLAMA_PLUGIN_ID = "ai.branespace.provider.ollama"
 OLLAMA_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.ollama.embedding"
@@ -56,35 +56,37 @@ class OllamaEmbeddingLiveSmokeTests(unittest.TestCase):
                     plugin_id=plugin_id,
                     plugin_source_roots=source_roots,
                 )
-            connection = create_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=source_roots,
-                connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
-                display_name="Local Ollama embedding smoke",
-                settings={},
-                secret_refs={},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="live-smoke",
-            )
-            set_global_default_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
-                connection_id=connection.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="live-smoke",
-            )
-            grant = grant_model_embedding_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=OLLAMA_CALLER_PLUGIN_ID,
-                provider_id=OLLAMA_EMBEDDING_PROVIDER_ID,
-                model_id=OLLAMA_EMBEDDING_MODEL_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=source_roots,
-                actor_id="live-smoke",
-            )
+            with select_core_storage(app_home) as selected:
+                storage = selected.conversation_storage()
+                connection = create_connection(
+                    storage_provider=storage,
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                    connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
+                    display_name="Local Ollama embedding smoke",
+                    settings={},
+                    secret_refs={},
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    actor_id="live-smoke",
+                )
+                set_global_default_connection(
+                    storage_provider=storage,
+                    home=app_home,
+                    connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
+                    connection_id=connection.connection_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    actor_id="live-smoke",
+                )
+                grant = grant_model_embedding_authority(
+                    storage_provider=storage,
+                    home=app_home,
+                    caller_plugin_id=OLLAMA_CALLER_PLUGIN_ID,
+                    provider_id=OLLAMA_EMBEDDING_PROVIDER_ID,
+                    model_id=OLLAMA_EMBEDDING_MODEL_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    plugin_source_roots=source_roots,
+                    actor_id="live-smoke",
+                )
             traced = invoke_model_embedding_with_trace(
                 home=app_home,
                 caller_plugin_id=OLLAMA_CALLER_PLUGIN_ID,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import unittest
 from email.parser import BytesParser
 from pathlib import Path
@@ -99,6 +101,9 @@ class CoreDependencyMetadataTests(unittest.TestCase):
         declarations = {"server": ("FastAPI>=1,<2",), "dev": ("FastAPI>=1,<2", "build==1.5.0")}
         scenarios = (
             ({"fastapi": "1.1"}, {"fastapi": "1.1", "build": "1.5.0"}, None),
+            ({"fastapi": "1.0.0"}, {"fastapi": "1.0", "build": "1.5"}, None),
+            ({"fastapi": "2.0.0"}, {"fastapi": "1.1", "build": "1.5.0"}, "server"),
+            ({"fastapi": "1.1rc1"}, {"fastapi": "1.1", "build": "1.5.0"}, "server"),
             ({}, {"fastapi": "1.1", "build": "1.5.0"}, "server.*fastapi"),
             ({"fastapi": "2.0"}, {"fastapi": "1.1", "build": "1.5.0"}, "server.*fastapi"),
             ({"fastapi": "1.1"}, {"fastapi": "1.1"}, "dev.*build"),
@@ -116,6 +121,27 @@ class CoreDependencyMetadataTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ReleaseValidationError, rejection):
                         inputs.validate_qualified_dependency_coverage()
+
+        # Verify the same cold-start boundary used by the release CLI.
+        child = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "from tools.release_support import inputs; "
+                "inputs.CORE_OPTIONAL_REQUIREMENTS = {'server': ('Demo>=1,<2',), 'dev': ()}; "
+                "inputs.SERVER_LOCKED_VERSIONS = {'demo': '1.0'}; "
+                "inputs.validate_qualified_dependency_coverage()",
+                str(inputs.REPOSITORY_ROOT),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr)
 
 
 if __name__ == "__main__":
