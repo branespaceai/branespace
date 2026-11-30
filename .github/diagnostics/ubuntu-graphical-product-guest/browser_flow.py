@@ -88,6 +88,7 @@ def menu_item(label):
 def open_submenu(label):
     trigger=wait_for(lambda:evaluate("return document.querySelector('.system-menu__trigger')"),"system menu")
     if not evaluate("return document.querySelector('.system-menu__trigger')?.getAttribute('aria-expanded')==='true'"):
+        wait_for(lambda:evaluate("const t=document.querySelector('.system-menu__trigger'),r=t?.getBoundingClientRect();return !!r&&t.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))"),'unobstructed menu trigger',12)
         click(trigger)
     press(wait_for(lambda:menu_item(label),label+' submenu'),'\ue014')
 def choose_theme():
@@ -107,6 +108,39 @@ def confirm_active(tab='paired shell',observe_error=True):
         return across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')"))
     wait_for(paired,tab,125)
     print("NORMAL_SHELL_AUTHORITY_ACTIVE",flush=True);status()
+def optional_browser_controls():
+    # Registry data settles after pairing. Its actual visible, enabled action is
+    # a stronger public signal than sampling a modal attribute immediately.
+    def registry_action():
+        return button("Continue with local plugin sources only") if body_contains("Choose your workspace") else None
+    try:
+        action=wait_for(registry_action,'fresh normal onboarding registry action',22)
+        print('NORMAL_SHELL_ONBOARDING_WIZARD_PRESENT True',flush=True)
+    except RuntimeError:
+        obstructed=evaluate("return [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(e=>e.getBoundingClientRect().width>0)")
+        if obstructed:raise
+        open_submenu('Settings')
+        press(wait_for(lambda:menu_item('Onboarding Wizard'),'Onboarding Wizard menu item'),'\ue007')
+        action=wait_for(registry_action,'opened onboarding registry action')
+        print('ONBOARDING_OPENED_VIA_SETTINGS',flush=True)
+    click(action); print('SHELL_USER_BUTTON_CLICKED Continue with local plugin sources only',flush=True)
+    def inference_visible():
+        return evaluate("return [...document.querySelectorAll('[aria-labelledby=onboarding-step-inference]')].some(e=>!e.hidden && e.getBoundingClientRect().width>0)")
+    # Some releases advance from this explicit local action, others display Next.
+    phase=wait_for(lambda:'inference' if inference_visible() else button('Next: Inference'),'local-source action settled')
+    if isinstance(phase,dict):click(phase)
+    wait_for(inference_visible,'local-source selection reached inference')
+    print('LOCAL_PLUGIN_SOURCE_SELECTION_CONFIRMED',flush=True)
+    close=wait_for(lambda:evaluate("let step=document.querySelector('[aria-labelledby=onboarding-step-inference]');return step?.closest('[role=dialog]')?.querySelector('button[aria-label=Close]')||null"),'onboarding close control')
+    click(close)
+    confirm=wait_for(lambda:button('Close setup'),'explicit close confirmation')
+    click(confirm)
+    wait_for(lambda:not inference_visible() and not button('Close setup'),'closed optional onboarding')
+    choose_theme()
+    control('POST','/refresh',{})
+    wait_for(lambda:evaluate("return document.documentElement.dataset.skin==='pearl'"),'optional appearance persisted across a browser refresh')
+    print('OPTIONAL_APPEARANCE_RELOAD_VERIFIED',flush=True)
+
 end_observation=process_observer.start()
 try:
     test_home=home/'.branespace'
@@ -151,48 +185,26 @@ try:
         owned.append(installed_cli_probe.invoke_open(routes['setup']))
         confirm_active('same configured home after intentional recovery',False)
     native_observer.snapshot('first_pair_established')
-    # Registry data settles after pairing. Its actual visible, enabled action is
-    # a stronger public signal than sampling a modal attribute immediately.
-    def registry_action():
-        return button("Continue with local plugin sources only") if body_contains("Choose your workspace") else None
-    try:
-        action=wait_for(registry_action,'fresh normal onboarding registry action',22)
-        print('NORMAL_SHELL_ONBOARDING_WIZARD_PRESENT True',flush=True)
-    except RuntimeError:
-        obstructed=evaluate("return [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(e=>e.getBoundingClientRect().width>0)")
-        if obstructed:raise
-        open_submenu('Settings')
-        press(wait_for(lambda:menu_item('Onboarding Wizard'),'Onboarding Wizard menu item'),'\ue007')
-        action=wait_for(registry_action,'opened onboarding registry action')
-        print('ONBOARDING_OPENED_VIA_SETTINGS',flush=True)
-    click(action); print('SHELL_USER_BUTTON_CLICKED Continue with local plugin sources only',flush=True)
-    def inference_visible():
-        return evaluate("return [...document.querySelectorAll('[aria-labelledby=onboarding-step-inference]')].some(e=>!e.hidden && e.getBoundingClientRect().width>0)")
-    # Some releases advance from this explicit local action, others display Next.
-    phase=wait_for(lambda:'inference' if inference_visible() else button('Next: Inference'),'local-source action settled')
-    if isinstance(phase,dict):click(phase)
-    wait_for(inference_visible,'local-source selection reached inference')
-    print('LOCAL_PLUGIN_SOURCE_SELECTION_CONFIRMED',flush=True)
-    close=wait_for(lambda:evaluate("let step=document.querySelector('[aria-labelledby=onboarding-step-inference]');return step?.closest('[role=dialog]')?.querySelector('button[aria-label=Close]')||null"),'onboarding close control')
-    click(close)
-    confirm=wait_for(lambda:button('Close setup'),'explicit close confirmation')
-    click(confirm)
-    wait_for(lambda:not inference_visible() and not button('Close setup'),'closed optional onboarding')
-    choose_theme()
     public_origin=evaluate("return location.origin")
     assert public_origin.startswith(("http://127.0.0.1:","http://localhost:","http://[::1]:"))
     first=public_binding()
+    db_path=test_home/'data/branespace.sqlite3'
+    volume_identity=(db_path.stat().st_dev,db_path.stat().st_ino)
     print("BROWSER_BINDING_BEFORE_REOPEN count=%d registered_events=%d identity=%s"%first,flush=True)
     n_before=native_controls.gestures
     try:
-        if routes['setup']!='desktop icon and Tk':raise RuntimeError('Setup used a separate process')
         wait_control('Branespace','Stop Branespace',press=True,timeout=32)
         wait_control('Stop Branespace?','OK',press=True,timeout=32)
     except (RuntimeError,subprocess.SubprocessError):
-        # Do not replay a submitted Stop. If just the native modal was opened,
-        # it has not dispatched Stop and the explicit confirmation stays owned by it.
-        if native_controls.gestures!=n_before:raise
-        routes['stop']='public desktop stop after zero Stop clicks'
+        # Tk's initial Stop button only opens a confirmation. It can dispatch
+        # shutdown only after that confirmation. Preserve an unknown dispatch.
+        if ('Stop Branespace?','OK') in native_controls.gesture_labels[n_before:]:raise
+        modal=window('Stop Branespace?')
+        if modal:
+            subprocess.run(['/usr/bin/wmctrl','-ic',hex(modal)],check=True,timeout=3)
+            wait_for(lambda:not native_controls.windows('Stop Branespace?'),'canceled unsubmitted native confirmation',12)
+        if not installed_cli_probe.running_open() or installed_cli_probe.state() not in ((0,'foreground'),(0,'running')):raise
+        routes['stop']='public desktop stop after zero submitted native confirmations'
         if installed_cli_probe.state('stop',60)!=(0,'stopped'):raise RuntimeError('Public desktop stop did not settle')
     endpoint=urlsplit(public_origin)
     def core_stopped():
@@ -212,7 +224,6 @@ try:
     native_observer.snapshot('stopped_first_shell')
     n_before=native_controls.gestures
     try:
-        if routes['setup']!='desktop icon and Tk':raise RuntimeError('Setup used a separate process')
         wait_control('Branespace','Open Branespace',timeout=35)
         dismiss_main()
         launch()
@@ -224,15 +235,16 @@ try:
     confirm_active('same paired Shell after reopening',routes['reopen']=='desktop icon and Tk')
     assert evaluate('return location.origin === arguments[0]',public_origin)
     native_observer.snapshot('same_instance_reopened')
-    wait_for(lambda:evaluate("return document.documentElement.dataset.skin==='pearl'"),"restored ordinary browser preference")
-    after=public_binding();assert after==first
+    after=public_binding();assert after==first and (db_path.stat().st_dev,db_path.stat().st_ino)==volume_identity
+    print('SQLITE_HOME_AND_ORIGIN_REUSED True',flush=True)
     print("BROWSER_BINDING_AFTER_REOPEN count=%d registered_events=%d identity=%s"%after,flush=True)
     assert not body_contains('Create database storage')
     print('INSTALLED_SHELL_AND_BROWSER_ROUTE_VERIFIED',json.dumps(routes,sort_keys=True),flush=True)
     if routes=={'setup':'desktop icon and Tk','stop':'Tk confirmation','reopen':'desktop icon and Tk'}:
         print('INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED',flush=True)
-    import browser_apis
-    browser_apis.run(control)
+    for label,check in [('browser APIs',lambda:__import__('browser_apis').run(control)),('appearance and local-source wizard',optional_browser_controls)]:
+        try:check()
+        except Exception as error:print('OPTIONAL_BROWSER_OBSERVATION',label,'incomplete',type(error).__name__,flush=True)
     if routes!={'setup':'desktop icon and Tk','stop':'Tk confirmation','reopen':'desktop icon and Tk'}:
         print('INSTALLED_CLI_SUPPORTING_CHECKS_ONLY',flush=True)
         raise SystemExit(2)

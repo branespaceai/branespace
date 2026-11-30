@@ -1,5 +1,6 @@
 """Drive literal visible Tk controls on the ordinary user's real X11 desktop."""
 import csv, io, os, pathlib, re, subprocess, tempfile, time
+import pointer_target
 import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
@@ -7,6 +8,7 @@ from gi.repository import Gdk, GdkX11
 from tk_geometry import InstalledGeometry
 _geometry=InstalledGeometry()
 gestures=0
+gesture_labels=[]
 
 def run(*argv, timeout=7):
     return subprocess.run(argv, check=True, text=True, capture_output=True, timeout=timeout).stdout
@@ -97,6 +99,35 @@ def controls_for(title,label,press,clients):
     return [(owner,x,y) for xid,x,y in _geometry.controls(title,label,press)
             if (owner:=client_ancestor(xid,clients)) is not None]
 
+def absolute_point(wid,x,y,method):
+    if method=='Tk geometry':return x,y
+    client=GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(),wid)
+    if client is None:return None
+    a,b=client.get_origin()[-2:];return a+x,b+y
+
+def pointer_reaches(wid,point):
+    run('/usr/bin/xdotool','mousemove',str(point[0]),str(point[1]),timeout=2)
+    chain=pointer_target.current()
+    if wid in chain:return True
+    # The browser is a test-owned window in this brand-new desktop login. If it
+    # covers the app, minimize that browser through the normal window manager.
+    for xid in chain:
+        try:props=run('/usr/bin/xprop','-id',str(xid),'WM_CLASS','_NET_WM_PID',timeout=1)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):continue
+        classes=[x.casefold() for x in re.findall(r'"([^"\n]+)"',props.splitlines()[0])] if props else []
+        pid=re.search(r'_NET_WM_PID\(CARDINAL\) = (\d+)',props)
+        if 'firefox' in classes and pid:
+            proc=pathlib.Path('/proc')/pid[1]
+            try:exe=os.readlink(proc/'exe');owned=proc.stat().st_uid==os.getuid()
+            except OSError:continue
+            if owned and exe.startswith('/snap/firefox/') and pathlib.Path(exe).name in ('firefox','firefox-bin'):
+                run('/usr/bin/xdotool','windowminimize',str(xid),timeout=2);break
+    for command in (['/usr/bin/wmctrl','-ia',hex(wid)],['/usr/bin/xdotool','windowraise',str(wid)]):
+        try:run(*command,timeout=1.5)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):pass
+    time.sleep(.15)
+    return wid in pointer_target.current()
+
 def wait_control(title,label,*,press=False,timeout=65):
     global gestures
     deadline=time.monotonic()+timeout
@@ -117,16 +148,15 @@ def wait_control(title,label,*,press=False,timeout=65):
             wid,x,y,method=observed[0]
             if previous==(wid,method) and wid in windows(title):
                 if press:
-                    if not try_focus(wid):time.sleep(.15);continue
+                    point=absolute_point(wid,x,y,method)
+                    if point is None or not pointer_reaches(wid,point):time.sleep(.15);continue
                     if method=='Tk geometry':
                         if (wid,x,y) not in controls_for(title,label,True,windows(title)):continue
-                        gestures+=1
-                        run('/usr/bin/xdotool','mousemove',str(x),str(y),'click','1')
-                    else:
-                        pos=target(words(wid),label)
-                        if not pos:continue
-                        gestures+=1
-                        run('/usr/bin/xdotool','mousemove','--window',str(wid),str(pos[0]),str(pos[1]),'click','1')
+                    elif target(words(wid),label)!=(x,y):continue
+                    if wid not in pointer_target.current():continue
+                    gestures+=1;gesture_labels.append((title,label))
+                    run('/usr/bin/xdotool','click','1')
+                    print('PHYSICAL_XTEST_VERIFIED_INPUT_PATH',repr(label),flush=True)
                 print('NATIVE_VISIBLE_CONTROL',repr(title),repr(label),'clicked' if press else 'observed',method,flush=True)
                 return
             previous=wid,method
@@ -143,8 +173,7 @@ def wait_control(title,label,*,press=False,timeout=65):
 def dismiss_main():
     wid=window("Branespace")
     if not wid:raise RuntimeError("Active native owner window missing")
-    if not try_focus(wid):raise RuntimeError('Could not focus the settled package window to close it')
-    run('/usr/bin/xdotool','key','alt+F4')
+    run('/usr/bin/wmctrl','-ic',hex(wid),timeout=3)
     deadline=time.monotonic()+35
     while time.monotonic()<deadline:
         if not windows("Branespace"):return
