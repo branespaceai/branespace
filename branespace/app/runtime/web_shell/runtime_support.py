@@ -54,7 +54,8 @@ def _range(value: object) -> dict:
     return bounds
 
 
-def _contains(bounds: dict, actual: str) -> bool:
+def version_in_range(bounds: dict, actual: str) -> bool:
+    """Test an observed numeric version against a validated support interval."""
     return version(bounds["minimum"]) <= version(actual) < version(bounds["maximum_exclusive"])
 
 
@@ -141,12 +142,12 @@ def validate_observations(*, profile: object, envelope: Mapping, host: Mapping) 
             "architecture": host.get("architecture"),
         }
         or operating_system.get("name") != name
-        or not _contains(
+        or not version_in_range(
             support["operating_system"]["versions"],
             _os_version(name, operating_system.get("version")),
         )
         or browser.get("name") != support["browser"]["name"]
-        or not _contains(support["browser"]["versions"], browser.get("version"))
+        or not version_in_range(support["browser"]["versions"], browser.get("version"))
         or ("platform" in browser and browser["platform"] != PLATFORMS[name])
         or (
             "architecture" in browser
@@ -263,7 +264,7 @@ def require_supported_host(profile: object, host: RuntimeHost) -> None:
         and architecture(host.architecture) == support["architecture"]
         and host.python_implementation == "CPython"
         and host.python_version == support["python"]["version"]
-        and _contains(os_support["versions"], _os_version(name, host.os_version))
+        and version_in_range(os_support["versions"], _os_version(name, host.os_version))
     )
     if name == "windows":
         admitted = admitted and host.windows_kind == os_support["kind"]

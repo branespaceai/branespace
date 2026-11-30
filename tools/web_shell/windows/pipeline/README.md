@@ -11,10 +11,13 @@ The separate release gate determines eligibility.
 The `branespace.windows_client_release_target.v1` record contains the exact
 Core and Plugins commits in `core_commit` and `plugins_commit`, the stable
 `version`, positive packaging `revision`, publisher `signer_sha256`, the
-measured `profile` and `browser_observation`, and the production distribution
+selected support `profile`, exact `browser_observation`, and the production distribution
 with origin `https://branespace.ai`, channel `production` and track `stable`.
 The ordinary Windows x64 client and fresh Edge profile provide the observations.
-The OS and Edge ranges cover the measured build and patch respectively.
+The OS and Edge support intervals include the measured versions and can cover
+adjacent supported builds. The desktop input and Shell archive record the exact
+observed client OS and Edge identity. Native assembly checks that OS against
+the current host and verifies the selected browser evidence and publisher.
 Both stages retain the digest of the target supplied by the operator.
 
 Prepare separate source archives for `--installation-owner direct` and

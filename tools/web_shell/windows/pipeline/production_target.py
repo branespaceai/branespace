@@ -8,8 +8,10 @@ from pathlib import Path
 from branespace.app.runtime.web_shell.installed_core import validate_desktop_release_inputs
 from branespace.app.runtime.web_shell.runtime_support import (
     RuntimeHost,
+    architecture,
     require_supported_host,
     validate_profile,
+    version_in_range,
 )
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from shell.runtime._web_shell_artifact import ArtifactError, validate_browser_coordinate
@@ -31,12 +33,6 @@ def _refuse() -> None:
     raise ReleaseValidationError(
         "Production Windows target differs from the selected native client and release"
     )
-
-
-def _exact(versions: dict, observed: str) -> bool:
-    parts = observed.split(".")
-    upper = ".".join([*parts[:-1], str(int(parts[-1]) + 1)])
-    return versions == {"minimum": observed, "maximum_exclusive": upper}
 
 
 def load(path: Path | None, sha256: str | None, core_commit: str, revision: int) -> dict | None:
@@ -90,7 +86,7 @@ def load(path: Path | None, sha256: str | None, core_commit: str, revision: int)
             or profile["operating_system"].get("kind") != "client"
             or profile["browser"]["name"] != "edge"
             or identity["name"] != "edge"
-            or not _exact(profile["browser"]["versions"], identity["version"])
+            or not version_in_range(profile["browser"]["versions"], identity["version"])
             or set(observation)
             != OBSERVATIONS | {"identity", "features", "qualified", "existing_profile_used"}
             or any(observation[key] is not True for key in OBSERVATIONS)
@@ -115,8 +111,7 @@ def verify_binding(target: dict, source: dict, core: dict, starter: bytes) -> No
         inventory = json.loads(starter, object_pairs_hook=json_object_without_duplicate_keys)
         plugins = inventory["plugins"]
         if (
-            not _exact(target["profile"]["operating_system"]["versions"], host["os_version"])
-            or core["release"]["version"] != target["version"]
+            core["release"]["version"] != target["version"]
             or core["source_pins"]["core"]["commit"] != source["core_commit"]
             or source["core_commit"] != target["core_commit"]
             or source["plugins_commit"] != target["plugins_commit"]
@@ -146,6 +141,12 @@ def verify_assembly(target: dict, envelope: dict, signer: str, host: RuntimeHost
         signer != target["signer_sha256"]
         or envelope.get("support_profile") != target["profile"]
         or envelope.get("browser") != target["browser_observation"]["identity"]
+        or envelope.get("operating_system")
+        != {
+            "name": host.operating_system,
+            "version": host.os_version,
+            "architecture": architecture(host.architecture),
+        }
     ):
         raise ReleaseValidationError(
             "The production signer or sealed release differs from the native target"

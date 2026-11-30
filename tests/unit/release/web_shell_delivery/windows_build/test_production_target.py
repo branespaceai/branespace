@@ -38,13 +38,13 @@ class ProductionTargetTests(unittest.TestCase):
         }
         system = target["profile"]["operating_system"]
         system.update(
-            kind="client", versions={"minimum": "10.0.26300", "maximum_exclusive": "10.0.26301"}
+            kind="client", versions={"minimum": "10.0.26299", "maximum_exclusive": "10.0.26302"}
         )
         browser = target["browser_observation"]["identity"]
         browser["version"] = browser["msedgedriver_version"] = "155.0.1.9"
         target["profile"]["browser"]["versions"] = {
-            "minimum": "155.0.1.9",
-            "maximum_exclusive": "155.0.1.10",
+            "minimum": "155.0.1.8",
+            "maximum_exclusive": "155.0.1.11",
         }
         self.target = target
         self.host = RuntimeHost(
@@ -61,6 +61,14 @@ class ProductionTargetTests(unittest.TestCase):
     def test_requires_all_independent_target_bytes_and_exact_browser_evidence(self):
         self.assertEqual(self.load(self.target), self.target)
         self.assertIsNone(production_target.load(None, None, self.core, 1))
+        existing_sha = inputs.digest(self.root / "target.json")
+        for observed in ("155.0.1.8", "155.0.1.10"):
+            alternate = copy.deepcopy(self.target)
+            alternate["browser_observation"]["identity"]["version"] = observed
+            with self.subTest(observed=observed):
+                with self.assertRaises(ReleaseValidationError):
+                    self.load(alternate, existing_sha)
+                self.assertEqual(self.load(alternate), alternate)
         selections = [
             (("distribution", "origin"), "https://staging.example"),
             (("distribution", "track"), "preview"),
@@ -70,9 +78,13 @@ class ProductionTargetTests(unittest.TestCase):
             (("revision",), True),
             (("version",), "1.0.0rc1"),
             (("profile", "operating_system", "kind"), "server"),
-            (("profile", "browser", "versions", "maximum_exclusive"), "156.0"),
+            (("profile", "operating_system", "name"), "linux"),
+            (("profile", "architecture"), "arm64"),
+            (("profile", "browser", "versions", "minimum"), "155.0.1.10"),
+            (("profile", "browser", "versions", "maximum_exclusive"), "155.0.1.9"),
             (("browser_observation", "existing_profile_used"), True),
             (("browser_observation", "features", "indexeddb_write"), False),
+            (("browser_observation", "identity", "platform"), "linux"),
             (("browser_observation", "identity", "architecture"), "arm64"),
             (("browser_observation", "identity", "msedgedriver_version"), "155.0.2.1"),
         ]
@@ -108,13 +120,20 @@ class ProductionTargetTests(unittest.TestCase):
 
         starter = install_lock(plugins)
         production_target.verify_binding(self.target, source, lock, starter)
-        for case in ("other-build", "source", "missing", "hash", "wrong-commit"):
+        for host_version in ("10.0.26299", "10.0.26301"):
+            accepted = copy.deepcopy(lock)
+            accepted["observed_host"]["operating_system_version"] = host_version
+            with self.subTest(observed=host_version):
+                production_target.verify_binding(self.target, source, accepted, starter)
+        for case in ("below-minimum", "at-maximum", "source", "missing", "hash", "wrong-commit"):
             with self.subTest(case=case), self.assertRaises(ReleaseValidationError):
                 changed_lock = copy.deepcopy(lock)
                 changed_source = source.copy()
                 data = starter
-                if case == "other-build":
-                    changed_lock["observed_host"]["operating_system_version"] = "10.0.26310"
+                if case == "below-minimum":
+                    changed_lock["observed_host"]["operating_system_version"] = "10.0.26298"
+                if case == "at-maximum":
+                    changed_lock["observed_host"]["operating_system_version"] = "10.0.26302"
                 if case == "source":
                     changed_source["core_commit"] = "1" * 40
                 if case == "missing":
@@ -133,6 +152,11 @@ class ProductionTargetTests(unittest.TestCase):
         envelope = {
             "support_profile": self.target["profile"],
             "browser": self.target["browser_observation"]["identity"],
+            "operating_system": {
+                "name": "windows",
+                "architecture": "x86_64",
+                "version": self.host.os_version,
+            },
         }
         production_target.verify_assembly(
             self.target, envelope, self.target["signer_sha256"], self.host
@@ -140,7 +164,16 @@ class ProductionTargetTests(unittest.TestCase):
         for altered, pin, host in (
             (envelope, "a" * 64, self.host),
             ({**envelope, "browser": {}}, self.target["signer_sha256"], self.host),
+            (
+                {
+                    **envelope,
+                    "browser": {**envelope["browser"], "edge_binary_sha256": "sha256:" + "e" * 64},
+                },
+                self.target["signer_sha256"],
+                self.host,
+            ),
             ({**envelope, "support_profile": {}}, self.target["signer_sha256"], self.host),
+            (envelope, self.target["signer_sha256"], replace(self.host, os_version="10.0.26301")),
             (envelope, self.target["signer_sha256"], replace(self.host, windows_kind="server")),
             (envelope, self.target["signer_sha256"], replace(self.host, architecture="ARM64")),
         ):
@@ -198,6 +231,19 @@ class ProductionTargetTests(unittest.TestCase):
         self.assertEqual(
             release_inputs.capture(**arguments, production=self.load(self.target))[2], lock
         )
+        adjacent = copy.deepcopy(lock)
+        adjacent["observed_host"]["operating_system_version"] = "10.0.26301"
+        path.write_text(json.dumps(adjacent))
+        with self.assertRaises(ReleaseValidationError):
+            release_inputs.capture(**arguments, production=self.load(self.target))
+        self.assertEqual(
+            release_inputs.capture(
+                **{**arguments, "desktop_inputs_sha256": inputs.digest(path)},
+                production=self.load(self.target),
+            )[2],
+            adjacent,
+        )
+        path.write_text(json.dumps(lock))
         wrong_source = {**self.target, "plugins_commit": "c" * 40}
         with self.assertRaises(ReleaseValidationError):
             release_inputs.prepare(
