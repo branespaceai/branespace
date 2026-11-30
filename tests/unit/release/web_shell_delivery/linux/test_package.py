@@ -203,24 +203,40 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         )
         config = self.update_configuration() | {"channel": "production"}
         identity = package.PackageCoordinates("branespace", "0.1.0rc1", 3)
-        for fmt, owner, scope in (("deb", "apt", "ubuntu/24.04"), ("rpm", "dnf", "centos/10")):
+        for fmt, owner, scope, machine in (
+            ("deb", "apt", "ubuntu/24.04", "arm64"),
+            ("rpm", "dnf", "centos/10", "arm64"),
+            ("rpm", "dnf", "rhel/10.3", "x86_64"),
+        ):
             with (
                 self.subTest(scope=scope),
+                patch("platform.machine", return_value=machine),
                 patch.object(
                     linux_update_distribution, "host_distribution", return_value=scope
                 ) as current,
             ):
+                self.select_native_architecture()
                 value = write_distribution(self.app, config, identity=identity, package_format=fmt)
                 selected = read_distribution(self.app)
                 self.assertEqual(value["linux_distribution"], scope)
                 self.assertEqual(
                     selected.index_url,
-                    f"{config['origin']}/downloads/updates/v1/preview/linux/{owner}/{scope}/arm64.json",
+                    f"{config['origin']}/downloads/updates/v1/preview/linux/{owner}/{scope}/{machine}.json",
                 )
                 current.return_value = "ubuntu/26.04"
                 with self.assertRaises(ReleaseValidationError):
                     require_selection(self.app, identity, fmt)
                 (self.app / "distribution.json").unlink()
+        for scope, machine in (("rhel/10.3", "arm64"), ("rhel/10.2", "x86_64")):
+            with (
+                self.subTest(scope=scope, machine=machine),
+                patch("platform.machine", return_value=machine),
+                patch.object(linux_update_distribution, "host_distribution", return_value=scope),
+            ):
+                self.select_native_architecture()
+                with self.assertRaises(ReleaseValidationError):
+                    write_distribution(self.app, config, identity=identity, package_format="rpm")
+                self.assertFalse((self.app / "distribution.json").exists())
         with (
             patch.object(linux_update_distribution, "host_distribution", return_value="ubuntu/99"),
             self.assertRaises(ReleaseValidationError),

@@ -385,7 +385,9 @@ def prepare_repository(
             paired
             and (
                 type(dnf_distribution) is not str
-                or dnf_distribution not in linux_update_distribution.DISTRIBUTIONS["dnf"]
+                or not linux_update_distribution.supports(
+                    "dnf", dnf_distribution, facts["architecture"]
+                )
                 or facts.get("dnf4_helper_package_sha256") != expected_dnf4_helper_sha256
                 or facts.get("dnf4_library_sha256") != expected_dnf4_library_sha256
             )

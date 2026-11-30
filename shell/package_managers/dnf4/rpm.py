@@ -3,6 +3,7 @@
 import platform
 from pathlib import Path
 
+from branespace.app.runtime.inspection import linux_update_distribution
 from branespace.app.runtime.inspection.application_updates import read_distribution
 from branespace.app.runtime.web_shell.runtime_support import version
 from shell.package_managers.dnf4 import build
@@ -27,32 +28,37 @@ def select_distribution(facts: dict) -> None:
         raise ReleaseValidationError("The native RPM distribution is unavailable") from error
     if os_release.get("ID") not in {"centos", "rhel"}:
         return
-    if (os_release.get("ID"), os_release.get("VERSION_ID")) != ("centos", "10"):
+    distribution = f"{os_release.get('ID')}/{os_release.get('VERSION_ID')}"
+    if not linux_update_distribution.supports("dnf", distribution, facts.get("architecture")) or (
+        distribution == "rhel/10.3" and platform.machine() != "x86_64"
+    ):
         raise ReleaseValidationError(
-            "The DNF4 RPM build requires the selected centos/10 distribution"
+            "The DNF4 RPM build requires centos/10 or native x86_64 rhel/10.3"
         )
     if package_identity(facts).name != "branespace":
         raise ReleaseValidationError("The enterprise DNF4 helper requires the branespace package")
     if version(facts["glibc_minimum"]) > version("2.39") or facts["systemd_minimum"] > 257:
         raise ReleaseValidationError(
-            "The application's glibc or systemd requirement exceeds centos/10"
+            f"The application's glibc or systemd requirement exceeds {distribution}"
         )
-    facts["dnf_distribution"] = "centos/10"
+    facts["dnf_distribution"] = distribution
 
 
 def selected(facts: dict) -> bool:
-    return facts.get("dnf_distribution") == "centos/10"
+    return linux_update_distribution.supports(
+        "dnf", facts.get("dnf_distribution"), facts.get("architecture")
+    )
 
 
-def require_application(app: Path) -> None:
+def require_application(app: Path, scope: str) -> None:
     distribution = read_distribution(app)
     if distribution is None or (
         distribution.channel,
         distribution.installation_owner,
         distribution.linux_distribution,
-    ) != ("production", "dnf", "centos/10"):
+    ) != ("production", "dnf", scope):
         raise ReleaseValidationError(
-            "The DNF4 application requires its production centos/10 update feed"
+            f"The DNF4 application requires its production {scope} update feed"
         )
 
 

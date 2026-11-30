@@ -214,7 +214,9 @@ def read_distribution(resources: Path) -> Distribution | None:
             value["platform"] != "linux"
             or value["channel"] != "production"
             or type(scope) is not str
-            or scope not in linux_update_distribution.DISTRIBUTIONS[value["installation_owner"]]
+            or not linux_update_distribution.supports(
+                value["installation_owner"], scope, value["architecture"]
+            )
         ):
             raise UpdateCheckError("update_configuration_invalid")
         origin = _origin(value["origin"])

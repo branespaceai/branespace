@@ -1,6 +1,7 @@
-"""Check the CentOS 10 application and its separately signed native transaction helper."""
+"""Check enterprise Linux application RPMs and their separately signed DNF4 helper."""
 
 import hashlib
+import json
 import os
 import platform
 import sys
@@ -64,6 +65,30 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
                 self.assertRaisesRegex(ReleaseValidationError, "centos/10"),
             ):
                 dnf4.select_distribution({})
+        with patch.object(
+            platform, "freedesktop_os_release", return_value={"ID": "rhel", "VERSION_ID": "10.3"}
+        ):
+            for builder, payload, available in (
+                ("x86_64", "x86_64", True),
+                ("x86_64", "arm64", False),
+                ("aarch64", "x86_64", False),
+            ):
+                with (
+                    self.subTest(builder=builder, payload=payload),
+                    patch.object(platform, "machine", return_value=builder),
+                ):
+                    facts = package.coordinates(
+                        self.app, package_name="branespace", package_revision=1
+                    )
+                    facts.update(architecture=payload, glibc_minimum="2.39", systemd_minimum=257)
+                    if available:
+                        dnf4.select_distribution(facts)
+                        self.assertEqual(facts["dnf_distribution"], "rhel/10.3")
+                        self.assertTrue(dnf4.selected(facts))
+                    else:
+                        with self.assertRaises(ReleaseValidationError):
+                            dnf4.select_distribution(facts)
+                        self.assertNotIn("dnf_distribution", facts)
 
     @unittest.skipUnless(
         os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"
@@ -90,7 +115,10 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
         profile["service"]["minimum"] = 257
         self.select_native_architecture()
         stamp(1, channel="staging")
-        with self.assertRaisesRegex(ReleaseValidationError, "centos/10 update feed"):
+        expected_scope = "/".join(
+            platform.freedesktop_os_release()[key] for key in ("ID", "VERSION_ID")
+        )
+        with self.assertRaisesRegex(ReleaseValidationError, f"{expected_scope} update feed"):
             package.prepare(
                 app=self.app,
                 workspace=self.root / "wrong-feed",
@@ -99,7 +127,25 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
                 package_name="branespace",
                 package_revision=1,
             )
-        (self.app / "distribution.json").unlink()
+        selection = self.app / "distribution.json"
+        selection.unlink()
+        if platform.machine() == "x86_64":
+            stamp(1)
+            foreign = json.loads(selection.read_bytes())
+            foreign["linux_distribution"] = (
+                "centos/10" if expected_scope == "rhel/10.3" else "rhel/10.3"
+            )
+            selection.write_text(json.dumps(foreign))
+            with self.assertRaisesRegex(ReleaseValidationError, f"{expected_scope} update feed"):
+                package.prepare(
+                    app=self.app,
+                    workspace=self.root / "foreign-distribution",
+                    expected_sha256=inventory_digest(inventory(self.app)),
+                    package_format="rpm",
+                    package_name="branespace",
+                    package_revision=1,
+                )
+            selection.unlink()
         pairs = []
         for revision in (1, 2):
             stamp(revision)

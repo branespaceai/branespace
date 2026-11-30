@@ -111,6 +111,24 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
             ({"apt_distributions": ("ubuntu/24.04",)}, "dnf", "fedora/44", None),
             ({"dnf_distributions": ("centos/10",)}, "dnf", "centos/10", "dnf/centos/10/arm64"),
             (
+                {"dnf_distributions": ("centos/10", "rhel/10.3"), "architecture": "x86_64"},
+                "dnf",
+                "rhel/10.3",
+                "dnf/rhel/10.3/x86_64",
+            ),
+            (
+                {"dnf_distributions": ("rhel/10.3",), "architecture": "x86_64"},
+                "dnf",
+                "centos/10",
+                None,
+            ),
+            (
+                {"dnf_distributions": ("rhel/10.3",), "architecture": "x86_64"},
+                "dnf",
+                "rhel/10.2",
+                None,
+            ),
+            (
                 {"apt_distributions": ("ubuntu/24.04",)},
                 "apt",
                 "ubuntu/24.04",
@@ -172,6 +190,10 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
                 self.render(channel="production", dnf_distributions=scopes)
         with self.assertRaises(ValueError):
             self.render(channel="staging", dnf_distributions=("centos/10",))
+        with self.assertRaises(ValueError):
+            self.render(
+                channel="production", dnf_distributions=("rhel/10.3",), architecture="arm64"
+            )
         for url in (
             "http://example.test/linux",
             "https://user:password@example.test/linux",

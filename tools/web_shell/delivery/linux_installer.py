@@ -66,12 +66,18 @@ def render_installer(
             or len(set(apt_distributions)) != len(apt_distributions)
         ):
             raise ValueError("Select distinct supported APT distributions for the production feed.")
-    if dnf_distributions and (
-        channel != "production" or tuple(dnf_distributions) != ("centos/10",)
-    ):
-        raise ValueError(
-            "Select the supported enterprise DNF distribution for the production feed."
-        )
+    if dnf_distributions:
+        from branespace.app.runtime.inspection import linux_update_distribution
+
+        if (
+            channel != "production"
+            or any(
+                not linux_update_distribution.supports("dnf", distro, architecture)
+                for distro in dnf_distributions
+            )
+            or len(set(dnf_distributions)) != len(dnf_distributions)
+        ):
+            raise ValueError("Select distinct supported enterprise DNF distributions for this CPU.")
     if generic_feeds is None:
         # The original unscoped installer selects both portable feeds.
         generic_feeds = () if apt_distributions or dnf_distributions else ("apt", "dnf5")
@@ -114,7 +120,7 @@ def render_installer(
         "KEY_FINGERPRINT": fingerprint,
         "ARCHITECTURE": architecture,
         "APT_DISTRIBUTIONS": " ".join(sorted(apt_distributions)),
-        "DNF_DISTRIBUTIONS": " ".join(dnf_distributions),
+        "DNF_DISTRIBUTIONS": " ".join(sorted(dnf_distributions)),
         "GENERIC_FEEDS": " ".join(sorted(generic_feeds)),
         "RELEASE_VERSION": release_version,
         "DEB_VERSION": deb_version,

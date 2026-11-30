@@ -1,6 +1,6 @@
 """Exercise an explicitly supplied, disposable, signed two-revision EL10 repository.
 
-Run as root in the sealed CentOS test instance only. The product hook, DNF,
+Run as root in a sealed, supported EL10 test instance only. The product hook, DNF,
 RPM, first-install registration, native coordinator and removal guard are real.
 """
 
@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 from pathlib import Path
@@ -86,7 +87,7 @@ def change_registration(before, after):
     assert result.stdout == b"1\n"
 
 
-def select_repo(revision):
+def select_repo(revision, vendor_key):
     (ROOT / "repos/branespace.repo").write_text(
         "[branespace-production]\nname=Disposable signed coordination fixture\n"
         f"baseurl=file://{ROOT}/r{revision}\n"
@@ -94,10 +95,10 @@ def select_repo(revision):
         "metadata_expire=0\nincludepkgs=branespace,branespace-dnf4-transaction\n"
     )
     if (ROOT / "vendor/repodata/repomd.xml").exists():
-        (ROOT / "repos/centos-offline.repo").write_text(
-            "[centos-offline]\nname=Disposable cache of CentOS vendor dependencies\n"
+        (ROOT / "repos/vendor-offline.repo").write_text(
+            "[vendor-offline]\nname=Disposable cache of signed OS vendor dependencies\n"
             f"baseurl=file://{ROOT}/vendor\ngpgcheck=1\nrepo_gpgcheck=0\n"
-            "gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial-SHA256\n"
+            f"gpgkey=file:///etc/pki/rpm-gpg/{vendor_key}\n"
             "excludepkgs=branespace*\nmetadata_expire=0\n"
         )
 
@@ -153,14 +154,22 @@ def rehearse(variant):
         or KEY.exists()
         or PENDING.exists()
     ):
-        raise RuntimeError("A new root-owned disposable CentOS fixture is required")
+        raise RuntimeError("A new root-owned disposable EL10 fixture is required")
+    release = platform.freedesktop_os_release()
+    scope = f"{release['ID']}/{release['VERSION_ID']}"
+    vendor_key = {
+        "centos/10": "RPM-GPG-KEY-centosofficial-SHA256",
+        "rhel/10.3": "RPM-GPG-KEY-redhat-release",
+    }[scope]
+    if scope == "rhel/10.3" and platform.machine() != "x86_64":
+        raise RuntimeError("The RHEL 10.3 fixture requires x86_64")
     manifest = json.loads((ROOT / "manifest.json").read_text())
     for entry, digest in manifest["signed_file_sha256"].items():
         path = (ROOT / entry).resolve(strict=True)
         assert path.is_relative_to(ROOT) and hashlib.sha256(path.read_bytes()).hexdigest() == digest
     (ROOT / "repos").mkdir()
     shutil.copyfile(ROOT / "branespace-application.asc", KEY)
-    select_repo(1)
+    select_repo(1, vendor_key)
     dnf("install", "branespace")
     assert version("branespace") == version(HELPER) == "0.1.0-1"
     files = {Path(p) for p in run(("/usr/bin/rpm", "-ql", HELPER)).splitlines()}
@@ -178,7 +187,7 @@ def rehearse(variant):
         "Unsettled ordinary UID prevented native removal before RPM; the owner cleared its own registration",
         flush=True,
     )
-    select_repo(2)
+    select_repo(2, vendor_key)
     before = receipts()
     denied = dnf(
         "--setopt=branespace-production.repo_gpgcheck=0", "upgrade", "branespace", ok=False
@@ -200,7 +209,10 @@ def rehearse(variant):
         assert version("branespace") == version(HELPER) == "0.1.0-2"
         assert PENDING.is_file() and receipts() == before
         previous = PENDING.read_bytes()
-        selection.write_bytes(selection.read_bytes().replace(b"centos/10", b"rhel/10"))
+        other_scope = b"rhel/10.3" if scope == "centos/10" else b"centos/10"
+        original_selection = selection.read_bytes()
+        assert json.loads(original_selection)["linux_distribution"] == scope
+        selection.write_bytes(original_selection.replace(scope.encode(), other_scope))
         denied = dnf("reinstall", "branespace", ok=False)
         assert "invalid installed channel selection" in denied
         assert PENDING.read_bytes() == previous and receipts() == before
@@ -243,8 +255,11 @@ def rehearse(variant):
                 f"[main]\nreposdir={ROOT}/repos\ncachedir={ROOT}/cache\ninstall_weak_deps=0\n"
             )
             for invalid in (
-                original_selection.replace(b"centos/10", b"rhel/10"),
-                b'{"linux_distribution":"centos/10",' + original_selection.lstrip()[1:],
+                original_selection.replace(scope.encode(), b"rhel/10"),
+                b'{"linux_distribution":"'
+                + scope.encode()
+                + b'",'
+                + original_selection.lstrip()[1:],
             ):
                 selection.write_bytes(invalid)
                 assert "Unsupported Branespace package distribution" in reviewed(False)

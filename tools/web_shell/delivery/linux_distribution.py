@@ -87,10 +87,14 @@ def write_distribution(
         }
         if configuration["channel"] == "production":
             scope = linux_update_distribution.host_distribution()
-            if scope in linux_update_distribution.DISTRIBUTIONS[OWNERS[package_format]]:
+            if linux_update_distribution.supports(
+                OWNERS[package_format], scope, value["architecture"]
+            ):
                 value["linux_distribution"] = scope
             elif package_format == "deb":
                 raise ValueError("Unsupported native APT distribution")
+            elif scope is not None and scope.partition("/")[0] in {"centos", "rhel"}:
+                raise ValueError("Unsupported native enterprise RPM distribution or architecture")
     except KeyError, TypeError, ValueError, OSError, DesktopServiceError:
         raise ReleaseValidationError("The selected Linux distribution inputs are invalid") from None
     # No-clobber and idempotent for identical inputs. Any incomplete preparation

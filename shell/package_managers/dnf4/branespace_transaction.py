@@ -4,6 +4,7 @@ import ctypes
 import hashlib
 import json
 import os
+import platform
 import sqlite3
 import stat
 import uuid
@@ -177,7 +178,21 @@ def selected(p, channel):
     return os.fsencode(p.localPkg()), bytes(digest).hex()
 
 
-def current_channel(p):
+def host_distribution():
+    release = platform.freedesktop_os_release()
+    scope = f"{release.get('ID')}/{release.get('VERSION_ID')}"
+    machine = os.uname().machine
+    require(
+        scope == "centos/10"
+        and machine in {"aarch64", "x86_64"}
+        or scope == "rhel/10.3"
+        and machine == "x86_64",
+        "unsupported native DNF4 distribution or architecture",
+    )
+    return scope
+
+
+def current_channel(p, scope):
     selection = APPLICATION / "distribution.json"
     if exists(APPLICATION):
         ancestry(APPLICATION)
@@ -186,7 +201,9 @@ def current_channel(p):
             require(
                 record["schema"] == "branespace.application_distribution.v1"
                 and record["platform"] == "linux"
-                and record["linux_distribution"] == "centos/10"
+                and record["linux_distribution"] == scope
+                and record["architecture"]
+                == ("arm64" if os.uname().machine == "aarch64" else "x86_64")
                 and record["installation_owner"] == "dnf"
                 and record["channel"] == "production",
                 "invalid installed channel selection",
@@ -222,7 +239,7 @@ class Native:
         pointer = ctypes.c_void_p
         chars = ctypes.c_char_p
         for name, arguments, result in (
-            ("begin", [chars] * 6 + [ctypes.c_uint, chars], pointer),
+            ("begin_for_distribution", [chars] * 7 + [ctypes.c_uint, chars], pointer),
             ("complete", [pointer, pointer, chars], ctypes.c_int),
             ("close", [pointer], None),
             ("lock", [], pointer),
@@ -320,12 +337,13 @@ class BranespaceTransaction(dnf.Plugin):
         outgoing = [i.pkg for i in app if i.action in OUTGOING]
         require(len(incoming) <= 1 and len(outgoing) <= 1, "ambiguous Branespace transaction")
         p = (incoming or outgoing)[0]
+        scope = host_distribution()
         self.version = identity(p)[1:]
         helper_in = [i.pkg for i in target if i.pkg.name == HELPER and i.action in INCOMING]
         require(len(helper_in) <= 1 and (not helper_in or incoming), "ambiguous helper transaction")
         package, digest = None, None
         if incoming:
-            channel = current_channel(p)
+            channel = current_channel(p, scope)
             package, digest = selected(p, channel)
             if helper_in:
                 require(
@@ -348,7 +366,7 @@ class BranespaceTransaction(dnf.Plugin):
                 "installed helper differs from removal selection",
             )
             if exists(APPLICATION):
-                current_channel(p)
+                current_channel(p, scope)
         self.selection = sorted((*identity(i.pkg), i.action) for i in items)
         require(0 < len(self.selection) <= 100000, "unbounded DNF selection")
         with closing(history_db()) as db:
@@ -368,13 +386,14 @@ class BranespaceTransaction(dnf.Plugin):
             self.cleanup = None
             return
         error = ctypes.create_string_buffer(512)
-        self.handle = self.native.begin(
+        self.handle = self.native.begin_for_distribution(
             self.operation.encode(),
             package,
             digest.encode() if digest else None,
             p.v.encode(),
             p.r.encode(),
             p.arch.encode(),
+            scope.encode(),
             int(p.e or 0),
             error,
         )

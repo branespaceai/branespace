@@ -938,12 +938,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   script initializes the consumer registry only on first install; the update
   coordinator owns existing registrations. Disposable installed-hook tests do not
   qualify releases, other DNF versions or running services.
-  On the protected production `centos/10` distribution, DNF4 uses the
-  separately signed `branespace-dnf4-transaction` RPM, pinned to the
+  On `centos/10` for arm64 and x86_64 and `rhel/10.3` for x86_64, the
+  protected production DNF4 route uses the separately signed `branespace-dnf4-transaction` RPM, pinned to the
   application's version, release and architecture. Its distro Python module,
   checked-hash interpreter caches and native library are fixed package files.
-  The adapter admits a signed repository selection before the existing native
-  coordinator contacts ordinary accounts. DNF4 releases its writer lock and
+  The adapter checks the host distribution and architecture against the
+  installed selection and the selected, signed update candidate before the
+  existing native coordinator contacts ordinary accounts. DNF4 releases its writer lock and
   unloads erased plugins before its post-transaction callback. The helper
   therefore survives application removal and must reacquire DNF and RPM
   custody, verify the exact successful native history, current RPM generation

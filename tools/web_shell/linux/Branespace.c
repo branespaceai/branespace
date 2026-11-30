@@ -196,7 +196,7 @@ static int reviewed_package_update(int argc, char **argv, const char *applicatio
         char *install[] = {"/usr/bin/apt-get", "--yes", "--only-upgrade", "--no-remove", "install", package, NULL};
         if (update_manager(install, environment)) return 75;
     } else {
-        int dnf4 = brane_distribution_dnf4(distribution);
+        int dnf4 = brane_distribution_dnf4(distribution, NULL, NULL);
         update_require(dnf4 >= 0, "Unsupported Branespace package distribution. Inspect the installed selection.");
         if (dnf4) {
             update_protected_path("/usr/bin/dnf-3", 0);

@@ -148,7 +148,7 @@ def native_coordinates(app: Path, package_format: str, facts: dict) -> PackageCo
     if package_format == "rpm":
         dnf4.select_distribution(facts)
         if dnf4.selected(facts):
-            dnf4.require_application(app)
+            dnf4.require_application(app, facts["dnf_distribution"])
     return identity
 
 

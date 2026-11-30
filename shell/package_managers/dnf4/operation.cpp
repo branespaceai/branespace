@@ -11,6 +11,7 @@ extern "C" {
 #include "../../../tools/web_shell/package_retirement/recovery_database.h"
 }
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <optional>
 
@@ -50,12 +51,12 @@ void error_text(char *output, const char *detail) {
 
 // The distro DNF in-process plugin supplies bounded native values. An opaque
 // instance belongs only to that manager process and is never persisted.
-extern "C" void *brane_dnf4_begin(const char *operation, const char *package, const char *digest,
-        const char *version, const char *release, const char *arch, unsigned epoch, char *error) noexcept {
+extern "C" void *brane_dnf4_begin_for_distribution(const char *operation, const char *package, const char *digest,
+        const char *version, const char *release, const char *arch, const char *scope, unsigned epoch, char *error) noexcept {
     try {
         root();
         auto handle = std::make_unique<Operation>();
-        require(operation && version && release && arch, "DNF4 coordinates are incomplete");
+        require(operation && version && release && arch && scope, "DNF4 coordinates are incomplete");
         const auto coordinates = "branespace-" + std::to_string(epoch) + ":" + version + "-" + release + "." + arch;
         require(branespace_package_removal_request_valid(application.c_str(), "dnf", coordinates.c_str(), operation),
             "DNF4 operation or package coordinates are invalid");
@@ -86,8 +87,9 @@ extern "C" void *brane_dnf4_begin(const char *operation, const char *package, co
             auto &candidate = *handle->staged;
             char distribution[65537];
             require(branespace_removal_read((candidate.application / "distribution.json").c_str(),
-                0644, distribution, sizeof(distribution)) && brane_distribution_dnf4(distribution) == 1,
-                "Selected package does not belong to the protected CentOS 10 DNF4 distribution");
+                0644, distribution, sizeof(distribution)) &&
+                brane_distribution_dnf4(distribution, scope, !std::strcmp(arch, "aarch64") ? "arm64" : arch) == 1,
+                "Selected package does not match the host DNF4 distribution and architecture");
             const auto evr = (epoch ? std::to_string(epoch) + ":" : "") + version + "-" + release;
             require_reviewed_candidate(application, candidate.application, "dnf", "branespace", evr, digest);
             if (pending) {

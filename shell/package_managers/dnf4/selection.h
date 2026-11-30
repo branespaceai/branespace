@@ -28,11 +28,12 @@ static inline int brane_distribution_equal(const char *p, size_t length, const c
     return strlen(value) == length && !memcmp(p, value, length);
 }
 
-/* -1 invalid/unrecognized, 0 legacy generic, 1 production CentOS 10 DNF4. */
-static inline int brane_distribution_dnf4(const char *p) {
-    const char *const keys[] = {"linux_distribution", "channel", "installation_owner", "platform"};
-    const char *const expected[] = {"centos/10", "production", "dnf", "linux"};
+/* -1 invalid/unrecognized, 0 legacy generic, 1 supported native DNF4 selection. */
+static inline int brane_distribution_dnf4(const char *p, const char *scope, const char *architecture) {
+    const char *const keys[] = {"linux_distribution", "channel", "installation_owner", "platform", "architecture"};
+    const char *const expected[] = {scope, "production", "dnf", "linux", architecture};
     unsigned present = 0, matching = 0;
+    int rhel = 0, x86 = 0;
     p = brane_distribution_space(p);
     if (*p++ != '{') return -1;
     p = brane_distribution_space(p);
@@ -56,7 +57,14 @@ static inline int brane_distribution_dnf4(const char *p) {
             unsigned bit = 1U << i;
             if (present & bit || !value) return -1;
             present |= bit;
-            if (brane_distribution_equal(value, value_len, expected[i])) matching |= bit;
+            if (i == 0) {
+                rhel = brane_distribution_equal(value, value_len, "rhel/10.3");
+                if (!rhel && !brane_distribution_equal(value, value_len, "centos/10")) continue;
+            } else if (i == 4) {
+                x86 = brane_distribution_equal(value, value_len, "x86_64");
+                if (!x86 && !brane_distribution_equal(value, value_len, "arm64")) continue;
+            }
+            if (!expected[i] || brane_distribution_equal(value, value_len, expected[i])) matching |= bit;
         }
         p = brane_distribution_space(p);
         if (*p == '}') break;
@@ -65,6 +73,6 @@ static inline int brane_distribution_dnf4(const char *p) {
     }
     if (*brane_distribution_space(p + 1)) return -1;
     if (!(present & 1)) return 0;
-    return matching == 15 ? 1 : -1;
+    return matching == 31 && (!rhel || x86) ? 1 : -1;
 }
 #endif

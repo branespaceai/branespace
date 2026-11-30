@@ -301,21 +301,27 @@ class UpdateSelectionTests(unittest.TestCase):
                     )
 
     def test_scoped_linux_offer_requires_exact_distro_index_owner_and_content_path(self):
-        host = RuntimeHost(
-            "linux", "6.1.0", "arm64", "CPython", "3.14.0", "glibc", "2.39", None, 255
+        choices = (
+            ("apt", "ubuntu/24.04", "pool", "deb", "arm64"),
+            ("dnf", "centos/10", "packages", "rpm", "arm64"),
+            ("dnf", "rhel/10.3", "packages", "rpm", "x86_64"),
         )
-        choices = (("apt", "ubuntu/24.04", "pool", "deb"), ("dnf", "centos/10", "packages", "rpm"))
-        for owner, scope, directory, suffix in choices:
+        for owner, scope, directory, suffix, arch in choices:
+            host = RuntimeHost(
+                "linux", "6.1.0", arch, "CPython", "3.14.0", "glibc", "2.39", None, 255
+            )
             selected = updates.replace(
                 self.distribution,
                 channel="production",
                 platform="linux",
+                architecture=arch,
                 installation_owner=owner,
                 linux_distribution=scope,
             )
             candidate = release()
             candidate.update(installation_owner=owner, package_version="1.1.0-1")
             profile = candidate["support_profile"]
+            profile["architecture"] = arch
             profile["operating_system"] = {
                 "name": "linux",
                 "versions": {"minimum": "5.4", "maximum_exclusive": "7.0"},
@@ -323,11 +329,14 @@ class UpdateSelectionTests(unittest.TestCase):
             }
             profile["browser"]["name"] = "chrome"
             profile["service"] = {"manager": "systemd", "scope": "user-login", "minimum": 252}
-            path = (
-                f"/downloads/linux/production/{owner}/{scope}/arm64/{directory}/{'b' * 64}.{suffix}"
-            )
+            path = f"/downloads/linux/production/{owner}/{scope}/{arch}/{directory}/{'b' * 64}.{suffix}"
             candidate["delivery"]["path"] = path
-            fields = {"channel": "production", "platform": "linux", "linux_distribution": scope}
+            fields = {
+                "channel": "production",
+                "platform": "linux",
+                "linux_distribution": scope,
+                "architecture": arch,
+            }
             with self.subTest(scope=scope):
                 self.assertEqual(
                     updates.select_candidate(index(candidate, **fields), selected, host), candidate
@@ -335,7 +344,7 @@ class UpdateSelectionTests(unittest.TestCase):
                 for invalid in (
                     path.replace(scope, "ubuntu/26.04"),
                     path.replace("b" * 64, "c" * 64),
-                    path.replace("/arm64/", "/x86_64/"),
+                    path.replace(f"/{arch}/", "/x86_64/" if arch == "arm64" else "/arm64/"),
                     path.replace("production", "staging"),
                 ):
                     candidate["delivery"]["path"] = invalid
