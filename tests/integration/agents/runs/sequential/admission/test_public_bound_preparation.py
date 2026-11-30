@@ -5,7 +5,7 @@ import threading
 import unittest
 from contextlib import closing, nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import branespace.app.services.agents.runs.sequential.callbacks.model.facts as model_facts
 import branespace.app.services.agents.runs.sequential.execution.foreground.execution as foreground
@@ -80,6 +80,38 @@ _HANDLER_SOURCE = (
 
 
 class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
+    def test_bound_finalization_rejects_a_foreign_mount_before_reading_it(self) -> None:
+        foreign_mount = Mock(spec_set=["loading_result_for_host"])
+        foreign_mount.loading_result_for_host.return_value = None
+        preparation_type = memory_bound_preparation._SequentialBoundMemoryPreparation
+        finalize = preparation_type.finalize_initial_owner
+
+        def finish_with_foreign_mount(preparation, **inputs):
+            return finalize(preparation, **(inputs | {"mounted_runtime": foreign_mount}))
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary), handler_source=_HANDLER_SOURCE, memory_mode="bound"
+            ) as fixture,
+            patch.object(
+                preparation_type,
+                "finalize_initial_owner",
+                autospec=True,
+                side_effect=finish_with_foreign_mount,
+            ) as finish,
+            patch.object(
+                memory_bound_preparation, "_grant_sequential_memory_profile_pair_authority"
+            ) as grant,
+        ):
+            result = _prepare_bound(fixture)
+            self.assertIs(result.state, SequentialRunInitialChallengePreparationState.UNAVAILABLE)
+            self.assertIsNone(result.prepared)
+            finish.assert_called_once()
+            foreign_mount.loading_result_for_host.assert_not_called()
+            grant.assert_not_called()
+            _assert_memory_fence_released(self, fixture)
+
     def test_bound_foreground_runs_recall_model_observe_with_one_borrowed_vault(
         self,
     ) -> None:

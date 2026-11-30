@@ -7,6 +7,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.architecture.computer.mounted_observations import (
+    OBSERVATION_OWNERS,
+    unreviewed_host_reads,
+)
 from tests.support.architecture.import_references import (
     import_references,
     import_references_with_package_context,
@@ -109,24 +113,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             relative_path = path.relative_to(PACKAGE_ROOT)
             if relative_path in allowed_paths:
                 continue
-            offenders.extend(
-                text_symbol_references(
-                    path,
-                    (
-                        "_MountedPluginRuntimeHostIdentity",
-                        "_matches_host_identity",
-                    )
-                    + (
-                        ()
-                        if relative_path in loading_result_paths
-                        else ("loading_result_for_host",)
-                    ),
-                )
-            )
+            forbidden = ["_MountedPluginRuntimeHostIdentity", "_matches_host_identity"]
+            owners = OBSERVATION_OWNERS.get(relative_path.as_posix())
+            if owners is not None:
+                forbidden.append("_host_identity")
+                offenders.extend(unreviewed_host_reads(path, owners))
+            elif relative_path not in loading_result_paths:
+                forbidden.append("loading_result_for_host")
+            offenders.extend(text_symbol_references(path, forbidden))
 
         self.assertEqual(offenders, [])
 
     def test_runtime_observation_catalog_does_not_admit_raw_identity_access(self) -> None:
+        for owner_path in OBSERVATION_OWNERS:
+            self.assertTrue((PACKAGE_ROOT / owner_path).is_file(), owner_path)
+        checked_owner = "app/services/agents/tools/native/compatibility_checks.py"
+        def_observer = "def check_native_tool_compatibility():\n    return "
+        direct_read = "mounted.loading_result_for_host(app_home=home, source_roots=roots)"
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             for relative_path, source, admitted in (
@@ -153,6 +156,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     False,
                 ),
                 ("app/services/unadmitted.py", "loading_result_for_host", False),
+                (checked_owner, def_observer + direct_read, True),
+                (checked_owner, "def another_reader():\n    return " + direct_read, False),
+                (
+                    checked_owner,
+                    f"def check_native_tool_compatibility(result={direct_read}): pass",
+                    False,
+                ),
+                (checked_owner, def_observer + "mounted.loading_result_for_host", False),
+                (checked_owner, def_observer + "mounted.loading_result_for_host(**kwargs)", False),
+                (
+                    checked_owner,
+                    def_observer + "getattr(mounted, 'loading_result_for_host')",
+                    False,
+                ),
+                (checked_owner, def_observer + "mounted._host_identity", False),
+                (checked_owner, def_observer + "mounted._matches_host_identity", False),
+                (
+                    "app/services/agents/runs/sequential/memory/preparation/bound_preparation.py",
+                    def_observer + direct_read,
+                    False,
+                ),
             ):
                 path = root / relative_path
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,36 +193,50 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                             self.test_mounted_runtime_host_identity_is_confined_to_explicit_host_custody()
 
 
-class MountedComputerResourcesArchitectureTests(unittest.TestCase):
-    def test_verified_snapshot_importer_is_runtime_owned_and_feature_neutral(self) -> None:
-        importer_path = PACKAGE_ROOT / "app" / "runtime" / "plugins/snapshot_imports.py"
-        cache_path = importer_path.with_name("code_cache.py")
-        branespace_imports = {
-            reference.module_name
-            for reference in import_references_with_package_context(importer_path, PACKAGE_ROOT)
-            if reference.module_name.startswith("branespace.")
+class _CheckedImports(unittest.TestCase):
+    def other_branespace_imports(self, path: Path, exact_members: tuple[str, ...]) -> set[str]:
+        """Require the named from-imports, then report every other product dependency."""
+        if exact_members:
+            imports = {
+                ref.module_name
+                for ref in import_references_with_package_context(path, PACKAGE_ROOT)
+            }
+            self.assertLessEqual(set(exact_members), imports, path.name)
+        return {
+            ref.module_name
+            for ref in import_references_with_package_context(
+                path, PACKAGE_ROOT, allowed_from_imports=exact_members
+            )
+            if ref.module_name.startswith("branespace.")
         }
 
-        # ADR-118's verified snapshot compiler may reuse immutable compiled code;
-        # the cache has no Branespace dependency, live module or provider owner.
-        allowed_modules = (
-            "branespace.app.runtime.plugins.artifacts",
-            "branespace.app.runtime.plugins.code_cache",
-        )
-        self.assertTrue(branespace_imports)
-        self.assertTrue(
-            all(
-                imports_forbidden_prefix(imported, allowed_modules)
-                for imported in branespace_imports
-            )
-        )
-        self.assertFalse(
-            any(
-                reference.module_name.startswith("branespace.")
-                for reference in import_references_with_package_context(cache_path, PACKAGE_ROOT)
-            )
-        )
-        source = importer_path.read_text(encoding="utf-8") + cache_path.read_text(encoding="utf-8")
+
+class MountedComputerResourcesArchitectureTests(_CheckedImports):
+    def test_verified_snapshot_importer_is_runtime_owned_and_feature_neutral(self) -> None:
+        importer_path = PACKAGE_ROOT / "app" / "runtime" / "plugins/snapshot_imports.py"
+        # ADR-016/118: runtime owns the release-private module namespace and
+        # reads its resources from the same verified snapshot as the code.
+        runtime = "branespace.app.runtime.plugins."
+        imports_by_path = {
+            importer_path: (
+                runtime + "artifacts.PluginRuntimeArtifactSnapshot",
+                runtime + "code_cache.compile_snapshot_module",
+                runtime + "private_modules.PrivateRuntimeModule",
+                runtime + "private_modules.PrivateRuntimeModules",
+                runtime + "private_modules.private_snapshot_owner",
+            ),
+            importer_path.with_name("private_modules.py"): (
+                runtime + "code_cache.compile_snapshot_module",
+                runtime + "snapshot_resources.SnapshotResourcePath",
+                runtime + "snapshot_resources.SnapshotResourceReader",
+            ),
+            importer_path.with_name("code_cache.py"): (),
+            importer_path.with_name("snapshot_resources.py"): (),
+        }
+        for path, members in imports_by_path.items():
+            with self.subTest(path=path.name):
+                self.assertEqual(self.other_branespace_imports(path, members), set())
+        source = "\n".join(path.read_text(encoding="utf-8") for path in imports_by_path)
         for forbidden in (
             "computer.execute",
             "ComputerSupervisor",
@@ -288,7 +326,23 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             mount_path.with_name("computer_resource_identity.py"),
             mount_path.with_name("computer_stop_evidence.py"),
         )
-        self.assertEqual(len(mount_paths), 5)
+        # The catalog projects retained selection ownership and inspection;
+        # importing a sibling module must not admit the entire computer package.
+        catalog_path = mount_path.with_name("computer_catalog_metadata.py")
+        catalog_module = (
+            "branespace.app.services.extensions.runtime.computer.computer_catalog_metadata"
+        )
+        resource_domain = "branespace.kernel.domain.computer.resources."
+        self.assertEqual(
+            self.other_branespace_imports(
+                catalog_path,
+                (
+                    resource_domain + "resource_descriptors.inspect_computer_resource",
+                    resource_domain + "resource_selections.revalidate_computer_selection_id",
+                ),
+            ),
+            set(),
+        )
         allowed_prefixes = (
             "branespace.app.runtime.computer.host",
             "branespace.app.runtime.computer.supervisor",
@@ -311,20 +365,24 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             "branespace.kernel.domain.computer.resources.resource_selections",
         )
         branespace_imports = {
-            reference.module_name
-            for mount_path in mount_paths
-            for reference in import_references_with_package_context(mount_path, PACKAGE_ROOT)
-            if reference.module_name.startswith("branespace.")
+            name
+            for path in mount_paths
+            for name in self.other_branespace_imports(
+                path, (catalog_module,) if path.name == "computer_mount_state.py" else ()
+            )
         }
 
-        for imported in branespace_imports:
-            self.assertTrue(
-                any(
-                    imported == prefix or imported.startswith(f"{prefix}.")
-                    for prefix in allowed_prefixes
-                )
-            )
-        source = "".join(path.read_text(encoding="utf-8") for path in mount_paths)
+        self.assertEqual(
+            {
+                name
+                for name in branespace_imports
+                if not imports_forbidden_prefix(name, allowed_prefixes)
+            },
+            set(),
+        )
+        source = "\n".join(
+            path.read_text(encoding="utf-8") for path in (*mount_paths, catalog_path)
+        )
         for forbidden in (
             "load_plugin_runtime_providers",
             "PluginRuntimeLoadingResult",
@@ -565,7 +623,7 @@ class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestC
                 self.assertNotIn(forbidden, source)
 
 
-class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.TestCase):
+class DirectSupervisedComputerExecutionPersistenceArchitectureTests(_CheckedImports):
     def test_persistence_port_accepts_only_closed_durable_record_types(self) -> None:
         port_path = PACKAGE_ROOT / "kernel" / "ports" / "computer" / "computer_executions.py"
         tree = ast.parse(port_path.read_text(encoding="utf-8"))
@@ -597,11 +655,36 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             "branespace.kernel.domain.computer.executions.supervised_challenges",
             "branespace.kernel.ports.substrate.transactions",
         )
-        branespace_imports = {
-            reference.module_name
-            for reference in import_references(port_path)
-            if reference.module_name.startswith("branespace.")
-        }
+        # ADR-122/123 share the physical lock. A reader may exclude only the
+        # exact delegated durable T1 record. The direct write port stays separate.
+        delegated_type = "SequentialRunComputerOperationRecord"
+        delegated_module = (
+            "branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions"
+        )
+        branespace_imports = self.other_branespace_imports(
+            port_path, (f"{delegated_module}.{delegated_type}",)
+        )
+        reader = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "ComputerQuarantineReader"
+        )
+        query = next(
+            node
+            for node in reader.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name
+            == "list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation"
+        )
+        self.assertEqual(ast.unparse(query.args), f"self, *, operation: {delegated_type}")
+        self.assertEqual(
+            [
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Name) and node.id == delegated_type
+            ],
+            [query.args.kwonlyargs[0].annotation],
+        )
         self.assertTrue(set(allowed_roots) <= branespace_imports)
         self.assertEqual(
             {
@@ -626,11 +709,45 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
         )
         adapter_paths = tuple(adapter_root / name for name in adapter_names)
         trees = tuple(ast.parse(path.read_text(encoding="utf-8")) for path in adapter_paths)
+        # ADR-175: these are adapter-owned canonical inventory/transaction
+        # helpers. Neither an entire common package nor a native connection
+        # dependency is made generally available to the evidence readers.
+        adapter = "branespace.data_layer.sqlite.computer_executions."
+        common = "branespace.data_layer.common."
+        members_by_path = {
+            "store.py": (
+                adapter + "evidence",
+                adapter + "evidence_rows",
+                adapter + "records",
+                adapter + "shared_quarantine_evidence",
+                common + "agent_custody.graph_sets.observations.read_canonical_inventory",
+                common + "transactions.canonical_commands.capture_command_implementations",
+                common + "transactions.observations.graph_reader_implementations",
+            ),
+            "challenge_coordination.py": (
+                "branespace.data_layer.sqlite.transactions.native.native_sqlite_connection",
+            ),
+        }
+        # The exact native accessor is used only as a type witness. The lease
+        # facade still owns every SQL operation and its transaction checks.
+        coordination = ast.parse(
+            (adapter_root / "challenge_coordination.py").read_text(encoding="utf-8")
+        )
+        type_guard = ast.parse(
+            "type(native_sqlite_connection(connection)) is not sqlite3.Connection", mode="eval"
+        ).body
+        self.assertEqual(sum(ast.compare(node, type_guard) for node in ast.walk(coordination)), 1)
+        self.assertEqual(
+            sum(
+                isinstance(node, ast.Name) and node.id == "native_sqlite_connection"
+                for node in ast.walk(coordination)
+            ),
+            1,
+        )
         branespace_imports = {
-            reference.module_name
+            name
             for path in adapter_paths
-            for reference in import_references(path)
-            if reference.module_name.startswith("branespace.")
+            for name in self.other_branespace_imports(path, members_by_path.get(path.name, ()))
         }
         allowed_modules = {
             "branespace.data_layer.sqlite.agents.challenges.records",
@@ -663,8 +780,13 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
         }
         allowed_prefixes = tuple(allowed_modules)
         self.assertTrue(allowed_modules <= branespace_imports)
-        self.assertTrue(
-            all(imports_forbidden_prefix(name, allowed_prefixes) for name in branespace_imports)
+        self.assertEqual(
+            {
+                name
+                for name in branespace_imports
+                if not imports_forbidden_prefix(name, allowed_prefixes)
+            },
+            set(),
         )
         fact_imports = {
             alias.name

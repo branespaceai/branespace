@@ -18,6 +18,9 @@ from branespace.app.services.agents.runs.sequential.construction.memory.preparat
     _publish_response_construction_memory_preparation_from_source,
     _SequentialResponseConstructionMemoryPreparationHandoff,
 )
+from branespace.app.services.agents.runs.sequential.execution.host.custody import (
+    _sequential_exact_host_loading_result,
+)
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -264,9 +267,11 @@ class _SequentialBoundMemoryPreparation:
         elif remote is not None:
             raise RuntimeError
         try:
-            authority_runtime = mounted_runtime.loading_result_for_host(
-                app_home=app_home, source_roots=source_roots
+            authority_runtime = _sequential_exact_host_loading_result(
+                mounted_runtime=mounted_runtime, app_home=app_home, source_roots=source_roots
             )
+            if authority_runtime is None:
+                raise RuntimeError
             recall_plan = self._recall_admitted.plan
             observe_plan = self._observe_admitted.plan
             from branespace.app.services.extensions.runtime.mounted.observations import (
@@ -430,9 +435,11 @@ class _SequentialBoundMemoryPreparation:
             raise RuntimeError
         owner: SequentialResponseConstructionBoundMemoryInitialOwner | None = None
         try:
-            authority_runtime = mounted_runtime.loading_result_for_host(
-                app_home=app_home, source_roots=source_roots
+            authority_runtime = _sequential_exact_host_loading_result(
+                mounted_runtime=mounted_runtime, app_home=app_home, source_roots=source_roots
             )
+            if authority_runtime is None:
+                raise RuntimeError
             recall_plan = self._recall_admitted.plan
             observe_plan = self._observe_admitted.plan
             execution_identity = self._own(
