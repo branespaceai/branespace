@@ -44,3 +44,13 @@ if test -d python; then py=python/bin/python3.14; else py=runtime/bin/python3.14
 if test -f /mnt/braneq/product.tar; then
     /bin/bash /mnt/braneq/product.sh </mnt/braneq/product.tar
 fi
+
+if test -f /mnt/braneq/core.tgz; then
+    echo '377930240c80185c83a7560b3b52f58fefccb2320c2e52c1a3b9a1ad29073d07  /mnt/braneq/candidate.tgz' | sha256sum -c -
+    echo '413141a39a912587b09f89f1395097a4a24cf4b38f2361dc1a4836b332a83b76  /mnt/braneq/owner.py' | sha256sum -c -
+    mkdir wheel
+    tar -xzf /mnt/braneq/core.tgz -C wheel
+    "$py" -I -B -m venv "$work/owner-venv"
+    "$work/owner-venv/bin/python" -I -B -m pip -q --disable-pip-version-check install --no-deps --no-index wheel/branespace-*.whl
+    "$work/owner-venv/bin/python" -I -B /mnt/braneq/owner.py /mnt/braneq/candidate.tgz
+fi

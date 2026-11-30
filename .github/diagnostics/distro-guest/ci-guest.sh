@@ -45,6 +45,10 @@ python -I -S -B .github/diagnostics/distro-guest/prepare-runtime.py "$stage/prep
 curl -fsSL --proto '=https' --max-time 60 https://mirror.stream.centos.org/10-stream/BaseOS/x86_64/os/Packages/kernel-core-6.12.0-284.el10.x86_64.rpm -o "$seed/kernel.rpm"
 curl -fsSL --proto '=https' --max-time 45 https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256 -o "$seed/key.asc"
 gpg --batch --show-keys --with-colons "$seed/key.asc" | grep -F '99DB70FAE1D7CE227FB6488205B555B38483C65D:'
+mkdir "$stage/wheels"
+python -I -B -m pip wheel --disable-pip-version-check --no-deps --wheel-dir "$stage/wheels" . >/dev/null
+tar -czf "$seed/core.tgz" -C "$stage/wheels" .
+cp .github/diagnostics/distro-guest/{candidate.tgz,owner.py} "$seed/"
 genisoimage -quiet -volid cidata -joliet -rational-rock -o "$stage/seed.iso" "$seed"
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$stage/vars.fd"
 set +e
