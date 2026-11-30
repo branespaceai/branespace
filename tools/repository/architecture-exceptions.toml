@@ -19,7 +19,7 @@ review_by = 2026-12-15
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/fixtures/plugin_catalog/provider.ollama/ollama_provider/runtime.py"
-ceiling = 1035
+ceiling = 1071
 owner = "ADR-130/ADR-136"
 reason = "Retain the exact provenance-bound, test-only contextual image and bounded strict-UTF-8 text interoperability snapshot at the immutable external provider file boundary; splitting this Core copy would make it cease to mirror the independently released provider artifact. Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished."
 review_by = 2026-12-15
