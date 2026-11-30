@@ -9,7 +9,39 @@ on:
 permissions:
   contents: read
 jobs:
+  stage-input:
+    # GitHub requires repository write access even for a GET on this unpublished draft.
+    # This job checks out no sources; the GUI runs separately with read-only permissions.
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      feed-artifact: ${{ steps.retain.outputs.artifact-id }}
+    steps:
+      - name: Read the fixed private draft asset and verify its original bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          feed="$RUNNER_TEMP/rd-ubuntu-desktop-feed.tgz"
+          gh api "/repos/branespaceai/branespace/releases/assets/814791900" --header 'Accept: application/octet-stream' > "$feed"
+          test "$(stat -c %s "$feed")" = 220317083
+          printf '%s  %s\n' a7b8a1584cd2d7c2aa0b83cc14ada05beb4939a53b0c40e7b2a8c609083c84c4 "$feed" | sha256sum --strict -c -
+      - name: Retain the verified archive for the independent read-only guest job
+        id: retain
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fixed-ubuntu-desktop-feed
+          path: ${{ runner.temp }}/rd-ubuntu-desktop-feed.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
   whole-desktop:
+    needs: stage-input
+    permissions:
+      contents: read
     if: github.repository == 'branespaceai/branespace' && github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 18
@@ -22,17 +54,12 @@ jobs:
             .github/diagnostics/ubuntu-installed-package
             .github/diagnostics/ubuntu-desktop-guest
             .github/diagnostics/distro-guest
-      - name: Fetch and authenticate the single private test asset
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cfg=.github/diagnostics/ubuntu-graphical-product-guest/selected-feed.json
-          asset=$(jq -er '.assetId|select(type=="number" and .>0)' "$cfg")
-          digest=$(jq -er '.feedSha256|select(test("^[a-f0-9]{64}$"))' "$cfg")
-          feed="$RUNNER_TEMP/rd-ubuntu-desktop-feed.tgz"
-          gh api "/repos/branespaceai/branespace/releases/assets/$asset" --header 'Accept: application/octet-stream' > "$feed"
-          printf '%s  %s\n' "$digest" "$feed" | sha256sum --strict -c -
+      - name: Read the verified artifact from this workflow
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.stage-input.outputs.feed-artifact }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/native-feed
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         with:
           python-version: "3.14.8"
@@ -45,4 +72,6 @@ jobs:
           set -euo pipefail
           cfg=.github/diagnostics/ubuntu-graphical-product-guest/selected-feed.json
           digest=$(jq -er '.feedSha256' "$cfg")
-          bash .github/diagnostics/ubuntu-graphical-product-guest/runner.sh "$RUNNER_TEMP/rd-ubuntu-desktop-feed.tgz" "$digest"
+          feed=$(find "$RUNNER_TEMP/native-feed" -type f -name rd-ubuntu-desktop-feed.tgz)
+          test -f "$feed" && test "$(stat -c %s "$feed")" = 220317083
+          bash .github/diagnostics/ubuntu-graphical-product-guest/runner.sh "$feed" "$digest"
