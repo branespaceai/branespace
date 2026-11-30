@@ -13,6 +13,25 @@ import shlex
 from pathlib import Path
 from urllib.parse import urlsplit
 
+# This fixed program reads only ID and VERSION_ID from the installed distribution.
+OS_RELEASE_AWK = r"""# Read only the two os-release identifiers used to select an authenticated feed.
+/^(ID|VERSION_ID)=/ {
+    name = substr($0, 1, index($0, "=") - 1)
+    value = substr($0, index($0, "=") + 1)
+    quote = substr(value, 1, 1)
+    if (quote == "\"" || quote == sprintf("%c", 39)) {
+        if (length(value) < 2 || substr(value, length(value), 1) != quote) bad = 1
+        value = substr(value, 2, length(value) - 2)
+    }
+    if (value !~ /^[a-z0-9][a-z0-9._-]*$/ || name in values) bad = 1
+    values[name] = value
+}
+END {
+    if (bad || !("ID" in values) || !("VERSION_ID" in values)) exit 1
+    print values["ID"] "/" values["VERSION_ID"]
+}
+"""
+
 
 def render_installer(
     *,
@@ -91,14 +110,12 @@ def render_installer(
         "PACKAGE": package,
     }
     block = "\n".join(f"    readonly {key}={shlex.quote(value)}" for key, value in pins.items())
-    here = Path(__file__).parent
     return (
-        (here / "install_linux.sh")
+        Path(__file__)
+        .with_name("install_linux.sh")
         .read_text()
         .replace("    # RELEASE_PINS", block)
-        .replace(
-            "APT_OS_RELEASE_PARSER", shlex.quote((here / "linux_apt_distribution.awk").read_text())
-        )
+        .replace("APT_OS_RELEASE_PARSER", shlex.quote(OS_RELEASE_AWK))
     )
 
 

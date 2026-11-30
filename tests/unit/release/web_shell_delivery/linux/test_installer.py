@@ -1,9 +1,7 @@
 import subprocess
 import unittest
-from pathlib import Path
 
-from tools.web_shell.delivery import linux_installer
-from tools.web_shell.delivery.linux_installer import render_installer
+from tools.web_shell.delivery.linux_installer import OS_RELEASE_AWK, render_installer
 
 
 class LinuxInstallerPreparationTests(unittest.TestCase):
@@ -53,7 +51,6 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
                 self.assertIn("Specify --version 0.1.0rc1", result.stderr)
 
     def test_os_release_selects_only_literal_unambiguous_distribution_identifiers(self):
-        parser = Path(linux_installer.__file__).with_name("linux_apt_distribution.awk")
         for source, expected in (
             ('NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n', "ubuntu/24.04"),
             ("VERSION_ID='26.04'\nID=ubuntu\n", "ubuntu/26.04"),
@@ -66,7 +63,7 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 proc = subprocess.run(
-                    ["awk", "-f", str(parser)],
+                    ["awk", OS_RELEASE_AWK],
                     input=source,
                     text=True,
                     capture_output=True,
