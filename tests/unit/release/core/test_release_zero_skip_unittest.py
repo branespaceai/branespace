@@ -8,7 +8,10 @@ import venv
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.compatibility.compatibility_lock import load_acceptance_procedures
+from tools.compatibility.compatibility_lock import (
+    ACCEPTANCE_PROCEDURES_SOURCE_PATH,
+    load_acceptance_procedures,
+)
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.coordinates import render_command
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -85,6 +88,17 @@ class ReleaseZeroSkipUnittestTests(unittest.TestCase):
 
 
 class DirectGateCoordinatesTests(unittest.TestCase):
+    def test_current_plugin_migration_gate_resolves_each_test_target(self) -> None:
+        registry = load_acceptance_procedures(REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH)
+        command = registry["procedures"]["plugin_migration_matrix"]["command_template"].split()
+        targets = command[command.index("unittest") + 1 : -1]
+        self.assertTrue(targets)
+        loader = unittest.TestLoader()
+        for target in targets:
+            with self.subTest(target=target):
+                self.assertGreater(loader.loadTestsFromName(target).countTestCases(), 0)
+        self.assertEqual(loader.errors, [])
+
     def test_zero_skip_runner_has_one_exact_isolated_command_shape(self) -> None:
         placeholders = {
             "installed_python": "/qualified/installed-python",

@@ -105,7 +105,7 @@ ZERO_SKIP_CONTROL_TEMPLATES = {
     ),
     "http_control_matrix": (
         "{installed_python} -I -B tools/core_release/release_zero_skip_unittest.py "
-        "--expected-tests 12 "
+        "--expected-tests 14 "
         "tests.system.agents.runs.runtime.test_http_live_inspection "
         "tests.integration.agents.runs.sequential.http.test_routes "
         "tests.system.agents.runs.response_construction.test_public_http_runtime."
