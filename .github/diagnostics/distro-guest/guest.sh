@@ -46,8 +46,8 @@ if test -f /mnt/braneq/product.tar; then
 fi
 
 if test -f /mnt/braneq/core.tgz; then
-    echo '377930240c80185c83a7560b3b52f58fefccb2320c2e52c1a3b9a1ad29073d07  /mnt/braneq/candidate.tgz' | sha256sum -c -
-    echo '413141a39a912587b09f89f1395097a4a24cf4b38f2361dc1a4836b332a83b76  /mnt/braneq/owner.py' | sha256sum -c -
+    echo 'c333a975805a24a2b930a64b41e2b1409ed73fa2d0b7f7ac33258c7813d6f01b  /mnt/braneq/candidate.tgz' | sha256sum -c -
+    echo '30da37b5753a9bda43e4c47f2243ebf6e79f700adda29a933423262c67b4102a  /mnt/braneq/owner.py' | sha256sum -c -
     mkdir wheel
     tar -xzf /mnt/braneq/core.tgz -C wheel
     "$py" -I -B -m venv "$work/owner-venv"

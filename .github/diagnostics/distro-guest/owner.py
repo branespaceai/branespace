@@ -1,4 +1,4 @@
-"""Run the measured candidate on a privately provisioned whole CentOS Stream guest."""
+"""Run the measured candidate on a privately provisioned whole Linux guest."""
 
 import hashlib
 import inspect
@@ -18,7 +18,7 @@ actual = Path(inspect.getfile(resolve_local_linux_computer_host_facts)).resolve(
 if not actual.is_relative_to(Path(sysconfig.get_path("purelib")).resolve()):
     raise ValueError("the real worker must use the installed Core")
 archive = Path(sys.argv[1])
-if hashlib.sha256(archive.read_bytes()).hexdigest() != "377930240c80185c83a7560b3b52f58fefccb2320c2e52c1a3b9a1ad29073d07":
+if hashlib.sha256(archive.read_bytes()).hexdigest() != "c333a975805a24a2b930a64b41e2b1409ed73fa2d0b7f7ac33258c7813d6f01b":
     raise ValueError("candidate provider and tests differ from the authorized snapshot")
 with tempfile.TemporaryDirectory(prefix="brane-linux-") as directory:
     destination = Path(directory)
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="brane-linux-") as directory:
     if [name for name, _ in registration.calls] != ["provider", "resolver", "contract"]:
         raise ValueError("incomplete provider registration")
     suite = unittest.defaultTestLoader.discover(str(tests))
-    if suite.countTestCases() != 42:
+    if suite.countTestCases() != 43:
         raise ValueError("owner inventory changed")
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     print("GUEST_OWNER_RESULT=" + json.dumps({
@@ -58,5 +58,5 @@ with tempfile.TemporaryDirectory(prefix="brane-linux-") as directory:
         "skips": len(result.skipped), "expected_failures": len(result.expectedFailures),
         "unexpected_successes": len(result.unexpectedSuccesses),
     }), flush=True)
-    if result.testsRun != 42 or not result.wasSuccessful() or result.skipped or result.expectedFailures:
+    if result.testsRun != 43 or not result.wasSuccessful() or result.skipped or result.expectedFailures:
         raise SystemExit(1)

@@ -29,6 +29,10 @@ git archive --format=tar.gz --output="$seed/diag.tgz" HEAD -- branespace .github
 cp .github/diagnostics/ubuntu-desktop-guest/{ordinary.sh,guest.sh,user-data} "$seed/"
 cp .github/diagnostics/distro-guest/{meta-data,network-config} "$seed/"
 python -I -S -B .github/diagnostics/distro-guest/prepare-runtime.py "$stage/prep" "$seed/runtime.tgz"
+mkdir "$stage/wheels"
+python -I -B -m pip wheel --disable-pip-version-check --no-deps --wheel-dir "$stage/wheels" . >/dev/null
+tar -czf "$seed/core.tgz" -C "$stage/wheels" .
+cp .github/diagnostics/distro-guest/{candidate.tgz,owner.py} "$seed/"
 genisoimage -quiet -volid cidata -joliet -rational-rock -o "$stage/seed.iso" "$seed"
 set +e
 timeout -k 5 250 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 4096 -display none -vga virtio -no-reboot -nic none -monitor none -serial stdio \
