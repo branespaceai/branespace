@@ -3,6 +3,11 @@ set -euo pipefail
 exec 2>&1
 guestarch=$(uname -m)
 source /etc/os-release
+echo "BRANE_OS_RELEASE_BEGIN"
+grep -E '^(ID|NAME|VERSION_ID|PLATFORM_ID)=' /usr/lib/os-release
+stat -c 'BRANE_FILE_KIND %n %F uid=%u gid=%g mode=%a' /usr/lib/os-release /bin/sh "$(readlink -f /bin/sh)"
+echo "BRANE_SH_REAL $(readlink -f /bin/sh)"
+echo BRANE_OS_RELEASE_END
 test "$ID" = centos && test "$VERSION_ID" = 10
 test "$(ps -p 1 -o comm=)" = systemd
 kernel=$(uname -r)

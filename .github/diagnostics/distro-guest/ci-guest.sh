@@ -50,14 +50,16 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd "$stage/vars.fd"
 set +e
 ls -l /dev/kvm /usr/bin/qemu-system-x86_64
 timeout -k 5 270 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 2000 -nographic -no-reboot -nic none -monitor none -serial stdio \
+  -device virtio-serial-pci -chardev file,id=proof,path="$stage/proof.log" -device virtconsole,chardev=proof \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file="$stage/vars.fd" \
   -drive if=virtio,format=qcow2,file="$stage/guest.qcow2" \
   -drive if=virtio,format=raw,readonly=on,file="$stage/seed.iso" >"$stage/guest.log" 2>&1
 status=$?
 set -e
-tr -d '\r' <"$stage/guest.log" | sed -n '/BRANE_GUEST_OS /,$p' | tail -55
-if ! tr -d '\r' <"$stage/guest.log" | grep -Fx 'BRANE_GUEST_DONE 0' >/dev/null; then
+tr -d '\r' <"$stage/proof.log" | tail -85
+tr -d '\r' <"$stage/guest.log" | grep -Ea 'BRANE|Traceback|cannot|failed' | tail -16 || true
+if ! tr -d '\r' <"$stage/proof.log" | grep -F 'BRANE_GUEST_DONE 0' >/dev/null; then
     tail -40 "$stage/guest.log"
     sudo dmesg | grep -Ei 'apparmor|audit.*denied|kvm' | tail -8 || true
     exit 1

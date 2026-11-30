@@ -32,14 +32,15 @@ python -I -S -B .github/diagnostics/distro-guest/prepare-runtime.py "$stage/prep
 genisoimage -quiet -volid cidata -joliet -rock -o "$stage/seed.iso" "$seed"
 set +e
 timeout -k 5 250 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 4096 -display none -vga virtio -no-reboot -nic none -monitor none -serial stdio \
+  -device virtio-serial-pci -chardev file,id=proof,path="$stage/proof.log" -device virtconsole,chardev=proof \
   -kernel "$stage/vmlinuz" -initrd "$stage/initrd" \
   -append 'boot=casper noprompt noeject autoinstall ds=nocloud console=tty0 console=ttyS0,115200' \
   -drive media=cdrom,format=raw,readonly=on,file="$stage/desktop.iso" \
   -drive if=virtio,format=raw,readonly=on,file="$stage/seed.iso" >"$stage/desktop.log" 2>&1
 status=$?
 set -e
-tr -d '\r' <"$stage/desktop.log" | sed -n '/UBUNTU_DESKTOP_DISTRIBUTION /,$p' | tail -22
-if ! tr -d '\r' <"$stage/desktop.log" | grep -Fx 'BRANE_DESKTOP_GUEST_DONE 0' >/dev/null; then
+tr -d '\r' <"$stage/proof.log" | tail -45
+if ! tr -d '\r' <"$stage/proof.log" | grep -F 'BRANE_DESKTOP_GUEST_DONE 0' >/dev/null; then
     tail -70 "$stage/desktop.log" | cut -c1-400
     exit 1
 fi
