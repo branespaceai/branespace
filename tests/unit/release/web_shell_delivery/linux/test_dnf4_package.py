@@ -136,7 +136,9 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
                 "centos/10" if expected_scope == "rhel/10.3" else "rhel/10.3"
             )
             selection.write_text(json.dumps(foreign))
-            with self.assertRaisesRegex(ReleaseValidationError, f"{expected_scope} update feed"):
+            with self.assertRaisesRegex(
+                ReleaseValidationError, "configuration differs from the selected package"
+            ):
                 package.prepare(
                     app=self.app,
                     workspace=self.root / "foreign-distribution",
