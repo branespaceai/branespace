@@ -225,6 +225,19 @@ class FirstPartyProviderBoundaryArchitectureTests(unittest.TestCase):
             allowed_path.write_text(allowed_source, encoding="utf-8")
             offenders = provider_private_reference_offenders((forbidden_path,))
             allowed_offenders = provider_private_reference_offenders((allowed_path,))
+            from tests.support.architecture import provider_snapshot_references
+
+            layout = Path("tools/repository/layout_conventions.py")
+            layout_source = (provider_snapshot_references.PROJECT_ROOT / layout).read_text()
+            candidate = root / layout
+            candidate.parent.mkdir(parents=True)
+            with patch.object(provider_snapshot_references, "PROJECT_ROOT", root):
+                candidate.write_text(layout_source)
+                self.assertEqual(provider_private_reference_offenders((candidate,)), ())
+                candidate.write_text(
+                    layout_source + '\npath = "branespace_openai_http_transport.py"\n'
+                )
+                self.assertTrue(provider_private_reference_offenders((candidate,)))
 
         self.assertGreaterEqual(len(offenders), 4)
         self.assertEqual(allowed_offenders, ())

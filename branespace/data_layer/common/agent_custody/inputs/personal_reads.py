@@ -303,11 +303,14 @@ class PersonalInputReadAdapter:
 
     def original_claim_readers(self, store):
         """Only the adjacent native intake and exact command decoder share a result."""
-        base = "branespace.data_layer." + self.dialect + ".agents."
         package = "pending_inputs" if self.dialect == "sqlite" else "inputs"
         intake = "conversation_turns" if self.dialect == "sqlite" else "conversations"
-        expected, read, batch = import_module(base + package + ".commands")._CLAIM_COMMAND
-        guard, facts = import_module(base + intake + ".intake")._CLAIM_INTAKE
+        expected, read, batch = import_module(
+            f"branespace.data_layer.{self.dialect}.agents.{package}.commands"
+        )._CLAIM_COMMAND
+        guard, facts = import_module(
+            f"branespace.data_layer.{self.dialect}.agents.{intake}.intake"
+        )._CLAIM_INTAKE
         commands, intake = store._commands, store._intake
         return (
             type(commands) is expected

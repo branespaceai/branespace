@@ -112,16 +112,14 @@ def catalog_projection_write(store, participant, writers):
 
 def saved_binding_implementations(catalog, selection, connection, events, branes, relations):
     """Pin this finite native composition beside each adapter's graph readers."""
+    from . import catalog_bindings, selections
+
     classes = (catalog, events, branes, relations, selection, events, branes, relations, connection)
-    namespaces = tuple(dict.fromkeys(cls.__module__ for cls in classes)) + (
-        __name__,
-        "branespace.data_layer.common.agent_custody.graph_sets.selections",
-        "branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings",
-    )
+    owners = tuple(dict.fromkeys(modules[cls.__module__] for cls in classes))
     dependencies = tuple(
-        (vars(import_module(name)), key, value)
-        for name in namespaces
-        for key, value in vars(import_module(name)).items()
+        (vars(owner), key, value)
+        for owner in (*owners, modules[__name__], selections, catalog_bindings)
+        for key, value in vars(owner).items()
         if type(value) is FunctionType or key == "_LATEST_EVENT"
     )
     return graph_reader_implementations(*classes), dependencies
@@ -249,7 +247,7 @@ def read_public_saved_binding_facts(
     ):
         raise ValueError("Saved catalog facts belong to another storage owner.")
     phase.require_scope(scope)
-    catalog = import_module(type(store).__module__)
+    catalog = modules[readers[0][0].__module__]
     if dialect == "sqlite" and not (
         store._memo_eligible()
         and type(catalog.native_sqlite_connection(connection)) is catalog.sqlite3.Connection
@@ -257,7 +255,7 @@ def read_public_saved_binding_facts(
         and connection.text_factory is str
     ):
         return NotImplemented
-    connection_module = import_module(type(connections).__module__)
+    connection_module = modules[readers[8][0].__module__]
     with store._boundary():
         original = store.historical_observation_at(revision)
         value = original.record.payload

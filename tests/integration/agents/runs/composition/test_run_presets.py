@@ -50,6 +50,14 @@ ACTOR_ID = "local.node.operator"
 
 class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
     def test_model_preset_and_its_latest_event_share_one_read_and_preserve_orphans(self):
+        from branespace.data_layer.common.agent_custody.currentness.profiles import (
+            model_preset_visit,
+        )
+
+        class UnavailableAdapter:
+            __module__ = "unloaded_brane_test_adapter"
+
+        self.assertIsNone(model_preset_visit(UnavailableAdapter(), PRESET_ID, "sqlite"))
         with tempfile.TemporaryDirectory() as tmpdir:
             home = initialized_home(Path(tmpdir))
             create_agent_run_composition_preset(

@@ -1,7 +1,7 @@
 """Acquire one local transcript view, including its message graph, bytes and Context progress."""
 
 from collections import defaultdict
-from importlib import import_module
+from sys import modules
 
 from branespace.data_layer.common.agent_custody.context_journal import progress_reads
 from branespace.data_layer.common.agent_custody.currentness.invocation_private import (
@@ -217,13 +217,15 @@ def acquire_turn_view(
     with closed_fact_session(provider, history, components) as session:
         personal = session.personal_turns
         reader = personal._read_adapter
-        metadata = import_module(type(session.conversations).__module__)
+        metadata = modules.get(type(session.conversations).__module__)
+        configuration = (
+            vars(metadata).get("_PRIVATE_SESSION_READERS") if metadata is not None else None
+        )
         if (
             type(reader) is not PersonalTurnReadAdapter
             or not reader._inventory_program(personal, history)
-            or not private_session_readers_current(
-                session.conversations, metadata._PRIVATE_SESSION_READERS
-            )
+            or configuration is None
+            or not private_session_readers_current(session.conversations, configuration)
             or not current_message_content(session, session.structured_content, dialect=dialect)
             or progress_reads._eligible(
                 session,

@@ -525,10 +525,67 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "ProviderHandler",
             "provider_handlers",
         )
+        # ADR-071/159 resolves one registered model leaf for reviewed model checks.
+        # ADR-123 compares a previously sealed native tool with the same mounted snapshot.
+        # Neither owner calls a provider handler or elects another implementation.
+        handler_reads = {
+            Path("app/services/agents/tools/native/model_checks.py"): (
+                "model_check_route",
+                "runtime.provider_handlers",
+                {"callable(handler.handler)", "handler=route.handler"},
+                ("ProviderHandlerReference,", "handler: ProviderHandlerReference"),
+            ),
+            Path("app/services/agents/runs/sequential/execution/currentness/runtime.py"): (
+                "_inspect_sequential_native_tool_runtime_currentness",
+                "fresh.provider_handlers",
+                {"(resolved.handler, fresh.provider_handlers)"},
+                (),
+            ),
+        }
         offenders = []
 
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path in handler_reads:
+                source = path.read_text(encoding="utf-8")
+                tree = ast.parse(source)
+                function_name, expression, expected_uses, declarations = handler_reads[
+                    relative_path
+                ]
+                self.assertEqual(source.count("provider_handlers"), 1)
+                self.assertCountEqual(
+                    [line.strip() for line in source.splitlines() if "ProviderHandler" in line],
+                    declarations,
+                )
+                (owner,) = [
+                    node
+                    for node in tree.body
+                    if isinstance(node, ast.FunctionDef) and node.name == function_name
+                ]
+                parents = {
+                    child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+                }
+                reads = [
+                    node
+                    for node in parents
+                    if isinstance(node, ast.Attribute) and node.attr == "provider_handlers"
+                ]
+                self.assertEqual([ast.unparse(node) for node in reads], [expression])
+                self.assertIn(reads[0], set(ast.walk(owner)))
+                uses = [
+                    ast.unparse(parent)
+                    for node, parent in parents.items()
+                    if isinstance(node, ast.Attribute) and node.attr == "handler"
+                ]
+                self.assertCountEqual(uses, expected_uses)
+                for node, parent in parents.items():
+                    if (
+                        isinstance(node, ast.keyword)
+                        and ast.unparse(node) == "handler=route.handler"
+                    ):
+                        self.assertIsInstance(parent, ast.Call)
+                        self.assertEqual(ast.unparse(parent.func), "ModelMeasurementSession")
+                continue
             if relative_path.parts[: len(allowed_prefix)] == allowed_prefix:
                 continue
             if relative_path in allowed_paths:

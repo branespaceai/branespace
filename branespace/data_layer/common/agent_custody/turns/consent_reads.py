@@ -188,7 +188,7 @@ class ConsentReadAdapter:
             )
         for suffix in ("function_reads", "personal_reads", "private_owner", "candidates"):
             dependencies.add(
-                import_module("branespace.data_layer.common.agent_custody.turns." + suffix)
+                import_module(f"branespace.data_layer.common.agent_custody.turns.{suffix}")
             )
         self.functions = tuple(
             (module, name, value)
