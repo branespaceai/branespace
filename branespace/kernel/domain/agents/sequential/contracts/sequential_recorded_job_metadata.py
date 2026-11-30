@@ -319,31 +319,31 @@ _RECORDED_PROFILES = frozenset(
 # and its host-fixed runtime requirement are frozen per retained profile.
 _RECORDED_PROFILE_PACKAGES = {
     UNIFIED_FUNCTION_TOOLS_PROFILE: (
-        "sha256:a5d4528908c959b79323e39997bff8018e1eb19c5865e413a8855025d33fc7aa",
+        "sha256:fd56dd67b141da6ef5db2d3e92a3de10f1e157f7b029d7cdaca355fc46b100d7",
         "model.infer.contextual_tools.v4",
         "sha256:0ff1e7d108a70a4baff6fdd101a9b414a349a17c2fb835bf3b578f5afc28b185",
         "sha256:efd60a1b64ac30f6f163359b3cd121d8702f44d2aff6efd3f71483e80f3ccefe",
     ),
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: (
-        "sha256:b0674ce7bc57e2819e693d73493199dd8db38030076a64c677e78e826975c7fc",
+        "sha256:7eac9a53e3374088857ca1dd4617cc1828268f74a060af6020e529ce4fc47961",
         "model.infer.contextual_tools.v3",
         "sha256:a01c4d6cb891ce07fa2bf996c912d76832b580a9ffb710b216a865e5a06edc28",
         "sha256:3c1fdf23c50d95d891691f1a9ad36cf708bfbbd24d5bf6840a2d6befdf562aad",
     ),
     FUNCTION_TOOLS_PROFILE: (
-        "sha256:42d82807e8dec6946f7c96a89fde15ffd1a3251f959eb8d4b746cda820d896e5",
+        "sha256:81b0c6e90edbe69a63e44b3d820a97cf18eae6e99182112fdba76c4d940e0808",
         "model.infer.tools.v1",
         "sha256:51f863ff7ef23c0546abf6cd3f93819a2f17127be81246a84ad484fe7f1ddda9",
         "sha256:000bbf96727cd8f5873346199686114c3cff2b708eff58b95667aaec2cacc5bf",
     ),
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
-        "sha256:5998b02048cdac48d59957704f2f88b09f06fdd60e41e234fa397da8e0bc7ea2",
+        "sha256:395fd434d5c424215d0e9daaae357e3b0ac41998ae9e9d3f6d34084b93c9ad73",
         "model.infer.contextual_tools.v2",
         "sha256:70aba9ac0a17fec557b4f773d1e3c1ad4e1d9b1ae6b524ae514776131fce6934",
         "sha256:44b7741d33f3379e38fdb492d6335adb0c82becd8f23ebc81029607f0ea72a11",
     ),
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE: (
-        "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6",
+        "sha256:487aa5124ea0788e7cdfddb28004660504105dd9e279ec2a08ccc3e4c1726ee5",
         "model.infer.contextual_tools.v1",
         "sha256:8499261f12bc32761f27a67db60dc0542bc8bc7c5c2065eb37e10c69016ed6af",
         "sha256:70887ab1ab4030002e7263a9273fef99c055ed590ec17f5b283239f3b6de9e11",
@@ -397,7 +397,7 @@ _RECORDED_PROFILE_PACKAGES = {
         "sha256:83fc70377022c5059cb5e55bd9fec749a8d65e0acf961e60433bf6c5109d47e1",
     ),
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE: (
-        "sha256:6678deddf8650658e2be8030a6a8eaae9812f374874b96f5930a3d6e084d02eb",
+        "sha256:d96b15136d82933a62cfe00199e876d365210e0ddbef7ceb85844f5a5b483454",
         MODEL_INFER_CONTRACT_ID,
         "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
         "sha256:847846539a54e38963f7c25f6dc45f3e82e0b4c7370136674aad5dc963471d15",
@@ -409,7 +409,7 @@ _RECORDED_PROFILE_PACKAGES = {
         "sha256:743d2d886c0c265eacb992486d22dcbcce87d2d42615aecf88128da8775e63b9",
     ),
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE: (
-        "sha256:f2fbd06e444113f12bc998137a10a1236f95dcd9112c4ab84bf3826f32afc0d0",
+        "sha256:129bdadad499982b74261eb470129c54bba1efc1dc6b3951ea5f8aab32492443",
         MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
         "sha256:40b02e8518d103cf3fd3a879f8c52c6f96093ef61f065347c6bcd4f871df1147",
         "sha256:b3ec70382c84a2360d77af20220de299f9030c61d14b17a7c2bf68735224c317",
