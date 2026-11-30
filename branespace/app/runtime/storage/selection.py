@@ -11,7 +11,7 @@ from pathlib import Path
 from types import FunctionType, MemberDescriptorType
 from uuid import uuid4
 
-from branespace.bootstrap.home.paths import ensure_home, resolve_home
+from branespace.bootstrap.home.paths import EMPTY_HOME_REQUIRED, ensure_home, resolve_home
 from branespace.bootstrap.storage.binding import CoreStorageBinding
 from branespace.bootstrap.storage.credential_resolver import BootCredentialResolver
 from branespace.bootstrap.storage.destination import publish_destination, read_destination
@@ -421,6 +421,7 @@ def initialize_selected_core(
     engine: str | None = None,
     destination: Path | None = None,
     provider_id: str | None = None,
+    require_empty_home: bool = False,
 ) -> CoreStorageOperationResult:
     """Select once for a fresh home or settle its exact retained initialization."""
     try:
@@ -466,7 +467,12 @@ def initialize_selected_core(
             raise CoreStorageUnavailable(
                 "Selected local storage does not accept remote destination coordinates."
             )
-        home = ensure_home(home)
+        try:
+            home = ensure_home(home, require_empty=require_empty_home)
+        except FileExistsError:
+            if require_empty_home:
+                raise CoreStorageUnavailable(EMPTY_HOME_REQUIRED) from None
+            raise
         with personal_storage_runtime(home):
             return _initialize_admitted_core(home, descriptor, destination=contents)
     except CoreStorageUnavailable:

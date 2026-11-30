@@ -9,6 +9,7 @@ from pathlib import Path
 
 APP_HOME_DIRNAME = ".branespace"
 PRIVATE_DIRECTORY_MODE = 0o700
+EMPTY_HOME_REQUIRED = "Select a new or empty home under your own control."
 
 BRANESPACE_HOME_DIRS = (
     "config",
@@ -42,20 +43,24 @@ def expected_directories(home: Path) -> Iterable[Path]:
         yield home / relative_dir
 
 
-def ensure_home(home: Path | None = None) -> Path:
+def ensure_home(home: Path | None = None, *, require_empty: bool = False) -> Path:
     app_home = resolve_home(home)
     if os.name == "nt":
         from branespace.bootstrap.windows.custody import ensure_private_home
 
-        ensure_private_home(app_home, BRANESPACE_HOME_DIRS)
+        ensure_private_home(app_home, BRANESPACE_HOME_DIRS, require_empty=require_empty)
         return app_home
     if os.name != "posix":
+        if require_empty:
+            raise OSError("Private empty home admission is unavailable on this platform.")
         _ensure_private_directory_path(app_home)
         for directory in expected_directories(app_home):
             _ensure_private_directory_path(directory)
         return app_home
 
-    home_descriptor = _open_or_create_private_absolute_directory(app_home)
+    home_descriptor = _open_or_create_private_absolute_directory(
+        app_home, require_empty=require_empty
+    )
     try:
         for relative_directory in BRANESPACE_HOME_DIRS:
             _ensure_private_relative_directory(
@@ -68,7 +73,7 @@ def ensure_home(home: Path | None = None) -> Path:
     return app_home
 
 
-def _open_or_create_private_absolute_directory(directory: Path) -> int:
+def _open_or_create_private_absolute_directory(directory: Path, *, require_empty: bool) -> int:
     if not directory.is_absolute() or directory.parent == directory:
         raise ValueError("Branespace home must be a non-root absolute path.")
 
@@ -76,9 +81,17 @@ def _open_or_create_private_absolute_directory(directory: Path) -> int:
     components = directory.parts[1:]
     try:
         for index, component in enumerate(components):
+            if require_empty:
+                parent = os.fstat(descriptor)
+                if parent.st_uid not in {0, os.getuid()} or (
+                    parent.st_mode & 0o022 and not parent.st_mode & stat.S_ISVTX
+                ):
+                    raise FileExistsError(EMPTY_HOME_REQUIRED)
             is_home = index == len(components) - 1
             next_descriptor = (
-                _open_or_create_private_directory_at(descriptor, component)
+                _open_or_create_private_directory_at(
+                    descriptor, component, require_empty=require_empty
+                )
                 if is_home
                 else _open_or_create_ancestor_directory_at(descriptor, component)
             )
@@ -126,7 +139,9 @@ def _open_or_create_ancestor_directory_at(parent_descriptor: int, name: str) -> 
     return descriptor
 
 
-def _open_or_create_private_directory_at(parent_descriptor: int, name: str) -> int:
+def _open_or_create_private_directory_at(
+    parent_descriptor: int, name: str, *, require_empty: bool = False
+) -> int:
     try:
         descriptor = _open_directory_at(parent_descriptor, name)
     except FileNotFoundError:
@@ -134,6 +149,12 @@ def _open_or_create_private_directory_at(parent_descriptor: int, name: str) -> i
             os.mkdir(name, mode=PRIVATE_DIRECTORY_MODE, dir_fd=parent_descriptor)
         descriptor = _open_directory_at(parent_descriptor, name)
     try:
+        if require_empty:
+            info = os.fstat(descriptor)
+            with os.scandir(descriptor) as entries:
+                if info.st_uid != os.getuid() or info.st_mode & 0o022 or next(entries, None):
+                    raise FileExistsError(EMPTY_HOME_REQUIRED)
+            _require_linked_directory_at(parent_descriptor, name, descriptor)
         os.fchmod(descriptor, PRIVATE_DIRECTORY_MODE)
         # Persist the private mode on the directory inode, then persist its
         # entry in the containing directory. Both are repeated on every init

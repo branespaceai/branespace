@@ -12,6 +12,7 @@ import time
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path, PureWindowsPath
 
+from branespace.bootstrap.home.paths import EMPTY_HOME_REQUIRED
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 from .files import WindowsBootstrapApi
@@ -125,10 +126,14 @@ def create_private_directory(path: Path) -> None:
         raise CoreStorageUnavailable(_ERROR) from exc
 
 
-def ensure_private_home(home: Path, directories: tuple[str, ...]) -> None:
+def ensure_private_home(
+    home: Path, directories: tuple[str, ...], *, require_empty: bool = False
+) -> None:
     api = WindowsBootstrapApi()
     try:
         with _absolute(api, home, create=True) as root:
+            if require_empty and next(api.names(root), None) is not None:
+                raise CoreStorageUnavailable(EMPTY_HOME_REQUIRED)
             for relative in directories:
                 with ExitStack() as stack:
                     current = root
