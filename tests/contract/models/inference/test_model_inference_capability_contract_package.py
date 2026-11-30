@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import unittest
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
 
 from branespace.kernel.domain.capabilities.contract_instances import (
     validate_capability_contract_instance,
@@ -43,6 +45,7 @@ from tests.support.models.inference_contract_vectors import (
     _root_json_type_matrix,
     _text_block,
 )
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 MODEL_CONTRACT_DIGEST = "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
 
@@ -150,9 +153,21 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
                 for reference in references
             )
         )
-        manifests_by_id = {record.manifest.id: record.manifest for record in self.discovery.records}
-        self.assertEqual(manifests_by_id["ai.branespace.provider.ollama"].version, "0.1.12")
-        self.assertEqual(manifests_by_id["ai.branespace.provider.openai"].version, "0.1.12")
+        records = {record.manifest.id: record for record in self.discovery.records}
+        provenance = CONFORMANCE_PLUGIN_SOURCE_ROOT.parent / "plugin_catalog_provenance"
+        for provider in ("provider.ollama", "provider.openai"):
+            with self.subTest(provider=provider):
+                receipt = json.loads((provenance / f"{provider}.json").read_bytes())
+                record = records[f"ai.branespace.{provider}"]
+                self.assertEqual(receipt["origin"]["plugin_root"], provider)
+                self.assertEqual(receipt["fixture"]["plugin_id"], record.manifest.id)
+                (manifest_file,) = (
+                    file for file in receipt["fixture"]["files"] if file["path"] == "plugin.json"
+                )
+                self.assertEqual(
+                    "sha256:" + hashlib.sha256(Path(record.manifest_path).read_bytes()).hexdigest(),
+                    manifest_file["sha256"],
+                )
 
     def test_core_models_is_a_steward_and_not_a_source_provider(self) -> None:
         core_models = next(
@@ -161,7 +176,7 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
             if record.manifest.id == CORE_MODELS_PLUGIN_ID
         )
         capability_catalog = CapabilityCatalog.from_manifests([core_models])
-        self.assertEqual(core_models.version, "0.1.6")
+        self.assertEqual(core_models.version, "0.1.7")
         self.assertEqual(core_models.entrypoints, {})
         self.assertEqual(core_models.capabilities.provides, ())
         self.assertEqual(capability_catalog.providers_for("model.infer"), ())

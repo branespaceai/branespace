@@ -164,16 +164,11 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
             )
         )
         self.assertNotIn("py-modules", setuptools_config)
-        self.assertEqual(
-            frozenset(setuptools_config.get("package-data", {})),
-            frozenset(
-                (
-                    "branespace.data_layer.sqlite.migrations",
-                    "branespace.data_layer.postgresql.migrations",
-                    "branespace.data_layer.postgresql.database",
-                )
-            ),
-        )
+        expected_data = {"branespace.data_layer.sqlite.migrations": ["**/*.sql"]}
+        for backend in ("postgresql", "mysql", "sqlserver", "oracle"):
+            expected_data[f"branespace.data_layer.{backend}.migrations"] = ["**/*.sql"]
+            expected_data[f"branespace.data_layer.{backend}.database"] = ["*.json"]
+        self.assertEqual(setuptools_config["package-data"], expected_data)
 
     def test_preflight_denies_before_admission_or_home_work(self) -> None:
         home = Path("/must/not/be/resolved")
