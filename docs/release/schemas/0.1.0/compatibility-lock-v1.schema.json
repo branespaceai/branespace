@@ -1,0 +1,959 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/0.1.0/compatibility-lock-v1.schema.json",
+  "title": "Branespace release compatibility lock v1",
+  "description": "Closed immutable coordinates for one internal Branespace release candidate. This schema is not a populated release lock.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "schema_version",
+    "release",
+    "source_pins",
+    "catalogs",
+    "plugins",
+    "provider_sidecars",
+    "memory_candidate_probe",
+    "dependency_locks",
+    "operator_documents",
+    "qualified_host",
+    "ollama",
+    "models",
+    "artifacts"
+  ],
+  "properties": {
+    "schema_id": {
+      "const": "branespace.release_compatibility_lock.v1"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "release": {
+      "$ref": "#/$defs/release"
+    },
+    "source_pins": {
+      "$ref": "source-pins-v1.schema.json"
+    },
+    "catalogs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "digest_protocol",
+        "core",
+        "ollama_provider",
+        "openai_provider",
+        "public_text_link_filter",
+        "agentic_engine",
+        "memory",
+        "macos_computer_resource",
+        "spatial_local_lexical"
+      ],
+      "properties": {
+        "digest_protocol": {
+          "const": "branespace.release_catalog_tree.v1"
+        },
+        "core": {
+          "$ref": "#/$defs/catalog"
+        },
+        "ollama_provider": {
+          "$ref": "#/$defs/catalog"
+        },
+        "openai_provider": {
+          "$ref": "#/$defs/catalog"
+        },
+        "public_text_link_filter": {
+          "$ref": "#/$defs/catalog"
+        },
+        "agentic_engine": {
+          "$ref": "#/$defs/catalog"
+        },
+        "memory": {
+          "$ref": "#/$defs/catalog"
+        },
+        "macos_computer_resource": {
+          "$ref": "#/$defs/catalog"
+        },
+        "spatial_local_lexical": {
+          "$ref": "#/$defs/catalog"
+        }
+      }
+    },
+    "plugins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ollama",
+        "openai",
+        "public_text_link_filter",
+        "agentic_engine",
+        "memory",
+        "macos_computer_resource",
+        "spatial_local_lexical"
+      ],
+      "properties": {
+        "ollama": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.provider.ollama"
+                }
+              }
+            }
+          ]
+        },
+        "openai": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.provider.openai"
+                }
+              }
+            }
+          ]
+        },
+        "public_text_link_filter": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.provider.public_text_link_filter"
+                }
+              }
+            }
+          ]
+        },
+        "agentic_engine": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.core.agentic_engine"
+                }
+              }
+            }
+          ]
+        },
+        "memory": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.memory.local_vector"
+                }
+              }
+            }
+          ]
+        },
+        "macos_computer_resource": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.provider.computer.local_macos"
+                }
+              }
+            }
+          ]
+        },
+        "spatial_local_lexical": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.spatial.local_lexical"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "provider_sidecars": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_run",
+        "leaf_model_infer",
+        "model_embed",
+        "sequential_response_transform",
+        "memory_recall",
+        "memory_observe",
+        "memory_revectorize",
+        "computer_execute",
+        "spatial_semantic_neighborhood_rank"
+      ],
+      "properties": {
+        "agent_run": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/agent_run_sidecar_role"
+            }
+          ]
+        },
+        "leaf_model_infer": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/leaf_model_infer_sidecar_role"
+            }
+          ]
+        },
+        "model_embed": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/model_embed_sidecar_role"
+            }
+          ]
+        },
+        "sequential_response_transform": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/sequential_response_transform_sidecar_role"
+            }
+          ]
+        },
+        "memory_recall": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/memory_recall_sidecar_role"
+            }
+          ]
+        },
+        "memory_observe": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/memory_observe_sidecar_role"
+            }
+          ]
+        },
+        "memory_revectorize": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/memory_revectorize_sidecar_role"
+            }
+          ]
+        },
+        "computer_execute": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/computer_execute_sidecar_role"
+            }
+          ]
+        },
+        "spatial_semantic_neighborhood_rank": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/provider_sidecar"
+            },
+            {
+              "$ref": "#/$defs/spatial_semantic_neighborhood_rank_sidecar_role"
+            }
+          ]
+        }
+      }
+    },
+    "memory_candidate_probe": {
+      "$ref": "#/$defs/memory_candidate_probe"
+    },
+    "dependency_locks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "server_macos_arm64_py314",
+        "dev_macos_arm64_py314"
+      ],
+      "properties": {
+        "server_macos_arm64_py314": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "dev_macos_arm64_py314": {
+          "$ref": "#/$defs/bundle_file"
+        }
+      }
+    },
+    "operator_documents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "changelog",
+        "security_policy",
+        "support_policy",
+        "release_readme",
+        "backup_restore_rollback",
+        "compatibility_lock_and_bundle",
+        "installation_and_verification",
+        "operator_recovery",
+        "web_shell_integration",
+        "compatibility_lock_schema",
+        "acceptance_audit_schema",
+        "release_tag_receipt_schema",
+        "acceptance_procedure_registry",
+        "subgoal4_release_plan",
+        "web_shell_presenter_proof_vector",
+        "official_plugin_inventory",
+        "official_registry_root",
+        "source_pins_schema",
+        "four_role_evidence_schema"
+      ],
+      "properties": {
+        "changelog": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "security_policy": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "support_policy": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "release_readme": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "backup_restore_rollback": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "compatibility_lock_and_bundle": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "installation_and_verification": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "operator_recovery": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "web_shell_integration": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "compatibility_lock_schema": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "acceptance_audit_schema": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "release_tag_receipt_schema": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "acceptance_procedure_registry": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "subgoal4_release_plan": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "web_shell_presenter_proof_vector": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "source_pins_schema": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "four_role_evidence_schema": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "official_plugin_inventory": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "official_registry_root": {
+          "$ref": "#/$defs/bundle_file"
+        }
+      }
+    },
+    "qualified_host": {
+      "$ref": "#/$defs/qualified_host"
+    },
+    "ollama": {
+      "$ref": "#/$defs/ollama"
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inference",
+        "embedding_source",
+        "embedding_target"
+      ],
+      "properties": {
+        "inference": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/inference_model"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "provider_id": {
+                  "const": "ai.branespace.provider.ollama.local"
+                },
+                "model_id": {
+                  "const": "qwen3.8:27b-mlx"
+                },
+                "manifest_sha256": {
+                  "const": "sha256:5642e97495e1a088883805981563dcdc4a040c2f53388b7a41d1f24d3622cf7e"
+                }
+              }
+            }
+          ]
+        },
+        "embedding_source": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/embedding_model"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "provider_id": {
+                  "const": "ai.branespace.provider.ollama.embedding"
+                },
+                "model_id": {
+                  "const": "qwen3-embedding:4b"
+                },
+                "manifest_sha256": {
+                  "const": "sha256:df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907"
+                }
+              }
+            }
+          ]
+        },
+        "embedding_target": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/embedding_model"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "provider_id": {
+                  "const": "ai.branespace.provider.ollama.embedding"
+                },
+                "model_id": {
+                  "const": "qwen3-embedding:0.6b"
+                },
+                "manifest_sha256": {
+                  "const": "sha256:ac6da0dfba84a81fdbfbaf330198c33cd77c4cdfc53e8bc50eb581914a15621d"
+                },
+                "dimensions": {
+                  "const": 1024
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "core_wheel",
+        "core_sdist"
+      ],
+      "properties": {
+        "core_wheel": {
+          "$ref": "#/$defs/bundle_file"
+        },
+        "core_sdist": {
+          "$ref": "#/$defs/bundle_file"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product",
+        "version",
+        "channel",
+        "execution_profile",
+        "support_envelope"
+      ],
+      "properties": {
+        "product": {
+          "const": "branespace"
+        },
+        "version": {
+          "const": "0.1.0"
+        },
+        "channel": {
+          "const": "stable"
+        },
+        "execution_profile": {
+          "const": "agent.run.sequential.trusted_host.v1"
+        },
+        "support_envelope": {
+          "const": "macos_arm64_single_node_loopback.v1"
+        }
+      }
+    },
+    "catalog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle_path",
+        "tree_sha256"
+      ],
+      "properties": {
+        "bundle_path": {
+          "$ref": "#/$defs/relative_path"
+        },
+        "tree_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plugin_id",
+        "plugin_version",
+        "source_manifest_sha256",
+        "activated_manifest_digest",
+        "runtime_artifact_revision"
+      ],
+      "properties": {
+        "plugin_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "plugin_version": {
+          "$ref": "#/$defs/version"
+        },
+        "source_manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "activated_manifest_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "runtime_artifact_revision": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "provider_sidecar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "provider_plugin_id",
+        "capability_name",
+        "activated_manifest_digest",
+        "runtime_artifact_revision",
+        "steward_plugin_id",
+        "contract_id",
+        "contract_digest"
+      ],
+      "properties": {
+        "provider_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "provider_plugin_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "capability_name": {
+          "$ref": "#/$defs/identifier"
+        },
+        "activated_manifest_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "runtime_artifact_revision": {
+          "$ref": "#/$defs/sha256"
+        },
+        "steward_plugin_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "contract_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "contract_digest": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "agent_run_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.core.agentic_engine"
+        },
+        "capability_name": {
+          "const": "agent.run"
+        }
+      }
+    },
+    "leaf_model_infer_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.provider.ollama.local"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.provider.ollama"
+        },
+        "capability_name": {
+          "const": "model.infer"
+        }
+      }
+    },
+    "model_embed_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.provider.ollama.embedding"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.provider.ollama"
+        },
+        "capability_name": {
+          "const": "model.embed"
+        }
+      }
+    },
+    "sequential_response_transform_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.provider.public_text_link_filter.default"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.provider.public_text_link_filter"
+        },
+        "capability_name": {
+          "const": "agent.run.sequential.response.transform"
+        },
+        "steward_plugin_id": {
+          "const": "ai.branespace.core.agent_runtime"
+        },
+        "contract_id": {
+          "const": "agent.run.sequential.response.transform.public_text.v1"
+        },
+        "contract_digest": {
+          "const": "sha256:7ed9728c3260937476d825bd7b03d7756ca33e2e44fd264272e4039a1c0f716b"
+        }
+      }
+    },
+    "memory_recall_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.memory.local_vector.recall"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.memory.local_vector"
+        },
+        "capability_name": {
+          "const": "memory.recall"
+        }
+      }
+    },
+    "memory_observe_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.memory.local_vector.observe"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.memory.local_vector"
+        },
+        "capability_name": {
+          "const": "memory.observe"
+        }
+      }
+    },
+    "memory_revectorize_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.memory.local_vector.revectorize"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.memory.local_vector"
+        },
+        "capability_name": {
+          "const": "memory.revectorize"
+        }
+      }
+    },
+    "computer_execute_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.provider.computer.local_macos.current_user"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.provider.computer.local_macos"
+        },
+        "capability_name": {
+          "const": "computer.execute"
+        }
+      }
+    },
+    "spatial_semantic_neighborhood_rank_sidecar_role": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "const": "ai.branespace.spatial.local_lexical.default"
+        },
+        "provider_plugin_id": {
+          "const": "ai.branespace.spatial.local_lexical"
+        },
+        "capability_name": {
+          "const": "spatial.semantic_neighborhood.rank"
+        },
+        "steward_plugin_id": {
+          "const": "ai.branespace.core.spatial_semantics"
+        },
+        "contract_id": {
+          "const": "spatial.semantic_neighborhood.rank.v1"
+        },
+        "contract_digest": {
+          "const": "sha256:6c19f983f53e37e8e3eccd887934496244e28afc905fded1b413d2e56a5f4056"
+        }
+      }
+    },
+    "memory_candidate_probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "memory_plugin_id",
+        "memory_recall_provider_id",
+        "memory_observe_provider_id",
+        "memory_scope_id"
+      ],
+      "properties": {
+        "memory_plugin_id": {
+          "const": "ai.branespace.memory.local_vector"
+        },
+        "memory_recall_provider_id": {
+          "const": "ai.branespace.memory.local_vector.recall"
+        },
+        "memory_observe_provider_id": {
+          "const": "ai.branespace.memory.local_vector.observe"
+        },
+        "memory_scope_id": {
+          "const": "memory.scope.default"
+        }
+      }
+    },
+    "bundle_file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle_path",
+        "sha256"
+      ],
+      "properties": {
+        "bundle_path": {
+          "$ref": "#/$defs/relative_path"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "qualified_host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operating_system",
+        "operating_system_version",
+        "operating_system_build",
+        "architecture",
+        "python_implementation",
+        "python_version",
+        "pip_version"
+      ],
+      "properties": {
+        "operating_system": {
+          "const": "macos"
+        },
+        "operating_system_version": {
+          "const": "27.0.1"
+        },
+        "operating_system_build": {
+          "const": "26A434"
+        },
+        "architecture": {
+          "const": "arm64"
+        },
+        "python_implementation": {
+          "const": "CPython"
+        },
+        "python_version": {
+          "const": "3.14.5"
+        },
+        "pip_version": {
+          "const": "26.1.1"
+        }
+      }
+    },
+    "ollama": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base_url",
+        "client_executable_path",
+        "client_executable_sha256",
+        "client_version",
+        "server_version"
+      ],
+      "properties": {
+        "base_url": {
+          "const": "http://127.0.0.1:11434"
+        },
+        "client_executable_path": {
+          "const": "/Applications/Ollama.app/Contents/Resources/ollama"
+        },
+        "client_executable_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "client_version": {
+          "$ref": "#/$defs/version"
+        },
+        "server_version": {
+          "$ref": "#/$defs/version"
+        }
+      }
+    },
+    "inference_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "capability_name",
+        "model_id",
+        "manifest_sha256"
+      ],
+      "properties": {
+        "provider_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "capability_name": {
+          "const": "model.infer"
+        },
+        "model_id": {
+          "$ref": "#/$defs/model_id"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "embedding_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "capability_name",
+        "model_id",
+        "manifest_sha256",
+        "dimensions"
+      ],
+      "properties": {
+        "provider_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "capability_name": {
+          "const": "model.embed"
+        },
+        "model_id": {
+          "$ref": "#/$defs/model_id"
+        },
+        "manifest_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "dimensions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "git_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "model_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[^\\s/\\\\]+$"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_-]*$"
+    },
+    "relative_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?(?:/|$))(?!.*\\\\)[A-Za-z0-9._+/-]+$"
+    }
+  }
+}

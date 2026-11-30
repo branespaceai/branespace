@@ -37,6 +37,8 @@ from tools.four_role_acceptance_support.base import (
     require_loopback_root,
     required_mapping,
 )
+from tools.release_foundation.source_coordinates import SourcePin
+from tools.release_support.identity import QUALIFIED_MACOS_BUILD, QUALIFIED_MACOS_VERSION
 
 SOURCE_ROLES = (
     "core",
@@ -139,6 +141,7 @@ class FourRoleLock:
     inference_model: LockedModel
     source_embedding_model: LockedModel
     target_embedding_model: LockedModel
+    source_coordinates: tuple[tuple[str, SourcePin], ...] = ()
 
     def catalog_digest(self, role: str) -> str:
         matches = tuple(value for key, value in self.catalog_tree_sha256 if key == role)
@@ -161,8 +164,8 @@ def load_four_role_lock(path: Path) -> FourRoleLock:
     host = required_mapping(value.get("qualified_host"), "qualified host")
     if host != {
         "operating_system": "macos",
-        "operating_system_version": "26.5.2",
-        "operating_system_build": "25F84",
+        "operating_system_version": QUALIFIED_MACOS_VERSION,
+        "operating_system_build": QUALIFIED_MACOS_BUILD,
         "architecture": "arm64",
         "python_implementation": "CPython",
         "python_version": "3.14.5",
@@ -208,6 +211,10 @@ def load_four_role_lock(path: Path) -> FourRoleLock:
     )
     lock = FourRoleLock(
         sha256="sha256:" + hashlib.sha256(validated_bytes).hexdigest(),
+        source_coordinates=tuple(
+            (role, SourcePin.parse(role, required_mapping(source_pins[role], role)))
+            for role in SOURCE_ROLES
+        ),
         core_commit=_commit(source_pins, "core"),
         ollama_provider_commit=_commit(source_pins, "ollama_provider"),
         public_text_link_filter_commit=_commit(

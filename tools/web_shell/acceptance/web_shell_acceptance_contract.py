@@ -20,7 +20,7 @@ from tools.release_foundation.publication import publish_file_no_replace
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 RESULT_SCHEMA_PATH = (
-    REPOSITORY_ROOT / "docs/release/schemas/web-shell-acceptance-result-v1.schema.json"
+    REPOSITORY_ROOT / "docs/release/schemas/0.1.0/web-shell-acceptance-result-v1.schema.json"
 )
 RESULT_SCHEMA_ID = "branespace.web_shell_acceptance_result.v1"
 DETAILS_SCHEMA_ID = "branespace.release_web_shell_gate_details.v1"

@@ -1,0 +1,302 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/0.1.0/acceptance-four-role-evidence-v1.schema.json",
+  "title": "Four-role integrated acceptance evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "surface",
+    "compatibility_lock_sha256",
+    "core_commit",
+    "ollama_provider_commit",
+    "public_text_link_filter_commit",
+    "agentic_engine_commit",
+    "memory_commit",
+    "macos_computer_commit",
+    "operating_system",
+    "operating_system_version",
+    "operating_system_build",
+    "architecture",
+    "python_implementation",
+    "python_version",
+    "pip_version",
+    "ollama_base_url",
+    "ollama_client_executable_path",
+    "ollama_client_executable_sha256",
+    "ollama_client_version",
+    "ollama_server_version",
+    "inference_model_id",
+    "inference_model_sha256",
+    "source_embedding_model_id",
+    "source_embedding_model_sha256",
+    "source_embedding_dimensions",
+    "target_embedding_model_id",
+    "target_embedding_model_sha256",
+    "target_embedding_dimensions",
+    "core_catalog_sha256",
+    "ollama_provider_catalog_sha256",
+    "public_text_link_filter_catalog_sha256",
+    "agentic_engine_catalog_sha256",
+    "memory_catalog_sha256",
+    "macos_computer_catalog_sha256",
+    "combined_catalog_sha256",
+    "plugins_sha256",
+    "provider_sidecars_sha256",
+    "agent_provider_id",
+    "model_infer_provider_id",
+    "model_embed_provider_id",
+    "memory_plugin_id",
+    "memory_recall_provider_id",
+    "memory_observe_provider_id",
+    "memory_scope_id",
+    "computer_provider_id",
+    "cli_seed_job_id",
+    "cli_recall_job_id",
+    "http_job_id",
+    "post_revectorization_job_id",
+    "revectorization_job_id",
+    "cli_seed_move_count",
+    "cli_recall_move_count",
+    "http_move_count",
+    "post_revectorization_move_count",
+    "source_vector_space_digest",
+    "target_vector_space_digest",
+    "fact_sha256",
+    "sqlite_database_count",
+    "installed_wheel_runtime",
+    "repository_pins_clean",
+    "catalog_custody",
+    "role_paths_exact",
+    "memory_fact_retained",
+    "memory_recall_observed",
+    "memory_observe_observed",
+    "revectorization_promoted",
+    "private_content_absent_from_core",
+    "http_duplicate_suppression",
+    "sqlite_integrity",
+    "metadata_integrity"
+  ],
+  "properties": {
+    "schema_id": {
+      "const": "branespace.release_four_role_gate_details.v1"
+    },
+    "surface": {
+      "type": "string",
+      "pattern": "^(?:cli|http)$"
+    },
+    "compatibility_lock_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "core_commit": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/git_commit"
+    },
+    "ollama_provider_commit": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/git_commit"
+    },
+    "public_text_link_filter_commit": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/git_commit"
+    },
+    "agentic_engine_commit": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/git_commit"
+    },
+    "memory_commit": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/git_commit"
+    },
+    "macos_computer_commit": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/git_commit"
+    },
+    "operating_system": {
+      "const": "macos"
+    },
+    "operating_system_version": {
+      "const": "27.0.1"
+    },
+    "operating_system_build": {
+      "const": "26A434"
+    },
+    "architecture": {
+      "const": "arm64"
+    },
+    "python_implementation": {
+      "const": "CPython"
+    },
+    "python_version": {
+      "const": "3.14.5"
+    },
+    "pip_version": {
+      "const": "26.1.1"
+    },
+    "ollama_base_url": {
+      "const": "http://127.0.0.1:11434"
+    },
+    "ollama_client_executable_path": {
+      "const": "/Applications/Ollama.app/Contents/Resources/ollama"
+    },
+    "ollama_client_executable_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "ollama_client_version": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/version"
+    },
+    "ollama_server_version": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/version"
+    },
+    "inference_model_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/model_id"
+    },
+    "inference_model_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "source_embedding_model_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/model_id"
+    },
+    "source_embedding_model_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "source_embedding_dimensions": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "target_embedding_model_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/model_id"
+    },
+    "target_embedding_model_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "target_embedding_dimensions": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "core_catalog_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "ollama_provider_catalog_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "public_text_link_filter_catalog_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "agentic_engine_catalog_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "memory_catalog_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "macos_computer_catalog_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "combined_catalog_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "plugins_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "provider_sidecars_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "agent_provider_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "model_infer_provider_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "model_embed_provider_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "memory_plugin_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "memory_recall_provider_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "memory_observe_provider_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "memory_scope_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "computer_provider_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "cli_seed_job_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "cli_recall_job_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "http_job_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "post_revectorization_job_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "revectorization_job_id": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/opaque_identifier"
+    },
+    "cli_seed_move_count": {
+      "const": 2
+    },
+    "cli_recall_move_count": {
+      "const": 4
+    },
+    "http_move_count": {
+      "const": 4
+    },
+    "post_revectorization_move_count": {
+      "const": 4
+    },
+    "source_vector_space_digest": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "target_vector_space_digest": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "fact_sha256": {
+      "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"
+    },
+    "sqlite_database_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "installed_wheel_runtime": {
+      "const": true
+    },
+    "repository_pins_clean": {
+      "const": true
+    },
+    "catalog_custody": {
+      "const": true
+    },
+    "role_paths_exact": {
+      "const": true
+    },
+    "memory_fact_retained": {
+      "const": true
+    },
+    "memory_recall_observed": {
+      "const": true
+    },
+    "memory_observe_observed": {
+      "const": true
+    },
+    "revectorization_promoted": {
+      "const": true
+    },
+    "private_content_absent_from_core": {
+      "const": true
+    },
+    "http_duplicate_suppression": {
+      "const": true
+    },
+    "sqlite_integrity": {
+      "const": true
+    },
+    "metadata_integrity": {
+      "const": true
+    }
+  }
+}

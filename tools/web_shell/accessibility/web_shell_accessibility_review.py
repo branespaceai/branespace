@@ -22,11 +22,17 @@ from tools.compatibility.compatibility_primitives import (
     read_regular_file,
     validate_schema_value,
 )
+from tools.release_support.identity import QUALIFIED_MACOS_BUILD, QUALIFIED_MACOS_VERSION
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.distribution.web_shell_release_target import (
+    EXPECTED_SAFARI_BUILD,
+    EXPECTED_SAFARI_VERSION,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = (
-    REPOSITORY_ROOT / "docs/release/schemas/web-shell-accessibility-owner-review-v1.schema.json"
+    REPOSITORY_ROOT
+    / "docs/release/schemas/0.1.0/web-shell-accessibility-owner-review-v1.schema.json"
 )
 SCHEMA_ID = "branespace.web_shell_accessibility_owner_review.v1"
 PROBE_SCHEMA_ID = "branespace.web_shell_accessibility_probe_evidence.v1"
@@ -308,11 +314,11 @@ def require_accessibility_review_coordinates(
 
     expected_constants = {
         "operating_system": "macos",
-        "operating_system_version": "26.5.2",
-        "operating_system_build": "25F84",
+        "operating_system_version": QUALIFIED_MACOS_VERSION,
+        "operating_system_build": QUALIFIED_MACOS_BUILD,
         "architecture": "arm64",
-        "safari_version": "26.5.2",
-        "safari_build": "21624.2.5.11.8",
+        "safari_version": EXPECTED_SAFARI_VERSION,
+        "safari_build": EXPECTED_SAFARI_BUILD,
         "safari_bundle_identifier": "com.apple.Safari",
     }
     if type(value) is not dict or set(value) != set(ACCESSIBILITY_COORDINATE_FIELDS):

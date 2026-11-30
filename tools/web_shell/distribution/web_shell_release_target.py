@@ -4,8 +4,8 @@ from typing import Final
 
 EXPECTED_SAFARI_PRODUCT: Final = "Safari"
 EXPECTED_SAFARI_CHANNEL: Final = "stable"
-EXPECTED_SAFARI_VERSION: Final = "26.5.2"
-EXPECTED_SAFARI_BUILD: Final = "21624.2.5.11.8"
+EXPECTED_SAFARI_VERSION: Final = "27.0.1"
+EXPECTED_SAFARI_BUILD: Final = "22625.1.29.11.28"
 EXPECTED_SAFARI_BUNDLE_ID: Final = "com.apple.Safari"
 
 __all__ = (

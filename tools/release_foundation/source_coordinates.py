@@ -11,6 +11,23 @@ from types import MappingProxyType
 from tools.release_foundation.errors import ReleaseValidationError
 
 MONOREPO_ID = "branespace_plugins"
+# These source-pinned contract stewards form the installed 0.1.0 Core catalog.
+CORE_STEWARD_DIRECTORIES = (
+    "core.agent_runtime",
+    "core.artifacts",
+    "core.computer_resources",
+    "core.context_assembly",
+    "core.conversations",
+    "core.domain_records",
+    "core.memory",
+    "core.models",
+    "core.relevance",
+    "core.remote_tool_catalog_caller",
+    "core.settings",
+    "core.spatial_semantics",
+    "core.tools",
+)
+CORE_STEWARD_LAYOUT = tuple((name, f"ai.branespace.{name}") for name in CORE_STEWARD_DIRECTORIES)
 PROJECT_BY_ROLE = MappingProxyType(
     {
         "core": "branespace",

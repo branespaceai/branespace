@@ -44,6 +44,7 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_foundation.trusted_tools import trusted_git_executable
+from tools.release_support.identity import QUALIFIED_MACOS_BUILD, QUALIFIED_MACOS_VERSION
 
 OLLAMA_CLIENT_EXECUTABLE = Path("/Applications/Ollama.app/Contents/Resources/ollama")
 MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
@@ -151,7 +152,7 @@ def materialize_clean_checkouts(config: AcceptanceConfig) -> AcceptanceConfig:
             label=f"{pin.role} exact checkout materialization",
             child_umask=_MATERIALIZATION_CHILD_UMASK,
         )
-        replacements[field_name] = RepositoryPin(pin.role, destination, pin.expected_commit)
+        replacements[field_name] = replace(pin, repository=destination)
     qualified = replace(
         config,
         core=replacements["core"],
@@ -178,28 +179,23 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
             "macos_computer_resource",
         )
     }
-    role_roots["core"].mkdir(mode=0o700)
+    for root in role_roots.values():
+        root.mkdir(mode=0o700)
     staged: list[PluginSourceEvidence] = []
-    core_ids = {
-        "core.models": "ai.branespace.core.models",
-        "core.agent_runtime": "ai.branespace.core.agent_runtime",
-        "core.memory": "ai.branespace.core.memory",
-        "core.computer_resources": "ai.branespace.core.computer_resources",
-    }
     for dirname in CORE_PLUGIN_DIRECTORIES:
         staged.append(
             stage_manifest_plugin(
                 pin=config.core,
                 source_relative=PurePosixPath("plugins") / dirname,
                 destination=role_roots["core"] / dirname,
-                expected_id=core_ids[dirname],
+                expected_id=f"ai.branespace.{dirname}",
             )
         )
     staged.append(
         stage_manifest_plugin(
             pin=config.ollama_provider,
             source_relative=PurePosixPath("."),
-            destination=role_roots["ollama_provider"],
+            destination=role_roots["ollama_provider"] / "provider.ollama",
             expected_id=OLLAMA_PLUGIN_ID,
         )
     )
@@ -207,7 +203,7 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
         stage_manifest_plugin(
             pin=config.public_text_link_filter,
             source_relative=PurePosixPath("."),
-            destination=role_roots["public_text_link_filter"],
+            destination=role_roots["public_text_link_filter"] / "provider.public_text_link_filter",
             expected_id=PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
         )
     )
@@ -215,7 +211,7 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
         stage_manifest_plugin(
             pin=config.agentic_engine,
             source_relative=PurePosixPath("."),
-            destination=role_roots["agentic_engine"],
+            destination=role_roots["agentic_engine"] / "agentic_engine",
             expected_id=AGENTIC_PLUGIN_ID,
         )
     )
@@ -223,7 +219,7 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
         stage_manifest_plugin(
             pin=config.memory,
             source_relative=PurePosixPath("."),
-            destination=role_roots["memory"],
+            destination=role_roots["memory"] / "memory",
             expected_id=MEMORY_PLUGIN_ID,
         )
     )
@@ -231,7 +227,7 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
         stage_manifest_plugin(
             pin=config.computer,
             source_relative=PurePosixPath("plugins/provider.computer.local_macos"),
-            destination=role_roots["macos_computer_resource"],
+            destination=role_roots["macos_computer_resource"] / "provider.computer.local_macos",
             expected_id=COMPUTER_PLUGIN_ID,
         )
     )
@@ -253,19 +249,9 @@ def _assemble_runtime_catalog(
     role_roots: Mapping[str, Path],
 ) -> None:
     config.catalog.mkdir(mode=0o700)
-    for source in sorted(role_roots["core"].iterdir()):
-        shutil.copytree(source, config.catalog / source.name)
-    shutil.copytree(role_roots["ollama_provider"], config.catalog / "provider.ollama")
-    shutil.copytree(
-        role_roots["public_text_link_filter"],
-        config.catalog / "provider.public_text_link_filter",
-    )
-    shutil.copytree(role_roots["agentic_engine"], config.catalog / "agentic_engine")
-    shutil.copytree(role_roots["memory"], config.catalog / "memory")
-    shutil.copytree(
-        role_roots["macos_computer_resource"],
-        config.catalog / "provider.computer.local_macos",
-    )
+    for root in role_roots.values():
+        for source in sorted(root.iterdir()):
+            shutil.copytree(source, config.catalog / source.name)
 
 
 def _catalog_tree_sha256(root: Path) -> str:
@@ -369,6 +355,7 @@ def decode_json_object(value: bytes) -> dict[str, object]:
 
 def read_pinned_regular_file(pin: RepositoryPin, relative: PurePosixPath) -> bytes:
     relative = safe_manifest_relative_path(relative.as_posix())
+    relative = safe_manifest_source_root(PurePosixPath(pin.source_subpath)) / relative
     tree = _run_git_bytes(
         pin,
         ["ls-tree", "-z", pin.expected_commit, "--", relative.as_posix()],
@@ -587,17 +574,19 @@ def preflight_runtime(
         host_identity = json.loads(host.stdout)
     except json.JSONDecodeError as exc:
         raise FourRoleAcceptanceError("Qualified Python inspection was invalid.") from exc
-    if host_identity != ["CPython", "darwin", "arm64", [3, 14, 5], "26.5.2"]:
+    if host_identity != ["CPython", "darwin", "arm64", [3, 14, 5], QUALIFIED_MACOS_VERSION]:
         raise FourRoleAcceptanceError(
-            "The live gate requires macOS 26.5.2 arm64 with CPython 3.14.5."
+            f"The live gate requires macOS {QUALIFIED_MACOS_VERSION} arm64 with CPython 3.14.5."
         )
     build = run_process(
         ["/usr/bin/sw_vers", "-buildVersion"],
         cwd=config.core.repository,
         label="qualified macOS build inspection",
     ).stdout.strip()
-    if build != "25F84":
-        raise FourRoleAcceptanceError("The live gate requires macOS build 25F84.")
+    if build != QUALIFIED_MACOS_BUILD:
+        raise FourRoleAcceptanceError(
+            f"The live gate requires macOS build {QUALIFIED_MACOS_BUILD}."
+        )
     pip = run_process(
         [str(config.python), "-I", "-B", "-m", "pip", "--version"],
         cwd=config.core.repository,

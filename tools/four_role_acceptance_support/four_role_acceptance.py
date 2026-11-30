@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tools.compatibility.compatibility_lock import ACCEPTANCE_PROCEDURES_SOURCE_PATH  # noqa: E402
 from tools.four_role_acceptance_support.acceptance_lock import (  # noqa: E402
     FourRoleLock,
     load_four_role_lock,
@@ -143,42 +144,27 @@ def _config_from_args(
     requested_python = Path(args.python).expanduser().absolute()
     if requested_python != python or not python.is_file() or not os.access(python, os.X_OK):
         raise FourRoleAcceptanceError("Branespace Python is unavailable.")
+    coordinates = dict(lock.source_coordinates)
+
+    def project(role: str, label: str, path: str) -> RepositoryPin:
+        coordinate = coordinates[role]
+        directory = canonical_directory(Path(path), label=f"{label} repository")
+        return RepositoryPin(
+            label,
+            coordinate.repository_root(directory),
+            coordinate.commit,
+            coordinate.source_subpath,
+        )
+
     return AcceptanceConfig(
         core=RepositoryPin("Core", core_repo, lock.core_commit),
-        ollama_provider=RepositoryPin(
-            "Ollama provider",
-            canonical_directory(
-                Path(args.ollama_provider_repo),
-                label="Ollama provider repository",
-            ),
-            lock.ollama_provider_commit,
+        ollama_provider=project("ollama_provider", "Ollama provider", args.ollama_provider_repo),
+        public_text_link_filter=project(
+            "public_text_link_filter", "Public-text link filter", args.public_text_link_filter_repo
         ),
-        public_text_link_filter=RepositoryPin(
-            "public-text link filter",
-            canonical_directory(
-                Path(args.public_text_link_filter_repo),
-                label="public-text link-filter repository",
-            ),
-            lock.public_text_link_filter_commit,
-        ),
-        agentic_engine=RepositoryPin(
-            "Agentic Engine",
-            canonical_directory(
-                Path(args.agentic_engine_repo),
-                label="Agentic Engine repository",
-            ),
-            lock.agentic_engine_commit,
-        ),
-        memory=RepositoryPin(
-            "Memory",
-            canonical_directory(Path(args.memory_repo), label="Memory repository"),
-            lock.memory_commit,
-        ),
-        computer=RepositoryPin(
-            "macOS computer provider",
-            canonical_directory(Path(args.computer_repo), label="computer repository"),
-            lock.computer_commit,
-        ),
+        agentic_engine=project("agentic_engine", "Agentic Engine", args.agentic_engine_repo),
+        memory=project("memory", "Memory", args.memory_repo),
+        computer=project("macos_computer_resource", "macOS computer provider", args.computer_repo),
         python=python,
         dependency_wheelhouse=canonical_directory(
             Path(args.dependency_wheelhouse),
@@ -368,10 +354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             config = materialize_clean_checkouts(source_config)
             outcome, runtime_snapshot = run_acceptance(config, lock=lock)
         verify_all_repository_pins(source_config)
-        procedure_registry = (
-            source_config.core.repository
-            / "docs/release/qualification/0.1.0rc1-acceptance-procedures.json"
-        )
+        procedure_registry = source_config.core.repository / ACCEPTANCE_PROCEDURES_SOURCE_PATH
         prepared = prepare_four_role_evidence(
             compatibility_lock=compatibility_lock,
             procedure_registry=procedure_registry,

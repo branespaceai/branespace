@@ -12,10 +12,11 @@ from typing import Final
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.publication import publish_directory_no_replace
+from tools.release_support.identity import CORE_VERSION
 from tools.web_shell.artifact.web_shell_build_receipt import validate_qualified_build_receipt_bytes
 from tools.web_shell.legal.web_shell_legal_support import capture_regular_file
 
-ARTIFACT_FILENAME: Final = "branespace-web-shell-0.1.0rc1.tar.gz"
+ARTIFACT_FILENAME: Final = f"branespace-web-shell-{CORE_VERSION}.tar.gz"
 RECEIPT_FILENAME: Final = "qualified-build-receipt.json"
 _MAX_ARCHIVE_BYTES: Final = 512 * 1024 * 1024
 

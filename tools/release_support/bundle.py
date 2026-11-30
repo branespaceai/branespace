@@ -77,7 +77,11 @@ from tools.release_foundation.publication import (
 from tools.release_foundation.repository import (
     verify_exact_pinned_worktree,
 )
-from tools.release_foundation.source_coordinates import PROJECT_BY_ROLE, SourcePin
+from tools.release_foundation.source_coordinates import (
+    CORE_STEWARD_LAYOUT,
+    PROJECT_BY_ROLE,
+    SourcePin,
+)
 from tools.release_support.archives import (
     release_source_payloads_from_git,
     sha256_file,
@@ -88,14 +92,7 @@ from tools.release_support.identity import REPOSITORY_ROOT, ReleaseValidationErr
 from tools.release_support.inputs import validate_release_inputs
 from tools.release_support.smoke import artifacts_from_directory
 
-CORE_CATALOG_PLUGINS = (
-    ("core.models", "ai.branespace.core.models"),
-    ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
-    ("core.tools", "ai.branespace.core.tools"),
-    ("core.memory", "ai.branespace.core.memory"),
-    ("core.computer_resources", "ai.branespace.core.computer_resources"),
-    ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
-)
+CORE_CATALOG_PLUGINS = CORE_STEWARD_LAYOUT
 CLOSEOUT_DOCUMENT = (
     ACCEPTANCE_AUDIT_SOURCE_PATH,
     ACCEPTANCE_AUDIT_BUNDLE_PATH,

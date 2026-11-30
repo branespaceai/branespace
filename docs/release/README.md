@@ -1,5 +1,12 @@
 # Release Operations
 
+Use the [0.1.0 release operations guide](runbooks/0.1.0-release-operations.md)
+for the stable build. Its [support envelope](runbooks/0.1.0-support-envelope.md)
+and [qualification procedures](qualification/0.1.0-acceptance-procedures.json)
+identify the target platform and the checks for this version.
+
+## Historical 0.1.0rc1 records
+
 These documents ship unchanged in the release bundle. **Source** links use
 the repository layout; **Bundle** links use the installed bundle layout.
 Links marked **Source only** refer to material outside that bundle.

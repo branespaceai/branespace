@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/0.1.0/web-shell-rollback-selection-v1.schema.json",
+  "title": "Branespace Web Shell rollback selection v1",
+  "description": "Closed bootstrap record for the first public Web Shell release. It records that no prior qualified Web Shell tuple exists and binds the only supported same-release stopped-node recovery procedure.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "schema_version",
+    "release_version",
+    "status",
+    "binary_rollback_available",
+    "recovery_mode",
+    "prior_selection",
+    "current_selection",
+    "recovery_runbook",
+    "future_release_requirement"
+  ],
+  "properties": {
+    "schema_id": {
+      "const": "branespace.web_shell_rollback_selection.v1"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "release_version": {
+      "const": "0.1.0"
+    },
+    "status": {
+      "const": "unavailable_first_public_release"
+    },
+    "binary_rollback_available": {
+      "const": false
+    },
+    "recovery_mode": {
+      "const": "restore_snapshot_with_current_exact_tuple_only"
+    },
+    "prior_selection": {
+      "const": null
+    },
+    "current_selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "compatibility_record_sha256",
+        "core_compatibility_lock_sha256",
+        "shell_archive_sha256",
+        "integration_contract_sha256"
+      ],
+      "properties": {
+        "compatibility_record_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "core_compatibility_lock_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "shell_archive_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "integration_contract_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "recovery_runbook": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "bundle_path", "sha256"],
+      "properties": {
+        "id": {
+          "const": "branespace.stopped_node_backup_restore_rollback.v1"
+        },
+        "bundle_path": {
+          "const": "docs/release/0.1.0-backup-restore-rollback.md"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "future_release_requirement": {
+      "const": "select_prior_qualified_complete_tuple"
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

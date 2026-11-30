@@ -19,6 +19,7 @@ from typing import Final
 from tools.four_role_acceptance_support.http_transport import request_local_http
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
+from tools.release_foundation.source_coordinates import CORE_STEWARD_DIRECTORIES
 from tools.release_foundation.trusted_tools import trusted_git_environment
 
 REPOSITORY_ROOT: Final = Path(__file__).resolve().parents[2]
@@ -39,8 +40,8 @@ OLLAMA_CONNECTION_TYPE_ID: Final = f"{OLLAMA_PLUGIN_ID}.connection.runtime"
 PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID: Final = "ai.branespace.provider.public_text_link_filter"
 PUBLIC_TEXT_LINK_FILTER_PROVIDER_ID: Final = f"{PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID}.default"
 
-INFERENCE_MODEL_ID: Final = "qwen3.6:27b"
-INFERENCE_MODEL_DIGEST: Final = "a50eda8ed977ab48a12431878896b27ffd5cef552c17af3317d9623b939a7f1e"
+INFERENCE_MODEL_ID: Final = "qwen3.8:27b-mlx"
+INFERENCE_MODEL_DIGEST: Final = "5642e97495e1a088883805981563dcdc4a040c2f53388b7a41d1f24d3622cf7e"
 SOURCE_EMBEDDING_MODEL_ID: Final = "qwen3-embedding:4b"
 SOURCE_EMBEDDING_MODEL_DIGEST: Final = (
     "df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907"
@@ -71,12 +72,7 @@ APPROVAL_PATTERN: Final = re.compile(
     re.MULTILINE,
 )
 
-CORE_PLUGIN_DIRECTORIES: Final = (
-    "core.models",
-    "core.agent_runtime",
-    "core.memory",
-    "core.computer_resources",
-)
+CORE_PLUGIN_DIRECTORIES: Final = CORE_STEWARD_DIRECTORIES
 SEED_MOVE_TYPES: Final = (
     "agent.run.memory_recall.v1",
     "agent.run.model_inference.v1",
@@ -98,6 +94,7 @@ class RepositoryPin:
     role: str
     repository: Path
     expected_commit: str
+    source_subpath: str = "."
 
 
 @dataclass(frozen=True, slots=True)

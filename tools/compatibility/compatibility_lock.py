@@ -60,7 +60,10 @@ from tools.compatibility.compatibility_primitives import (  # noqa: E402
 )
 from tools.compatibility.schema_documents import load_release_schema  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
-from tools.release_foundation.source_coordinates import SourcePin  # noqa: E402
+from tools.release_foundation.source_coordinates import (  # noqa: E402
+    CORE_STEWARD_DIRECTORIES,
+    SourcePin,
+)
 
 SCHEMA_PATH = REPOSITORY_ROOT / "docs/release/schemas/compatibility-lock-v1.schema.json"
 ACCEPTANCE_AUDIT_SCHEMA_PATH = (
@@ -71,12 +74,12 @@ RELEASE_TAG_RECEIPT_SCHEMA_PATH = (
 )
 LOCK_FILENAME = "compatibility-lock.json"
 CHECKSUM_FILENAME = "SHA256SUMS"
-ACCEPTANCE_AUDIT_BUNDLE_PATH = "docs/release/0.1.0rc1-acceptance-audit.json"
-ACCEPTANCE_PROCEDURES_BUNDLE_PATH = "docs/release/0.1.0rc1-acceptance-procedures.json"
+ACCEPTANCE_AUDIT_BUNDLE_PATH = "docs/release/0.1.0-acceptance-audit.json"
+ACCEPTANCE_PROCEDURES_BUNDLE_PATH = "docs/release/0.1.0-acceptance-procedures.json"
 # Checkout layout is independent of the frozen installed bundle member names.
-ACCEPTANCE_AUDIT_SOURCE_PATH = "docs/release/qualification/0.1.0rc1-acceptance-audit.json"
-ACCEPTANCE_PROCEDURES_SOURCE_PATH = "docs/release/qualification/0.1.0rc1-acceptance-procedures.json"
-RELEASE_TAG_NAME = "v0.1.0rc1"
+ACCEPTANCE_AUDIT_SOURCE_PATH = "docs/release/qualification/0.1.0-acceptance-audit.json"
+ACCEPTANCE_PROCEDURES_SOURCE_PATH = "docs/release/qualification/0.1.0-acceptance-procedures.json"
+RELEASE_TAG_NAME = "v0.1.0"
 MAX_RELEASE_FILES = 4096
 
 SCHEMA_ID = "branespace.release_compatibility_lock.v1"
@@ -221,7 +224,7 @@ def validate_compatibility_lock_bytes(raw: bytes) -> dict[str, object]:
     lock = _parse_json_object(raw, label="compatibility lock")
     if raw != canonical_json_bytes(lock):
         raise CompatibilityLockError("compatibility lock bytes are not canonical JSON")
-    schema = load_release_schema(SCHEMA_PATH)
+    schema = load_release_schema(_profile_schema(SCHEMA_PATH, lock))
     _validate_schema_value(lock, schema=schema, root=schema, path="$", depth=0)
     _validate_release_correlations(lock)
     return lock
@@ -248,7 +251,7 @@ def validate_acceptance_audit_bytes(
     audit = _parse_json_object(raw, label="acceptance audit")
     if raw != canonical_json_bytes(audit):
         raise CompatibilityLockError("acceptance audit bytes are not canonical JSON")
-    schema = _acceptance_audit_schema()
+    schema = _acceptance_audit_schema(lock)
     _validate_schema_value(audit, schema=schema, root=schema, path="$", depth=0)
     lock_digest = f"sha256:{_sha256_bytes(canonical_json_bytes(lock))}"
     if (
@@ -288,7 +291,7 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
     registry = _parse_json_object(raw, label="acceptance procedure registry")
     if raw != canonical_json_bytes(registry):
         raise CompatibilityLockError("acceptance procedure registry is not canonical JSON")
-    schema = _acceptance_audit_schema()
+    schema = _acceptance_audit_schema(registry)
     definitions = _mapping(schema["$defs"], path="$defs")
     registry_schema = _mapping(
         definitions["acceptance_procedure_registry"],
@@ -376,7 +379,10 @@ def validate_release_tag_receipt_bytes(
     if raw != canonical_json_bytes(receipt):
         raise CompatibilityLockError("release tag receipt is not canonical JSON")
     schema = _parse_json_object(
-        _read_regular_file(RELEASE_TAG_RECEIPT_SCHEMA_PATH, label="release tag receipt schema"),
+        _read_regular_file(
+            _profile_schema(RELEASE_TAG_RECEIPT_SCHEMA_PATH, lock),
+            label="release tag receipt schema",
+        ),
         label="release tag receipt schema",
     )
     _validate_schema_value(receipt, schema=schema, root=schema, path="$", depth=0)
@@ -386,7 +392,7 @@ def validate_release_tag_receipt_bytes(
         raise CompatibilityLockError("release tag receipt timestamp is invalid") from exc
     if (
         receipt["release"] != lock["release"]
-        or receipt["tag_name"] != RELEASE_TAG_NAME
+        or receipt["tag_name"] != f"v{_mapping(lock['release'], path='release')['version']}"
         or receipt["closeout_commit"] != closeout_pin
         or receipt["compatibility_lock_sha256"]
         != f"sha256:{_sha256_bytes(canonical_json_bytes(lock))}"
@@ -432,7 +438,7 @@ def validate_acceptance_evidence_bytes(
     evidence = _parse_json_object(raw, label="acceptance evidence")
     if raw != canonical_json_bytes(evidence):
         raise CompatibilityLockError("acceptance evidence bytes are not canonical JSON")
-    schema = _acceptance_audit_schema()
+    schema = _acceptance_audit_schema(lock)
     definitions = _mapping(schema["$defs"], path="$defs")
     evidence_schema = _mapping(
         definitions["acceptance_evidence"],
@@ -505,8 +511,11 @@ def verify_bundle(root: Path) -> dict[str, object]:
         lock = validate_compatibility_lock_bytes(lock_raw)
         if checksums[LOCK_FILENAME] != _sha256_bytes(canonical_json_bytes(lock)):
             raise CompatibilityLockError("compatibility lock changed during bundle verification")
+        release_version = _mapping(lock["release"], path="release")["version"]
+        audit_path = f"docs/release/{release_version}-acceptance-audit.json"
+        procedures_path = f"docs/release/{release_version}-acceptance-procedures.json"
         audit = validate_acceptance_audit_bytes(
-            _required_bundle_bytes(bundle_files, ACCEPTANCE_AUDIT_BUNDLE_PATH),
+            _required_bundle_bytes(bundle_files, audit_path),
             lock=lock,
         )
         procedure_record = _mapping(
@@ -515,14 +524,14 @@ def verify_bundle(root: Path) -> dict[str, object]:
             ],
             path="operator_documents.acceptance_procedure_registry",
         )
-        if procedure_record["bundle_path"] != ACCEPTANCE_PROCEDURES_BUNDLE_PATH:
+        if procedure_record["bundle_path"] != procedures_path:
             raise CompatibilityLockError("acceptance procedure registry path is invalid")
         procedures = validate_acceptance_procedures_bytes(
-            _required_bundle_bytes(bundle_files, ACCEPTANCE_PROCEDURES_BUNDLE_PATH)
+            _required_bundle_bytes(bundle_files, procedures_path)
         )
 
-        allowed_paths = {LOCK_FILENAME, ACCEPTANCE_AUDIT_BUNDLE_PATH}
-        if ACCEPTANCE_AUDIT_BUNDLE_PATH not in checksums:
+        allowed_paths = {LOCK_FILENAME, audit_path}
+        if audit_path not in checksums:
             raise CompatibilityLockError("release bundle is missing its acceptance audit")
         gates = _mapping(audit["gates"], path="acceptance audit gates")
         if tuple(gates) != tuple(sorted(gates)):
@@ -581,7 +590,11 @@ def verify_bundle(root: Path) -> dict[str, object]:
             files = initial.subtree_files(catalog_relative)
             _validate_manifest_whitelist_catalog(
                 files,
-                expected_directories=EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role],
+                expected_directories=(
+                    CORE_STEWARD_DIRECTORIES
+                    if role == "core" and release_version == "0.1.0"
+                    else EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role]
+                ),
             )
             if _catalog_tree_sha256(files) != record["tree_sha256"]:
                 raise CompatibilityLockError("a release catalog digest does not match")
@@ -664,8 +677,20 @@ def _catalog_tree_sha256(files: Mapping[str, bytes]) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
-def _acceptance_audit_schema() -> dict[str, object]:
-    return load_release_schema(ACCEPTANCE_AUDIT_SCHEMA_PATH)
+def _profile_schema(path: Path, record: Mapping[str, object]) -> Path:
+    release = record.get("release")
+    version = (
+        release.get("version") if isinstance(release, Mapping) else record.get("release_version")
+    )
+    if version == "0.1.0":
+        return path.parent / "0.1.0" / path.name
+    # The historical fixed schema also rejects every unknown release.
+    return path
+
+
+def _acceptance_audit_schema(record: Mapping[str, object] | None = None) -> dict[str, object]:
+    path = _profile_schema(ACCEPTANCE_AUDIT_SCHEMA_PATH, record or {"release_version": "0.1.0"})
+    return load_release_schema(path)
 
 
 def _validate_release_correlations(lock: Mapping[str, object]) -> None:
@@ -731,7 +756,7 @@ def _validate_release_correlations(lock: Mapping[str, object]) -> None:
         raise CompatibilityLockError("model coordinates do not match their sidecars")
 
     paths: list[str] = [
-        ACCEPTANCE_AUDIT_BUNDLE_PATH,
+        f"docs/release/{_mapping(lock['release'], path='release')['version']}-acceptance-audit.json",
         *(f"evidence/{gate_id}.json" for gate_id in acceptance_gate_names()),
     ]
     catalogs = _mapping(lock["catalogs"], path="catalogs")

@@ -73,18 +73,46 @@ BUNDLE_DOCUMENTS = {
     ),
 }
 
+LEGACY_BUNDLE_DOCUMENTS = BUNDLE_DOCUMENTS
+
+
+def _stable_document_source(source: str, role: str) -> str:
+    if role.endswith("_schema"):
+        return source.replace("/schemas/", "/schemas/0.1.0/")
+    if role == "release_readme":
+        return "docs/release/runbooks/0.1.0-release-operations.md"
+    if role == "web_shell_integration":
+        return source.replace("integration-v1.md", "integration-v2.md")
+    return source.replace("0.1.0rc1", "0.1.0")
+
+
+BUNDLE_DOCUMENTS = {
+    _stable_document_source(src, role): (
+        role,
+        _stable_document_source(destination, role)
+        if role == "web_shell_integration"
+        else destination.replace("0.1.0rc1", "0.1.0"),
+    )
+    for src, (role, destination) in LEGACY_BUNDLE_DOCUMENTS.items()
+}
+for _role, _name in (
+    ("official_plugin_inventory", "official-plugin-archives.json"),
+    ("official_registry_root", "official-registry-root.json"),
+):
+    BUNDLE_DOCUMENTS[f"docs/release/locks/0.1.0/{_name}"] = (_role, f"locks/{_name}")
+
+
 REFERENCED_SCHEMA_ROLES = frozenset({"source_pins_schema", "four_role_evidence_schema"})
 
 
 def bundle_documents_for(records: Mapping[str, object]) -> dict[str, tuple[str, str]]:
-    expected = {role for role, _destination in BUNDLE_DOCUMENTS.values()}
+    documents = (
+        BUNDLE_DOCUMENTS if "official_plugin_inventory" in records else LEGACY_BUNDLE_DOCUMENTS
+    )
+    expected = {role for role, _destination in documents.values()}
     if set(records) - expected or expected - set(records) - REFERENCED_SCHEMA_ROLES:
         raise ReleaseValidationError("compatibility lock operator-document roles are invalid")
-    return {
-        path: coordinate
-        for path, coordinate in BUNDLE_DOCUMENTS.items()
-        if coordinate[0] in records
-    }
+    return {path: coordinate for path, coordinate in documents.items() if coordinate[0] in records}
 
 
 def require_schema_dependencies(role: str, contents: bytes, records: Mapping[str, object]) -> None:

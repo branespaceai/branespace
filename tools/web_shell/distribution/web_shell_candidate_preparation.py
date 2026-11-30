@@ -37,6 +37,7 @@ from tools.release_foundation.process import run_captured_process_bytes  # noqa:
 from tools.release_foundation.repository import verify_exact_pinned_worktree  # noqa: E402
 from tools.release_gate_runner.materialization import materialize_pinned_checkout  # noqa: E402
 from tools.release_support.identity import (  # noqa: E402
+    CORE_VERSION,
     QUALIFIED_MACHINE,
     QUALIFIED_MACOS_VERSION,
     QUALIFIED_PLATFORM,
@@ -110,7 +111,7 @@ from tools.web_shell_browser_support.web_shell_browser import (  # noqa: E402
     capture_safari_runtime_coordinates,
 )
 
-ARTIFACT_VERSION = "0.1.0rc1"
+ARTIFACT_VERSION = CORE_VERSION
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,7 +249,7 @@ def prepare_web_shell_candidate(
                     dist_root=dist,
                     source_date_epoch=SOURCE_DATE_EPOCH,
                     document_namespace=(
-                        "https://branespace.ai/spdx/web-shell/0.1.0rc1/" + spec.runtime_pin
+                        f"https://branespace.ai/spdx/web-shell/{CORE_VERSION}/" + spec.runtime_pin
                     ),
                     build_target=host_toolchain.build_target,
                 ),

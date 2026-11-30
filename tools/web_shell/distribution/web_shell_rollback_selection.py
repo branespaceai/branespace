@@ -3,7 +3,7 @@
 The first public Web Shell release has no prior qualified Web Shell tuple to
 select.  This record makes that absence explicit and binds the only supported
 same-release stopped-node recovery procedure.  The bootstrap status is fixed
-to ``0.1.0rc1`` so a later release cannot silently reuse it.
+to the first stable version so a later release cannot silently reuse it.
 """
 
 from __future__ import annotations
@@ -20,14 +20,15 @@ from tools.compatibility.compatibility_primitives import (
     validate_schema_value,
 )
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.release_support.identity import CORE_VERSION
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-SCHEMA_PATH = REPOSITORY_ROOT / "docs/release/schemas/web-shell-rollback-selection-v1.schema.json"
-RECOVERY_RUNBOOK_PATH = (
-    REPOSITORY_ROOT / "docs/release/runbooks/0.1.0rc1-backup-restore-rollback.md"
+SCHEMA_PATH = (
+    REPOSITORY_ROOT / "docs/release/schemas/0.1.0/web-shell-rollback-selection-v1.schema.json"
 )
+RECOVERY_RUNBOOK_PATH = REPOSITORY_ROOT / "docs/release/runbooks/0.1.0-backup-restore-rollback.md"
 SCHEMA_ID = "branespace.web_shell_rollback_selection.v1"
-RELEASE_VERSION = "0.1.0rc1"
+RELEASE_VERSION = CORE_VERSION
 STATUS = "unavailable_first_public_release"
 
 
@@ -61,7 +62,7 @@ def create_web_shell_rollback_selection_bytes(
         ),
         "recovery_runbook": {
             "id": "branespace.stopped_node_backup_restore_rollback.v1",
-            "bundle_path": "docs/release/0.1.0rc1-backup-restore-rollback.md",
+            "bundle_path": "docs/release/0.1.0-backup-restore-rollback.md",
             "sha256": _digest(runbook),
         },
         "future_release_requirement": "select_prior_qualified_complete_tuple",

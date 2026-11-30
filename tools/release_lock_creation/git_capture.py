@@ -33,7 +33,11 @@ from tools.release_foundation.repository import (
     require_git_object_authority_current,
     verify_exact_pinned_worktree,
 )
-from tools.release_foundation.source_coordinates import SourcePin, locate_project_source
+from tools.release_foundation.source_coordinates import (
+    CORE_STEWARD_LAYOUT,
+    SourcePin,
+    locate_project_source,
+)
 from tools.release_foundation.trusted_tools import (
     trusted_git_environment,
     trusted_git_executable,
@@ -43,14 +47,7 @@ from tools.release_support.identity import ReleaseValidationError
 MAX_GIT_CAPTURE_BYTES = 64 * 1024 * 1024
 MAX_PINNED_FILE_BYTES = 16 * 1024 * 1024
 
-CORE_PLUGIN_LAYOUT = (
-    ("core.models", "ai.branespace.core.models"),
-    ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
-    ("core.tools", "ai.branespace.core.tools"),
-    ("core.memory", "ai.branespace.core.memory"),
-    ("core.computer_resources", "ai.branespace.core.computer_resources"),
-    ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
-)
+CORE_PLUGIN_LAYOUT = CORE_STEWARD_LAYOUT
 LOCKED_PLUGIN_IDS = {
     "ollama": "ai.branespace.provider.ollama",
     "openai": "ai.branespace.provider.openai",

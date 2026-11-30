@@ -15,6 +15,7 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_bytes
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_gate_runner.materialization import materialize_pinned_checkout
+from tools.release_support.identity import CORE_VERSION
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.artifact.web_shell_artifact import (
@@ -54,7 +55,7 @@ from tools.web_shell.legal.web_shell_legal_support import (
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 _ARCHIVE_RECEIPT = "branespace-web-shell/provenance/qualified-build-receipt.json"
-_ARTIFACT_VERSION = "0.1.0rc1"
+_ARTIFACT_VERSION = CORE_VERSION
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,7 +313,7 @@ class WebShellArtifactQualificationWorkspace:
                     dist_root=retained_dist,
                     source_date_epoch=epoch,
                     document_namespace=(
-                        "https://branespace.ai/spdx/web-shell/0.1.0rc1/"
+                        f"https://branespace.ai/spdx/web-shell/{CORE_VERSION}/"
                         + self.context.spec.runtime_pin
                     ),
                 ),

@@ -30,6 +30,7 @@ from tools.release_foundation.python_environment import (
     validate_locked_wheelhouse_current,
     validate_site_packages_inventory,
 )
+from tools.release_support.identity import CORE_VERSION, DEV_LOCK, REPOSITORY_ROOT, SERVER_LOCK
 
 _EntryIdentity = tuple[int, int, int, int, int, int, int, int]
 _MAX_AUTHORITY_FILE_BYTES = 64 * 1024 * 1024
@@ -67,14 +68,14 @@ def validate_installed_runtime(
         require_isolated_release_interpreter(context="four-role acceptance")
     except ReleaseValidationError as exc:
         raise FourRoleAcceptanceError("Four-role interpreter startup is not isolated.") from exc
-    server_lock = config.core.repository / "docs/release" / lock.server_dependency_lock_path
+    server_lock = config.core.repository / SERVER_LOCK.relative_to(REPOSITORY_ROOT)
     server_lock_bytes = _read_regular_file(server_lock, label="server dependency lock")
     if (
         "sha256:" + hashlib.sha256(server_lock_bytes).hexdigest()
         != lock.server_dependency_lock_sha256
     ):
         raise FourRoleAcceptanceError("Server dependency lock does not match the release lock.")
-    dev_lock = config.core.repository / "docs/release" / lock.dev_dependency_lock_path
+    dev_lock = config.core.repository / DEV_LOCK.relative_to(REPOSITORY_ROOT)
     dev_lock_bytes = _read_regular_file(dev_lock, label="development dependency lock")
     if "sha256:" + hashlib.sha256(dev_lock_bytes).hexdigest() != lock.dev_dependency_lock_sha256:
         raise FourRoleAcceptanceError(
@@ -103,7 +104,7 @@ def validate_installed_runtime(
     }
     expected = {
         **expected_packages,
-        "branespace": "0.1.0rc1",
+        "branespace": CORE_VERSION,
         "pip": "26.1.1",
     }
     site_packages = _authoritative_site_packages(config)
@@ -470,7 +471,7 @@ def _locked_core_wheel(
     *,
     lock: FourRoleLock,
 ) -> tuple[LockedWheel, _EntryIdentity]:
-    direct_url_path = site_packages / "branespace-0.1.0rc1.dist-info" / "direct_url.json"
+    direct_url_path = site_packages / f"branespace-{CORE_VERSION}.dist-info" / "direct_url.json"
     direct_url_bytes = _read_regular_file(direct_url_path, label="Core direct URL")
     try:
         direct_url = required_mapping(json.loads(direct_url_bytes), "Core direct URL")
@@ -519,7 +520,7 @@ def _locked_core_wheel_from_url(
     return (
         LockedWheel(
             filename=path.name,
-            version="0.1.0rc1",
+            version=CORE_VERSION,
             sha256=expected_sha256,
             contents=contents,
             source_url=value,

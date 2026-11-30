@@ -214,7 +214,7 @@ def _capture_lock_snapshot(
         "release": {
             "product": "branespace",
             "version": CORE_VERSION,
-            "channel": "internal_private_engineering_rc",
+            "channel": "stable",
             "execution_profile": "agent.run.sequential.trusted_host.v1",
             "support_envelope": "macos_arm64_single_node_loopback.v1",
         },
