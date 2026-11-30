@@ -69,13 +69,23 @@ class DevelopmentShellRecoveryTests(unittest.TestCase):
 
     def post(self, client, path, body, headers=CONTEXT):
         response = client.post(path, headers=headers, json=body)
+        # The offline preparation monitor serves the Shell's ordinary outage
+        # envelope while Core releases and reacquires the listener.
+        if (
+            response.status_code == 502
+            and response.headers.get("cache-control") == "no-store"
+            and response.headers.get("content-type") == "text/plain; charset=utf-8"
+            and response.content == b"Core is unavailable."
+        ):
+            response.raise_for_status()
+        payload = response.json()
         self.assertIn(
             response.status_code,
             (200, 201),
-            response.json().get("code", response.json().get("detail")),
+            payload.get("code", payload.get("detail")),
         )
         self.assertEqual(response.headers["cache-control"], "no-store")
-        return response.json()
+        return payload
 
     def sign(self, encoded):
         raw = decode_canonical_base64url(encoded)
