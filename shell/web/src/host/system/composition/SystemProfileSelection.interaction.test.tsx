@@ -21,6 +21,41 @@ import {
 describe("saved Agent model selection", () => {
   setupSystemSurfaceFixtures();
 
+  test("a new Agent can review its selected inference model before any function-tool profile exists", async () => {
+    const choices = sequentialCompositionOptions(), list = vi.fn().mockResolvedValue(choices);
+    const review = vi.fn<NonNullable<OnboardingOperations["reviewFunctionModel"]>>().mockImplementation(async target =>
+      ({ ...target, connectionId: "checked-route", scopeDigest: `sha256:${"7".repeat(64)}` }));
+    const check = vi.fn<NonNullable<OnboardingOperations["checkFunctionModel"]>>().mockImplementation(async ({ operationId }) =>
+      ({ operationId, state: "supported" }));
+    fetchMock.mockImplementation(async input => jsonResponse(readProjection(String(input))));
+    const createPreset = vi.fn<OnboardingOperations["createSequentialCompositionPreset"]>();
+    const operations = { ...onboardingOperations({ listSequentialCompositionOptions: list, createSequentialCompositionPreset: createPreset }),
+      reviewFunctionModel: review, checkFunctionModel: check };
+    const { host } = renderSystem(undefined, undefined, operations);
+    clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(document, "Create profile").disabled);
+    clickButton(host, "Create profile");
+    document.querySelector<HTMLInputElement>('input[aria-label="Agent"]')!.click();
+    setInputValue(profileControl(document, "Profile name") as HTMLInputElement, "Checked local Agent");
+    chooseProfileOption(profileControl(document, "Agent provider"), SEQUENTIAL_AGENT_PROVIDER_ID);
+    await waitFor(() => list.mock.calls.length === 1 && !buttonByLabel(document, "Next").disabled);
+    clickButton(document, "Next");
+    await waitFor(() => document.querySelector('h3')?.textContent === "Agent & model" ||
+      document.querySelector('[role="dialog"] h3')?.textContent === "Agent & model");
+    clickButton(document, "Check an unlisted model");
+    const selected = profileValue(profileControl(document, "Autonomous inference model"));
+    expect(selected).toBeTruthy();
+    clickButton(document, "Review model check");
+    await waitFor(() => document.body.textContent?.includes("checked-route"));
+    expect(review).toHaveBeenCalledWith(expect.objectContaining({ modelId: selected, contractId: "model.infer.contextual_tools.v2" }));
+    expect(check).not.toHaveBeenCalled();
+    clickButton(document, "Allow one model check");
+    await waitFor(() => list.mock.calls.length === 2);
+    expect(check).toHaveBeenCalledOnce();
+    expect(profileValue(profileControl(document, "Autonomous inference model"))).toBe(selected);
+    expect(createPreset).not.toHaveBeenCalled();
+  });
+
   test("an unavailable compatibility check belongs to Agent & model and can be retried with the draft intact", async () => {
     const preset = sequentialCompositionPreset();
     const listOptions = vi.fn<OnboardingOperations["listSequentialCompositionOptions"]>()

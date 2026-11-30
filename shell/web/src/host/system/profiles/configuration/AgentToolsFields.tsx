@@ -25,11 +25,13 @@ export function AgentToolsFields(props: {
   readonly agentProviderId: string;
   readonly modelProviderId: string;
   readonly modelId: string;
+  readonly reviewedMode?: FunctionToolExecutionProfile;
   readonly presetId?: string;
   readonly presetRevision?: string;
   readonly disabled: boolean;
   readonly onChange: (draft: AgentToolsDraft) => void;
   readonly onChooseModel?: () => void;
+  readonly onReviewModel?: (mode: FunctionToolExecutionProfile) => void;
   readonly onBusyChange: (busy: boolean) => void;
 }) {
   const [selectedInputMode, setSelectedInputMode] = createSignal<FunctionToolExecutionProfile>();
@@ -75,7 +77,8 @@ export function AgentToolsFields(props: {
       } : undefined,
     });
   });
-  createEffect(on(() => [props.services?.profiles, props.agentProviderId, props.modelProviderId, props.modelId], () => {
+  createEffect(on(() => [props.services?.profiles, props.agentProviderId, props.modelProviderId, props.modelId, props.reviewedMode], () => {
+    if (props.reviewedMode) setSelectedInputMode(props.reviewedMode);
     setCompatibleMode(undefined);
     queueMicrotask(() => {
       if (!disposed && !catalogBusy() && props.agentProviderId && props.modelProviderId && props.modelId) void loadTools();
@@ -155,6 +158,8 @@ export function AgentToolsFields(props: {
         ? `Branespace hasn’t confirmed tools from apps or connections for ${props.modelId} with these conversation inputs.`
         : "This agent engine doesn’t offer tools from apps or connections with these conversation inputs."}
         {issue().example && ` Your provider lists ${issue().example} for these tools.`} You can skip these tools.</p>
+      <Show when={issue().engineSupported && props.onReviewModel}><Button type="button" variant="secondary"
+        onClick={() => props.onReviewModel?.(selectedInputMode() ?? defaultToolInputModes[0]!)}>Review this model</Button></Show>
       <Show when={props.onChooseModel}><Button type="button" variant="secondary" onClick={() => props.onChooseModel?.()}>
         {issue().engineSupported ? "Choose a compatible chat model" : "Choose a compatible engine"}
       </Button></Show>

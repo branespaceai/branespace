@@ -58,11 +58,11 @@ function fixture() {
   const [model, setModel] = createSignal(DRAFT.modelId);
   return {
     profiles, remote, connections, changed, busy, setModel,
-    mount(onChooseModel?: () => void) {
+    mount(onChooseModel?: () => void, onReviewModel?: () => void) {
       dispose = render(() => <AgentToolsFields services={services}
         agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={model()}
         presetId={PRESET_ID} presetRevision={REVISION} disabled={false}
-        onChooseModel={onChooseModel} onChange={changed} onBusyChange={busy} />, document.body);
+        onChooseModel={onChooseModel} onReviewModel={onReviewModel} onChange={changed} onBusyChange={busy} />, document.body);
     },
   };
 }
@@ -107,17 +107,21 @@ describe("Agent tool options with installed MCP integration and no connections",
   });
 
   test.each(["model", "engine"] as const)("explains an incompatible %s and takes the user to the right choice", async which => {
-    const f = fixture(), navigate = vi.fn();
+    const f = fixture(), navigate = vi.fn(), review = vi.fn();
     f.profiles.listFunctionToolCompositionOptions.mockResolvedValue({
       ...CHOICES,
       agentOptions: which === "engine" ? [] : CHOICES.agentOptions,
       modelOptions: CHOICES.modelOptions.map(item => ({ ...item, modelId: "fixture-eligible" })),
     });
-    f.mount(navigate);
+    f.mount(navigate, review);
     const label = which === "model" ? "Choose a compatible chat model" : "Choose a compatible engine";
     await vi.waitFor(() => expect(profileButton(document, label)).toBeTruthy());
     expect(document.body.textContent).toContain("You can skip these tools");
     if (which === "model") expect(document.body.textContent).toContain("Your provider lists fixture-eligible");
+    if (which === "model") {
+      profileButton(document, "Review this model").click();
+      expect(review).toHaveBeenCalledExactlyOnceWith(OPTIONAL_CONTEXT_FUNCTION_TOOLS);
+    } else expect(document.body.textContent).not.toContain("Review this model");
     profileButton(document, label).click();
     expect(navigate).toHaveBeenCalledOnce();
     expect(f.profiles.listFunctionToolOptions).not.toHaveBeenCalled();

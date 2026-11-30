@@ -11,7 +11,8 @@ import type { RunFamily } from "./SystemRunProfilesPanel";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
 import type { OnboardingOperations, SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
 import { NativeToolFields, nativeToolBindings, nativeToolLabel, type NativeToolBindings } from "../nativeTools/NativeToolFields";
-import type { AgentToolSelection } from "../../../../contracts/functionTools/functionTools";
+import type { AgentToolSelection, FunctionToolExecutionProfile } from "../../../../contracts/functionTools/functionTools";
+import { FunctionModelCheck, type ModelCheckOperations } from "../modelCheck/FunctionModelCheck";
 import { ProfileToolRow } from "../configuration/ProfileToolRow";
 import { AgentToolsFields, type AgentToolsDraft } from "../configuration/AgentToolsFields";
 import { ProfileCheckbox, ProfileFetchButton, ProfileModelCombobox, ProfileSelect } from "../configuration/ProfileControls";
@@ -31,7 +32,7 @@ export function SystemRunProfileEditor(props: {
   readonly createMode: boolean;
   readonly makeDefault: boolean;
   readonly operationsAvailable: boolean;
-  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility"> & ModelCheckOperations;
   readonly agenticHostAvailable: boolean;
   readonly controller: SystemProfilesController;
   readonly memoryManagement?: ProfileMemoryManagement;
@@ -50,6 +51,14 @@ export function SystemRunProfileEditor(props: {
   const [toolsVisited, setToolsVisited] = createSignal(false);
   const [toolsOpen, setToolsOpen] = createSignal(false);
   const [nativeWorking, setNativeWorking] = createSignal(false);
+  const [modelCheckWorking, setModelCheckWorking] = createSignal(false);
+  const [requestedCheckMode, setRequestedCheckMode] = createSignal<FunctionToolExecutionProfile>();
+  const [checkedModel, setCheckedModel] = createSignal<{ providerId: string; modelId: string; mode: FunctionToolExecutionProfile }>();
+  const selectedModel = () => ({ providerId: controller.modelProviderId(), modelId: controller.modelId().trim() });
+  const checkedInputMode = () => {
+    const checked = checkedModel(), selected = selectedModel();
+    return checked?.providerId === selected.providerId && checked.modelId === selected.modelId ? checked.mode : undefined;
+  };
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
   const [nativeBusy, setNativeBusy] = createSignal(false);
   const disabled = () =>
@@ -158,6 +167,7 @@ export function SystemRunProfileEditor(props: {
     },
   ];
   function changeStep(id: string) {
+    if (id !== "model") setRequestedCheckMode(undefined);
     setStep(id);
     if (
       id === "computer" &&
@@ -180,7 +190,7 @@ export function SystemRunProfileEditor(props: {
       onStep={changeStep}
       editing={!props.createMode}
       busy={
-        toolsBusy() || nativeWorking() || controller.busyPresetId() !== undefined ||
+        toolsBusy() || nativeWorking() || modelCheckWorking() || controller.busyPresetId() !== undefined ||
         controller.providersLoading() ||
         controller.presetsLoading()
       }
@@ -240,6 +250,15 @@ export function SystemRunProfileEditor(props: {
             onClick={() => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode, true)} />
         </Show>
         <Show when={controller.modelDiscoveryWarning()}>{warning => <p role="status" class="profile-wizard__hint">{warning()}</p>}</Show>
+        <Show when={props.family === "sequential" && step() === "model" && props.nativeToolOperations?.reviewFunctionModel && props.nativeToolOperations?.checkFunctionModel}>
+          <FunctionModelCheck operations={props.nativeToolOperations!} providers={controller.agenticProviders()?.modelProviders ?? []}
+            selectedModel={selectedModel()} initialMode={requestedCheckMode()} disabled={disabled()}
+            onWorking={busy => { setModelCheckWorking(busy); props.onBusyChange?.(busy || nativeWorking() || toolsBusy()); }}
+            onSupported={mode => {
+              setCheckedModel({ ...selectedModel(), mode });
+              void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode);
+            }} />
+        </Show>
         <p class="profile-wizard__hint">Providers use their saved connections. Remote models receive the context needed for your request and may charge for usage.</p>
       </section>
       <Show when={props.family === "sequential"}>
@@ -293,10 +312,13 @@ export function SystemRunProfileEditor(props: {
               agentProviderId={controller.agentProviderId()}
               modelProviderId={controller.modelProviderId()}
               modelId={controller.modelId()}
+              reviewedMode={checkedInputMode()}
               presetId={props.preset?.presetId}
               presetRevision={props.preset?.revision}
               disabled={disabled() || nativeWorking()}
               onChooseModel={() => changeStep("model")} onChange={setTools}
+              onReviewModel={props.nativeToolOperations?.reviewFunctionModel && props.nativeToolOperations?.checkFunctionModel
+                ? mode => { setRequestedCheckMode(mode); changeStep("model"); } : undefined}
               onBusyChange={(busy) => {
                 setToolsBusy(busy);
                 props.onBusyChange?.(busy || nativeWorking());
