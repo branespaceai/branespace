@@ -2,6 +2,7 @@
 
 import concurrent.futures
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest, source_path_for_io
+from branespace.app.runtime.plugins.sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
 from branespace.app.runtime.registry_acquisition.archive import package_bytes
 from branespace.app.runtime.registry_acquisition.custody import PackageCustody
 from branespace.app.runtime.registry_acquisition.profile import AcquisitionRejected, digest
@@ -35,6 +41,45 @@ class NativeWindowsPackageCustodyTests(unittest.TestCase):
             self.custody.blob(digest, len(raw))
         with self.assertRaises(AcquisitionRejected):
             self.custody.put_blob(raw)
+
+    def test_deep_verified_manifest_retains_ordinary_discovery_and_activation_paths(self):
+        parent = Path(self.temporary.name).resolve() / "deep"
+        while len(str(parent)) < 150:
+            parent /= "windows-discovery-long-path"
+        parent.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, source_path_for_io(parent))
+        custody = PackageCustody(ensure_home(parent / "home"))
+        root = custody.materialize(self.raw, self.release)
+        manifest_path = root / self.release["pluginId"] / "plugin.json"
+        self.assertGreater(len(str(manifest_path)), 260)
+        custody.verify_tree(self.release)
+        discovery = discover_source_plugins((root,))
+        self.assertEqual(discovery.errors, ())
+        (record,) = discovery.records
+        self.assertEqual(
+            (record.source_root, record.manifest_path), (str(root), str(manifest_path))
+        )
+        self.assertEqual(load_plugin_manifest(record.manifest_path).id, self.release["pluginId"])
+        (candidate,) = discover_activation_manifest_candidates(discovery)
+        self.assertEqual(candidate.manifest_path, str(manifest_path))
+        self.assertIsNone(candidate.validation_error)
+
+    def test_extended_manifest_io_only_addresses_ordinary_local_drive_paths(self):
+        safe = Path(r"C:\ordinary\plugin.json")
+        self.assertEqual(str(source_path_for_io(safe)), "\\\\?\\" + str(safe))
+        for value in (
+            r"\\server\share\plugin.json",
+            r"\\.\C:\plugin.json",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\plugin.json",
+            r"C:relative\plugin.json",
+            r"C:\parent\..\plugin.json",
+            r"C:\source\plugin.json:stream",
+            r"C:\source\CON.txt",
+            r"C:\source\name.",
+            "C:\\source\\name ",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(source_path_for_io(Path(value)), Path(value))
 
     def test_home_alias_uses_discovery_spelling_and_rejects_identity_change(self):
         self.assertEqual(

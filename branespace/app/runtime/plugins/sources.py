@@ -4,7 +4,11 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
+from branespace.app.runtime.plugins.manifest_io import (
+    load_plugin_manifest,
+    resolve_source_path,
+    source_path_for_io,
+)
 from branespace.kernel.domain.extensions.plugins import (
     ManifestValidationPhase,
     PluginManifestValidationError,
@@ -30,7 +34,7 @@ def discover_source_plugins(source_roots: Iterable[str | Path]) -> SourcePluginD
     )
     for configured_root in configured_roots:
         try:
-            root = configured_root.resolve(strict=True)
+            root = resolve_source_path(configured_root)
         except OSError:
             errors.append(
                 SourceManifestError(
@@ -40,7 +44,7 @@ def discover_source_plugins(source_roots: Iterable[str | Path]) -> SourcePluginD
                 )
             )
             continue
-        if not root.is_dir():
+        if not source_path_for_io(root).is_dir():
             errors.append(
                 SourceManifestError(
                     source_root=str(configured_root),
@@ -54,8 +58,11 @@ def discover_source_plugins(source_roots: Iterable[str | Path]) -> SourcePluginD
     for root in sorted(roots, key=lambda path: str(path)):
         for manifest_path in source_manifest_paths(root):
             try:
-                manifest_path = manifest_path.resolve(strict=True)
-                if not manifest_path.is_file() or not manifest_path.is_relative_to(root):
+                manifest_path = resolve_source_path(manifest_path)
+                if (
+                    not manifest_path.is_relative_to(root)
+                    or not source_path_for_io(manifest_path).is_file()
+                ):
                     raise OSError("source manifest resolves outside source root")
                 manifest = load_plugin_manifest(
                     manifest_path,
@@ -134,14 +141,15 @@ def missing_migration_paths_for(
     missing_paths = []
     for migration_path in migration_paths:
         candidate_path = manifest_dir / migration_path
-        if not candidate_path.is_file():
+        if not source_path_for_io(candidate_path).is_file():
             missing_paths.append(str(candidate_path))
     return tuple(missing_paths)
 
 
 def source_manifest_paths(root: Path) -> tuple[Path, ...]:
-    paths = list(root.glob("*/plugin.json"))
-    for group in root.glob("*"):
+    io_root = source_path_for_io(root)
+    paths = list(io_root.glob("*/plugin.json"))
+    for group in io_root.glob("*"):
         manifest = group / "plugin.json"
         if (
             group.is_dir()
@@ -150,6 +158,15 @@ def source_manifest_paths(root: Path) -> tuple[Path, ...]:
             and not manifest.is_symlink()
         ):
             paths.extend(group.glob("*/plugin.json"))
+    if io_root != root:
+        # Expose exactly the original root spelling. Discard entries for which
+        # extended Win32 syntax would change component or namespace semantics.
+        ordinary_paths = []
+        for path in paths:
+            candidate = root / path.relative_to(io_root)
+            if source_path_for_io(candidate) == path:
+                ordinary_paths.append(candidate)
+        paths = ordinary_paths
     return tuple(sorted(paths, key=lambda path: str(path)))
 
 

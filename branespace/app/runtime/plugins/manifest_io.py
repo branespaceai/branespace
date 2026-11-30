@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import stat
 from collections.abc import Mapping
@@ -27,6 +28,32 @@ MAX_PLUGIN_MANIFEST_NUMERIC_TOKEN_BYTES = 128
 MAX_CACHED_MANIFEST_VALIDATIONS = 256
 
 
+def source_path_for_io(path: Path) -> Path:
+    """Use extended Win32 I/O only for ordinary, absolute local-drive paths."""
+    if os.name != "nt" or not path.is_absolute():
+        return path
+    drive = path.drive
+    if len(drive) != 2 or drive[1] != ":" or not drive[0].isascii() or not drive[0].isalpha():
+        return path
+    if any(part == ".." or ntpath.isreserved(part) for part in path.parts[1:]):
+        return path
+    return Path("\\\\?\\" + str(path))
+
+
+def resolve_source_path(path: Path) -> Path:
+    io_path = source_path_for_io(path)
+    resolved = io_path.resolve(strict=True)
+    if io_path == path:
+        return resolved
+    # Keep existing receipt and lifecycle identities in ordinary DOS form.
+    # A reparse target cannot translate a generated local path into another namespace.
+    ordinary = Path(str(resolved).removeprefix("\\\\?\\"))
+    extended = source_path_for_io(ordinary)
+    if extended == ordinary or resolved not in (ordinary, extended):
+        raise OSError("source path does not resolve to an ordinary local drive path")
+    return ordinary
+
+
 def load_plugin_manifest(
     path: str | Path,
     *,
@@ -36,7 +63,7 @@ def load_plugin_manifest(
     # Always reopen and read the stable bounded file. Only the pure validation
     # result is reused, keyed by exact contents and validation phase, never stat
     # metadata, a path, activation, permissions, or a runtime generation.
-    raw_manifest = _read_bounded_regular_manifest(manifest_path)
+    raw_manifest = _read_bounded_regular_manifest(source_path_for_io(manifest_path))
     if len(raw_manifest) > MAX_PLUGIN_MANIFEST_BYTES:
         raise PluginManifestValidationError(
             f"plugin manifest must not exceed {MAX_PLUGIN_MANIFEST_BYTES} bytes."

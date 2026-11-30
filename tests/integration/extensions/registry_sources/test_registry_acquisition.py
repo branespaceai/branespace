@@ -1,11 +1,14 @@
 """Disposable selected-database rehearsal with real signed HTTP downloads."""
 
+import os
+import shutil
 import tempfile
 import unittest
 from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest, source_path_for_io
 from branespace.app.runtime.registry_acquisition.profile import AcquisitionRejected, digest
 from branespace.app.runtime.registry_acquisition.transport import RegistryFetcher
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
@@ -45,6 +48,8 @@ class RegistryAcquisitionTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="branespace-acquisition-test-")
         self.addCleanup(self.temporary.cleanup)
+        if os.name == "nt":
+            self.addCleanup(shutil.rmtree, source_path_for_io(Path(self.temporary.name).resolve()))
         self.home = ensure_home(Path(self.temporary.name).resolve() / "home")
         initialize_selected_core(self.home)
         selected = self.enterContext(select_core_storage(self.home))
@@ -109,7 +114,7 @@ class RegistryAcquisitionTests(unittest.TestCase):
             state = read_state(session, session.registry_sources.get(self.source_id))
         self.assertEqual(lifecycle.state.value, "installed")
         self.assertEqual(len(state.receipts), 1)
-        self.assertTrue(Path(lifecycle.manifest_path).is_file())
+        self.assertEqual(load_plugin_manifest(lifecycle.manifest_path).id, PLUGIN)
         from branespace.app.services.extensions.registry_acquisition.sources import (
             acquired_source_roots,
         )
