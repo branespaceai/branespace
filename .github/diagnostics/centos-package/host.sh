@@ -9,7 +9,6 @@ digest=$(jq -er .tar_sha256 "$cfg")
 test "$(uname -m)" = x86_64
 echo "$digest  $packet" | sha256sum --check
 test "$(stat -c %s "$packet")" = "$(jq -er .size "$cfg")"
-sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 stage=$(mktemp -d)
 seed="$stage/seed"
 mkdir -p "$seed/vendor" "$PWD/results"
@@ -53,6 +52,10 @@ for phase in producer consumer; do
     extra=',readonly=on'
   fi
   genisoimage -quiet -volid cidata -joliet -rational-rock -o "$run/seed.iso" "$seed"
+  # Opening the image with libguestfs may restore the host KVM device's
+  # permissions. Grant only the ordinary job user access at the point of use.
+  sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+  python -I -S -B -c 'import fcntl, os; fd=os.open("/dev/kvm",os.O_RDWR); assert fcntl.ioctl(fd,0xae00,0)==12; os.close(fd)'
   rc=0
   timeout -k 6s 600s qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 3 -m 4500 \
     -nographic -no-reboot -nic none -monitor none -serial stdio \
