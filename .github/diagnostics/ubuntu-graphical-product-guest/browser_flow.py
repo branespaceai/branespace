@@ -13,6 +13,7 @@ from urllib.error import HTTPError,URLError
 from urllib.request import Request,urlopen
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 from native_controls import wait_control,dismiss_main
+import native_observer
 home=pathlib.Path.home()
 assert os.getuid()>0 and os.environ.get("XDG_SESSION_TYPE")=="x11"
 session=None
@@ -107,9 +108,16 @@ try:
     session=handshake['sessionId'];caps=handshake['capabilities']
     assert caps['moz:headless'] is False
     print("PRODUCT_ACTUAL_BROWSER",json.dumps({k:caps.get(k) for k in ('browserVersion','moz:geckodriverVersion','moz:headless')}),flush=True)
+    native_observer.browser_routes()
+    for handle in control('GET','/window/handles'):
+        control('POST','/window',{'handle':handle})
+        if evaluate("return location.hostname==='127.0.0.1'&&document.title==='Ubuntu route probe'"):
+            control('DELETE','/window')
     launch()
     wait_control("Branespace","Welcome to Branespace")
     wait_control("Branespace","Set up Branespace",press=True)
+    time.sleep(1)
+    native_observer.snapshot("immediately_after_click")
     wait_for(lambda:across(lambda:button('Next: Review') and body_contains('SQLite')),'default local Personal SQLite selection',65)
     assert evaluate("return /sqlite/i.test(document.querySelector('.storage-setup__databases input[type=radio]:checked')?.getAttribute('aria-label') || '')") and body_contains('Your personal Branespace')
     public_click("Next: Review")
@@ -169,6 +177,7 @@ try:
     import browser_apis
     browser_apis.run(control)
 except Exception:
+    with contextlib.suppress(Exception):native_observer.snapshot("failed_public_step")
     if session:
         # Only publish allowlisted UI text markers and shape counts, never URLs or credentials.
         for handle in control('GET','/window/handles'):
@@ -177,6 +186,7 @@ except Exception:
                 evidence=evaluate("""const text=document.body?.innerText || ''; const labels=['Welcome to Branespace','Set up Branespace','Next: Review','Create database storage','Personal storage is ready','Open Branespace','Command authority active','Command authority unavailable','Choose your workspace','Close setup?','Inference provider','Continue with local plugin sources only','Branespace is unavailable','Finish pairing'];return {kind:location.protocol==='about:'?'internal':(['127.0.0.1','localhost','[::1]'].includes(location.hostname)?'local':'other'), markers:labels.filter(x=>text.includes(x)), controls:document.querySelectorAll('button').length, dialogs:[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter(x=>x.getBoundingClientRect().width>0).length};""")
                 print('GUI_FAILURE_SURFACE',json.dumps(evidence,sort_keys=True),flush=True)
             except Exception:pass
+        with contextlib.suppress(Exception):native_observer.trace_disposable_open()
     raise
 finally:
     if session:
