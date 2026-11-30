@@ -27,6 +27,7 @@ SOURCE_PATHS = (
     "tests",
     "tools",
     "plugins",
+    "shell/package_managers/dnf4",
     "shell/runtime",
     "pyproject.toml",
     "docs/vision/VISION.md",

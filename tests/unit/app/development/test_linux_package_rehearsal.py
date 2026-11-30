@@ -41,16 +41,18 @@ class LinuxPackageRehearsalTests(unittest.TestCase):
             runner.prepare_context(self.root, "apt", self.output)
 
     def test_source_snapshot_is_tracked_regular_source_without_repository_metadata(self):
-        (self.root / "branespace").mkdir()
-        (self.root / "branespace/source.py").write_text("source")
+        sources = ["branespace/source.py", "shell/package_managers/dnf4/rpm.py"]
+        for name in [*sources, "shell/unrelated/file.txt"]:
+            path = self.root / name
+            path.parent.mkdir(parents=True)
+            path.write_text("source")
+        subprocess.run(["git", "init", "--quiet"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "--", "branespace", "shell"], cwd=self.root, check=True)
         (self.root / "branespace/private.txt").write_text("untracked")
-        with patch.object(
-            runner.subprocess, "check_output", return_value=b"branespace/source.py\0"
-        ):
-            digest = runner.source_snapshot(self.root, self.root / "source.tar")
+        digest = runner.source_snapshot(self.root, self.root / "source.tar")
         self.assertEqual(len(digest), 64)
         with tarfile.open(self.root / "source.tar") as archive:
-            self.assertEqual(archive.getnames(), ["branespace/source.py"])
+            self.assertEqual(archive.getnames(), sources)
             self.assertEqual(archive.getmembers()[0].uid, 0)
 
     def test_source_snapshot_rejects_symlinked_parent_and_hidden_path(self):
