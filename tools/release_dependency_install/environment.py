@@ -716,7 +716,10 @@ def _validate_installed_scripts(
             raise ReleaseValidationError("installed script launcher is invalid")
 
 
-def core_launcher_bytes(wheel_bytes: bytes, *, python: Path) -> bytes:
+def core_launcher_bytes(
+    wheel_bytes: bytes, *, python: Path, disable_bytecode: bool = True
+) -> bytes:
+    """Render the installed launcher or the pinned pip wrapper recorded before replacement."""
     launcher = _canonical_launcher_text(python)
     try:
         with zipfile.ZipFile(io.BytesIO(wheel_bytes)) as archive:
@@ -740,10 +743,11 @@ def core_launcher_bytes(wheel_bytes: bytes, *, python: Path) -> bytes:
         "branespace": "branespace.app.cli.main:main"
     }:
         raise ReleaseValidationError("locked Core entry point inventory is invalid")
+    bytecode_setting = "sys.dont_write_bytecode = True\n" if disable_bytecode else ""
     return (
         f"#!{launcher}\n"
         "import sys\n"
-        "sys.dont_write_bytecode = True\n"
+        f"{bytecode_setting}"
         "from branespace.app.cli.main import main\n"
         "if __name__ == '__main__':\n"
         "    sys.argv[0] = sys.argv[0].removesuffix('.exe')\n"

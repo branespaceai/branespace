@@ -435,6 +435,7 @@ class DependencyInstallerTests(unittest.TestCase):
             launcher=install_environment.core_launcher_bytes(
                 core_bytes,
                 python=environment.python,
+                disable_bytecode=False,
             ),
         )
         (dist_info / "direct_url.json").write_bytes(staged_receipt)
@@ -450,6 +451,15 @@ class DependencyInstallerTests(unittest.TestCase):
         self.assertIn(artifact.as_uri(), receipt)
         self.assertNotIn(staged.as_uri(), receipt)
         record = python_wheel.record_rows_bytes((dist_info / "RECORD").read_bytes())
+        installed_launcher = install_environment.core_launcher_bytes(
+            core_bytes, python=environment.python
+        )
+        final_launcher_row = (
+            "../../../bin/branespace",
+            *install_workspace._record_digest(installed_launcher),
+        )
+        self.assertIn(final_launcher_row, record)
+        self.assertNotIn(final_launcher_row, python_wheel.record_rows_bytes(staged_record))
         self.assertIn(
             "branespace-0.1.0rc1.dist-info/direct_url.json",
             {path for path, _digest, _size in record},

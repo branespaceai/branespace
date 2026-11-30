@@ -214,12 +214,13 @@ def canonicalize_core_receipt(
             or _read_named_regular(directory, "REQUESTED", maximum=1) != b""
         ):
             raise ReleaseValidationError("installed Core generated metadata is invalid")
-        launcher = core_launcher_bytes(core.contents, python=environment.python)
         expected_staged_record = _canonical_core_record(
             rows,
             dist_info=dist_info,
             direct_url=found_direct_url,
-            launcher=launcher,
+            launcher=core_launcher_bytes(
+                core.contents, python=environment.python, disable_bytecode=False
+            ),
         )
         try:
             found_rows = record_rows_bytes(found_record)
@@ -232,7 +233,7 @@ def canonicalize_core_receipt(
             rows,
             dist_info=dist_info,
             direct_url=canonical_direct_url,
-            launcher=launcher,
+            launcher=core_launcher_bytes(core.contents, python=environment.python),
         )
         _replace_named_regular(
             directory,
