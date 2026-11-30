@@ -938,6 +938,21 @@ Branespace is currently a local-first, same-user, trusted-host system:
   script initializes the consumer registry only on first install; the update
   coordinator owns existing registrations. Disposable installed-hook tests do not
   qualify releases, other DNF versions or running services.
+  On the protected production `centos/10` distribution, DNF4 uses the
+  separately signed `branespace-dnf4-transaction` RPM, pinned to the
+  application's version, release and architecture. Its distro Python module,
+  checked-hash interpreter caches and native library are fixed package files.
+  The adapter admits a signed repository selection before the existing native
+  coordinator contacts ordinary accounts. DNF4 releases its writer lock and
+  unloads erased plugins before its post-transaction callback. The helper
+  therefore survives application removal and must reacquire DNF and RPM
+  custody, verify the exact successful native history, current RPM generation
+  and installed file identities before releasing a hold. Failed, changed or
+  unavailable evidence leaves explicit recovery in control. Optional later
+  helper removal requires fresh absence of the application and its command
+  and desktop entry, settled native journals and an empty consumer inventory.
+  If native removal left a recovery intent, its protected completion receipt
+  must match. This helper never opens a private home or starts a service.
   The internal APT bridge retains the same native coordinator and ordinary-user
   custody between separate pre-install and success-only post-invoke hooks. It binds the
   original apt/apt-get process with a pidfd, verifies the bounded native hook

@@ -3,6 +3,7 @@
  * isolation. Package owners must retain exclusive custody during replacement. */
 #define _GNU_SOURCE
 #include "fingerprint.h"
+#include "dnf4_selection.h"
 #include "sha256.h"
 #include "../native/application_lease.h"
 #include "../native/update_holder.h"
@@ -66,7 +67,7 @@ static void update_protected_path(const char *path, int directory) {
     }
 }
 
-static void update_record_digest(const char *application, const char *name, char digest[65]) {
+static void update_record_digest(const char *application, const char *name, char digest[65], char *captured) {
     char path[PATH_MAX];
     int length = snprintf(path, sizeof(path), "%s/%s", application, name);
     update_require(length > 0 && (size_t)length < sizeof(path), "Branespace update path is invalid.");
@@ -86,6 +87,7 @@ static void update_record_digest(const char *application, const char *name, char
         if (count < 0 && errno == EINTR) continue;
         update_require(count > 0, "Branespace update metadata is incomplete.");
         brane_sha256_update(&hash, (unsigned char *)buffer, (size_t)count);
+        if (captured) memcpy(captured + before.st_size - remaining, buffer, (size_t)count);
         remaining -= count;
     }
     update_require(read(input, buffer, 1) == 0 && !fstat(input, &after) &&
@@ -96,6 +98,10 @@ static void update_record_digest(const char *application, const char *name, char
         before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec,
         "Branespace update metadata changed.");
     close(input);
+    if (captured) {
+        captured[before.st_size] = 0;
+        update_require(strlen(captured) == (size_t)before.st_size, "Branespace distribution metadata is invalid.");
+    }
     brane_sha256_hex(&hash, digest);
 }
 
@@ -159,7 +165,7 @@ static int reviewed_package_update(int argc, char **argv, const char *applicatio
     update_protected_path(executable, 0);
     const char *name = strrchr(application, '/') + 1;
     char digest[65], selection[512], package[160], hold[PATH_MAX];
-    update_record_digest(application, "distribution.json", digest);
+    update_record_digest(application, "distribution.json", digest, NULL);
     update_require(!strcmp(digest, configuration_hash), "Branespace configuration changed; check for updates again.");
     int length = snprintf(hold, sizeof(hold), "/opt/.%s.branespace-update-pending", name);
     update_require(length > 0 && (size_t)length < sizeof(hold), "Branespace update path is invalid.");
@@ -172,7 +178,8 @@ static int reviewed_package_update(int argc, char **argv, const char *applicatio
     int wait;
     for (wait = 0; wait < 300 && update_desktop_present(pid, birth); ++wait) nanosleep(&delay, NULL);
     update_require(wait < 300, "Close the Branespace desktop window, then check for updates again.");
-    update_record_digest(application, "distribution.json", digest);
+    char distribution[65537];
+    update_record_digest(application, "distribution.json", digest, distribution);
     update_require(!strcmp(digest, configuration_hash), "Branespace configuration changed; check for updates again.");
     length = snprintf(selection, sizeof(selection),
         "BRANESPACE_REVIEWED_UPDATE=v1\n%s\n%s\n%s\n%s\n%s\n%s", owner, name, version,
@@ -189,11 +196,21 @@ static int reviewed_package_update(int argc, char **argv, const char *applicatio
         char *install[] = {"/usr/bin/apt-get", "--yes", "--only-upgrade", "--no-remove", "install", package, NULL};
         if (update_manager(install, environment)) return 75;
     } else {
-        char *install[] = {"/usr/bin/dnf5", "--refresh", "--assumeyes", "--setopt=*.skip_if_unavailable=False",
-            "upgrade", "--no-allow-downgrade", package, NULL};
-        if (update_manager(install, environment)) return 75;
+        int dnf4 = brane_distribution_dnf4(distribution);
+        update_require(dnf4 >= 0, "Unsupported Branespace package distribution. Inspect the installed selection.");
+        if (dnf4) {
+            update_protected_path("/usr/bin/dnf-3", 0);
+            update_protected_path("/usr/libexec/branespace-dnf4-transaction.so", 0);
+            char *install[] = {"/usr/bin/dnf-3", "--refresh", "--assumeyes", "--setopt=*.skip_if_unavailable=False",
+                "--setopt=plugins=1", "--enableplugin=branespace_transaction", "upgrade", package, NULL};
+            if (update_manager(install, environment)) return 75;
+        } else {
+            char *install[] = {"/usr/bin/dnf5", "--refresh", "--assumeyes", "--setopt=*.skip_if_unavailable=False",
+                "upgrade", "--no-allow-downgrade", package, NULL};
+            if (update_manager(install, environment)) return 75;
+        }
     }
-    update_record_digest(application, "release/shell-compatibility.json", digest);
+    update_record_digest(application, "release/shell-compatibility.json", digest, NULL);
     update_require(!strcmp(digest, compatibility_hash) && lstat(hold, &pending) && errno == ENOENT,
         "Branespace update completion is unconfirmed. Inspect its recovery state before another attempt.");
     puts("The selected Branespace release is installed. Open Branespace to see workspace status.\nYou may close this window.");

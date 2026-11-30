@@ -99,7 +99,7 @@ static int lock_file(const char *path) {
     return fd;
 }
 
-static int current(struct brane_removal_database *database) {
+int branespace_removal_database_current(struct brane_removal_database *database) {
     struct stat opened, named;
     for (int i = 0; i < 2; i++) {
         if (database->locks[i] < 0) continue;
@@ -143,7 +143,7 @@ int branespace_removal_database_open(const char *manager, struct brane_removal_d
     }
     database->database = branespace_removal_file(database->database_path, 0);
     if (database->database < 0 || fstat(database->database, &database->facts) ||
-        database->facts.st_size <= 0 || !current(database)) goto fail;
+        database->facts.st_size <= 0 || !branespace_removal_database_current(database)) goto fail;
     return 1;
 fail:
     branespace_removal_database_close(database);
@@ -158,10 +158,27 @@ static int absent_path(const char *path) {
     return branespace_removal_root_path(parent) && lstat(path, &value) == -1 && errno == ENOENT;
 }
 
+/* A DNF4 system need not provide libdnf5's directories. An absent suffix is
+ * conclusive only below an existing protected ancestor. */
+static int absent_rpm_hook(const char *path) {
+    char parent[PATH_MAX];
+    if (strlen(path) >= sizeof(parent)) return 0;
+    strcpy(parent, path);
+    struct stat s;
+    if (lstat(parent, &s) != -1 || errno != ENOENT) return 0;
+    for (;;) {
+        char *slash = strrchr(parent, '/');
+        if (!slash || slash == parent) return 0;
+        *slash = '\0';
+        if (lstat(parent, &s) == 0) return branespace_removal_root_path(parent);
+        if (errno != ENOENT) return 0;
+    }
+}
+
 int branespace_removal_database_absent(struct brane_removal_database *database,
         const char *manager, const char *name, const char *coordinates) {
     if (strcmp(name, "branespace") && strcmp(name, "branespace-rd")) return 0;
-    if (!current(database)) return 0;
+    if (!branespace_removal_database_current(database)) return 0;
     char output[2048], expected[1024], hook[128], config[128];
     int removed = 0;
     if (!strcmp(manager, "apt")) {
@@ -187,6 +204,11 @@ int branespace_removal_database_absent(struct brane_removal_database *database,
         removed = status == 1 && !strcmp(output, expected);
         snprintf(hook, sizeof(hook), "/usr/lib64/libdnf5/plugins/%s.so", name);
         snprintf(config, sizeof(config), "/etc/dnf/libdnf5-plugins/%s.conf", name);
+        char command[128], menu[128];
+        snprintf(command, sizeof(command), "/usr/bin/%s", name);
+        snprintf(menu, sizeof(menu), "/usr/share/applications/%s.desktop", name);
+        return removed && absent_rpm_hook(hook) && absent_rpm_hook(config) &&
+            absent_path(command) && absent_path(menu) && branespace_removal_database_current(database);
     }
-    return removed && absent_path(hook) && absent_path(config) && current(database);
+    return removed && absent_path(hook) && absent_path(config) && branespace_removal_database_current(database);
 }

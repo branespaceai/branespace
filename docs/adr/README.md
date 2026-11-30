@@ -1935,6 +1935,15 @@ same application version and CPU. A generic index would make those candidates
 ambiguous. ADR-162 owns both boundaries. Its native signing authority, browser
 companion and the portable package profile retain their existing scope.
 
+The owner-approved 2026-11-30 DNF4 amendment keeps the existing installer in
+charge of ordinary CentOS/RHEL transactions. DNF4 unloads the application's
+own hook before final removal results. The separately signed, exact-version
+`branespace-dnf4-transaction` RPM retains that operation, scopes repository
+selection to the two named packages and becomes explicitly removable after all
+custody settles. Manager-only code gains no private account authority. Native
+history, current RPM state and file custody are required for completion. This
+bounded extension to ADR-162 adds no signer, ADR, companion or retired identity.
+
 The owner-approved 2026-10-20 Windows distribution amendment extends ADR-162's
 existing acquisition and shared-input boundaries. Native Authenticode and an
 owner-pinned signer authenticate an exact payload manifest before execution.

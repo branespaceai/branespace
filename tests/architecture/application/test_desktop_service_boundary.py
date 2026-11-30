@@ -57,11 +57,17 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
             "Repository eligibility is scoped to Branespace package names",
             "acquisition grants no instance creation, database choice",
             "normal-update custody still apply",
+            "the exact version, release and architecture of `branespace-dnf4-transaction`",
+            "Both packages require the existing Branespace production signing key",
+            "current RPM database generation",
+            "outstanding holds for explicit repair without replay",
+            "A later optional `dnf remove branespace-dnf4-transaction` requires fresh proof",
         ):
             self.assertIn(clause, adr)
         self.assertIn(
             "2026-10-19 Linux acquisition amendment", (ROOT / "docs/adr/README.md").read_text()
         )
+        self.assertIn("2026-11-30 DNF4 amendment", (ROOT / "docs/adr/README.md").read_text())
         self.assertIn(
             "Failed refresh stops acquisition without stale-cache success",
             " ".join((ROOT / ".github/SECURITY.md").read_text().split()),
