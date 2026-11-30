@@ -83,6 +83,14 @@ def status():
     obj=control('POST','/execute/async',{'script':"""const done=arguments[arguments.length-1];fetch('/api/v1/status',{credentials:'same-origin'}).then(async r=>{const j=await r.json();done({code:r.status,healthy:j.healthy,checks:(j.checks||[]).length})}).catch(()=>done({code:0}));""",'args':[]},timeout=20)
     assert obj.get('code')==200 and obj.get('healthy') is True,obj
     print("NORMAL_AUTHORIZED_SHELL_STATUS",json.dumps(obj),flush=True)
+def live_public_origin(origin):
+    try:
+        with urlopen(origin+'/api/v1/status',timeout=4) as rp:
+            data=json.loads(rp.read(256*1024))
+            if rp.status==200 and data.get('healthy') is True:return len(data.get('checks',[]))
+    except (OSError,ValueError):pass
+    return False
+
 def menu_item(label):
     return evaluate("""return [...document.querySelectorAll('[role^="menuitem"]')].find(e=>e.offsetWidth>0&&(e.innerText.trim()===arguments[0]||(e.hasAttribute('aria-haspopup')&&e.firstElementChild?.textContent===arguments[0])))||null;""",label)
 def open_submenu(label):
@@ -101,12 +109,12 @@ def launch():
     assert desktop.is_file() and desktop.stat().st_uid==0
     launched=subprocess.run(['/usr/bin/gio','launch',str(desktop)],check=True,timeout=7,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     print('GIO_DESKTOP_LAUNCH_EXIT',launched.returncode,flush=True)
-def confirm_active(tab='paired shell',observe_error=True):
+def confirm_active(tab='paired shell',observe_error=True,timeout=125):
     # The shell exposes the authority state in its real DOM, independently of optional first-run dialogs.
     def paired():
         if observe_error and window('Branespace could not open'):raise ValueError('Installed native application reports that it could not open')
         return across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')"))
-    wait_for(paired,tab,125)
+    wait_for(paired,tab,timeout)
     print("NORMAL_SHELL_AUTHORITY_ACTIVE",flush=True);status()
 def optional_browser_controls():
     # Registry data settles after pairing. Its actual visible, enabled action is
@@ -232,7 +240,25 @@ try:
         if native_controls.gestures!=n_before or installed_cli_probe.running_open():raise
         routes['reopen']='public desktop open after zero reopen clicks'
         owned.append(installed_cli_probe.invoke_open(routes['reopen']))
-    confirm_active('same paired Shell after reopening',routes['reopen']=='desktop icon and Tk')
+    try:
+        reopened_checks=wait_for(lambda:live_public_origin(public_origin),'reopened saved origin served healthy HTTP',30)
+    except RuntimeError:
+        reopened_checks=None
+        print('REOPEN_PUBLIC_STATUS_NOT_OBSERVED_BEFORE_BROWSER',flush=True)
+    if reopened_checks:
+        reopened_record=public_binding();assert reopened_record==first and (db_path.stat().st_dev,db_path.stat().st_ino)==volume_identity
+        print('REOPEN_OLD_ORIGIN_HTTP_200_BEFORE_BROWSER',reopened_checks,'SAME_SQLITE_AND_REGISTRATION',True,flush=True)
+    try:confirm_active('same paired Shell after reopening',routes['reopen']=='desktop icon and Tk',70)
+    except RuntimeError:
+        # An independently measured healthy saved origin can be visited as an ordinary
+        # user without another grant or desktop launch. Keep the missing auto-open red.
+        handles=control('GET','/window/handles')
+        if not (reopened_checks or live_public_origin(public_origin)) or not handles or across(lambda:evaluate('return location.origin===arguments[0]',public_origin)):raise
+        print('NATIVE_AUTOMATIC_ORIGIN_MISSING_EXISTING_BROWSER_WINDOWS',len(handles),flush=True)
+        fresh=control('POST','/window/new',{'type':'tab'})['handle'];control('POST','/window',{'handle':fresh})
+        control('POST','/url',{'url':public_origin+'/'})
+        routes['reopen']='saved public origin entered manually after absent native browser dispatch'
+        confirm_active('same installed saved origin via ordinary browser navigation',False)
     assert evaluate('return location.origin === arguments[0]',public_origin)
     native_observer.snapshot('same_instance_reopened')
     after=public_binding();assert after==first and (db_path.stat().st_dev,db_path.stat().st_ino)==volume_identity

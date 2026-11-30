@@ -10,14 +10,14 @@ export HOME=/work/home
 export GIT_CONFIG_NOSYSTEM=1
 mkdir -m 700 "$HOME"
 git clone --quiet --no-local --no-checkout /src-base core
-git -C core fetch --quiet /in/core-bounds.bundle refs/heads/codex/ubuntu-desktop-browser-registry
-git -C core checkout --quiet --detach cf9abb874fb288fc67392c3faecb8ce76a40463b
-test "$(git -C core rev-parse 'HEAD^{tree}')" = 9f386301e92885b7808f461184952029df978359
+git -C core fetch --quiet /in/core-bounds.bundle refs/heads/codex/ubuntu-desktop-paired-reopen-input
+git -C core checkout --quiet --detach fee92b7a870c68870858ac190409b8cf9936a2e7
+test "$(git -C core rev-parse 'HEAD^{tree}')" = 8e098332f6e534cf36f9e2cf08e931c1e7961609
 git init --quiet plugins
 git -C plugins index-pack --stdin < /in/plugins-source.pack
-printf '%s\n' 7447c721106e23ad435c2ff8e8e9dd8314a2b21b > plugins/.git/shallow
-git -C plugins checkout --quiet --detach 7447c721106e23ad435c2ff8e8e9dd8314a2b21b
-test "$(git -C plugins rev-parse 'HEAD^{tree}')" = 462a7393b52296ee2c45cf7cb19897dd5734753d
+printf '%s\n' c73677b736b98bcb35c188d082a51eeaca6b25bc > plugins/.git/shallow
+git -C plugins checkout --quiet --detach c73677b736b98bcb35c188d082a51eeaca6b25bc
+test "$(git -C plugins rev-parse 'HEAD^{tree}')" = cad12920e1406aad83e4c553c3c6eb747ed0042c
 test -z "$(git -C plugins status --porcelain)"
 umask 077
 mkdir -m 700 bootstrap

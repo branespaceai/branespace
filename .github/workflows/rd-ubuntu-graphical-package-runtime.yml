@@ -31,7 +31,7 @@ jobs:
           python-version: "3.14.8"
       - name: Build and verify the Native CPython, Tk, ODBC, wheels and Starter payload
         run: |
-          bash .github/diagnostics/ubuntu-graphical-package/phase-a.sh .github/diagnostics/ubuntu-graphical-package packaging-source .github/diagnostics/ubuntu-installed-package/branespace-0.1.0-py3-none-any.whl "$RUNNER_TEMP/graphical-native"
+          bash .github/diagnostics/ubuntu-graphical-package/phase-a.sh .github/diagnostics/ubuntu-graphical-package packaging-source .github/diagnostics/ubuntu-graphical-paired-open/branespace-0.1.0-py3-none-any.whl "$RUNNER_TEMP/graphical-native"
       - name: Preserve the sanitized native build identities for final package assembly
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

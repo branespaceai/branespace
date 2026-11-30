@@ -53,7 +53,7 @@ def main():
             source_url="urn:branespace:rnd:derived-wheel:sha256:"+native.sha256
         else:
             shutil.copyfile(source,packaged)
-            source_url=row.get("url","urn:branespace:rnd:core-cf9abb87:sha256:"+row["sha256"])
+            source_url=row.get("url","urn:branespace:rnd:core-fee92b7a:sha256:"+row["sha256"])
         packaged.chmod(0o600)
         if name=="pip": continue
         lock+="\n[[packages]]\nname = "+json.dumps(name)+"\nversion = "+json.dumps(row["version"])+"\n[[packages.wheels]]\nname = "+json.dumps(filename)+"\nurl = "+json.dumps(source_url)+"\n[packages.wheels.hashes]\nsha256 = "+json.dumps(digest(packaged))+"\n"
@@ -61,9 +61,9 @@ def main():
     inventory=inspect_locked_wheelhouse(destination,lockfile.read_bytes())
     if len(inventory)!=38: raise ValueError("Incomplete Linux desktop closure")
     print("DESKTOP_WHEELS_AUTHENTICATED",len(inventory),flush=True)
-    providers="7447c721106e23ad435c2ff8e8e9dd8314a2b21b"
+    providers="c73677b736b98bcb35c188d082a51eeaca6b25bc"
     sources=(
-        PluginSource(core,"cf9abb874fb288fc67392c3faecb8ce76a40463b","plugins"),
+        PluginSource(core,"fee92b7a870c68870858ac190409b8cf9936a2e7","plugins"),
         PluginSource(plugins,providers,"."),
         PluginSource(plugins,providers,"agentic_computer_resource_local/plugins"),
     )
