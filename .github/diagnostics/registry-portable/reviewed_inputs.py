@@ -12,6 +12,8 @@ ROLES = ("root", "timestamp", "snapshot", "targets")
 REPO = "https://github.com/branespaceai/branespace_plugins"
 FIELDS = {
     "core",
+    "registryCore",
+    "releaseWeb",
     "plugins",
     "web",
     "publicBundleSha256",
@@ -81,7 +83,7 @@ def selection(raw):
     spec = document(raw)
     check(type(spec) is dict and set(spec) == FIELDS, "Expected complete release-owner pins")
     for key in FIELDS - {"verifiedInstalledWheelFiles"}:
-        width = 40 if key in {"core", "plugins", "web"} else 64
+        width = 40 if key in {"core", "registryCore", "plugins", "web", "releaseWeb"} else 64
         check(
             type(spec[key]) is str and re.fullmatch("[a-f0-9]{" + str(width) + "}", spec[key]),
             "Invalid release-owner pin " + key,
@@ -102,7 +104,7 @@ def load_reviewed(folder):
     with ZipFile(io.BytesIO(raw)) as z:
         coordinates = document(z.read("coordinates.json"))
         for field, source in (
-            ("coreTools", "core"),
+            ("coreTools", "registryCore"),
             ("plugins", "plugins"),
             ("webTools", "web"),
             ("hostMapSha256", "hostMapSha256"),

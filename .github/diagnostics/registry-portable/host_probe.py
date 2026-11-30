@@ -203,6 +203,8 @@ def main():
             report = {
                 "host": host,
                 "core": spec["core"],
+                "registryCore": spec["registryCore"],
+                "releaseWeb": spec["releaseWeb"],
                 "plugins": spec["plugins"],
                 "web": spec["web"],
                 "tufRootSha256": spec["tufRootSha256"],

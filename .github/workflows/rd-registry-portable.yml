@@ -1,7 +1,7 @@
 name: Signed Registry native host evidence (R&D)
 on:
   push:
-    branches: [codex/rd-registry-reviewed-posix-20261130]
+    branches: [codex/rd-final-registry-seven-20261130]
     paths: ['.github/diagnostics/registry-portable/inputs/selection.json']
 permissions:
   contents: read
