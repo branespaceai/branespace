@@ -304,16 +304,20 @@ try:
                     _acquire_installed_runtime_lock,
                 )
                 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+                from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import (
+                    require_owner_phase,
+                )
 
                 attempt = paths.directory.parent.parent / "package-updates" / command["id"]
-                assert read_json(attempt / "state.json")["phase"] == (
+                require_owner_phase(
+                    attempt,
                     "completed"
                     if scenario == "complete"
                     else "stopping"
                     if scenario == "early-stop"
                     else "backed_up"
                     if scenario in {"stop", "retain-published"}
-                    else "cancelled"
+                    else "cancelled",
                 )
                 assert read_json(attempt / "intent.json")["update_id"] == command["id"]
                 with (

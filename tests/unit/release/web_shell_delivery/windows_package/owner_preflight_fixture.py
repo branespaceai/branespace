@@ -50,6 +50,7 @@ def prepare_storage(paths, shared):
     prior_temporary = _temporary_database_probe()
     temporary = paths.home / "fixture-temporary"
     directory(temporary, private=True, create=True)
+    _exercise_phase_reader(temporary)
     os.environ.update(TEMP=str(temporary), TMP=str(temporary))
     assert _temporary_database_probe()
     print(
@@ -295,6 +296,79 @@ _UPDATE_PHASES = frozenset(
 )
 
 
+def _write_phase_timing(attempt, phases):
+    from branespace.app.runtime.desktop.files import DesktopServiceError, json_bytes, write_bytes
+
+    # The Windows observer's protected read can temporarily exclude replacement.
+    # Only the product's durable checkpoint can determine the update's outcome.
+    try:
+        write_bytes(
+            attempt / "fixture-phase-timing.json", json_bytes({"phases": phases}), replace=True
+        )
+    except OSError, DesktopServiceError:
+        return False
+    return True
+
+
+def _exercise_phase_reader(directory):
+    from branespace.app.runtime.desktop.files import read_json, remove_file
+    from branespace.bootstrap.windows.custody import private_directory
+
+    timing = directory / "fixture-phase-timing.json"
+    first = [{"phase": "stopping", "elapsed_ms": 1}]
+    next_phases = [*first, {"phase": "stopped", "elapsed_ms": 2}]
+    assert _write_phase_timing(directory, first)
+    try:
+        with (
+            private_directory(directory) as private,
+            private.api.opened(private.handle, timing.name, directory=False),
+        ):
+            assert not _write_phase_timing(directory, next_phases)
+            assert read_json(timing) == {"phases": first}
+        assert _write_phase_timing(directory, next_phases)
+        assert read_json(timing) == {"phases": next_phases}
+        print("fixture-timing-reader-conflict-contained", file=sys.stderr, flush=True)
+    finally:
+        remove_file(timing)
+
+
+def require_owner_phase(attempt, expected):
+    from itertools import islice
+
+    from branespace.app.runtime.desktop.files import read_json
+
+    phase = read_json(attempt / "state.json").get("phase")
+    if phase == expected:
+        return
+    observed = phase if type(phase) is str and phase in _UPDATE_PHASES else "unrecognized"
+    # Print only source lines in this fixture and its protocol owner. Other
+    # private journal fields, filenames, paths and exception text stay private.
+    sites = []
+    known = {"updates.py", "windows.py", "files.py", "custody.py", "owner_preflight_fixture.py"}
+    try:
+        for path in islice(attempt.glob("failure-*.json"), 4):
+            record = read_json(path)
+            if record.get("schema") != "branespace.windows_owner_failure.v1":
+                continue
+            frames = record.get("frames")
+            if type(frames) is not list or len(frames) > 8:
+                continue
+            for frame in frames:
+                if type(frame) is not dict:
+                    continue
+                name, line = frame.get("file"), frame.get("line")
+                if (
+                    type(name) is str
+                    and name in known
+                    and type(line) is int
+                    and 1 <= line <= 100000
+                ):
+                    sites.append((name, line))
+    except OSError, RuntimeError:
+        pass
+    raise AssertionError(f"Owner phase expected={expected} observed={observed} source={sites}")
+
+
 def _phase_observation(paths, update_id):
     from branespace.app.runtime.desktop.files import read_json
 
@@ -498,11 +572,7 @@ def native_candidate_substitutions(*, fail_stopped_checkpoint=False):
             if value not in _UPDATE_PHASES or len(phases) >= 32:
                 raise AssertionError("Unknown disposable update phase")
             phases.append({"phase": value, "elapsed_ms": int((time.monotonic() - started) * 1000)})
-            write_bytes(
-                owner.attempt / "fixture-phase-timing.json",
-                json_bytes({"phases": phases}),
-                replace=True,
-            )
+            _write_phase_timing(owner.attempt, phases)
 
         updates._WindowsPackagePreparation._phase = phase
 

@@ -361,6 +361,50 @@ class NativeObservationTests(unittest.TestCase):
             with self.subTest(value=value), patch.object(files, "read_json", return_value=value):
                 self.assertEqual(reporter(paths, "fixture"), expected)
 
+    def test_timing_failure_is_observational_and_never_replays_a_write(self):
+        from branespace.app.runtime.desktop import files
+
+        attempt = Path("/disposable/attempt")
+        phases = [{"phase": "stopping", "elapsed_ms": 1}]
+        with patch.object(
+            files, "write_bytes", side_effect=DesktopServiceError("unsafe_service_file")
+        ) as write:
+            self.assertFalse(self.fixture._write_phase_timing(attempt, phases))
+            write.assert_called_once_with(
+                attempt / "fixture-phase-timing.json",
+                files.json_bytes({"phases": phases}),
+                replace=True,
+            )
+
+    def test_unexpected_phase_reports_only_known_owner_source_lines(self):
+        from branespace.app.runtime.desktop import files
+
+        with tempfile.TemporaryDirectory() as temporary:
+            attempt = Path(temporary)
+            (attempt / "failure-example.json").touch()
+            record = {
+                "schema": "branespace.windows_owner_failure.v1",
+                "exception": "PRIVATE",
+                "frames": [
+                    {"file": "updates.py", "line": 305},
+                    {"file": "/private/SECRET.py", "line": 33},
+                    {"file": [], "line": 33},
+                    {"file": "files.py", "line": True},
+                ],
+            }
+            with (
+                patch.object(files, "read_json", side_effect=[{"phase": "private phase"}, record]),
+                self.assertRaises(AssertionError) as raised,
+            ):
+                self.fixture.require_owner_phase(attempt, "backed_up")
+            self.assertEqual(
+                str(raised.exception),
+                "Owner phase expected=backed_up observed=unrecognized source=[('updates.py', 305)]",
+            )
+            with patch.object(files, "read_json", return_value={"phase": "backed_up"}) as read:
+                self.fixture.require_owner_phase(attempt, "backed_up")
+                read.assert_called_once_with(attempt / "state.json")
+
     def test_recovery_diagnostics_accept_only_bounded_code_coordinates(self):
         from branespace.app.runtime.desktop import files
 

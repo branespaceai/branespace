@@ -73,7 +73,7 @@ function StartChild([string]$exe, [string]$arguments, [bool]$ordinary, [string]$
 function Line($child, [string]$expected, [int]$timeout=30000) {
     $line = $child.Process.StandardOutput.ReadLineAsync()
     if (-not $line.Wait($timeout) -or $line.Result -cne $expected) {
-        $text = if ($line.IsCompleted) {$line.Result} else {'deadline'}
+        $text = if (-not $line.IsCompleted) {'deadline'} elseif ($null -eq $line.Result) {'end of output'} else {$line.Result}
         throw ('Fixture {0} expected {1}, got {2}' -f $child.Role,$expected,$text)
     }
 }
