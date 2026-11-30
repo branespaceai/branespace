@@ -2,12 +2,22 @@
 set -euo pipefail
 test "$(uname -m)" = x86_64
 test -c /dev/kvm
-echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-kvm-group.rules
+echo BRANE_NATIVE_RUNNER_FACTS
+df -B1 / /mnt
+findmnt -n -o SOURCE,TARGET,FSTYPE,OPTIONS --target /mnt
+nproc
+lscpu | sed -n '/^Architecture:/p;/^Model name:/p'
+sed -n '/^MemAvailable:/p' /proc/meminfo
+ls /usr/share/OVMF/OVMF_{CODE,VARS}*.fd || true
+command -v swtpm || true
+apt-cache policy swtpm | head -5
+id
+echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm-group.rules
 sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
 sudo udevadm settle
 sudo chgrp kvm /dev/kvm
-sudo chmod g+rw /dev/kvm
+sudo chmod 0666 /dev/kvm
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 python - <<'PY'
 import os,fcntl
@@ -39,7 +49,7 @@ genisoimage -quiet -volid cidata -joliet -rock -o "$stage/seed.iso" "$seed"
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$stage/vars.fd"
 set +e
 ls -l /dev/kvm /usr/bin/qemu-system-x86_64
-sudo -u "$(id -un)" -g kvm -- timeout -k 5 270 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 2000 -nographic -no-reboot -nic none -monitor none -serial stdio \
+timeout -k 5 270 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 2000 -nographic -no-reboot -nic none -monitor none -serial stdio \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file="$stage/vars.fd" \
   -drive if=virtio,format=qcow2,file="$stage/guest.qcow2" \
@@ -49,6 +59,7 @@ set -e
 tr -d '\r' <"$stage/guest.log" | sed -n '/BRANE_GUEST_OS /,$p' | tail -55
 if ! tr -d '\r' <"$stage/guest.log" | grep -Fx 'BRANE_GUEST_DONE 0' >/dev/null; then
     tail -40 "$stage/guest.log"
+    sudo dmesg | grep -Ei 'apparmor|audit.*denied|kvm' | tail -8 || true
     exit 1
 fi
 test "$status" = 0

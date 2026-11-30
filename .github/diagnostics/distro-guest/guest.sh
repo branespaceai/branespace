@@ -25,7 +25,7 @@ mkdir -m 700 "$work/keyring"
 rpm --dbpath "$work/keyring" --initdb
 rpmkeys --dbpath "$work/keyring" --import /mnt/braneq/key.asc
 rpmkeys --dbpath "$work/keyring" --checksig -v /mnt/braneq/kernel.rpm
-signed_line=$(rpm -qp --qf '[%{FILENAMES} %{FILEDIGESTS}\n]' /mnt/braneq/kernel.rpm | awk -v want="$kfile" -v alias="/lib/modules/$kernel/vmlinuz" '$1 == want || $1 == alias { print $2 }' )
+signed_line=$(rpm --dbpath "$work/keyring" -qp --qf '[%{FILENAMES} %{FILEDIGESTS}\n]' /mnt/braneq/kernel.rpm | awk -v want="$kfile" -v alias="/lib/modules/$kernel/vmlinuz" '$1 == want || $1 == alias { print $2 }' )
 case "${#signed_line}" in
     64) echo "$signed_line  $kfile" | sha256sum -c - ;;
     128) echo "$signed_line  $kfile" | sha512sum -c - ;;
