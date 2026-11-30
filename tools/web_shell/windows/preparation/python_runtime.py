@@ -13,6 +13,7 @@ import io
 import json
 import sys
 import sysconfig
+import time
 import zipfile
 from contextlib import suppress
 from pathlib import Path
@@ -69,6 +70,43 @@ def runtime_inventory(runtime: Path) -> dict:
     return tree.inventory(tree.read_tree(runtime))
 
 
+def relocate_runtime(source: Path, destination: Path) -> Path:
+    """Move the exact private staging directory to an unused sibling name."""
+    if source.parent != destination.parent:
+        raise ReleaseValidationError("Windows runtime relocation requires sibling paths")
+    with private_directory(source) as original:
+        identity = original.require().identity
+    with private_directory(source.parent) as parent:
+        retries_left = 10
+        while True:
+            try:
+                with parent.api.opened(
+                    parent.handle, source.name, directory=True, removable=True
+                ) as handle:
+                    if parent.api.facts(handle).identity != identity:
+                        raise ReleaseValidationError("Windows runtime changed before relocation")
+                    if not parent.api.publish(
+                        handle, parent.handle, destination.name, replace=False
+                    ):
+                        raise ReleaseValidationError(
+                            "Windows runtime relocation destination exists"
+                        )
+                    return destination
+            except OSError as error:
+                # The native custody API preserves the Windows error number in errno.
+                # Windows can briefly deny this move after the Python probe exits.
+                if error.errno not in {5, 32, 33} or retries_left == 0:
+                    raise
+                try:
+                    destination.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise
+                retries_left -= 1
+                time.sleep(0.05)
+
+
 def prepare_runtime(*, archive: Path, output: Path) -> Path:
     if sys.platform != "win32" or sysconfig.get_platform() != "win-amd64":
         raise ReleaseValidationError("Prepare the Windows Python base on native x64 Windows")
@@ -92,8 +130,7 @@ def prepare_runtime(*, archive: Path, output: Path) -> Path:
                 timeout=60,
             )
         )
-        runtime = output / "prepared runtime"
-        original.rename(runtime)
+        runtime = relocate_runtime(original, output / "prepared runtime")
         after = json.loads(
             commands.run_step(
                 [str(runtime / "python.exe"), "-I", "-B", "-c", _PROBE, str(runtime)],

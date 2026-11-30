@@ -72,7 +72,9 @@ class RealCoreDependenciesTests(unittest.TestCase):
                     b'{"release_qualified":false}\n',
                 )
             before = python_runtime.runtime_inventory(runtime)
-            moved = runtime.rename(output / "relocated application runtime")
+            moved = python_runtime.relocate_runtime(
+                runtime, output / "relocated application runtime"
+            )
             code = r"""
 import importlib, json, sys
 from pathlib import Path
