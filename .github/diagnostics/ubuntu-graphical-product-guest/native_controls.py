@@ -8,11 +8,11 @@ from gi.repository import Gdk, GdkX11
 def run(*argv, timeout=7):
     return subprocess.run(argv, check=True, text=True, capture_output=True, timeout=timeout).stdout
 
-def window(title):
+def windows(title):
     try:
         ids = run("/usr/bin/xdotool", "search", "--onlyvisible", "--name", "^" + re.escape(title) + "$").split()
     except subprocess.CalledProcessError:
-        return None
+        return ()
     # xdotool also reports Tk's X11 child windows. GNOME's EWMH client list
     # contains only actual top-level clients and preserves separate modal windows.
     stack=run("/usr/bin/xprop","-root","_NET_CLIENT_LIST_STACKING")
@@ -25,10 +25,18 @@ def window(title):
         if not parent:return False
         inherited=run("/usr/bin/xprop","-id",parent.group(1),"WM_CLASS")
         return "branespace" in [x.casefold() for x in re.findall(r'"([^"]+)"',inherited)]
-    matched=[int(w) for w in ids if int(w) in clients and owner(int(w))]
-    if not matched:return None
-    if len(matched)!=1:raise RuntimeError("Multiple separately managed Branespace windows matched "+title)
-    return matched[0]
+    matches=[]
+    for xid in sorted({int(w) for w in ids} & clients):
+        try:
+            if owner(xid):matches.append(xid)
+        except (subprocess.CalledProcessError, IndexError):
+            # EWMH can still list a client that ceased to exist mid-snapshot.
+            continue
+    return tuple(matches)
+
+def window(title):
+    matches=windows(title)
+    return matches[0] if len(matches)==1 else None
 
 def words(wid):
     run("/usr/bin/xdotool","windowactivate","--sync",str(wid))
@@ -64,16 +72,24 @@ def target(tokens,label):
 
 def wait_control(title,label,*,press=False,timeout=45):
     deadline=time.monotonic()+timeout
+    previous=None;wid=None
     while time.monotonic()<deadline:
-        wid=window(title)
-        if wid:
-            pos=target(words(wid),label)
-            if pos:
+        observed=[]
+        for candidate in windows(title):
+            try:pos=target(words(candidate),label)
+            except (subprocess.CalledProcessError, AttributeError):continue
+            if pos:observed.append((candidate,pos))
+        if len(observed)==1:
+            wid,pos=observed[0]
+            if previous==wid and wid in windows(title):
                 if press:
-                    run("/usr/bin/xdotool","mousemove","--window",str(wid),str(pos[0]),str(pos[1]),"click","1")
-                print("NATIVE_VISIBLE_CONTROL",repr(title),repr(label),"clicked" if press else "observed",flush=True)
+                    run('/usr/bin/xdotool','windowactivate','--sync',str(wid))
+                    run('/usr/bin/xdotool','mousemove','--window',str(wid),str(pos[0]),str(pos[1]),'click','1')
+                print('NATIVE_VISIBLE_CONTROL',repr(title),repr(label),'clicked' if press else 'observed',flush=True)
                 return
-        time.sleep(.3)
+            previous=wid
+        else:previous=None;wid=None
+        time.sleep(.2)
     if wid:
         known=("Welcome to Branespace","Set up Branespace","Open Branespace","Stop Branespace","Choose instance","Check for updates","Branespace is ready","Keep the instance","Repair","storage","installation","OK","Cancel")
         captured=words(wid)
@@ -89,6 +105,6 @@ def dismiss_main():
     run("/usr/bin/xdotool","key","alt+F4")
     deadline=time.monotonic()+35
     while time.monotonic()<deadline:
-        if not window("Branespace"):return
+        if not windows("Branespace"):return
         time.sleep(.15)
     raise RuntimeError("The settled package window did not close")

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 from native_controls import wait_control,dismiss_main,window
 import native_observer
+import process_observer
 home=pathlib.Path.home()
 assert os.getuid()>0 and os.environ.get("XDG_SESSION_TYPE")=="x11"
 session=None
@@ -105,6 +106,7 @@ def confirm_active(tab='paired shell'):
         return across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')"))
     wait_for(paired,tab,125)
     print("NORMAL_SHELL_AUTHORITY_ACTIVE",flush=True);status()
+end_observation=process_observer.start()
 try:
     test_home=home/'.branespace'
     assert not test_home.exists(),"Requires an unused personal product home"
@@ -205,6 +207,7 @@ except Exception:
         with contextlib.suppress(Exception):native_observer.trace_disposable_open()
     raise
 finally:
+    end_observation()
     if session:
         with contextlib.suppress(Exception):control('DELETE','',timeout=4)
     for p in reversed(owned):
