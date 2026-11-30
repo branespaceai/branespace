@@ -5,12 +5,10 @@ import json
 import tempfile
 import threading
 import unittest
-from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractReferenceDirection,
 )
@@ -36,6 +34,9 @@ from tests.system.agents.runs.dynamic_callbacks.operation import (
 )
 from tests.system.agents.runs.dynamic_callbacks.preparation_fixture import (
     build_dynamic_agent_preparation_fixture,
+)
+from tests.system.agents.runs.dynamic_callbacks.restart_inspection import (
+    DynamicAgentCallbackProofAssertions,
 )
 
 
@@ -265,7 +266,7 @@ class DynamicAgentCallbackControllerTests(unittest.TestCase):
         self.assertEqual(after.results, (result,))
 
 
-class DynamicAgentOperationPreparationTests(unittest.TestCase):
+class DynamicAgentOperationPreparationTests(DynamicAgentCallbackProofAssertions, unittest.TestCase):
     def test_prepares_exact_selected_intersection_with_two_active_providers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
@@ -326,7 +327,7 @@ class DynamicAgentOperationPreparationTests(unittest.TestCase):
                 discovery.records
             )
             self.assertFalse(unscoped_catalog.all_references_resolved())
-            self.assert_no_proof_lifecycle(fixture.app_home)
+            self.assert_no_lifecycle_rows(fixture.app_home)
 
     def test_caller_scope_and_grant_snapshot_contain_no_resource_policy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -413,7 +414,7 @@ class DynamicAgentOperationPreparationTests(unittest.TestCase):
                 with self.assertRaises(DynamicAgentOperationPreparationDenied):
                     prepare_fixture_operation(fixture)
 
-                self.assert_no_proof_lifecycle(fixture.app_home)
+                self.assert_no_lifecycle_rows(fixture.app_home)
 
     def test_missing_duplicate_or_mismatched_runtime_evidence_denies(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -521,7 +522,7 @@ class DynamicAgentOperationPreparationTests(unittest.TestCase):
                             fixture,
                             runtime_snapshot=runtime_variant,
                         )
-                    self.assert_no_proof_lifecycle(fixture.app_home)
+                    self.assert_no_lifecycle_rows(fixture.app_home)
 
     def test_missing_conflicting_or_stale_selected_source_denies(self) -> None:
         for mutation in ("missing", "conflicting", "stale_contract"):
@@ -551,7 +552,7 @@ class DynamicAgentOperationPreparationTests(unittest.TestCase):
 
                 with self.assertRaises(DynamicAgentOperationPreparationDenied):
                     prepare_fixture_operation(fixture)
-                self.assert_no_proof_lifecycle(fixture.app_home)
+                self.assert_no_lifecycle_rows(fixture.app_home)
 
     def test_sealed_preparation_survives_source_mutation_but_fresh_prep_detects_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -577,7 +578,7 @@ class DynamicAgentOperationPreparationTests(unittest.TestCase):
             self.assertEqual(prepared.provider_activation.manifest_digest, original_manifest_digest)
             with self.assertRaises(DynamicAgentOperationPreparationDenied):
                 prepare_fixture_operation(fixture)
-            self.assert_no_proof_lifecycle(fixture.app_home)
+            self.assert_no_lifecycle_rows(fixture.app_home)
 
     def test_sealed_contract_and_runtime_member_drift_is_denied(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -638,17 +639,7 @@ class DynamicAgentOperationPreparationTests(unittest.TestCase):
                         app_home=fixture.app_home,
                         prepared=variant,
                     )
-            self.assert_no_proof_lifecycle(fixture.app_home)
-
-    def assert_no_proof_lifecycle(self, app_home: Path) -> None:
-        with closing(connect_database(database_path(app_home))) as connection:
-            for table_name in ("jobs", "runs", "moves", "relations"):
-                count = connection.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[0]
-                self.assertEqual(count, 0, table_name)
-            proof_event_count = connection.execute(
-                "SELECT COUNT(*) FROM events WHERE event_type LIKE 'tests.dynamic_agent_callback.%'"
-            ).fetchone()[0]
-            self.assertEqual(proof_event_count, 0)
+            self.assert_no_lifecycle_rows(fixture.app_home)
 
 
 if __name__ == "__main__":

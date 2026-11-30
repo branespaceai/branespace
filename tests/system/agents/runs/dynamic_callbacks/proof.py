@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
+from branespace.app.services.extensions.runtime.loading.runtime_loading import (
+    load_plugin_runtime_providers,
+)
 from tests.system.agents.runs.dynamic_callbacks.controller import (
     DynamicAgentCallbackController,
     DynamicAgentProofContext,
@@ -47,6 +52,9 @@ def invoke_dynamic_agent_callback_proof(
             raise DynamicAgentOperationPreparationDenied(PREPARATION_DENIED_REASON)
         operation = prepared or prepare_fixture_operation(fixture)
         revalidate_dynamic_agent_operation(app_home=app_home, prepared=operation)
+        publication = load_plugin_runtime_providers(
+            home=app_home, plugin_source_roots=(fixture.source_root,), included_plugin_ids=()
+        )
     except Exception:
         return DynamicAgentProofInvocationResult(
             app_home=app_home,
@@ -58,6 +66,29 @@ def invoke_dynamic_agent_callback_proof(
             completed_move_count=0,
         )
 
+    # The handlers are test-owned. Admission still reads this home's actual
+    # published runtime cursor and store history for the entire invocation.
+    with publication:
+        snapshot = replace(
+            operation.runtime_snapshot, _publication_metadata=publication._publication_metadata
+        )
+        return _invoke_prepared(
+            app_home=app_home,
+            operation=replace(operation, runtime_snapshot=snapshot),
+            agent_handler=agent_handler,
+            request=request,
+            fault_hook=fault_hook,
+        )
+
+
+def _invoke_prepared(
+    *,
+    app_home: Path,
+    operation: PreparedDynamicAgentOperation,
+    agent_handler: Callable[[Any, DynamicAgentProofContext], Any],
+    request: Any,
+    fault_hook: DynamicAgentProofFaultHook | None,
+) -> DynamicAgentProofInvocationResult:
     host = DynamicAgentProofHost(
         app_home=app_home,
         prepared=operation,

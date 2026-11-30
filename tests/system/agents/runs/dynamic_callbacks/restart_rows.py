@@ -82,10 +82,10 @@ _EXPECTED_JOB_PAYLOAD = {
     "provider_class": "deterministic_test",
     "data_egress_class": "none",
     "connection_type_id": None,
-    "binding_digest": "sha256:5c750927e79633d7b587e894f44002b2ede37cfc86e0bc6f7603a8f3f87f27b9",
+    "binding_digest": "sha256:885ddcf113c3757f5c2bbed0c6ca9575a5a89b4597267dd7666f77d543e93788",
     "operation_authority_scope_schema_id": TEST_DYNAMIC_AGENT_OPERATION_SCOPE_SCHEMA_ID,
     "operation_authority_scope_digest": (
-        "sha256:bebf964635ad3d37cb0508a49c9815318479523873c20ebbd1e6cdd048977f6e"
+        "sha256:5d9cfba4cf4cd9197489c1690686a07b55114ec8b48547f67941bce020643df3"
     ),
     "model_authority_scope_schema_id": MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
     "model_authority_scope_digest": (

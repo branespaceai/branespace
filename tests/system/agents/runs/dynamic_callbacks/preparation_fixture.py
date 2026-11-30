@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
@@ -15,9 +16,6 @@ from branespace.app.services.extensions.runtime.loading.dtos import (
 )
 from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import (
-    initialize_database,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
@@ -59,7 +57,7 @@ def build_dynamic_agent_preparation_fixture(
     model_handler: Callable[[Any], Any] | None = None,
 ) -> DynamicAgentPreparationFixture:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     source_root = root / "plugins"
     source_root.mkdir(parents=True)
     steward_payload = json.loads(

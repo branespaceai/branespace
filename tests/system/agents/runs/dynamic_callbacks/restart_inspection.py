@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.substrate.identity.current import read_local_identity
 from tests.system.agents.runs.dynamic_callbacks.proof_readback import (
     DynamicAgentProofInvocationResult,
 )
@@ -649,12 +650,20 @@ class DynamicAgentCallbackProofAssertions:
 
     def assert_no_lifecycle_rows(self, app_home: Path) -> None:
         with closing(connect_database(database_path(app_home))) as connection:
-            for table_name in ("jobs", "runs", "moves", "relations"):
+            for table_name in ("jobs", "runs", "moves"):
                 self.assertEqual(
                     connection.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[0],
                     0,
                     table_name,
                 )
+            identity = read_local_identity(connection)
+            self.assertIsNotNone(identity)
+            relations = connection.execute("SELECT id FROM relations").fetchall()
+            self.assertEqual([row["id"] for row in relations], [identity.ownership_relation_id])
+            proof_event_count = connection.execute(
+                "SELECT COUNT(*) FROM events WHERE event_type LIKE 'tests.dynamic_agent_callback.%'"
+            ).fetchone()[0]
+            self.assertEqual(proof_event_count, 0)
 
     def read_durable_json_documents(self, app_home: Path) -> list[object]:
         with closing(connect_database(database_path(app_home))) as connection:
