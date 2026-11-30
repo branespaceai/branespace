@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shlex
 import sys
 import tempfile
@@ -28,6 +29,62 @@ from tests.support.substrate.cli import (
 
 
 class BranespaceCliTests(LocalCliTestCase):
+    def test_init_accepts_an_existing_empty_owned_home(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            app_home = Path(temporary) / "selected"
+            if os.name == "nt":
+                from branespace.bootstrap.windows.custody import create_private_directory
+
+                create_private_directory(app_home)
+            else:
+                app_home.mkdir(mode=0o755)
+            code, output, errors = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual((code, errors), (0, ""))
+            self.assertIn("home initialized", output)
+            self.assertTrue(database_path(app_home).is_file())
+            if os.name == "posix":
+                self.assertEqual(app_home.stat().st_mode & 0o777, 0o700)
+            self.assertIn("already initialized", self.run_cli(["init", "--home", str(app_home)])[1])
+
+    def test_init_leaves_an_unknown_existing_home_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            app_home = Path(temporary) / "selected"
+            if os.name == "nt":
+                from branespace.bootstrap.windows.custody import create_private_directory
+
+                create_private_directory(app_home)
+            else:
+                app_home.mkdir(mode=0o755)
+            unknown = app_home / ".unrelated"
+            unknown.write_bytes(b"retain")
+            mode = app_home.stat().st_mode
+            code, _, _ = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(code, 1)
+            self.assertEqual(list(app_home.iterdir()), [unknown])
+            self.assertEqual(unknown.read_bytes(), b"retain")
+            self.assertEqual(app_home.stat().st_mode, mode)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX empty-directory ownership and links")
+    def test_init_refuses_shared_or_indirect_empty_homes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "owned"
+            target.mkdir(mode=0o700)
+            link = target.with_name("linked")
+            link.symlink_to(target, target_is_directory=True)
+            self.assertEqual(self.run_cli(["init", "--home", str(link)])[0], 1)
+            self.assertEqual(list(target.iterdir()), [])
+            target.chmod(0o770)
+            self.assertEqual(self.run_cli(["init", "--home", str(target)])[0], 1)
+            self.assertEqual(list(target.iterdir()), [])
+            self.assertEqual(target.stat().st_mode & 0o777, 0o770)
+            parent = target.with_name("shared")
+            parent.mkdir()
+            parent.chmod(0o777)
+            selected = parent / "private"
+            selected.mkdir(mode=0o700)
+            self.assertEqual(self.run_cli(["init", "--home", str(selected)])[0], 1)
+            self.assertEqual(list(selected.iterdir()), [])
+
     def test_init_creates_expected_directories_and_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

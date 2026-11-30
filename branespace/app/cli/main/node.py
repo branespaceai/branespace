@@ -37,6 +37,8 @@ from branespace.app.services.extensions.management.lifecycle.queries import (
 from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadataError
 from branespace.bootstrap.home.paths import (
     BRANESPACE_HOME_DIRS,
+    EMPTY_HOME_REQUIRED,
+    default_home,
     expected_directories,
     resolve_home,
 )
@@ -176,13 +178,17 @@ def register_node_parsers(
 
 
 def run_init(args: argparse.Namespace) -> int:
-    app_home = resolve_home(args.home)
-    already_initialized = app_home.exists()
+    requested_home = args.home if args.home is not None else default_home()
+    app_home = resolve_home(requested_home)
+    already_initialized = (app_home / "config").exists(follow_symlinks=False)
+    if not already_initialized and requested_home.expanduser().is_symlink():
+        raise CoreStorageUnavailable(EMPTY_HOME_REQUIRED)
     database = initialize_selected_core(
         app_home,
         engine=getattr(args, "storage_engine", None),
         destination=getattr(args, "destination", None),
         provider_id=getattr(args, "storage_provider", None),
+        require_empty_home=not already_initialized and app_home.exists(),
     )
 
     state = "already initialized" if already_initialized else "initialized"

@@ -79,6 +79,11 @@ def _dispatch_with_storage(args, *, dispatch, selector, activation_handler):
     ):
         selected_home = resolve_home(args.home)
         if selected_home.exists():
+            if args.func is node.run_init and not (selected_home / "config").exists(
+                follow_symlinks=False
+            ):
+                # Init verifies the selected empty directory before creating the gates it owns.
+                return dispatch(args, selected_storage=None)
             with personal_storage_runtime(selected_home):
                 if args.command in {"init", "dev", "doctor", "serve"} or (
                     args.func is onboarding.run_onboarding_plan
