@@ -378,6 +378,16 @@ def _candidate(value: object, distribution: Distribution) -> dict:
         and package != chocolatey_version(entry["version"], entry["revision"])
     ):
         raise UpdateCheckError("update_metadata_invalid")
+    if distribution.platform == "macos":
+        minimum = support["operating_system"]["versions"]["minimum"]
+        managed = entry["installation_owner"] == "homebrew"
+        filename = "homebrew/Branespace.dmg" if managed else "Branespace.dmg"
+        expected = (
+            f"/downloads/{entry['version']}/macos-{minimum}/{distribution.architecture}/"
+            f"{entry['revision']}/{filename}"
+        )
+        if path != expected or (managed and package != f"{entry['version']},{entry['revision']}"):
+            raise UpdateCheckError("update_metadata_invalid")
     if distribution.platform == "linux":
         owner = entry["installation_owner"]
         base = f"/downloads/linux/{distribution.channel}/{owner}/"

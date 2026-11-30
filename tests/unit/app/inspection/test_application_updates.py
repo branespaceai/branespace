@@ -195,6 +195,9 @@ class UpdateSelectionTests(unittest.TestCase):
     def test_old_equal_and_incompatible_versions_are_not_offered(self):
         incompatible = release("3.0.0")
         incompatible["support_profile"]["operating_system"]["versions"]["minimum"] = "27.0"
+        incompatible["delivery"]["path"] = incompatible["delivery"]["path"].replace(
+            "macos-14.0", "macos-27.0"
+        )
         self.assertIsNone(
             updates.select_candidate(
                 index(release("0.9.0"), release("1.0.0"), incompatible), self.distribution, HOST
@@ -222,7 +225,24 @@ class UpdateSelectionTests(unittest.TestCase):
     def test_other_installation_owner_is_never_adopted(self):
         other = release("9.0.0")
         other.update(installation_owner="homebrew", package_version="9.0.0,1")
+        direct_path = other["delivery"]["path"]
+        other["delivery"]["path"] = direct_path.replace(
+            "/Branespace.dmg", "/homebrew/Branespace.dmg"
+        )
         self.assertIsNone(updates.select_candidate(index(other), self.distribution, HOST))
+        managed = updates.replace(self.distribution, installation_owner="homebrew")
+        self.assertEqual(updates.select_candidate(index(release(), other), managed, HOST), other)
+        with self.assertRaises(updates.UpdateCheckError):
+            updates.select_candidate(
+                index(dict(other, installation_owner="direct", package_version=None)),
+                self.distribution,
+                HOST,
+            )
+        with self.assertRaises(updates.UpdateCheckError):
+            updates.select_candidate(index(dict(other, package_version="9.0.0")), managed, HOST)
+        other["delivery"]["path"] = direct_path
+        with self.assertRaises(updates.UpdateCheckError):
+            updates.select_candidate(index(other), managed, HOST)
 
     def test_linux_package_offer_requires_its_libc_service_and_installation_owner(self):
         distribution = updates.replace(

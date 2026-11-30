@@ -356,7 +356,7 @@ class MacUpdateMessageTests(unittest.TestCase):
             + """
 let data = FileHandle.standardInput.readDataToEndOfFile()
 let value = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-print(desktopUpdateCheckMessage(value))
+print(desktopUpdateCheckMessage(value, installationOwner: CommandLine.arguments.dropFirst().first))
 """
         )
         cls.binary = root / "message"
@@ -379,7 +379,7 @@ print(desktopUpdateCheckMessage(value))
             timeout=60,
         )
 
-    def message(self, **changes):
+    def message(self, installation_owner="direct", **changes):
         value = {
             "state": "update_check",
             "status": "available",
@@ -392,7 +392,7 @@ print(desktopUpdateCheckMessage(value))
             **changes,
         }
         result = subprocess.run(
-            [str(self.binary)],
+            [str(self.binary), installation_owner],
             input=json.dumps(value).encode(),
             capture_output=True,
             check=True,
@@ -406,6 +406,11 @@ print(desktopUpdateCheckMessage(value))
         self.assertIn("1.1.0 (build 2) is available", message)
         self.assertIn("Installed: 1.0.0 (build 1)", message)
         self.assertIn("Checked:", message)
+        command = "brew upgrade --cask branespaceai/tap/branespace"
+        self.assertNotIn(command, message)
+        self.assertIn(command, self.message("homebrew"))
+        self.assertNotIn(command, self.message("homebrew", status="none"))
+        self.assertNotIn(command, self.message("homebrew", available_version="invalid"))
         self.assertIn("No newer compatible version is listed", self.message(status="none"))
         self.assertIn("not configured", self.message(status="not_configured"))
         self.assertIn("does not support", self.message(status="unsupported"))

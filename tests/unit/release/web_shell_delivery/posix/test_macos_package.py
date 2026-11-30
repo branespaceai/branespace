@@ -140,6 +140,45 @@ class MacPackagePreparationTests(unittest.TestCase):
         self.assertEqual(workspaces[0].stat().st_mode & 0o777, 0o700)
 
     def test_package_preserves_source_and_runtime_and_does_not_claim_notarization(self):
+        # Exercise the package's seal on a specific owner, using the ordinary
+        # distribution parser against the matching v2 compatibility envelope.
+        record, lock, _ = coordinates(architecture=platform.machine(), bounded=True)
+        lock = json.dumps(
+            json.loads(lock)
+            | {"schema_id": "branespace.release_compatibility_lock.v1", "schema_version": 1}
+        ).encode()
+        record = json.loads(record)
+        record["core"]["compatibility_lock_sha256"] = "sha256:" + hashlib.sha256(lock).hexdigest()
+        record = json.dumps(record).encode()
+        self.digest = "sha256:" + hashlib.sha256(record).hexdigest()
+        coordinates_now = release_coordinates(
+            record, lock, expected_digest=self.digest, bundle_build=7
+        )
+        (self.resources / "release/shell-compatibility.json").write_bytes(record)
+        (self.resources / "release/compatibility-lock.json").write_bytes(lock)
+        (self.resources / "desktop.json").write_text(
+            json.dumps({"schema": macos_package.APP_SCHEMA, "compatibility_sha256": self.digest})
+        )
+        info = self.app / "Contents/Info.plist"
+        info.write_bytes(
+            plistlib.dumps(plistlib.loads(info.read_bytes()) | coordinates_now.plist_values())
+        )
+        distribution = json.dumps(
+            {
+                "schema": "branespace.application_distribution.v1",
+                "origin": "https://branespace.ai",
+                "channel": "production",
+                "track": "stable",
+                "platform": "macos",
+                "installation_owner": "homebrew",
+                "architecture": coordinates_now.architecture,
+                "revision": 7,
+                "version": coordinates_now.version,
+                "compatibility_sha256": self.digest,
+            }
+        ).encode()
+        self.write(self.resources / "distribution.json", distribution)
+        self.original = payload_inventory(self.app)
         image = self.prepare()
         prepared = image.parent
         app = prepared / "Branespace.app"
@@ -158,6 +197,11 @@ class MacPackagePreparationTests(unittest.TestCase):
         self.assertFalse(report["publication_eligible"])
         self.assertEqual(report["notarization"], "not_submitted")
         self.assertEqual(report["image_sha256"], hashlib.sha256(image.read_bytes()).hexdigest())
+        self.assertEqual(report["distribution_sha256"], hashlib.sha256(distribution).hexdigest())
+        self.assertEqual(report["installation_owner"], "homebrew")
+        self.assertEqual(
+            report["package_helper"], payload_inventory(app)["Contents/MacOS/BranespaceCLI"]
+        )
         self.assertEqual(
             [call.args[1].name for call in self.sign.call_args_list],
             ["Branespace", "BranespaceCLI", "Branespace.app"],

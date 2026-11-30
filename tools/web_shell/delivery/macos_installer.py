@@ -196,6 +196,17 @@ def main() -> int:
     )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--package-record", type=Path, help="Signed package.json for the public Homebrew cask"
+    )
+    parser.add_argument(
+        "--notarization-result",
+        type=Path,
+        help="Post-staple result.json for the public Homebrew cask",
+    )
+    parser.add_argument(
+        "--distribution", type=Path, help="Exact distribution.json from the sealed Homebrew app"
+    )
+    parser.add_argument(
         "--homebrew-cask",
         action="store_true",
         help="Render the stock Homebrew cask; requires --package-helper",
@@ -216,10 +227,20 @@ def main() -> int:
         }
         if args.homebrew_cask and args.package_helper is None:
             raise DeliveryError("Homebrew cask rendering requires the exact signed package helper.")
+        if not args.homebrew_cask and any(
+            (args.package_record, args.notarization_result, args.distribution)
+        ):
+            raise DeliveryError("Cask proof inputs require the Homebrew cask operation.")
         if args.homebrew_cask:
             from tools.web_shell.homebrew.delivery.cask import render_cask
 
-            script = render_cask(**inputs, helper=args.package_helper)
+            script = render_cask(
+                **inputs,
+                helper=args.package_helper,
+                package=args.package_record,
+                notary=args.notarization_result,
+                distribution=args.distribution,
+            )
         elif args.package_helper is not None:
             script = render_package_bootstrap(**inputs, helper=args.package_helper)
         else:

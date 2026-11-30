@@ -28,7 +28,7 @@ Choose the installation method for your platform. Each tagged release identifies
 
 | Platform | Installation |
 | --- | --- |
-| macOS | Download [install.sh](https://branespace.ai/install.sh) and run it with Bash, or install the Homebrew cask with `brew install --cask branespace` from the release’s tap. |
+| macOS | Download [install.sh](https://branespace.ai/install.sh) and run it with Bash. When the release lists Homebrew, use `brew install --cask branespaceai/tap/branespace` with Homebrew 7.0.10 or later. |
 | Debian-family Linux | Use [install.sh](https://branespace.ai/install.sh) for initial setup of the signed APT repository. Once configured, use `sudo apt install branespace`. |
 | Fedora-family Linux | Use [install.sh](https://branespace.ai/install.sh) for initial setup of the signed DNF repository. Once configured, use `sudo dnf install branespace`. |
 | Windows | Download [install.ps1](https://branespace.ai/install.ps1) and run it in PowerShell, or use `choco install branespace` from the release’s Chocolatey source. |

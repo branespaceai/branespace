@@ -8,9 +8,11 @@ pins and authenticates the complete staged application before executing its help
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 
 from tools.web_shell.delivery.macos_installer import render_package_bootstrap
 from tools.web_shell.delivery.macos_release import DeliveryError
+from tools.web_shell.homebrew.delivery.production import require_production_inputs
 
 
 def _ruby(value):
@@ -56,17 +58,29 @@ def root_script(bootstrap: str, action: str) -> str:
     return body + "\n"
 
 
-def render_cask(*, release, image, image_url, team_id, helper):
+def render_cask(
+    *, release, image, image_url, team_id, helper, package=None, notary=None, distribution=None
+):
     bootstrap = render_package_bootstrap(
         release=release, image=image, image_url=image_url, team_id=team_id, helper=helper
     )
+    if urlsplit(image_url).hostname == "branespace.ai" or any((package, notary, distribution)):
+        require_production_inputs(
+            release,
+            image_url,
+            team_id,
+            bootstrap,
+            package=package,
+            notary=notary,
+            distribution=distribution,
+        )
     # The installer renderer already captures and checks immutable input bytes.
     digest_line = next(line for line in bootstrap.splitlines() if "readonly IMAGE_SHA256=" in line)
     image_digest = digest_line.split("=", 1)[1].strip()
     architecture = {"arm64": "arm64", "x86_64": "x86_64"}[release.architecture]
     output = [
         'cask "branespace" do',
-        f"  version {_ruby(release.version)}",
+        f"  version {_ruby(f'{release.version},{release.bundle_build}')}",
         f"  sha256 {_ruby(image_digest)}",
         f"  url {_ruby(image_url)}",
         '  name "Branespace"',

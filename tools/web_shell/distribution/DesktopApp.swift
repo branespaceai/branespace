@@ -10,7 +10,7 @@ func desktopApplicationIsInstalled(application: URL, userHome: URL) -> Bool {
     return current == personal || current == "/Applications/Branespace.app"
 }
 
-func desktopUpdateCheckMessage(_ reply: [String: Any]) -> String {
+func desktopUpdateCheckMessage(_ reply: [String: Any], installationOwner: String? = nil) -> String {
     let failure = "The update check could not finish. Check your connection and try again."
     guard reply["state"] as? String == "update_check", let status = reply["status"] as? String else { return failure }
     switch status {
@@ -39,7 +39,11 @@ func desktopUpdateCheckMessage(_ reply: [String: Any]) -> String {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        return message + "Installed: \(installed) (build \(build)).\nChecked: " + formatter.string(from: Date(timeIntervalSince1970: Double(checked)))
+        message += "Installed: \(installed) (build \(build)).\nChecked: " + formatter.string(from: Date(timeIntervalSince1970: Double(checked)))
+        if status == "available" && installationOwner == "homebrew" {
+            message += "\n\nTo update with Homebrew, run brew upgrade --cask branespaceai/tap/branespace."
+        }
+        return message
     default: return failure
     }
 }
@@ -357,12 +361,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.render()
             let alert = NSAlert()
             alert.messageText = "Branespace updates"
-            alert.informativeText = desktopUpdateCheckMessage(reply)
+            let installationOwner = try? DesktopUpdateCandidate.document(self.resources.appendingPathComponent("distribution.json")).1["installation_owner"] as? String
+            alert.informativeText = desktopUpdateCheckMessage(reply, installationOwner: installationOwner)
             let proposal = reply["proposal_sha256"] as? String
             let canUpdate = reply["status"] as? String == "available" && proposal.map {
                 DesktopUpdateCandidate.matches($0, "^[0-9a-f]{64}$")
             } == true && self.updatable && self.foreground?.isRunning != true
-                && (try? DesktopUpdateCandidate.document(self.resources.appendingPathComponent("distribution.json")).1["installation_owner"] as? String) == "direct"
+                && installationOwner == "direct"
             if canUpdate {
                 alert.informativeText += "\n\nUpdate will verify the download, restart idle running instances and preserve your databases and browser pairing. Active work postpones installation."
                 alert.addButton(withTitle: "Update")

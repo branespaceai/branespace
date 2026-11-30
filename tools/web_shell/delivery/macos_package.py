@@ -29,6 +29,7 @@ from branespace.app.runtime.desktop.files import (  # noqa: E402
     directory,
     json_bytes,
 )
+from branespace.app.runtime.inspection.application_updates import read_distribution  # noqa: E402
 from branespace.app.runtime.web_shell.installed_core import capture_release_file  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.web_shell.delivery.macos_release import MacOSRelease, release_coordinates  # noqa: E402
@@ -236,6 +237,8 @@ def prepare_package(
             or payload_inventory(app) != source_inventory
         ):
             raise ReleaseValidationError("packaging changed source or prepared resources")
+        signed_files = payload_inventory(copied)
+        distribution = read_distribution(copied / "Contents/Resources")
         report = {
             "schema": "branespace.macos_package_preparation.v1",
             "release_qualified": False,
@@ -243,7 +246,16 @@ def prepare_package(
             "notarization": "not_submitted",
             "release": asdict(coordinates),
             "signing": asdict(signing),
-            "app_tree_sha256": hashlib.sha256(json_bytes(payload_inventory(copied))).hexdigest(),
+            "app_tree_sha256": hashlib.sha256(json_bytes(signed_files)).hexdigest(),
+            **(
+                {
+                    "distribution_sha256": distribution.configuration_sha256,
+                    "installation_owner": distribution.installation_owner,
+                    "package_helper": signed_files["Contents/MacOS/BranespaceCLI"],
+                }
+                if distribution is not None
+                else {}
+            ),
             "runtime_inventory_sha256": hashlib.sha256(
                 (copied / "Contents/Resources/runtime/desktop-runtime.json").read_bytes()
             ).hexdigest(),
