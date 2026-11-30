@@ -738,6 +738,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   configured distribution to match the native APT/DEB or DNF/RPM owner,
   application release and package revision. Configuration is explicit and
   cannot replace different policy; it performs no acquisition or installation.
+  Distribution-specific Linux packages also bind the locally observed distribution
+  and release to the protected application, the advisory endpoint and the exact
+  native package in that feed. Ubuntu and enterprise Linux packages at the same
+  application version and architecture can require different native ABIs.
   APT/DNF hooks can additionally constrain an explicit transaction to a closed
   reviewed offer: manager, package name/version, authenticated package digest,
   staged compatibility-record digest and installed distribution-policy digest.

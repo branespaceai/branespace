@@ -127,6 +127,7 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             revision=1,
             compatibility_sha256="sha256:" + "c" * 64,
             configuration_sha256="d" * 64,
+            linux_distribution="debian/13",
         )
         for index, differences in enumerate(
             (
@@ -138,6 +139,8 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
                 {"revision": 2},
                 {"version": "0.1.1"},
                 {"compatibility_sha256": "sha256:" + "0" * 64},
+                {"linux_distribution": None},
+                {"linux_distribution": "ubuntu/24.04"},
                 {},
             )
         ):

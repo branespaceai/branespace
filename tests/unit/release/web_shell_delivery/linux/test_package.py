@@ -300,6 +300,44 @@ class LinuxPackagePreparationTests(unittest.TestCase):
                     )
                 self.assertEqual(path.read_bytes(), before)
 
+    def test_production_native_update_configuration_binds_the_observed_distro(self):
+        from branespace.app.runtime.inspection import linux_update_distribution
+        from branespace.app.runtime.inspection.application_updates import read_distribution
+        from tools.web_shell.delivery.linux_distribution import (
+            require_selection,
+            write_distribution,
+        )
+
+        self.assertEqual(
+            set(apt_build.APT_DISTRIBUTIONS), linux_update_distribution.DISTRIBUTIONS["apt"]
+        )
+        config = self.update_configuration() | {"channel": "production"}
+        identity = package.PackageCoordinates("branespace", "0.1.0rc1", 3)
+        for fmt, owner, scope in (("deb", "apt", "ubuntu/24.04"), ("rpm", "dnf", "centos/10")):
+            with (
+                self.subTest(scope=scope),
+                patch.object(
+                    linux_update_distribution, "host_distribution", return_value=scope
+                ) as current,
+            ):
+                value = write_distribution(self.app, config, identity=identity, package_format=fmt)
+                selected = read_distribution(self.app)
+                self.assertEqual(value["linux_distribution"], scope)
+                self.assertEqual(
+                    selected.index_url,
+                    f"{config['origin']}/downloads/updates/v1/preview/linux/{owner}/{scope}/arm64.json",
+                )
+                current.return_value = "ubuntu/26.04"
+                with self.assertRaises(ReleaseValidationError):
+                    require_selection(self.app, identity, fmt)
+                (self.app / "distribution.json").unlink()
+        with (
+            patch.object(linux_update_distribution, "host_distribution", return_value="ubuntu/99"),
+            self.assertRaises(ReleaseValidationError),
+        ):
+            write_distribution(self.app, config, identity=identity, package_format="deb")
+        self.assertFalse((self.app / "distribution.json").exists())
+
     def test_configured_package_refuses_other_revision_and_rnd_identity(self):
         self.configure_update()
         for selection in ({"package_name": "branespace", "package_revision": 4}, {}):

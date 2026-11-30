@@ -22,6 +22,8 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
             "A downloaded index cannot nominate commands",
             "Checking neither downloads candidate code nor stops Core",
             "Changed manager selection requires a fresh proposal",
+            "protected installed application binds the native distribution and release",
+            "can discover only portable offers",
             "Ordinary browser requests gain no installation authority",
             "neither cryptographic freshness nor rollback prevention",
             "Scheduled checks and unattended installation remain separate decisions",

@@ -1928,6 +1928,13 @@ TUF service and deferral are the alternatives. The existing acquisition owner ad
 this bounded extension, so no new/retired identity, companion or LEGACY-MAP change
 is needed. Acceptance authorizes implementation, not qualification or public release.
 
+The 2026-11-30 Linux acquisition and update clarification binds distribution-specific
+packages to the installed Linux distribution and release across acquisition and
+update discovery. Ubuntu releases can require different native loader ABIs at the
+same application version and CPU. A generic index would make those candidates
+ambiguous. ADR-162 owns both boundaries. Its native signing authority, browser
+companion and the portable package profile retain their existing scope.
+
 The owner-approved 2026-10-20 Windows distribution amendment extends ADR-162's
 existing acquisition and shared-input boundaries. Native Authenticode and an
 owner-pinned signer authenticate an exact payload manifest before execution.

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from branespace.app.runtime.desktop import inputs
 from branespace.app.runtime.desktop.files import DesktopServiceError, write_bytes
+from branespace.app.runtime.inspection import linux_update_distribution
 from branespace.app.runtime.inspection.application_updates import _origin, read_distribution
 from branespace.app.runtime.web_shell.runtime_support import architecture
 from tools.release_foundation.errors import ReleaseValidationError
@@ -33,6 +34,11 @@ def require_selection(
             or selected.revision != identity.revision
             or (
                 package_format is not None and selected.installation_owner != OWNERS[package_format]
+            )
+            or (
+                package_format is not None
+                and selected.linux_distribution is not None
+                and selected.linux_distribution != linux_update_distribution.host_distribution()
             )
         ):
             raise ValueError("Package selection differs")
@@ -79,6 +85,12 @@ def write_distribution(
             "revision": identity.revision,
             "compatibility_sha256": "sha256:" + hashlib.sha256(record_raw).hexdigest(),
         }
+        if configuration["channel"] == "production":
+            scope = linux_update_distribution.host_distribution()
+            if scope in linux_update_distribution.DISTRIBUTIONS[OWNERS[package_format]]:
+                value["linux_distribution"] = scope
+            elif package_format == "deb":
+                raise ValueError("Unsupported native APT distribution")
     except KeyError, TypeError, ValueError, OSError, DesktopServiceError:
         raise ReleaseValidationError("The selected Linux distribution inputs are invalid") from None
     # No-clobber and idempotent for identical inputs. Any incomplete preparation

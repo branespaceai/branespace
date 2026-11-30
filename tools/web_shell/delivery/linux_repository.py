@@ -285,6 +285,7 @@ def prepare_repository(
                 or selected.version != identity.release_version
                 or selected.revision != identity.revision
                 or selected.compatibility_sha256 != "sha256:" + facts["compatibility_sha256"]
+                or selected.linux_distribution != apt_distribution
             ):
                 raise ReleaseValidationError(
                     "Application distribution differs from the selected feed"

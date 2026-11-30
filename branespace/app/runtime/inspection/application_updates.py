@@ -14,6 +14,7 @@ from branespace.app.runtime.desktop import inputs
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.web_shell import installed_core, runtime_support
 
+from . import linux_update_distribution
 from .chocolatey_version import package_version as chocolatey_version
 
 MAX_INDEX_BYTES = 65_536
@@ -132,10 +133,24 @@ class Distribution:
     compatibility_sha256: str
     configuration_sha256: str
     signer_sha256: tuple[str, ...] = ()
+    linux_distribution: str | None = None
 
     @property
     def index_url(self) -> str:
-        return f"{self.origin}/downloads/updates/v1/{self.track}/{self.platform}/{self.architecture}.json"
+        base = f"{self.origin}/downloads/updates/v1/{self.track}/{self.platform}"
+        if self.linux_distribution is not None:
+            base += f"/{self.installation_owner}/{self.linux_distribution}"
+        return f"{base}/{self.architecture}.json"
+
+    def matches_host(self, host: runtime_support.RuntimeHost) -> bool:
+        return (
+            host.operating_system == self.platform
+            and runtime_support.architecture(host.architecture) == self.architecture
+            and (
+                self.linux_distribution is None
+                or linux_update_distribution.host_distribution() == self.linux_distribution
+            )
+        )
 
 
 def read_distribution(resources: Path) -> Distribution | None:
@@ -166,7 +181,8 @@ def read_distribution(resources: Path) -> Distribution | None:
                 "revision",
                 "compatibility_sha256",
             }
-            | ({"signer_sha256"} if windows else set()),
+            | ({"signer_sha256"} if windows else set())
+            | ({"linux_distribution"} if "linux_distribution" in document else set()),
         )
         signers = value.get("signer_sha256", [])
         if windows and (
@@ -193,6 +209,14 @@ def read_distribution(resources: Path) -> Distribution | None:
         _version(value["version"])
         _revision(value["revision"])
         _digest(value["compatibility_sha256"])
+        scope = value.get("linux_distribution")
+        if "linux_distribution" in value and (
+            value["platform"] != "linux"
+            or value["channel"] != "production"
+            or type(scope) is not str
+            or scope not in linux_update_distribution.DISTRIBUTIONS[value["installation_owner"]]
+        ):
+            raise UpdateCheckError("update_configuration_invalid")
         origin = _origin(value["origin"])
         desktop = inputs.read_json(resources / "desktop.json")
         record_raw = inputs.read_bytes(resources / "release/shell-compatibility.json")
@@ -242,6 +266,7 @@ def read_distribution(resources: Path) -> Distribution | None:
             value["compatibility_sha256"],
             hashlib.sha256(raw).hexdigest(),
             tuple(signers),
+            scope,
         )
     except KeyError, TypeError, ValueError, installed_core.WebShellReleaseError:
         raise UpdateCheckError("update_configuration_invalid") from None
@@ -354,6 +379,21 @@ def _candidate(value: object, distribution: Distribution) -> dict:
     ):
         raise UpdateCheckError("update_metadata_invalid")
     if distribution.platform == "linux":
+        owner = entry["installation_owner"]
+        base = f"/downloads/linux/{distribution.channel}/{owner}/"
+        if distribution.linux_distribution is not None:
+            folder, suffix = ("pool", "deb") if owner == "apt" else ("packages", "rpm")
+            expected = (
+                f"{base}{distribution.linux_distribution}/{distribution.architecture}/"
+                f"{folder}/{delivery['sha256'].removeprefix('sha256:')}.{suffix}"
+            )
+            if owner != distribution.installation_owner or path != expected:
+                raise UpdateCheckError("update_metadata_invalid")
+        elif re.match(
+            r"/downloads/linux/(?:staging|production)/(?:apt|dnf)/[^/]+/[^/]+/(?:arm64|x86_64)/",
+            path,
+        ):
+            raise UpdateCheckError("update_metadata_invalid")
         # Native package labels are derived from the displayed release/revision.
         # An advisory cannot advertise one release while selecting another.
         native = ".".join(str(number) for number in version[:3])
@@ -369,11 +409,13 @@ def select_candidate(
 ) -> dict | None:
     """Select an advisory offer only; the native installer must verify it afresh."""
     try:
-        value = _object(
-            _document(raw), {"schema", "channel", "track", "platform", "architecture", "releases"}
-        )
+        fields = {"schema", "channel", "track", "platform", "architecture", "releases"}
+        if distribution.linux_distribution is not None:
+            fields.add("linux_distribution")
+        value = _object(_document(raw), fields)
         if (
             value["schema"] != "branespace.application_updates.v1"
+            or value.get("linux_distribution") != distribution.linux_distribution
             or any(
                 value[key] != getattr(distribution, key)
                 for key in ("channel", "track", "platform", "architecture")
@@ -449,10 +491,7 @@ def select_update(resources: Path, *, expected_proposal: str | None) -> dict:
         if distribution is None:
             raise UpdateCheckError("update_configuration_invalid")
         host = runtime_support.current_host()
-        if (
-            host.operating_system != distribution.platform
-            or runtime_support.architecture(host.architecture) != distribution.architecture
-        ):
+        if not distribution.matches_host(host):
             raise UpdateCheckError("update_configuration_invalid")
         candidate = select_candidate(fetch_index(distribution), distribution, host)
         if read_distribution(resources) != distribution:
@@ -491,10 +530,7 @@ def check(resources: Path) -> dict:
         if distribution is None:
             return {"state": "update_check", "status": "not_configured"}
         host = runtime_support.current_host()
-        if (
-            host.operating_system != distribution.platform
-            or runtime_support.architecture(host.architecture) != distribution.architecture
-        ):
+        if not distribution.matches_host(host):
             return {"state": "update_check", "status": "unsupported"}
         candidate = select_candidate(fetch_index(distribution), distribution, host)
         # Replacement of protected inputs during a request invalidates the offer.
