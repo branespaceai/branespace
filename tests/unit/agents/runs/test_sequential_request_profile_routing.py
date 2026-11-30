@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import unittest
 
+from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
 from branespace.app.services.agents.runs.sequential.preparation.initial.preparation import (
     _CONVERSATION_SEQUENTIAL_REQUEST_PROFILE_FAMILY,
     _GENERIC_SEQUENTIAL_REQUEST_PROFILE_FAMILY,
     _request_and_execution_profile,
 )
+from branespace.app.services.agents.sessions.context.turn_context import conversation_context
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContractValidationError,
 )
@@ -117,11 +119,9 @@ def _conversation_metadata() -> dict[str, object]:
             "accepted_event_id": "00000000-0000-4000-8000-000000000013",
             "claimed_generation_id": "00000000-0000-4000-8000-000000000014",
         },
-        "branespace.conversation_context.v1": {
-            "schema_version": 1,
-            "truncated": False,
-            "messages": [],
-        },
+        "branespace.conversation_context.v2": conversation_context(
+            AgentRunConversationHistorySource(messages=(), truncated=False)
+        ),
         "branespace.operation_workspace.v1": {
             "schema_version": 1,
             "working_directory": "/tmp/conversation/work",
