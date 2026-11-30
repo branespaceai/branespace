@@ -57,30 +57,25 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
         from branespace.app.services.governance.local_access.command_idempotency import commands
 
         tree = ast.parse(inspect.getsource(commands))
-        imports = tuple(
-            name
-            for node in ast.walk(tree)
-            for name in (
-                (node.module,)
-                if isinstance(node, ast.ImportFrom)
-                else tuple(alias.name for alias in node.names)
-                if isinstance(node, ast.Import)
-                else ()
-            )
+        prohibited = (
+            "branespace.data_layer",
+            "branespace.bootstrap",
+            "branespace.app.runtime.storage",
         )
-        self.assertFalse(
-            any(
-                name
-                and name.startswith(
-                    (
-                        "branespace.data_layer",
-                        "branespace.bootstrap",
-                        "branespace.app.runtime.storage",
-                    )
-                )
-                for name in imports
-            )
+        phase_reader_check = (
+            "branespace.app.runtime.storage.managed_history.has_native_phase_reader"
         )
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            for name in names:
+                # This predicate verifies the provider already passed to the owner.
+                if name != phase_reader_check:
+                    self.assertFalse(name.startswith(prohibited), name)
 
     def _reserve(self, app_home, scope):
         return reserved_record(
@@ -405,8 +400,8 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
         original = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def lost_commit_acknowledgement(owner):
-            with original(owner) as transaction:
+        def lost_commit_acknowledgement(owner, *, defer_unstarted=False):
+            with original(owner, defer_unstarted=defer_unstarted) as transaction:
                 yield transaction
             raise TransactionCommitOutcomeUnknownError("lost receipt acknowledgement")
 

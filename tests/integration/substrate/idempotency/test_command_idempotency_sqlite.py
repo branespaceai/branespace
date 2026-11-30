@@ -205,6 +205,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                     expires_at=EXPIRES_AT,
                 )
 
+                changes_after_reservation = connection.total_changes
                 duplicate = registry.reserve(
                     scope=scope,
                     idempotency_key="request-1",
@@ -214,6 +215,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                     now=LATER,
                     expires_at=EXPIRES_AT,
                 )
+                self.assertEqual(connection.total_changes, changes_after_reservation)
                 row_count = command_idempotency_count(connection)
 
         self.assertEqual(
@@ -244,6 +246,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                     expires_at=EXPIRES_AT,
                 )
 
+                changes_after_reservation = connection.total_changes
                 conflict = registry.reserve(
                     scope=scope,
                     idempotency_key="request-1",
@@ -253,6 +256,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                     now=LATER,
                     expires_at=EXPIRES_AT,
                 )
+                self.assertEqual(connection.total_changes, changes_after_reservation)
                 row_count = command_idempotency_count(connection)
 
         self.assertEqual(conflict.state, CommandIdempotencyReservationState.CONFLICT)

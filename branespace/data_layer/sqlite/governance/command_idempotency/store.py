@@ -30,6 +30,7 @@ _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 _RECEIPT_OPERATIONS = MappingProxyType(
     {
+        # SQLite runs BEFORE INSERT triggers even when ON CONFLICT skips the row.
         "reserve": """
         INSERT INTO command_idempotency (
             command_name,
@@ -52,7 +53,13 @@ _RECEIPT_OPERATIONS = MappingProxyType(
             updated_at,
             expires_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (
+            SELECT 1 FROM command_idempotency
+            WHERE (command_name, command_origin, authority_scope, profile_namespace,
+                   caller_plugin_id, capability_name, requested_provider_id, idempotency_key)
+                = (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        )
         ON CONFLICT (
             command_name, command_origin, authority_scope, profile_namespace,
             caller_plugin_id, capability_name, requested_provider_id, idempotency_key
