@@ -1,0 +1,32 @@
+name: Ubuntu Desktop 24.04 native APT install and CLI (R&D)
+on:
+  push:
+    branches:
+      - codex/rd-centos-stream-guest-20261130
+    paths:
+      - .github/workflows/rd-ubuntu-installed-package.yml
+      - .github/diagnostics/ubuntu-installed-package/**
+permissions:
+  contents: read
+jobs:
+  desktop-kvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          ref: 1ddc06b564d0084e125ce5fd79ed05c829bce2fc
+          path: packaging-source
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - name: Install signed Ubuntu emulator utilities on the private runner
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools g++ gcc libapt-pkg-dev libarchive-dev dpkg-dev gnupg gpgv
+      - name: Build the native package and install it in an offline signed Ubuntu Desktop guest
+        run: bash .github/diagnostics/ubuntu-installed-package/runner.sh

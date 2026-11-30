@@ -1,0 +1,473 @@
+diff --git a/.github/SECURITY.md b/.github/SECURITY.md
+index ad91e1c5b..77c537fbc 100644
+--- a/.github/SECURITY.md
++++ b/.github/SECURITY.md
+@@ -953,7 +953,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
+   control-record reader. It rejects unsupported formats, unrelated paths,
+   duplicate entries, hard links, escaping links and privileged modes. The optional
+   native hook and its fixed APT configuration must appear together. Archive
+-  staging is inert and grants no trust by itself. Its separate APT authentication
++  preparation binds the native distribution and release to the control record
++  and signed package index. The hook records its build target and checks that
++  same distribution and release before staging an update. Package inspection
++  also checks the hook's native APT loader dependency for that target.
++  Staging is inert and grants no trust by itself. Its separate APT authentication
+   component uses the manager's effective v3 hook configuration and exact selected
+   coordinates. Cache records only locate inputs: the component captures scoped
+   owner-protected keys and InRelease, invokes APT's native signature verifier,
+diff --git a/tests/system/package_managers/apt_authentication_fixture.cpp b/tests/system/package_managers/apt_authentication_fixture.cpp
+index a025b5bd8..cf31eb92f 100644
+--- a/tests/system/package_managers/apt_authentication_fixture.cpp
++++ b/tests/system/package_managers/apt_authentication_fixture.cpp
+@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
+             const std::filesystem::path workspace(argv[2]);
+             const auto digest = branespace::package_apt::authenticate_deb(selected, workspace / "proof");
+             const auto staged = branespace::package_apt::stage_deb({selected.package, workspace / "stage",
+-                digest, selected.name, selected.version, selected.architecture});
++                digest, selected.name, selected.version, selected.architecture, BRANE_APT_DISTRIBUTION});
+             std::cout << staged.application_sha256 << '\n';
+         } else if (std::string(argv[1]) == "protocol" && argc == 2) {
+             auto transaction = branespace::package_apt::read_transaction(std::cin, "branespace-rd");
+diff --git a/tests/system/package_managers/deb_stage_fixture.cpp b/tests/system/package_managers/deb_stage_fixture.cpp
+index 4c2edd110..eac66e75c 100644
+--- a/tests/system/package_managers/deb_stage_fixture.cpp
++++ b/tests/system/package_managers/deb_stage_fixture.cpp
+@@ -5,8 +5,8 @@
+ 
+ int main(int argc, char **argv) {
+     try {
+-        if (argc != 7) return 75;
+-        auto result = branespace::package_apt::stage_deb({argv[1], argv[2], argv[3], argv[4], argv[5], argv[6]});
++        if (argc != 8) return 75;
++        auto result = branespace::package_apt::stage_deb({argv[1], argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]});
+         std::cout << result.application.string() << '\n' << result.application_sha256 << '\n'
+                   << result.apt_integration << '\n';
+         return 0;
+diff --git a/tests/system/package_managers/test_apt_authentication.py b/tests/system/package_managers/test_apt_authentication.py
+index f06d66b56..5958c7357 100644
+--- a/tests/system/package_managers/test_apt_authentication.py
++++ b/tests/system/package_managers/test_apt_authentication.py
+@@ -14,6 +14,8 @@ from email.utils import format_datetime
+ from pathlib import Path
+ from uuid import uuid4
+ 
++from tools.web_shell.package_apt import build as apt_build
++
+ 
+ @unittest.skipUnless(
+     sys.platform == "linux"
+@@ -56,6 +58,7 @@ class AptAuthenticationTests(unittest.TestCase):
+                 "-Wextra",
+                 "-Werror",
+                 str(Path(__file__).with_name("apt_authentication_fixture.cpp")),
++                f'-DBRANE_APT_DISTRIBUTION="{apt_build.host_distribution()}"',
+                 str(source / "tools/web_shell/package_apt/signature.cpp"),
+                 str(source / "tools/web_shell/package_apt/authentication.cpp"),
+                 str(source / "tools/web_shell/package_apt/deb_stage.cpp"),
+@@ -189,6 +192,7 @@ class AptAuthenticationTests(unittest.TestCase):
+         control = (
+             "Package: branespace-rd\nVersion: 1\n"
+             f"Architecture: {self.arch}\nMaintainer: Fixture <fixture@example.invalid>\n"
++            f"X-Branespace-APT-Distribution: {apt_build.host_distribution()}\n"
+             "Description: signed acquisition fixture\n"
+         )
+         (payload / "DEBIAN/control").write_text(control)
+diff --git a/tests/system/package_managers/test_apt_installed.py b/tests/system/package_managers/test_apt_installed.py
+index fdbe79686..825f66c09 100644
+--- a/tests/system/package_managers/test_apt_installed.py
++++ b/tests/system/package_managers/test_apt_installed.py
+@@ -173,6 +173,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
+         control.mkdir(parents=True)
+         (control / "control").write_text(
+             f"Package: {identity.name}\nVersion: {package_version}\nArchitecture: {self.arch}\n"
++            f"X-Branespace-APT-Distribution: {apt_build.host_distribution()}\n"
+             "Maintainer: Fixture <fixture@example.invalid>\nDescription: installed APT integration fixture\n"
+         )
+         (payload / "opt").mkdir()
+diff --git a/tests/system/package_managers/test_deb_stage.py b/tests/system/package_managers/test_deb_stage.py
+index 804ddd0a5..a28f3602b 100644
+--- a/tests/system/package_managers/test_deb_stage.py
++++ b/tests/system/package_managers/test_deb_stage.py
+@@ -81,6 +81,7 @@ class DebStageTests(unittest.TestCase):
+         self.control = control / "control"
+         self.control.write_text(
+             "Package: branespace-rd\nVersion: 1\nArchitecture: arm64\n"
++            "X-Branespace-APT-Distribution: debian/13\n"
+             "Maintainer: Fixture <noreply@example.invalid>\nDescription: Inert staging test\n"
+         )
+         (control / "postinst").write_text(f"#!/bin/sh\ntouch '{self.root}/script-ran'\n")
+@@ -103,7 +104,9 @@ class DebStageTests(unittest.TestCase):
+         self.assertEqual(result.returncode, 0, result.stderr.decode())
+         return package
+ 
+-    def stage(self, package, *, success=True, digest=None, version="1", uid=None):
++    def stage(
++        self, package, *, success=True, digest=None, version="1", distribution="debian/13", uid=None
++    ):
+         workspace = self.root / ("staged-" + str(uuid4()))
+ 
+         def as_user():
+@@ -120,6 +123,7 @@ class DebStageTests(unittest.TestCase):
+                 "branespace-rd",
+                 version,
+                 "arm64",
++                distribution,
+             ],
+             capture_output=True,
+             timeout=15,
+@@ -263,6 +267,13 @@ class DebStageTests(unittest.TestCase):
+ 
+     def test_hash_and_identity_mismatch_refuse_publication(self):
+         package = self.package()
++        self.stage(package, distribution="ubuntu/24.04", success=False)
++        self.stage(package, distribution="", success=False)
++        self.control.write_text(
++            self.control.read_text().replace("X-Branespace-APT-Distribution: debian/13\n", "")
++        )
++        self.stage(self.package(), success=False)
++        self.stage(package)
+         self.stage(package, success=False, digest="a" * 64)
+         self.stage(package, success=False, version="2")
+ 
+diff --git a/tests/unit/release/web_shell_delivery/linux/test_package.py b/tests/unit/release/web_shell_delivery/linux/test_package.py
+index 2bf544186..5e35332f1 100644
+--- a/tests/unit/release/web_shell_delivery/linux/test_package.py
++++ b/tests/unit/release/web_shell_delivery/linux/test_package.py
+@@ -19,6 +19,7 @@ from tools.web_shell.delivery import linux_package as package
+ from tools.web_shell.delivery import linux_package_inspection as inspection
+ from tools.web_shell.delivery import linux_repository as repository
+ from tools.web_shell.delivery.linux_package_payload import copy_payload, inventory, inventory_digest
++from tools.web_shell.package_apt import build as apt_build
+ 
+ 
+ class LinuxPackagePreparationTests(unittest.TestCase):
+@@ -118,7 +119,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
+         self.digest = inventory_digest(self.original)
+ 
+     def prepare(self):
+-        with patch.object(package.sys, "platform", "linux"):
++        with (
++            patch.object(package.sys, "platform", "linux"),
++            patch.object(apt_build, "host_distribution", return_value="debian/13"),
++        ):
+             return package.prepare(
+                 app=self.app,
+                 workspace=self.output,
+@@ -127,8 +131,6 @@ class LinuxPackagePreparationTests(unittest.TestCase):
+             )
+ 
+     def fake_build(self, app, workspace, facts, selected):
+-        from tools.web_shell.package_apt import build as apt_build
+-
+         extracted = workspace / "extracted"
+         (extracted / "opt").mkdir(parents=True)
+         copy_payload(app, extracted / package.TARGET.relative_to("/"), selected)
+@@ -417,7 +419,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
+     def test_normal_package_labels_are_derived_from_the_exact_selected_lock(self):
+         facts = package.coordinates(self.app, package_name="branespace", package_revision=3)
+         self.assertEqual(facts["package_coordinates"]["release_version"], "0.1.0rc1")
+-        self.assertIn("Package: branespace\nVersion: 0.1.0~rc1-3\n", package.deb_control(facts))
++        control = package.deb_control(
++            {**facts, "apt_distribution": "debian/13"}, ("libapt-pkg7.0",)
++        )
++        self.assertIn("Package: branespace\nVersion: 0.1.0~rc1-3\n", control)
+         self.assertIn("Name: branespace\nVersion: 0.1.0~rc1\nRelease: 3\n", package.rpm_spec(facts))
+         self.assertIn(
+             "/opt/branespace/bin/branespace", package.deb_postinst(package.package_identity(facts))
+@@ -448,16 +453,60 @@ class LinuxPackagePreparationTests(unittest.TestCase):
+             with patch.object(platform, "machine", return_value=machine):
+                 self.select_native_architecture()
+             self.assertIn(
+-                f"Architecture: {expected}\n", package.deb_control(package.coordinates(self.app))
++                f"Architecture: {expected}\n",
++                package.deb_control(
++                    {**package.coordinates(self.app), "apt_distribution": "debian/13"},
++                    ("libapt-pkg7.0",),
++                ),
+             )
+         facts = package.coordinates(self.app)
+         self.assertIn("glibc >= 2.41, systemd >= 257", package.rpm_spec(facts))
+-        self.assertIn("libc6 (>= 2.41), systemd (>= 257)", package.deb_control(facts))
++        self.assertIn(
++            "libc6 (>= 2.41), systemd (>= 257)",
++            package.deb_control({**facts, "apt_distribution": "debian/13"}, ("libapt-pkg7.0",)),
++        )
+         self.record["envelope"]["support_profile"]["operating_system"]["libc"]["family"] = "musl"
+         self.write_record()
+         with self.assertRaises(ReleaseValidationError):
+             package.coordinates(self.app)
+ 
++    def test_apt_distribution_requires_its_native_abi_and_compatible_application(self):
++        for distro, version, loader, glibc, systemd, lower, upper in (
++            ("debian", "13", "libapt-pkg7.0", "2.41", 257, "3.0.3", "4~"),
++            ("ubuntu", "24.04", "libapt-pkg6.0t64", "2.39", 255, "2.8.4ubuntu0.1", "3~"),
++            ("ubuntu", "26.04", "libapt-pkg7.0", "2.43", 259, "3.2.1ubuntu0.1", "4~"),
++        ):
++            with (
++                self.subTest(distro=distro, version=version),
++                patch.object(
++                    platform,
++                    "freedesktop_os_release",
++                    return_value={"ID": distro, "VERSION_ID": version},
++                ),
++            ):
++                facts = {
++                    **package.coordinates(self.app),
++                    "glibc_minimum": glibc,
++                    "systemd_minimum": systemd,
++                }
++                apt_build.add_distribution(facts)
++                control = package.deb_control(facts, (loader + " (>= 1.0)",))
++                self.assertIn(f"X-Branespace-APT-Distribution: {distro}/{version}\n", control)
++                self.assertIn(f"apt (>= {lower}), apt (<< {upper})", control)
++                for requirements in ((), ("libapt-pkg9.0",), (loader, "libapt-pkg9.0")):
++                    with self.assertRaises(ReleaseValidationError):
++                        package.deb_control(facts, requirements)
++                for update in ({"systemd_minimum": systemd + 1}, {"glibc_minimum": "100.0"}):
++                    with self.assertRaises(ReleaseValidationError):
++                        apt_build.add_distribution({**facts, **update})
++        for release in (
++            {},
++            {"ID": "ubuntu", "VERSION_ID": "25.10"},
++            {"ID": "linuxmint", "VERSION_ID": "24.04", "ID_LIKE": "ubuntu"},
++        ):
++            with self.assertRaises(ReleaseValidationError):
++                apt_build.distribution_from_os_release(release)
++
+     def test_rpm_update_does_not_reinitialize_the_held_consumer_registry(self):
+         for argument, status in (("2", 0), ("0", 1), ("3", 1), ("", 1)):
+             with self.subTest(argument=argument):
+@@ -503,6 +552,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
+         "explicit disposable unprivileged native DEB build only",
+     )
+     def test_native_deb_includes_exact_hook_and_dependencies(self):
++        selected = apt_build.APT_DISTRIBUTIONS[apt_build.host_distribution()]
++        profile = self.record["envelope"]["support_profile"]
++        profile["operating_system"]["libc"]["minimum"] = selected.glibc
++        profile["service"]["minimum"] = selected.systemd
+         self.select_native_architecture()
+         for package_name, revision in (("branespace-rd", None), ("branespace", 2)):
+             with self.subTest(package=package_name):
+@@ -537,6 +590,8 @@ class LinuxPackagePreparationTests(unittest.TestCase):
+         )
+         inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
+         self.assertTrue(result["apt_update_hook"])
++        self.assertEqual(inspected["apt_distribution"], apt_build.host_distribution())
++        self.assertEqual(result["apt_distribution"], inspected["apt_distribution"])
+         self.assertEqual(inspected["apt_hook_sha256"], result["apt_hook_sha256"])
+         self.assertTrue(
+             any(row.startswith("libapt-pkg") for row in inspected["apt_native_requirements"])
+@@ -704,6 +759,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
+             self.assertIn(
+                 f"Package: branespace\nVersion: {identity.deb_version}\n", index.read_text()
+             )
++            self.assertIn(
++                f"X-Branespace-APT-Distribution: {apt_build.host_distribution()}\n",
++                index.read_text(),
++            )
+         else:
+             self.assertNotEqual(packaged["sha256"], arguments["expected_package_sha256"])
+             self.assertTrue((workspace / "signed-inspection/inspection.json").is_file())
+diff --git a/tests/unit/release/web_shell_delivery/linux/test_repository.py b/tests/unit/release/web_shell_delivery/linux/test_repository.py
+index 68671ec2f..d8cb87f68 100644
+--- a/tests/unit/release/web_shell_delivery/linux/test_repository.py
++++ b/tests/unit/release/web_shell_delivery/linux/test_repository.py
+@@ -26,6 +26,7 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
+             "architecture": "arm64",
+             "glibc_minimum": "2.41",
+             "systemd_minimum": 257,
++            "apt_distribution": "debian/13",
+             "apt_native_requirements": ["libapt-pkg7.0 (>= 3.0~)", "libarchive13t64 (>= 3.7.4)"],
+         }
+ 
+diff --git a/tools/web_shell/delivery/linux_package.py b/tools/web_shell/delivery/linux_package.py
+index 34258c652..5060b26c9 100644
+--- a/tools/web_shell/delivery/linux_package.py
++++ b/tools/web_shell/delivery/linux_package.py
+@@ -186,17 +186,20 @@ install -D -m 644 "$RPM_SOURCE_DIR/{identity.name}.conf" "%{{buildroot}}{identit
+ """
+ 
+ 
+-def deb_control(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
++def deb_control(facts: dict, native_requires: tuple[str, ...]) -> str:
+     identity = package_identity(facts)
+     arch = {"arm64": "arm64", "x86_64": "amd64"}[facts["architecture"]]
+     dependencies = apt_build.validate_requirements(native_requires)
++    distribution = facts.get("apt_distribution")
++    managers = apt_build.manager_requirements(distribution, dependencies)
+     return (
+         f"Package: {identity.name}\nVersion: {identity.deb_version}\nSection: utils\nPriority: optional\n"
+         f"Architecture: {arch}\nMaintainer: Branespace <noreply@branespace.ai>\n"
++        f"X-Branespace-APT-Distribution: {distribution}\n"
+         f"Depends: libc6 (>= {facts['glibc_minimum']}), systemd (>= {facts['systemd_minimum']}), "
+         "libgcc-s1, libstdc++6, zlib1g, libx11-6, libxft2, libfontconfig1, libfreetype6, "
+-        "libxrender1, xdg-utils, dbus, xterm, pkexec, apt (>= 3.0.3)"
+-        + (", " + ", ".join(dependencies) if dependencies else "")
++        "libxrender1, xdg-utils, dbus, xterm, pkexec, "
++        + ", ".join((*managers, *dependencies))
+         + "\nDescription: Branespace personal AI operating space\n"
+         " First-party AGPL-3.0-only and third-party notices remain unchanged.\n"
+         " No instances or services are registered. Existing instances use normal update controls.\n"
+@@ -500,6 +503,8 @@ def prepare(
+     if inventory_digest(selected) != expected_sha256:
+         raise ReleaseValidationError("Application differs from the explicitly inspected digest")
+     facts = coordinates(app, package_name=package_name, package_revision=package_revision)
++    if package_format == "deb":
++        apt_build.add_distribution(facts)
+     identity = package_identity(facts)
+     require_selection(app, identity, package_format)
+     workspace.mkdir(mode=0o700)
+diff --git a/tools/web_shell/delivery/linux_package_inspection.py b/tools/web_shell/delivery/linux_package_inspection.py
+index 36782b210..413d79968 100644
+--- a/tools/web_shell/delivery/linux_package_inspection.py
++++ b/tools/web_shell/delivery/linux_package_inspection.py
+@@ -545,6 +545,8 @@ def inspect_package(
+     if inventory_digest(selected) != expected_application_sha256:
+         _reject("Application differs from the selected inventory")
+     facts = package.coordinates(app, package_name=package_name, package_revision=package_revision)
++    if package_format == "deb":
++        apt_build.add_distribution(facts)
+     identity = package_identity(facts)
+     require_selection(app, identity, package_format)
+     workspace.mkdir(mode=0o700)
+diff --git a/tools/web_shell/native/update_holder.c b/tools/web_shell/native/update_holder.c
+index 002e5dca2..66ce34828 100644
+--- a/tools/web_shell/native/update_holder.c
++++ b/tools/web_shell/native/update_holder.c
+@@ -341,7 +341,8 @@ static void custody_response(int client, const update_request *request, const up
+         if (!dispatched || !*receiver->token || strcmp(request->token, receiver->token)) return;
+         receiver->state = "resume_failed"; /* One attempt, including uncertain exec. */
+         resume_service(&request->intent, held, receiver->completion[1]);
+-        (void)write(receiver->completion[1], "\x03", 1);
++        /* A lost failure notice still leaves resume_failed available to inspection. */
++        (void)transfer(receiver->completion[1], "\x03", 1, 1);
+     }
+     const char *state = !strcmp(request->operation, "inspect_custody") && recoverable ? "recoverable" : receiver->state;
+     int takeover = !strcmp(request->operation, "take_over_custody");
+diff --git a/tools/web_shell/package_apt/build.py b/tools/web_shell/package_apt/build.py
+index c2b0f3eec..3babba4d5 100644
+--- a/tools/web_shell/package_apt/build.py
++++ b/tools/web_shell/package_apt/build.py
+@@ -1,9 +1,13 @@
+ """Build the native APT integration without installing or executing it."""
+ 
++import platform
+ import re
+ import sys
++from collections.abc import Mapping
++from dataclasses import dataclass
+ from pathlib import Path
+ 
++from branespace.app.runtime.web_shell.runtime_support import version
+ from tools.release_foundation.errors import ReleaseValidationError
+ from tools.web_shell.linux.native import private_directory
+ from tools.web_shell.native.commands import run_step
+@@ -13,6 +17,60 @@ CONFIGURATION = Path("/etc/apt/apt.conf.d/60branespace-rd")
+ MAX_HOOK_BYTES = 16 * 1024 * 1024
+ 
+ 
++@dataclass(frozen=True)
++class AptDistribution:
++    loader_package: str
++    apt_minimum: str
++    apt_next_major: str
++    glibc: str
++    systemd: int
++
++
++APT_DISTRIBUTIONS = {
++    "debian/13": AptDistribution("libapt-pkg7.0", "3.0.3", "4~", "2.41", 257),
++    "ubuntu/24.04": AptDistribution("libapt-pkg6.0t64", "2.8.4ubuntu0.1", "3~", "2.39", 255),
++    "ubuntu/26.04": AptDistribution("libapt-pkg7.0", "3.2.1ubuntu0.1", "4~", "2.43", 259),
++}
++
++
++def distribution_from_os_release(os_release: Mapping[str, str]) -> str:
++    distribution = f"{os_release.get('ID', '')}/{os_release.get('VERSION_ID', '')}"
++    if distribution not in APT_DISTRIBUTIONS:
++        raise ReleaseValidationError("The native APT distribution or release is unsupported")
++    return distribution
++
++
++def host_distribution() -> str:
++    try:
++        return distribution_from_os_release(platform.freedesktop_os_release())
++    except OSError as error:
++        raise ReleaseValidationError("The native APT distribution is unavailable") from error
++
++
++def add_distribution(facts: dict) -> None:
++    """Preserve the authenticated application minima and reject an incompatible target."""
++    distribution = host_distribution()
++    selected = APT_DISTRIBUTIONS[distribution]
++    if (
++        version(facts["glibc_minimum"]) > version(selected.glibc)
++        or facts["systemd_minimum"] > selected.systemd
++    ):
++        raise ReleaseValidationError(
++            f"The selected application's glibc or systemd requirement exceeds {distribution}"
++        )
++    facts["apt_distribution"] = distribution
++
++
++def manager_requirements(distribution: str, native_requires: tuple[str, ...]) -> tuple[str, str]:
++    selected = APT_DISTRIBUTIONS.get(distribution)
++    loader_packages = [
++        row.partition(" ")[0] for row in native_requires if row.startswith("libapt-pkg")
++    ]
++    if selected is None or loader_packages != [selected.loader_package]:
++        raise ReleaseValidationError("The selected distribution and native APT hook ABI differ")
++    return f"apt (>= {selected.apt_minimum})", f"apt (<< {selected.apt_next_major})"
++
++
+ def validate_requirements(rows: tuple[str, ...]) -> tuple[str, ...]:
+     if (
+         not isinstance(rows, tuple)
+@@ -96,6 +154,7 @@ def build_hook(destination: Path, *, workspace: Path, package_name="branespace-r
+             "-Wl,-z,relro,-z,now",
+             "-Wl,--as-needed",
+             f'-DBRANE_PACKAGE_NAME="{package_name}"',
++            f'-DBRANE_APT_DISTRIBUTION="{host_distribution()}"',
+             *(
+                 str(sources / name)
+                 for name in (
+diff --git a/tools/web_shell/package_apt/deb_stage.cpp b/tools/web_shell/package_apt/deb_stage.cpp
+index d4def32c6..0c452b432 100644
+--- a/tools/web_shell/package_apt/deb_stage.cpp
++++ b/tools/web_shell/package_apt/deb_stage.cpp
+@@ -224,6 +224,9 @@ void coordinates(const DebStageRequest &request) {
+     require(section.Find("Package") == request.name && section.Find("Version") == request.version &&
+         section.Find("Architecture") == request.architecture && !section.Exists("Multi-Arch") &&
+         !section.Exists("Essential"), "DEB identity differs from its selected transaction");
++    require(!request.distribution.empty() &&
++        section.Find("X-Branespace-APT-Distribution") == request.distribution,
++        "DEB distribution differs from its native APT installation");
+ }
+ }
+ 
+diff --git a/tools/web_shell/package_apt/deb_stage.hpp b/tools/web_shell/package_apt/deb_stage.hpp
+index eda6cd8d7..1b53ea6e0 100644
+--- a/tools/web_shell/package_apt/deb_stage.hpp
++++ b/tools/web_shell/package_apt/deb_stage.hpp
+@@ -6,7 +6,7 @@
+ namespace branespace::package_apt {
+ struct DebStageRequest {
+     std::filesystem::path package, workspace;
+-    std::string sha256, name, version, architecture;
++    std::string sha256, name, version, architecture, distribution;
+ };
+ 
+ struct DebStageResult {
+diff --git a/tools/web_shell/package_apt/hook.cpp b/tools/web_shell/package_apt/hook.cpp
+index 3d74261cd..c426d343f 100644
+--- a/tools/web_shell/package_apt/hook.cpp
++++ b/tools/web_shell/package_apt/hook.cpp
+@@ -98,7 +98,7 @@ void prepare() {
+     const auto id = identifier();
+     const auto sha256 = apt::authenticate_deb(selected, candidates / (id + ".authentication"));
+     const auto staged = apt::stage_deb({selected.package, candidates / id, sha256,
+-        selected.name, selected.version, selected.architecture});
++        selected.name, selected.version, selected.architecture, BRANE_APT_DISTRIBUTION});
+     require(staged.apt_integration, "Selected Branespace package is missing its native APT integration");
+     require_reviewed_candidate(application, staged.application, "apt", selected.name, selected.version, sha256);
+     if (initial) return;  // Initial package postinst owns registry creation only.
