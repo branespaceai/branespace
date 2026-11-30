@@ -102,6 +102,31 @@ def _powershell() -> Path:
     return Path(str(PureWindowsPath(value.value) / "WindowsPowerShell/v1.0/powershell.exe"))
 
 
+def _verifier_command(workspace: Path) -> list[str]:
+    command = [str(_powershell()), "-NoProfile", "-NonInteractive"]
+    # A clean client defaults to Restricted. Only the known local build script
+    # needs a process policy. Preserve every explicitly configured policy.
+    policy = commands.run_step(
+        command
+        + [
+            "-Command",
+            "$ErrorActionPreference='Stop'; "
+            "$policies=@(Microsoft.PowerShell.Security\\Get-ExecutionPolicy -List); "
+            "if ($policies.Count -ne 5) { exit 1 }; "
+            "if (@($policies | Where-Object ExecutionPolicy -ne Undefined).Count) "
+            "{ 'CONFIGURED' } else { 'DEFAULT' }",
+        ],
+        workspace=workspace,
+        label="powershell-policy",
+        timeout=30,
+    ).strip()
+    if policy == b"DEFAULT":
+        return command + ["-ExecutionPolicy", "RemoteSigned"]
+    if policy == b"CONFIGURED":
+        return command
+    raise ReleaseValidationError("Windows preparation could not determine PowerShell policy")
+
+
 def prepare(
     *,
     repository: Path,
@@ -129,9 +154,7 @@ def prepare(
     verify = repository / "tools/web_shell/windows/pipeline/verify_native.ps1"
     commands.run_step(
         [
-            str(_powershell()),
-            "-NoProfile",
-            "-NonInteractive",
+            *_verifier_command(output),
             "-File",
             str(verify),
             "-Directory",

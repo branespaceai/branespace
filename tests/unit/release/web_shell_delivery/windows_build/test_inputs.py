@@ -238,6 +238,32 @@ class BuildInputTests(unittest.TestCase):
 
 
 class BuilderSystemToolTests(unittest.TestCase):
+    def test_native_verifier_respects_configured_policy_and_allows_a_local_script_on_clean_windows(
+        self,
+    ):
+        workspace = Path("private-build")
+        base = ["powershell.exe", "-NoProfile", "-NonInteractive"]
+        for output, expected in (
+            (b"DEFAULT\r\n", base + ["-ExecutionPolicy", "RemoteSigned"]),
+            (b"CONFIGURED\r\n", base),
+            (b"", None),
+        ):
+            with (
+                self.subTest(policy=output),
+                patch.object(native, "_powershell", return_value=Path("powershell.exe")),
+                patch.object(native.commands, "run_step", return_value=output) as inspect,
+            ):
+                if expected is None:
+                    with self.assertRaises(ReleaseValidationError):
+                        native._verifier_command(workspace)
+                else:
+                    self.assertEqual(native._verifier_command(workspace), expected)
+                command = inspect.call_args.args[0]
+                self.assertEqual(command[:4], [*base, "-Command"])
+                self.assertIn("Get-ExecutionPolicy -List", command[4])
+                self.assertNotIn("Set-ExecutionPolicy", command[4])
+                self.assertEqual(inspect.call_args.kwargs["workspace"], workspace)
+
     def test_powershell_uses_os_directory_without_desktop_or_environment_authority(self):
         kernel = Mock()
 
