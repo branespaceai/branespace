@@ -1,14 +1,14 @@
 // DNF4 owns the transaction. Keep the normal OS-account coordinator alive
 // between its pre/post callbacks; this library never interprets private data.
-#include "../package_linux/manager_session.hpp"
-#include "../linux/dnf4_selection.h"
-#include "../package_linux/rpm_stage.hpp"
-#include "../package_linux/stage_io.hpp"
-#include "../package_retirement/guard.h"
-#include "../package_retirement/owners.h"
-#include "../package_retirement/recovery_files.h"
+#include "../../../tools/web_shell/package_linux/manager_session.hpp"
+#include "selection.h"
+#include "../../../tools/web_shell/package_linux/rpm_stage.hpp"
+#include "../../../tools/web_shell/package_linux/stage_io.hpp"
+#include "../../../tools/web_shell/package_retirement/guard.h"
+#include "../../../tools/web_shell/package_retirement/owners.h"
+#include "../../../tools/web_shell/package_retirement/recovery_files.h"
 extern "C" {
-#include "../package_retirement/recovery_database.h"
+#include "../../../tools/web_shell/package_retirement/recovery_database.h"
 }
 #include <cstdio>
 #include <memory>

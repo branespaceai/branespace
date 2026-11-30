@@ -19,7 +19,7 @@ def build_library(destination: Path, *, workspace: Path) -> None:
     if sys.platform != "linux" or destination.exists() or destination.is_symlink():
         raise ReleaseValidationError("DNF4 integration requires a new native Linux output")
     here = Path(__file__).parent
-    sources = here.parent / "package_linux"
+    sources = here.parents[2] / "tools/web_shell/package_linux"
     objects = coordinator_objects(sources, workspace, recovery_database=True)
     cleanup = workspace / "dnf4-cleanup.o"
     run_step(

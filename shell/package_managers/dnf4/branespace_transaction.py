@@ -178,19 +178,24 @@ def selected(p, channel):
 
 
 def current_channel(p):
+    selection = APPLICATION / "distribution.json"
     if exists(APPLICATION):
-        record = json.loads(
-            checked_file(APPLICATION / "distribution.json", 64 * 1024, contents=True)
-        )
+        ancestry(APPLICATION)
+        if exists(selection):
+            record = json.loads(checked_file(selection, 64 * 1024, contents=True))
+            require(
+                record["schema"] == "branespace.application_distribution.v1"
+                and record["platform"] == "linux"
+                and record["linux_distribution"] == "centos/10"
+                and record["installation_owner"] == "dnf"
+                and record["channel"] == "production",
+                "invalid installed channel selection",
+            )
+            return record["channel"]
         require(
-            record["schema"] == "branespace.application_distribution.v1"
-            and record["platform"] == "linux"
-            and record["linux_distribution"] == "centos/10"
-            and record["installation_owner"] == "dnf"
-            and record["channel"] == "production",
-            "invalid installed channel selection",
+            exists(PENDING) and stat.S_IMODE(protected(PENDING).st_mode) == 0o600,
+            "the installed channel selection is missing without a protected pending transaction",
         )
-        return record["channel"]
     # A recovery must independently match the original captured whole RPM.
     require(p.reponame == "branespace-production", "unknown repository")
     return "production"
@@ -239,7 +244,7 @@ def history_db():
 
 
 class BranespaceTransaction(dnf.Plugin):
-    name = "branespace-transaction"
+    name = "branespace_transaction"
 
     def __init__(self, base, cli):
         super().__init__(base, cli)
