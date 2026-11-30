@@ -26,9 +26,9 @@ from branespace.app.runtime.web_shell.installed_core import (
 )
 from branespace.app.runtime.web_shell.runtime_support import validate_observations, validate_profile
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
+from shell.package_managers.dnf4 import rpm as dnf4
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.delivery import linux_rpm_dnf4 as dnf4
 from tools.web_shell.delivery.linux_coordinates import (
     RND_COORDINATES,
     PackageCoordinates,

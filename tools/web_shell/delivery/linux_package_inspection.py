@@ -20,9 +20,9 @@ from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from branespace.app.runtime.desktop.files import directory
+from shell.package_managers.dnf4 import rpm as dnf4
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
-from tools.web_shell.delivery import linux_rpm_dnf4 as dnf4
 from tools.web_shell.delivery.linux_coordinates import (
     RND_COORDINATES,
     PackageCoordinates,

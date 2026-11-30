@@ -5,11 +5,11 @@ from pathlib import Path
 
 from branespace.app.runtime.inspection.application_updates import read_distribution
 from branespace.app.runtime.web_shell.runtime_support import version
+from shell.package_managers.dnf4 import build
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery.linux_coordinates import package_identity
 from tools.web_shell.native.commands import run_step
-from tools.web_shell.package_linux.dnf.dnf4 import build
 
 CACHES = tuple(
     build.PLUGIN.parent / "__pycache__" / f"branespace_transaction.cpython-312{suffix}.pyc"
@@ -98,7 +98,7 @@ def write_module_files(destination: Path, *, workspace: Path) -> None:
             "-I",
             "-S",
             "-B",
-            str(Path(__file__).with_name("dnf4_bytecode.py")),
+            str(Path(__file__).with_name("bytecode.py")),
             str(source),
             str(build.PLUGIN),
             str(destination),
