@@ -288,6 +288,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         runner = find_function_definition(tree, "run_permission_prompts_recover_system_gate")
         self.assertIsNotNone(runner)
         assert runner is not None
+        self.assertEqual(tuple(arg.arg for arg in runner.args.kwonlyargs), ("storage_provider",))
+        self.assertEqual(tuple(map(ast.unparse, runner.args.kw_defaults)), ("None",))
         runner_source = ast.get_source_segment(source, runner)
         self.assertIsNotNone(runner_source)
         assert runner_source is not None
@@ -309,6 +311,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             service_keyword_values,
             {
                 "home": "args.home",
+                "storage_provider": "storage_provider",
                 "plugin_source_roots": "plugin_source_roots_from_args(args)",
                 "command_origin": "LOCAL_CLI_COMMAND_ORIGIN",
                 "actor_id": "args.actor_id",

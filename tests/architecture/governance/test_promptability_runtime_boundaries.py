@@ -278,21 +278,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         promptability_call = promptability_calls[0]
         self.assertEqual(promptability_call.args, [])
         self.assertEqual(
-            tuple(keyword.arg for keyword in promptability_call.keywords),
-            ("home", "plugin_source_roots", "runtime_loading_result"),
-        )
-        self.assertEqual(
-            ast.unparse(promptability_call.keywords[0].value),
-            "self._app_home",
-        )
-        self.assertEqual(
-            ast.unparse(promptability_call.keywords[1].value),
-            "self._plugin_source_roots",
-        )
-        self.assertEqual(
-            ast.unparse(promptability_call.keywords[2].value),
-            "None if self._runtime_loading_result is None else "
-            "current_runtime_loading_result(self._runtime_loading_result)",
+            tuple((kw.arg, ast.unparse(kw.value)) for kw in promptability_call.keywords),
+            (
+                ("home", "self._app_home"),
+                ("storage_provider", "self._storage_provider"),
+                ("plugin_source_roots", "self._plugin_source_roots"),
+                (
+                    "runtime_loading_result",
+                    "None if self._runtime_loading_result is None else "
+                    "current_runtime_loading_result(self._runtime_loading_result)",
+                ),
+            ),
         )
         self.assertEqual(
             tuple(
