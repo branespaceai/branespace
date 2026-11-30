@@ -1,0 +1,59 @@
+name: CentOS Stream x64 signed installation and restart
+on:
+  push:
+    branches: [codex/rd-centos10-x64-package-010]
+permissions:
+  contents: read
+jobs:
+  transfer:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      artifact: ${{ steps.store.outputs.artifact-id }}
+    steps:
+      - name: Read and verify the selected private draft asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          packet="$RUNNER_TEMP/centos-native-input.tgz"
+          gh api "/repos/branespaceai/branespace/releases/assets/814914646" --header 'Accept: application/octet-stream' > "$packet"
+          test "$(stat -c %s "$packet")" = 226272472
+          echo "5ccb2bc253381720995b7975f87a60d1508e7cb74a19c53e7511d9456c3e29e8  $packet" | sha256sum --check
+      - name: Pass only the verified input to the native job
+        id: store
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: centos-native-input
+          path: ${{ runner.temp }}/centos-native-input.tgz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  build-and-install:
+    needs: transfer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.transfer.outputs.artifact }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/centos-native-seed
+      - name: Install distribution-signed virtualization utilities
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 qemu-utils ovmf genisoimage e2fsprogs acl
+      - name: Build and verify the RPM pair, install in a clean VM, and restart
+        run: bash .github/diagnostics/centos-package/host.sh "$RUNNER_TEMP/centos-native-seed/centos-native-input.tgz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: centos-stream-x64-signed-package-results
+          path: results/*.json
+          if-no-files-found: error
+          retention-days: 7
