@@ -68,9 +68,9 @@ Intent and receipt reconciliation joins database initialization with boot public
 The pre-public baseline cutover replaces five private migration histories with dependency-ordered final schemas, preserving tables, values, keys, indexes, guards and seeds. Native receipts and transactional or nontransactional DDL recovery retain their engine-owned rules.
 This one-time cutover admits fresh stores only. It does not rewrite applied receipts, upgrade old stores or restore old backups. Reset needs separate selection. Baselines become immutable and evolve through checksummed forward migrations.
 
-ADR-162 normal updates may delegate exact compatible admission for the same provider, destination, namespace and store. Before file replacement, bind the old and verified candidate artifacts, forward scope, compatibility and recovery prerequisites.
-Maintenance exclusion and canonical receipts remain. Success needs no extra confirmation or Resume. Changed destinations or providers, destructive, incompatible or unknown migrations, missing maintenance authority or unavailable storage require guided recovery.
-Delegation excludes downgrade, restoration and uncertain replay.
+ADR-162 normal updates may delegate exact compatible admission for the same provider/destination/namespace/store. Before file replacement, bind old/verified candidate artifacts, forward scope, compatibility and recovery prerequisites.
+Maintenance exclusion and canonical receipts remain; success needs no extra confirmation or Resume. Changed destinations/providers, destructive/incompatible/unknown migration, missing maintenance authority or unavailable storage require guided recovery.
+No downgrade, restoration or uncertain replay is delegated.
 
 ### Native-authenticated setup and boot credentials
 
@@ -307,7 +307,7 @@ The GUI offers inspection and explicit recovery from the retained operation.
 
 ### Same-deployment restoration
 
-Restore uses the same selected provider, destination and immutable store under ADR-174 maintenance or the personal native owner. It excludes managed enrollment, transfer, cloning, downgrade and missing-tail recovery.
+Restore uses the same selected provider, destination and immutable store under ADR-174 maintenance or the personal native owner, without managed enrollment, transfer, cloning, downgrade or missing-tail recovery.
 A protected anchor outside both the selected database and restored home payload holds only bounded restore custody. Missing or conflicting anchor state cannot be reconstructed from the candidate database.
 Capture requires settled work and exclusive maintenance. Typed ports provide native exclusion, coherent export and schema/archive validation. Capture referenced files and non-secret configuration separately.
 The manifest binds domains, exact selection/history and digests. A utility exit or home copy cannot prove them. External plugin DBs, vaults and independent trust retain their declared separate scope.
