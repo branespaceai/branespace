@@ -30,6 +30,8 @@ jobs:
         with:
           python-version: "3.14.8"
       - name: Build and verify the Native CPython, Tk, ODBC, wheels and Starter payload
+        env:
+          RD_VERIFIED_SOURCE_DIRECTORY: ${{ github.workspace }}/.github/diagnostics/ubuntu-graphical-paired-open/public-source
         run: |
           bash .github/diagnostics/ubuntu-graphical-package/phase-a.sh .github/diagnostics/ubuntu-graphical-package packaging-source .github/diagnostics/ubuntu-graphical-paired-open/branespace-0.1.0-py3-none-any.whl "$RUNNER_TEMP/graphical-native"
       - name: Preserve the sanitized native build identities for final package assembly
