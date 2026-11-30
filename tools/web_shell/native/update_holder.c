@@ -341,7 +341,8 @@ static void custody_response(int client, const update_request *request, const up
         if (!dispatched || !*receiver->token || strcmp(request->token, receiver->token)) return;
         receiver->state = "resume_failed"; /* One attempt, including uncertain exec. */
         resume_service(&request->intent, held, receiver->completion[1]);
-        (void)write(receiver->completion[1], "\x03", 1);
+        /* A lost failure notice still leaves resume_failed available to inspection. */
+        (void)transfer(receiver->completion[1], "\x03", 1, 1);
     }
     const char *state = !strcmp(request->operation, "inspect_custody") && recoverable ? "recoverable" : receiver->state;
     int takeover = !strcmp(request->operation, "take_over_custody");
