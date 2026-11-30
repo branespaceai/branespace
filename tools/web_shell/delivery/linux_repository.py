@@ -1,9 +1,13 @@
-"""Prepare a signed staging repository from an exact existing R&D Linux package.
+"""Prepare a signed APT or DNF repository from a verified Linux application.
 
 This command runs the explicitly selected trusted application's release verifier,
 never package-extracted code. It uses an existing external signing key, creates no
-key, uploads nothing and cannot prepare a production repository. Public package
-coordinates and release qualification remain separate.
+key and uploads nothing. Production signing also requires independently selected
+channel pins and the matching distribution inside the verified application.
+
+The operator supplies a JSON object with one entry for each channel, staging and
+production. Each entry contains its HTTPS origin and full OpenPGP fingerprint.
+Supply the SHA-256 of the approved bytes separately with --expected-channel-pins-sha256.
 """
 
 from __future__ import annotations
@@ -22,8 +26,10 @@ from email.utils import format_datetime
 from pathlib import Path
 
 from branespace.app.runtime.desktop.files import directory
+from branespace.app.runtime.inspection.application_updates import read_distribution
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
+from tools.web_shell.delivery.linux_channel_keys import channel_origin
 from tools.web_shell.delivery.linux_coordinates import package_identity
 from tools.web_shell.delivery.linux_package_inspection import inspect_package
 from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
@@ -92,7 +98,13 @@ def _verify_release(app: Path, workspace: Path, expected_digest: str) -> None:
 
 
 def _apt_catalog(
-    root: Path, artifact: Path, facts: dict, issued: datetime, expires: datetime
+    root: Path,
+    artifact: Path,
+    facts: dict,
+    issued: datetime,
+    expires: datetime,
+    *,
+    channel: str = "staging",
 ) -> Path:
     arch = {"arm64": "arm64", "x86_64": "amd64"}[facts["architecture"]]
     digest = _digest(artifact)
@@ -104,10 +116,10 @@ def _apt_catalog(
         package.deb_control(facts, tuple(facts["apt_native_requirements"]))
         + f"Filename: {relative}\nSize: {destination.stat().st_size}\nSHA256: {digest}\n\n"
     ).encode()
-    dist = root / "dists/staging"
+    dist = root / "dists" / channel
     release = (
-        "Origin: Branespace staging\nLabel: Branespace staging\nSuite: staging\n"
-        f"Codename: staging\nArchitectures: {arch}\nComponents: main\nAcquire-By-Hash: yes\n"
+        f"Origin: Branespace {channel}\nLabel: Branespace {channel}\nSuite: {channel}\n"
+        f"Codename: {channel}\nArchitectures: {arch}\nComponents: main\nAcquire-By-Hash: yes\n"
         f"Date: {format_datetime(issued, usegmt=True)}\n"
         f"Valid-Until: {format_datetime(expires, usegmt=True)}\nSHA256:\n"
     )
@@ -188,6 +200,9 @@ def prepare_repository(
     expected_apt_hook_sha256: str | None = None,
     package_name: str = "branespace-rd",
     package_revision: int | None = None,
+    channel: str = "staging",
+    channel_pins: Path | None = None,
+    expected_channel_pins_sha256: str | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         raise ReleaseValidationError("Prepare the repository as an unprivileged Linux user")
@@ -197,6 +212,13 @@ def prepare_repository(
         or type(valid_until) is not int
     ):
         raise ReleaseValidationError("Select a native format, full key fingerprint and expiry")
+    approved_origin = channel_origin(
+        channel, fingerprint, channel_pins, expected_channel_pins_sha256
+    )
+    if channel == "production" and package_name != "branespace":
+        raise ReleaseValidationError(
+            "Production requires the versioned branespace application package"
+        )
     issued = datetime.now(UTC).replace(microsecond=0)
     try:
         expires = datetime.fromtimestamp(valid_until, UTC)
@@ -240,6 +262,23 @@ def prepare_repository(
             package_revision=package_revision,
         )
         identity = package_identity(facts)
+        manager = "apt" if package_format == "deb" else "dnf"
+        if approved_origin is not None:
+            selected = read_distribution(app)
+            if (
+                selected is None
+                or selected.channel != channel
+                or selected.origin != approved_origin
+                or selected.installation_owner != manager
+                or selected.platform != "linux"
+                or selected.architecture != facts["architecture"]
+                or selected.version != identity.release_version
+                or selected.revision != identity.revision
+                or selected.compatibility_sha256 != "sha256:" + facts["compatibility_sha256"]
+            ):
+                raise ReleaseValidationError(
+                    "Application distribution differs from the selected feed"
+                )
         _verify_release(app, workspace, expected_application_sha256)
 
         # Key access/signing follows both archive and full installed-release admission.
@@ -263,20 +302,19 @@ def prepare_repository(
         verify_home.mkdir(mode=0o700)
         public = workspace / "public"
         _write(
-            public / "staging/application-key.asc",
+            public / channel / "application-key.asc",
             gpg(
                 ["--export-options", "export-minimal", "--armor", "--export", fingerprint],
                 "export-armor",
             ),
         )
-        manager = "apt" if package_format == "deb" else "dnf"
-        root = public / "staging" / manager / facts["architecture"]
+        root = public / channel / manager / facts["architecture"]
         root.mkdir(parents=True, mode=0o700)
         captured = workspace / "inspection" / ("application." + package_format)
         if _digest(captured) != expected_package_sha256:
             raise ReleaseValidationError("Inspected package changed before signing")
         if package_format == "deb":
-            catalog = _apt_catalog(root, captured, facts, issued, expires)
+            catalog = _apt_catalog(root, captured, facts, issued, expires, channel=channel)
             signed = catalog.with_name("InRelease")
             sign_args = ["--armor", "--clearsign", "--output", str(signed), str(catalog)]
         else:
@@ -300,7 +338,7 @@ def prepare_repository(
                 label="sign-rpm",
             )
             # Validate with an isolated RPM key database, never a host-wide import.
-            _verify_rpm(rpm, public / "staging/application-key.asc", workspace)
+            _verify_rpm(rpm, public / channel / "application-key.asc", workspace)
             inspect_package(
                 app=app,
                 artifact=rpm,
@@ -344,8 +382,9 @@ def prepare_repository(
             label="verify-catalog",
         )
         result = {
-            "mode": "R&D",
-            "channel": "staging",
+            "mode": "production-signing" if channel == "production" else "R&D",
+            "channel": channel,
+            **({"channel_pins_sha256": expected_channel_pins_sha256} if approved_origin else {}),
             "package": identity.name,
             "package_coordinates": identity.record(),
             "package_format": package_format,
@@ -404,6 +443,11 @@ def main() -> int:
         "--package-name", choices=("branespace-rd", "branespace"), default="branespace-rd"
     )
     parser.add_argument("--package-revision", type=int)
+    parser.add_argument("--channel", choices=("staging", "production"), default="staging")
+    parser.add_argument("--channel-pins", type=Path, help="Owner-selected public signing pins")
+    parser.add_argument(
+        "--expected-channel-pins-sha256", help="Independent digest of both channel pins"
+    )
     result = prepare_repository(**vars(parser.parse_args()))
     print(json.dumps({key: value for key, value in result.items() if key != "objects"}, indent=2))
     return 0
