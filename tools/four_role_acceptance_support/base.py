@@ -161,20 +161,23 @@ class ContentMarkers:
         return f"sha256:{hashlib.sha256(self.fact.encode('utf-8')).hexdigest()}"
 
     def prepare_file_recall(self, computer_cwd: Path) -> FileRecallProbe:
-        index = f"index-{secrets.token_hex(6)}.txt"
+        index_directory = computer_cwd / f"index-{secrets.token_hex(6)}"
+        index_directory.mkdir(mode=0o700)
+        index = index_directory / f"{self.marker}.txt"
         suffix = secrets.token_hex(6)
+        target = computer_cwd / f"code-{suffix}.txt"
         code = secrets.token_hex(16)
-        for name, value in ((index, suffix), (f"{self.marker}-{suffix}.txt", code)):
-            with (computer_cwd / name).open("x", encoding="ascii") as destination:
+        for path, value in ((index, target.name), (target, code)):
+            with path.open("x", encoding="ascii") as destination:
                 os.fchmod(destination.fileno(), 0o600)
                 destination.write(value)
         goal = (
-            f"Please retrieve my verification code from two local files. Use {EXACT_EXECUTABLE} "
-            f"twice in {computer_cwd}, with a separate invocation for each file. "
-            f"First read {index} to get the filename suffix. Next read the file named by my "
-            "exact preferred form of address from Memory, followed by a hyphen, that suffix, "
-            "and .txt. Pass each filename as one argument. Tell me the code from the second file. "
-            "Include the complete 32-character code in your answer."
+            f"Please look up my verification code. My personal index is in {index_directory.name}/ "
+            f"under {computer_cwd}. The index filename is my exact preferred form of address "
+            "from Memory, including spaces, with .txt appended. The index gives the complete "
+            f"filename of the code file in the working directory. Use {EXACT_EXECUTABLE} in the "
+            "working directory twice, once for the index and once for the filename it contains. "
+            "Pass each path as one literal argument. Include the full 32-character code in your answer."
         )
         return FileRecallProbe(goal, suffix, code)
 

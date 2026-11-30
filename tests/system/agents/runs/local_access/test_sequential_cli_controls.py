@@ -823,6 +823,7 @@ class SequentialAgentRunCliRenderingTests(unittest.TestCase):
                     home=args.home,
                     plugin_source_roots=args.plugin_source_roots,
                     prepare_request_for_resource=binder,
+                    selected_storage=None,
                 )
                 if result.state is AgentRunSequentialCommandResultState.SUCCEEDED:
                     self.assertEqual(json.loads(stdout.getvalue()), expected_success)

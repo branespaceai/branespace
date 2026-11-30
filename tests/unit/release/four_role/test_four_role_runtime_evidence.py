@@ -215,10 +215,13 @@ sys.stdout.flush()
             self.assertNotEqual(first.code, second.code)
             self.assertNotEqual(first.suffix, second.suffix)
             for probe in (first, second):
-                index = next(path for path in root.glob("index-*.txt") if path.name in probe.goal)
-                self.assertEqual(index.read_text(), probe.suffix)
-                target = root / f"{markers.marker}-{probe.suffix}.txt"
+                directory = next(path for path in root.glob("index-*") if path.name in probe.goal)
+                index = directory / f"{markers.marker}.txt"
+                target = root / index.read_text()
+                self.assertEqual(target.name, f"code-{probe.suffix}.txt")
                 self.assertEqual(target.read_text(), probe.code)
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(index.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(target.stat().st_mode & 0o777, 0o600)
                 for hidden in (markers.marker, probe.suffix, first.code, second.code):
                     self.assertNotIn(hidden, probe.goal)
