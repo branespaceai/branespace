@@ -2,6 +2,12 @@
 set -euo pipefail
 test "$(uname -m)" = x86_64
 test -c /dev/kvm
+echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-kvm-group.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger --name-match=kvm
+sudo udevadm settle
+sudo chgrp kvm /dev/kvm
+sudo chmod g+rw /dev/kvm
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 python - <<'PY'
 import os,fcntl
@@ -11,7 +17,6 @@ with open("/dev/kvm","rb+") as kvm:
     os.close(descriptor)
 print("BRANE_X86_KVM_CREATE_VM_OK",flush=True)
 PY
-repo=$PWD
 stage=$(mktemp -d)
 seed="$stage/seed"
 mkdir -m 700 "$seed" "$stage/prep"
@@ -25,12 +30,16 @@ echo "$sha  $stage/base.qcow2" | sha256sum -c -
 test "$(stat -c %s "$stage/base.qcow2")" = 1091698688
 qemu-img create -q -f qcow2 -F qcow2 -b "$stage/base.qcow2" "$stage/guest.qcow2"
 cp .github/diagnostics/distro-guest/{meta-data,user-data,network-config,guest.sh} "$seed/"
-git archive --format=tar.gz --output="$seed/diagnostic.tar.gz" HEAD -- branespace .github/diagnostics/linux-host-admission .github/diagnostics/distro-guest/observe.py
-python -I -S -B .github/diagnostics/distro-guest/prepare-runtime.py "$stage/prep" "$seed/runtime.tar.gz"
+git archive --format=tar.gz --output="$seed/diag.tgz" HEAD -- branespace .github/diagnostics/linux-host-admission .github/diagnostics/distro-guest/observe.py
+python -I -S -B .github/diagnostics/distro-guest/prepare-runtime.py "$stage/prep" "$seed/runtime.tgz"
+curl -fsSL --proto '=https' --max-time 60 https://mirror.stream.centos.org/10-stream/BaseOS/x86_64/os/Packages/kernel-core-6.12.0-284.el10.x86_64.rpm -o "$seed/kernel.rpm"
+curl -fsSL --proto '=https' --max-time 45 https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256 -o "$seed/key.asc"
+gpg --batch --show-keys --with-colons "$seed/key.asc" | grep -F '99DB70FAE1D7CE227FB6488205B555B38483C65D:'
 genisoimage -quiet -volid cidata -joliet -rock -o "$stage/seed.iso" "$seed"
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$stage/vars.fd"
 set +e
-timeout -k 5 270 qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 2000 -nographic -no-reboot -nic none -monitor none -serial stdio \
+ls -l /dev/kvm /usr/bin/qemu-system-x86_64
+sudo -u "$(id -un)" -g kvm -- timeout -k 5 270 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 2000 -nographic -no-reboot -nic none -monitor none -serial stdio \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file="$stage/vars.fd" \
   -drive if=virtio,format=qcow2,file="$stage/guest.qcow2" \

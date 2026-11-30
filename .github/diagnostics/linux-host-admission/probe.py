@@ -78,17 +78,24 @@ def direct_child() -> dict[str, bool]:
     )
     try:
         try:
-            pid = os.posix_spawn(
-                sys.executable,
-                [sys.executable, "-I", "-S", "-B", "-c", child, "two words", "$literal"],
-                {"LC_ALL": "C"},
-                file_actions=[
-                    (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
-                    (os.POSIX_SPAWN_DUP2, out_write, 1),
-                    (os.POSIX_SPAWN_DUP2, err_write, 2),
-                ],
-                setsid=True,
-            )
+            # The product's qualified private Popen branch uses fork+exec with
+            # start_new_session. Portable Python need not expose posix_spawn's
+            # distinct setsid extension, even when the kernel supports setsid.
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    os.setsid()
+                    with open(os.devnull, "rb") as stdin:
+                        os.dup2(stdin.fileno(), 0)
+                    os.dup2(out_write, 1)
+                    os.dup2(err_write, 2)
+                    os.execve(
+                        sys.executable,
+                        [sys.executable, "-I", "-S", "-B", "-c", child, "two words", "$literal"],
+                        {"LC_ALL": "C"},
+                    )
+                finally:
+                    os._exit(120)
         finally:
             os.close(out_write)
             os.close(err_write)
