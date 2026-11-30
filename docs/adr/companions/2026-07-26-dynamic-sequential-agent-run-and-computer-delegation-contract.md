@@ -301,10 +301,10 @@ the other two metadata keys. Its only fields are `schema_version=1`, Boolean
 `truncated` and an ordered `messages` list of at most 64 whole completed
 messages. Each has exactly `role=user|assistant` and `content`, an ordered
 array of one to 64 blocks. Each block contains exactly `type=text` and
-non-empty `text` of at most 262,144 UTF-8 bytes. The two original
-conversation-v1 schemas require unpadded prior text. Recognize each later
-retired schema's original whitespace rule only under its exact historical
-package. The complete outer request ceiling also applies.
+non-empty `text` of at most 262,144 UTF-8 bytes. In the two original
+conversation-v1 schemas each text value is a non-empty unpadded string.
+Recognize each later retired schema's original whitespace rule only under
+its exact historical package. The complete outer request ceiling also applies.
 
 `branespace.operation_workspace.v1` contains exactly `schema_version=1`,
 non-empty NUL-free platform-absolute `working_directory`, `input_directory`,
