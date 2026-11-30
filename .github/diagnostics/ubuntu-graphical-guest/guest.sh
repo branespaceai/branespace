@@ -29,10 +29,15 @@ c.read(p);c['daemon']['AutomaticLoginEnable']='true';c['daemon']['AutomaticLogin
 with p.open('w') as f:c.write(f,space_around_delimiters=False)
 PY
     # Close only the disposable optical live session and log in the ordinary test account.
+    # Additional official distribution only for measuring the validation protocol.
+    install -d -m 0755 /opt/ubuntu-browser-research
+    tar -xJf /mnt/braneq/firefox-vendor.tar.xz --no-same-owner -C /opt/ubuntu-browser-research
+    tar -xzf /mnt/braneq/geckodriver-vendor.tgz --no-same-owner -C /opt/ubuntu-browser-research
+    chmod 0755 /opt/ubuntu-browser-research /opt/ubuntu-browser-research/geckodriver
     timeout 25 snap wait system seed.loaded
     snap list firefox
     systemctl restart display-manager.service
-    end=$((SECONDS+112))
+    end=$((SECONDS+145))
     while [ ! -e /home/braneqa/brane-gui-exit ] && [ "$SECONDS" -lt "$end" ]; do sleep 2; done
     loginctl list-sessions --no-legend --no-pager || true
     snap list firefox || true

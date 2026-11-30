@@ -27,6 +27,23 @@ cp "$stage/cd/casper/initrd" "$stage/initrd"
 sudo umount "$stage/cd"
 git archive --format=tar.gz --output="$seed/coordinate-source.tgz" HEAD -- tools/release_foundation tools/web_shell_browser_support branespace/app/runtime/web_shell/runtime_support.py
 python -I -S -B .github/diagnostics/distro-guest/prepare-runtime.py "$stage/prep" "$seed/runtime.tgz"
+# Mozilla published both this primary key and its current signing subkey.
+mozilla=https://archive.mozilla.org/pub/firefox/releases/155.0.1
+mkdir -m 700 "$stage/mozilla"
+for name in KEY SHA256SUMS SHA256SUMS.asc; do
+  curl -fsSL --proto '=https' --max-time 35 "$mozilla/$name" -o "$stage/mozilla/$name"
+done
+gpg --batch --yes --dearmor --output "$stage/mozilla/keys.gpg" "$stage/mozilla/KEY"
+gpgv --status-fd 1 --keyring "$stage/mozilla/keys.gpg" "$stage/mozilla/SHA256SUMS.asc" "$stage/mozilla/SHA256SUMS" > "$stage/mozilla/signed"
+awk '$2=="VALIDSIG" && $3=="827E658608679618CD349F93678E455D76767AA3" && $NF=="14F26682D0916CDD81E37B6D61B7B526D98F0353"{verified=1;print} END{exit !verified}' "$stage/mozilla/signed"
+mozpath=linux-x86_64/en-US/firefox-155.0.1.tar.xz
+mozsum=$(awk -v file="$mozpath" '$2==file || $2=="*"file {print $1}' "$stage/mozilla/SHA256SUMS")
+test "${#mozsum}" = 64
+curl -fsSL --proto '=https' --max-time 105 "$mozilla/$mozpath" -o "$seed/firefox-vendor.tar.xz"
+echo "$mozsum  $seed/firefox-vendor.tar.xz" | sha256sum -c -
+echo "MOZILLA_FIREFOX_ARCHIVE_155 $mozsum"
+curl -fsSL --proto '=https' --max-time 45 https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-linux64.tar.gz -o "$seed/geckodriver-vendor.tgz"
+echo "e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e  $seed/geckodriver-vendor.tgz" | sha256sum -c -
 cp .github/diagnostics/ubuntu-graphical-guest/{guest.sh,autostart.sh,browser.py,coordinates.py} "$seed/"
 cp .github/diagnostics/ubuntu-desktop-guest/user-data "$seed/"
 cp .github/diagnostics/distro-guest/{meta-data,network-config} "$seed/"
