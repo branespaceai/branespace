@@ -120,6 +120,7 @@ max-line-length = 120
 
 [tool.ruff.format]
 exclude = [
+    "tests/fixtures/plugin_catalog/connections/provider.mcp/branespace_mcp_http.py",
     "tests/fixtures/plugin_catalog/provider.ollama/ollama_provider/protocol.py",
     "tests/fixtures/plugin_catalog/provider.ollama/ollama_provider/runtime.py",
     "tests/fixtures/plugin_catalog/provider.openai/openai_function_tools.py",
