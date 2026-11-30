@@ -97,6 +97,7 @@ class ProductionRelevanceServerCompositionTests(unittest.TestCase):
                 app_home=app_home,
                 plugin_source_roots=(app_home / "plugins",),
                 mounted_runtime=app.state.plugin_runtime,
+                native_vector_layouts=None,
                 vault=vault,
             )
             memory_command = app.state.services.memory_aware_agent_run_command

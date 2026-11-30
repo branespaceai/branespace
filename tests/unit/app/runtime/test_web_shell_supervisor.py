@@ -10,7 +10,6 @@ import threading
 import time
 import unittest
 from collections import deque
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,6 +65,7 @@ from branespace.bootstrap.home.paths import ensure_home
 from tests.unit.app.runtime.web_shell_supervisor_fixtures import (
     _FakeControlListener,
     _FakeListener,
+    _paired_restart,
     _sleeping_child,
     _spec,
 )
@@ -463,7 +463,7 @@ class WebShellSupervisorTests(unittest.TestCase):
     def test_restart_with_completed_cutover_does_not_mint_or_disclose(self) -> None:
         trusted = Mock()
         with (
-            self._paired_restart() as (spec, _),
+            _paired_restart(self) as (spec, _),
             start_web_shell(spec, trusted_launch_sink=trusted),
         ):
             pass
@@ -471,7 +471,7 @@ class WebShellSupervisorTests(unittest.TestCase):
 
     def test_foreground_open_navigates_once_to_ready_paired_origin(self) -> None:
         trusted = Mock()
-        with self._paired_restart() as (spec, probe):
+        with _paired_restart(self) as (spec, probe):
             opener = Mock(side_effect=lambda origin: probe.assert_called_once_with(49152))
             with start_web_shell(spec, trusted_launch_sink=trusted, paired_origin_sink=opener):
                 pass
@@ -482,77 +482,12 @@ class WebShellSupervisorTests(unittest.TestCase):
         trusted = Mock()
         opener = Mock(side_effect=OSError("private browser diagnostic"))
         with (
-            self._paired_restart() as (spec, _),
+            _paired_restart(self) as (spec, _),
             self.assertRaisesRegex(WebShellLaunchError, "Web Shell browser open failed"),
         ):
             start_web_shell(spec, trusted_launch_sink=trusted, paired_origin_sink=opener)
         opener.assert_called_once_with(SHELL_ORIGIN)
         trusted.assert_not_called()
-
-    @contextmanager
-    def _paired_restart(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            app_home = ensure_home(root / "home")
-            metadata = InstalledRuntimeMetadata.create(
-                shell_port=49152
-            ).mark_initial_pairing_issued()
-            persist_installed_runtime_metadata(app_home, metadata)
-            materialized_root = root / "materialized"
-            materialized_root.mkdir()
-            materialized = MaterializedWebShell(root=materialized_root)
-            core = _sleeping_child("Core")
-            shell = _sleeping_child("Shell")
-            self.addCleanup(_shutdown_children, [core, shell])
-            with (
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
-                    return_value=_FakeControlListener(),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
-                    return_value=Mock(),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
-                    return_value=materialized,
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
-                    side_effect=[_FakeListener(49152), _FakeListener(49153)],
-                ) as reserve,
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._spawn_core",
-                    return_value=(core, 1001),
-                ) as spawn_core,
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
-                    return_value=WebShellCoreReadyV2(
-                        core_origin="http://127.0.0.1:49153",
-                        initial_trusted_launch=None,
-                    ),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._spawn_shell",
-                    return_value=(shell, 1002),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
-                ),
-                patch("branespace.app.runtime.web_shell.supervisor._probe_shell") as probe,
-                patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
-                patch(
-                    "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
-                    0.1,
-                ),
-            ):
-                yield _spec(root), probe
-                self.assertEqual(reserve.call_args_list[0].args, (49152,))
-                self.assertEqual(reserve.call_args_list[0].kwargs, {"reuse_address": True})
-            self.assertFalse(spawn_core.call_args.kwargs["issue_initial_pairing"])
-            self.assertEqual(load_installed_runtime_metadata(app_home), metadata)
-            self.assertIsNotNone(core.process.poll())
-            self.assertIsNotNone(shell.process.poll())
 
     def test_confirmed_origin_rebind_revokes_old_bindings_and_pairs_new_origin(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

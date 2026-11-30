@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import signal
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 
+from branespace.app.cli import add_home_argument
 from branespace.app.runtime.custody import direct_repair, direct_update, personal_backup
 from branespace.app.runtime.desktop import application, management, replacement, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError
@@ -96,6 +99,21 @@ def register_app_parser(commands, *, add_home_argument) -> None:
     parser.set_defaults(func=run_app_command)
 
 
+def run_desktop_cli(argv: Sequence[str]) -> int:
+    """Run the native-owned desktop command with its usual registered arguments."""
+    parser = argparse.ArgumentParser(prog="branespace shell")
+    register_app_parser(
+        parser.add_subparsers(dest="shell_command", required=True),
+        add_home_argument=add_home_argument,
+    )
+    args, unrecognized = parser.parse_known_args(argv)
+    if unrecognized:
+        from branespace.app.cli.main import main
+
+        return main(("shell", *argv))
+    return args.func(args)
+
+
 def run_app_command(args) -> int:
     if args.action in {"check-updates", "select-update"}:
         from branespace.app.runtime.inspection import application_updates
@@ -109,12 +127,6 @@ def run_app_command(args) -> int:
         )
         print(json.dumps(result, separators=(",", ":")))
         return 1 if result["status"] == "failed" else 0
-
-    from branespace.app.cli.commands.common.web_shell import (
-        _open_browser_url,
-        _open_trusted_launch,
-        run_web_shell_pair,
-    )
 
     previous = signal.signal(signal.SIGTERM, runner._terminate)
     try:
@@ -147,6 +159,11 @@ def run_app_command(args) -> int:
         elif args.action == "status":
             result = application.observation(paths, spec)
         elif args.action in {"open", "storage-review", "update-review"}:
+            from branespace.app.cli.commands.common.web_shell import (
+                _open_browser_url,
+                _open_trusted_launch,
+            )
+
             review = args.action != "open"
             if args.action == "update-review":
                 spec = application.app_update_review_spec(
@@ -178,6 +195,8 @@ def run_app_command(args) -> int:
             application.resume_background(paths, spec)
             result = application.observation(paths, spec)
         elif args.action == "pair":
+            from branespace.app.cli.commands.common.web_shell import run_web_shell_pair
+
             args.browser = "default"
             if run_web_shell_pair(args):
                 raise DesktopServiceError("pairing_unavailable")

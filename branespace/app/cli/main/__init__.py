@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 
 from branespace import __version__
+from branespace.app.cli import add_home_argument
 from branespace.app.cli.commands.agentic import (
     agent_sessions,
     agent_tools,
@@ -50,7 +51,6 @@ from branespace.app.cli.sequential import (
 )
 from branespace.app.runtime.inspection.environment import tls_trust_store_status
 from branespace.app.runtime.storage.selection import SelectedCoreStorage, select_core_storage
-from branespace.app.server.application.main import run_server
 from branespace.app.services.agents.conversations.turns.context_model_turns import (
     run_context_bound_conversation_model_turn,
 )
@@ -363,15 +363,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     return parser
-
-
-def add_home_argument(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--home",
-        type=Path,
-        default=None,
-        help="Override the Branespace home directory.",
-    )
 
 
 def add_plugin_source_roots_argument(parser: argparse.ArgumentParser) -> None:
@@ -818,6 +809,13 @@ def run_doctor(args: argparse.Namespace) -> int:
         args,
         tls_trust_store_status_reader=tls_trust_store_status,
     )
+
+
+def run_server(**options) -> int:
+    """Load HTTP application composition when the selected command starts a server."""
+    from branespace.app.server.application.main import run_server as start_server
+
+    return start_server(**options)
 
 
 def run_serve(args: argparse.Namespace) -> int:

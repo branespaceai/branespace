@@ -12,7 +12,11 @@ import branespace.app.services.agents.sessions as agent_sessions
 from branespace.app.runtime.inspection.status import local_status_service
 from branespace.app.server.application import local_storage
 from branespace.app.server.application.lifespan import AppServerLifespan
-from branespace.app.server.application.local_transport import require_server_dependency
+from branespace.app.server.application.local_transport import (
+    DEFAULT_SERVER_HOST,
+    DEFAULT_SERVER_PORT,
+    require_server_dependency,
+)
 from branespace.app.server.application.local_transport import run_local_uvicorn as _run_uvicorn
 from branespace.app.server.application.sequential import compose_sequential_http_commands
 from branespace.app.server.application.shell_launch import (
@@ -211,8 +215,6 @@ from .local_transport import run_standalone_server
 from .runtime_restart import AppRuntimeRestartCommand
 from .shell_launch import validate_shell_launch_identity
 
-DEFAULT_SERVER_HOST = "127.0.0.1"
-DEFAULT_SERVER_PORT = 8765
 # Give ordinary request tasks a brief drain window, then let Uvicorn cancel the
 # transport task and enter ASGI lifespan shutdown. Long sequential work is
 # shielded from transport cancellation and is settled there by host custody.

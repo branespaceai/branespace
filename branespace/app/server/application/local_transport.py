@@ -8,6 +8,9 @@ from typing import Any
 
 from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
+DEFAULT_SERVER_HOST = "127.0.0.1"
+DEFAULT_SERVER_PORT = 8765
+
 
 def run_local_uvicorn(
     app: Any,
