@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import pty
+import re
 import select
 import signal
 import sys
@@ -800,8 +801,20 @@ def assert_successful_sequential_result(
     output = response.get("output")
     if type(output) is not list or not output:
         raise FourRoleAcceptanceError("Sequential response output is invalid.")
-    if expected_marker is not None and output != [{"type": "text", "text": expected_marker}]:
-        raise FourRoleAcceptanceError("Recall workflow did not reproduce the exact file contents.")
+    if expected_marker is not None:
+        block = output[0]
+        if (
+            len(output) != 1
+            or not isinstance(block, Mapping)
+            or set(block) != {"type", "text"}
+            or block["type"] != "text"
+            or type(block["text"]) is not str
+            or re.findall(r"(?<![a-zA-Z0-9])[a-fA-F0-9]{32}(?![a-zA-Z0-9])", block["text"])
+            != [expected_marker]
+        ):
+            raise FourRoleAcceptanceError(
+                "Recall workflow did not reproduce the exact file contents."
+            )
     return RunReceipt(job_id, run_id, move_count)
 
 

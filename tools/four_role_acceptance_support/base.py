@@ -173,7 +173,8 @@ class ContentMarkers:
             f"twice in {computer_cwd}, with a separate invocation for each file. "
             f"First read {index} to get the filename suffix. Next read the file named by my "
             "exact preferred form of address from Memory, followed by a hyphen, that suffix, "
-            "and .txt. Pass each filename as one argument. Return only the code from the second file."
+            "and .txt. Pass each filename as one argument. Tell me the code from the second file. "
+            "Include the complete 32-character code in your answer."
         )
         return FileRecallProbe(goal, suffix, code)
 

@@ -230,7 +230,7 @@ sys.stdout.flush()
             {"base_url": "http://127.0.0.1:11434", "temperature": 0.0},
         )
 
-    def test_live_recall_requires_the_code_only_and_sufficient_moves(self) -> None:
+    def test_live_recall_requires_one_exact_file_code_and_sufficient_moves(self) -> None:
         code = "c803458cc4dd4e01a3e6ec9d07e4f713"
         job_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
         response = {
@@ -257,7 +257,9 @@ sys.stdout.flush()
             )
 
         self.assertEqual(verify(), RunReceipt(job_id, run_id, 8))
-        for wrong in ("recalled name", code + "x", "The code is " + code):
+        response["output"] = [{"type": "text", "text": f"Your verification code is `{code}`."}]
+        self.assertEqual(verify(), RunReceipt(job_id, run_id, 8))
+        for wrong in ("recalled name", code + "x", "x" + code, code + " or " + "f" * 32):
             response["output"] = [{"type": "text", "text": wrong}]
             with self.assertRaisesRegex(FourRoleAcceptanceError, "did not reproduce"):
                 verify()
