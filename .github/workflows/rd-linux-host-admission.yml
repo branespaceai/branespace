@@ -28,4 +28,4 @@ jobs:
         with:
           python-version: "3.14.8"
       - name: Observe actual native host without privileges or application effects
-        run: python -I -S -B .github/diagnostics/linux-host-admission/probe.py
+        run: python -I -S -B .github/diagnostics/linux-host-admission/packaged.py
