@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
             const std::filesystem::path workspace(argv[2]);
             const auto digest = branespace::package_apt::authenticate_deb(selected, workspace / "proof");
             const auto staged = branespace::package_apt::stage_deb({selected.package, workspace / "stage",
-                digest, selected.name, selected.version, selected.architecture});
+                digest, selected.name, selected.version, selected.architecture, BRANE_APT_DISTRIBUTION});
             std::cout << staged.application_sha256 << '\n';
         } else if (std::string(argv[1]) == "protocol" && argc == 2) {
             auto transaction = branespace::package_apt::read_transaction(std::cin, "branespace-rd");

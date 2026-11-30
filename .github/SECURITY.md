@@ -738,6 +738,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   configured distribution to match the native APT/DEB or DNF/RPM owner,
   application release and package revision. Configuration is explicit and
   cannot replace different policy; it performs no acquisition or installation.
+  Distribution-specific Linux packages also bind the locally observed distribution
+  and release to the protected application, the advisory endpoint and the exact
+  native package in that feed. Ubuntu and enterprise Linux packages at the same
+  application version and architecture can require different native ABIs.
   APT/DNF hooks can additionally constrain an explicit transaction to a closed
   reviewed offer: manager, package name/version, authenticated package digest,
   staged compatibility-record digest and installed distribution-policy digest.
@@ -934,6 +938,21 @@ Branespace is currently a local-first, same-user, trusted-host system:
   script initializes the consumer registry only on first install; the update
   coordinator owns existing registrations. Disposable installed-hook tests do not
   qualify releases, other DNF versions or running services.
+  On the protected production `centos/10` distribution, DNF4 uses the
+  separately signed `branespace-dnf4-transaction` RPM, pinned to the
+  application's version, release and architecture. Its distro Python module,
+  checked-hash interpreter caches and native library are fixed package files.
+  The adapter admits a signed repository selection before the existing native
+  coordinator contacts ordinary accounts. DNF4 releases its writer lock and
+  unloads erased plugins before its post-transaction callback. The helper
+  therefore survives application removal and must reacquire DNF and RPM
+  custody, verify the exact successful native history, current RPM generation
+  and installed file identities before releasing a hold. Failed, changed or
+  unavailable evidence leaves explicit recovery in control. Optional later
+  helper removal requires fresh absence of the application and its command
+  and desktop entry, settled native journals and an empty consumer inventory.
+  If native removal left a recovery intent, its protected completion receipt
+  must match. This helper never opens a private home or starts a service.
   The internal APT bridge retains the same native coordinator and ordinary-user
   custody between separate pre-install and success-only post-invoke hooks. It binds the
   original apt/apt-get process with a pidfd, verifies the bounded native hook
@@ -953,7 +972,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   control-record reader. It rejects unsupported formats, unrelated paths,
   duplicate entries, hard links, escaping links and privileged modes. The optional
   native hook and its fixed APT configuration must appear together. Archive
-  staging is inert and grants no trust by itself. Its separate APT authentication
+  preparation binds the native distribution and release to the control record
+  and signed package index. The hook records its build target and checks that
+  same distribution and release before staging an update. Package inspection
+  also checks the hook's native APT loader dependency for that target.
+  Staging is inert and grants no trust by itself. Its separate APT authentication
   component uses the manager's effective v3 hook configuration and exact selected
   coordinates. Cache records only locate inputs: the component captures scoped
   owner-protected keys and InRelease, invokes APT's native signature verifier,

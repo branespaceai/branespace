@@ -1,13 +1,17 @@
 import gzip
 import hashlib
+import json
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.inspection.application_updates import Distribution
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_repository as repository
+from tools.web_shell.delivery.linux_channel_keys import channel_origin
+from tools.web_shell.delivery.linux_coordinates import PackageCoordinates
 from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
 
 
@@ -26,6 +30,7 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             "architecture": "arm64",
             "glibc_minimum": "2.41",
             "systemd_minimum": 257,
+            "apt_distribution": "debian/13",
             "apt_native_requirements": ["libapt-pkg7.0 (>= 3.0~)", "libarchive13t64 (>= 3.7.4)"],
         }
 
@@ -63,6 +68,104 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
                     release.assert_not_called()
                 self.assertTrue((self.workspace / "failure.json").exists())
                 self.assertFalse((self.workspace / "public").exists())
+
+    def test_production_signers_require_distinct_independent_channel_pins(self):
+        pins = self.root / "channel-keys.json"
+        production = {"origin": "https://branespace.ai", "fingerprint": "A" * 40}
+        staging = {"origin": "https://stage.example", "fingerprint": "B" * 40}
+        good = json.dumps({"production": production, "staging": staging}).encode()
+        pins.write_bytes(good)
+        digest = hashlib.sha256(good).hexdigest()
+        self.assertEqual(channel_origin("production", "A" * 40, pins, digest), production["origin"])
+        self.assertEqual(channel_origin("staging", "B" * 40, pins, digest), staging["origin"])
+        for key, path, expected in (
+            ("A" * 40, None, None),
+            ("A" * 40, pins, "0" * 64),
+            ("B" * 40, pins, digest),
+        ):
+            with self.subTest(expected=expected), self.assertRaises(ReleaseValidationError):
+                channel_origin("production", key, path, expected)
+        for data in (
+            good.replace(b"B" * 40, b"A" * 40),
+            good.replace(b"https://branespace.ai", b"http://branespace.ai"),
+            good.replace(b'"production":', b'"production": {}, "production":'),
+        ):
+            pins.write_bytes(data)
+            with self.assertRaises(ReleaseValidationError):
+                channel_origin("production", "A" * 40, pins, hashlib.sha256(data).hexdigest())
+
+    def test_production_requires_the_matching_installed_distribution_before_signing(self):
+        pins = self.root / "channel-keys.json"
+        pins.write_text(
+            json.dumps(
+                {
+                    "staging": {"origin": "https://stage.example", "fingerprint": "B" * 40},
+                    "production": {"origin": "https://branespace.ai", "fingerprint": "A" * 40},
+                }
+            )
+        )
+        options = dict(
+            channel="production",
+            channel_pins=pins,
+            expected_channel_pins_sha256=hashlib.sha256(pins.read_bytes()).hexdigest(),
+        )
+        with self.assertRaisesRegex(ReleaseValidationError, "versioned branespace"):
+            self.prepare(**options)
+        facts = dict(
+            self.facts,
+            package_coordinates=PackageCoordinates("branespace", "0.1.0", 1).record(),
+            compatibility_sha256="c" * 64,
+        )
+        selection = dict(
+            origin="https://branespace.ai",
+            channel="production",
+            track="stable",
+            platform="linux",
+            architecture="arm64",
+            installation_owner="apt",
+            version="0.1.0",
+            revision=1,
+            compatibility_sha256="sha256:" + "c" * 64,
+            configuration_sha256="d" * 64,
+            linux_distribution="debian/13",
+        )
+        for index, differences in enumerate(
+            (
+                None,
+                {"origin": "https://stage.example"},
+                {"channel": "staging"},
+                {"architecture": "x86_64"},
+                {"installation_owner": "dnf"},
+                {"revision": 2},
+                {"version": "0.1.1"},
+                {"compatibility_sha256": "sha256:" + "0" * 64},
+                {"linux_distribution": None},
+                {"linux_distribution": "ubuntu/24.04"},
+                {},
+            )
+        ):
+            self.workspace = self.root / f"feed-{index}"
+            distribution = (
+                None if differences is None else Distribution(**(selection | differences))
+            )
+            with (
+                self.subTest(differences=differences),
+                patch.object(repository, "inspect_package", return_value=facts),
+                patch.object(repository, "read_distribution", return_value=distribution),
+                patch.object(
+                    repository,
+                    "_verify_release",
+                    side_effect=ReleaseValidationError("admission check"),
+                ) as verify,
+                patch.object(repository, "run_step") as native,
+                self.assertRaisesRegex(
+                    ReleaseValidationError,
+                    "admission check" if differences == {} else "distribution differs",
+                ),
+            ):
+                self.prepare(package_name="branespace", package_revision=1, **options)
+            self.assertEqual(verify.called, differences == {})
+            native.assert_not_called()
 
     def test_release_verification_requires_exact_result_and_no_instance_creation(self):
         digest = inventory_digest(inventory(self.app))
@@ -134,6 +237,65 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             repository._verify_rpm(self.root / "package.rpm", key, self.root)
         self.assertEqual(run.call_args_list[1].args[0][-2:], ["--import", str(key)])
 
+    def test_enterprise_helper_inputs_cannot_substitute_for_another_rpm_or_key(self):
+        pins = self.root / "channel-keys.json"
+        pins.write_text(
+            json.dumps(
+                {
+                    "staging": {"origin": "https://stage.example", "fingerprint": "B" * 40},
+                    "production": {"origin": "https://branespace.ai", "fingerprint": "A" * 40},
+                }
+            )
+        )
+        options = dict(
+            channel="production",
+            channel_pins=pins,
+            package_name="branespace",
+            package_revision=1,
+            package_format="rpm",
+            expected_channel_pins_sha256=hashlib.sha256(pins.read_bytes()).hexdigest(),
+        )
+        pair = dict(
+            dnf4_helper_artifact=self.root / "helper.rpm",
+            expected_dnf4_helper_sha256="1" * 64,
+            expected_dnf4_library_sha256="2" * 64,
+        )
+        cases = (
+            {"expected_dnf4_library_sha256": None},
+            {"expected_dnf4_helper_sha256": "short"},
+            {"dnf4_helper_artifact": None},
+            {"package_format": "deb"},
+            {"expected_dnf_plugin_sha256": "3" * 64},
+            {"channel": "staging", "channel_pins": None, "expected_channel_pins_sha256": None},
+        )
+        for i, changes in enumerate(cases):
+            self.workspace = self.root / f"bad-pair-{i}"
+            with (
+                self.subTest(changes=changes),
+                patch.object(repository, "inspect_package") as inspect,
+                patch.object(repository, "run_step") as native,
+                self.assertRaises(ReleaseValidationError),
+            ):
+                self.prepare(**(options | pair | changes))
+            inspect.assert_not_called()
+            native.assert_not_called()
+        unsigned = self.root / "input.rpm"
+        unsigned.write_bytes(b"changed after inspection")
+        with (
+            patch.object(repository, "run_step") as native,
+            self.assertRaises(ReleaseValidationError),
+        ):
+            repository._sign_rpm(
+                unsigned,
+                "1" * 64,
+                packages=self.root,
+                workspace=self.root / "sign",
+                signing_home=self.key,
+                fingerprint="A" * 40,
+                public_key=self.root / "key.asc",
+            )
+        native.assert_not_called()
+
     def test_apt_catalog_binds_package_bytes_expiry_and_content_addressed_indexes(self):
         root = self.root / "public/staging/apt/arm64"
         root.mkdir(parents=True)
@@ -169,6 +331,14 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             self.assertEqual(
                 hashlib.sha256((public / row["path"]).read_bytes()).hexdigest(), row["sha256"]
             )
+        stable = public / "production/apt/debian/13/arm64"
+        stable.mkdir(parents=True)
+        catalog = repository._apt_catalog(
+            stable, artifact, self.facts, issued, issued + timedelta(hours=2), channel="production"
+        )
+        self.assertEqual(catalog.relative_to(stable).as_posix(), "dists/production/Release")
+        self.assertIn("Suite: production\nCodename: production\n", catalog.read_text())
+        self.assertIn("X-Branespace-APT-Distribution: debian/13\n", catalog.read_text())
         (public / "indirect").symlink_to(artifact)
         with self.assertRaises(ReleaseValidationError):
             repository._publication_plan(public)

@@ -25,9 +25,26 @@ branespace_install() (
     esac
     [[ $arch == "$ARCHITECTURE" ]] || fail 'Use the installer for this CPU architecture.'
     for tool in curl gpg gpgv awk install mktemp flock cmp; do need "$tool"; done
+    distro=
+    if [[ -n $APT_DISTRIBUTIONS || -n $DNF_DISTRIBUTIONS ]]; then
+        os_release=/etc/os-release
+        [[ -r $os_release ]] || os_release=/usr/lib/os-release
+        distro=$(awk APT_OS_RELEASE_PARSER "$os_release") || \
+            fail 'Could not read the Linux distribution ID and version.'
+    fi
     if command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
         manager=apt
         [[ $(dpkg --print-architecture) == "$deb_arch" ]] || fail 'Native APT architecture differs.'
+        apt_feed="apt/$ARCHITECTURE"
+        apt_distribution=
+        if [[ -n $APT_DISTRIBUTIONS ]]; then
+            need apt-cache
+            apt_distribution=$distro
+            case " $APT_DISTRIBUTIONS " in
+                *" $apt_distribution "*) apt_feed="apt/$apt_distribution/$ARCHITECTURE" ;;
+                *) fail 'This installer has no package for this Linux distribution and version.' ;;
+            esac
+        fi
         if existing=$(dpkg-query -W -f='${db:Status-Status}' "$PACKAGE" 2> /dev/null); then
             :
         else
@@ -35,8 +52,22 @@ branespace_install() (
         fi
         [[ -z $existing || $existing == not-installed || $existing == config-files ]] || \
             fail 'Branespace is already installed; use its coordinated update workflow.'
-    elif command -v dnf5 >/dev/null && command -v rpm >/dev/null; then
-        manager=dnf
+    elif command -v rpm >/dev/null; then
+        dnf_feed=dnf/$ARCHITECTURE
+        allowed_names=$PACKAGE
+        if [[ -n $distro && " $DNF_DISTRIBUTIONS " == *" $distro "* ]]; then
+            manager=dnf4
+            helper=branespace-dnf4-transaction
+            [[ -x /usr/bin/dnf-3 ]] || fail 'Install the native DNF 4 package manager.'
+            for tool in sha256sum rpmkeys; do need "$tool"; done
+            dnf_feed="dnf/$distro/$ARCHITECTURE"
+            allowed_names="$PACKAGE,$helper"
+        else
+            [[ $distro != centos/* && $distro != rhel/* ]] || \
+                fail 'This installer has no enterprise RPM for this Linux distribution and version.'
+            need dnf5
+            manager=dnf5
+        fi
         [[ $(rpm --eval '%{_arch}') == "$rpm_arch" ]] || fail 'Native RPM architecture differs.'
         installed_names=$(rpm -qa --qf '%{NAME}\n') || \
             fail 'The native package database could not be inspected.'
@@ -45,7 +76,7 @@ branespace_install() (
             fail 'Branespace is already installed; use its coordinated update workflow.'
         fi
     else
-        fail 'This bootstrap requires APT or DNF5; no archive-install fallback is used.'
+        fail 'This bootstrap requires a supported native APT or DNF installation.'
     fi
 
     # Serialize bootstrap configuration only; native package managers retain their locks.
@@ -88,7 +119,7 @@ branespace_install() (
         apt_source() {
             cat <<EOF
 Types: deb
-URIs: $BASE_URL/apt/$ARCHITECTURE
+URIs: $BASE_URL/$apt_feed
 Suites: $CHANNEL
 Components: main
 Architectures: $deb_arch
@@ -131,6 +162,18 @@ EOF
             --output "$work/release" "${releases[0]}"
         awk '/^Valid-Until: .+/ {count++} END {exit count!=1}' "$work/release" || \
             fail 'The signed repository must declare an expiry time.'
+        if [[ -n $apt_distribution ]]; then
+            matches_apt_distribution() {
+                awk -v target="$apt_distribution" '/^X-Branespace-APT-Distribution:/ {
+                    count++; if ($0 != "X-Branespace-APT-Distribution: " target) bad=1
+                } END {exit bad || count!=1}' "$1"
+            }
+            matches_apt_distribution "$work/release" || \
+                fail 'The signed repository belongs to a different Linux distribution.'
+            apt-cache "${apt_options[@]}" show "$PACKAGE:$deb_arch=$DEB_VERSION" >"$work/package-entry"
+            matches_apt_distribution "$work/package-entry" || \
+                fail 'The signed package index belongs to a different Linux distribution.'
+        fi
         (cd "$work/packages"; apt-get "${apt_options[@]}" download "$PACKAGE:$deb_arch=$DEB_VERSION")
         packages=("$work/packages/"*.deb)
         [[ ${#packages[@]} == 1 ]] || fail 'Expected exactly one authenticated package.'
@@ -138,6 +181,10 @@ EOF
            $(dpkg-deb -f "${packages[0]}" Version) == "$DEB_VERSION" && \
            $(dpkg-deb -f "${packages[0]}" Architecture) == "$deb_arch" ]] || \
             fail 'The acquired package coordinates differ.'
+        if [[ -n $apt_distribution ]]; then
+            [[ $(dpkg-deb -f "${packages[0]}" X-Branespace-APT-Distribution) == "$apt_distribution" ]] || \
+                fail 'The authenticated package belongs to a different Linux distribution.'
+        fi
         install -d -m 755 /etc/apt/keyrings /etc/apt/sources.list.d /etc/apt/preferences.d
         put_file "$work/key.gpg" "$key_path"
         put_file "$work/preferences" "$prefs_path"
@@ -153,7 +200,7 @@ EOF
             cat <<EOF
 [$repo_id]
 name=Branespace $CHANNEL
-baseurl=$BASE_URL/dnf/$ARCHITECTURE
+baseurl=$BASE_URL/$dnf_feed
 gpgkey=file://$1
 enabled=1
 gpgcheck=1
@@ -162,7 +209,7 @@ repo_gpgcheck=1
 sslverify=1
 skip_if_unavailable=0
 metadata_expire=0
-includepkgs=$PACKAGE
+includepkgs=$allowed_names
 EOF
         }
         dnf_repo "$key_path" >"$work/branespace.repo"
@@ -170,15 +217,75 @@ EOF
         check_file "$work/branespace.repo" "$repo_path"
         install -d -m 755 "$work/repos"
         dnf_repo "$work/key.asc" >"$work/repos/bootstrap.repo"
-        dnf5 --no-plugins -y --refresh --repo="$repo_id" \
-            --setopt="reposdir=$work/repos" --setopt="cachedir=$work/cache" \
-            --setopt="system_cachedir=$work/cache" --setopt="persistdir=$work/persist" \
-            --setopt="logdir=$work/logs" makecache
+        if [[ $manager == dnf4 ]]; then
+            dnf=/usr/bin/dnf-3
+            # Only metadata preparation is isolated from the installed DNF plugins.
+            # A real installation below always uses the normal transaction hooks.
+            "$dnf" --noplugins -y --refresh --repo="$repo_id" \
+                --setopt="reposdir=$work/repos" --setopt="cachedir=$work/preflight" \
+                --setopt="persistdir=$work/persist" --setopt="logdir=$work/logs" makecache
+        else
+            dnf5 --no-plugins -y --refresh --repo="$repo_id" \
+                --setopt="reposdir=$work/repos" --setopt="cachedir=$work/cache" \
+                --setopt="system_cachedir=$work/cache" --setopt="persistdir=$work/persist" \
+                --setopt="logdir=$work/logs" makecache
+        fi
         install -d -m 755 /etc/pki/rpm-gpg /etc/yum.repos.d
         put_file "$work/key.asc" "$key_path"
         put_file "$work/branespace.repo" "$repo_path"
-        dnf5 --no-plugins -y --refresh install --no-allow-downgrade --from-repo="$repo_id" \
-            "$PACKAGE-$RPM_VERSION-$RPM_RELEASE.$rpm_arch"
+        if [[ $manager == dnf4 ]]; then
+            # A bootstrap without an existing helper may only initialize a fresh install.
+            # Retained registrations or recovery state require the native owner's review.
+            if ! awk -v name="$helper" '$0==name {found=1} END {exit !found}' <<<"$installed_names"; then
+                shopt -s nullglob
+                old=(/opt/.branespace.branespace-* /opt/branespace /usr/bin/branespace
+                     /usr/share/applications/branespace.desktop /var/lib/branespace/package-removal-recovery)
+                for path in "${old[@]}"; do
+                    [[ ! -e $path && ! -L $path ]] || fail 'Existing Branespace installation or recovery data requires the normal package workflow.'
+                done
+            fi
+            evr=$RPM_VERSION-$RPM_RELEASE.$rpm_arch
+            cache_options=(--setopt="cachedir=$work/cache" --setopt=keepcache=1)
+            # Download from the authenticated catalog into an empty cache before installing.
+            # The offline transaction consumes the same catalog and both checked RPMs.
+            "$dnf" -y --refresh "${cache_options[@]}" --downloadonly \
+                repository-packages "$repo_id" install "$PACKAGE-$evr" "$helper-$evr"
+            rpm --dbpath "$work/rpm-keys" --initdb
+            rpm --dbpath "$work/rpm-keys" --import "$work/key.asc"
+            for name in "$PACKAGE" "$helper"; do
+                query=$("$dnf" -q --cacheonly "${cache_options[@]}" --repo="$repo_id" \
+                    repoquery --location --available "$name-$evr")
+                basename=${query##*/}
+                [[ $basename =~ ^[0-9a-f]{64}\.rpm$ && $query == "$BASE_URL/$dnf_feed/packages/$basename" ]] || \
+                    fail 'The signed enterprise catalog does not select one immutable native package.'
+                shopt -s nullglob
+                matches=("$work/cache/$repo_id-"*/packages/"$basename")
+                if [[ ${#matches[@]} == 0 && $name == "$helper" ]] && rpm -q --quiet "$helper"; then
+                    # DNF can skip a helper already present at the exact selected version.
+                    curl --disable --fail --silent --show-error --proto '=https' --tlsv1.2 \
+                        --connect-timeout 20 --max-time 120 --max-filesize 33554432 \
+                        --output "$work/$basename" "$query"
+                    matches=("$work/$basename")
+                fi
+                [[ ${#matches[@]} == 1 ]] || fail 'The authenticated transaction cache lacks a selected RPM.'
+                candidate=${matches[0]}
+                [[ $(sha256sum "$candidate") == "${basename%.rpm}  $candidate" ]] || fail 'The downloaded enterprise RPM digest differs.'
+                [[ $(rpmkeys --dbpath "$work/rpm-keys" --checksig "$candidate") == *': digests signatures OK' ]] || \
+                    fail 'The enterprise RPM does not verify against the pinned signing key.'
+                format='%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}:%{EPOCHNUM}'
+                [[ $(rpm -qp --qf "$format" "$candidate") == "$name-$evr:0" ]] || fail 'The enterprise RPM coordinates differ.'
+                if [[ $name == "$helper" ]] && rpm -q --quiet "$helper"; then
+                    header=$(rpm -qp --qf '%{SHA256HEADER}' "$candidate")
+                    [[ $header =~ ^[0-9a-f]{64}$ && $(rpm -q --qf '%{SHA256HEADER}' "$helper") == "$header" ]] && \
+                        rpm -V "$helper" || fail 'The existing helper differs from the selected signed RPM.'
+                fi
+            done
+            "$dnf" -y --cacheonly "${cache_options[@]}" repository-packages "$repo_id" install "$PACKAGE-$evr" "$helper-$evr"
+            [[ $(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' "$helper") == "$evr" ]] || fail 'The matching transaction helper was not installed.'
+        else
+            dnf5 --no-plugins -y --refresh install --no-allow-downgrade --from-repo="$repo_id" \
+                "$PACKAGE-$RPM_VERSION-$RPM_RELEASE.$rpm_arch"
+        fi
         [[ $(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' "$PACKAGE") == \
             "$RPM_VERSION-$RPM_RELEASE.$rpm_arch" ]] || fail 'Native installation did not complete.'
     fi

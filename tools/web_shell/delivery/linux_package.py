@@ -28,6 +28,7 @@ from branespace.app.runtime.web_shell.runtime_support import validate_observatio
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.delivery import linux_rpm_dnf4 as dnf4
 from tools.web_shell.delivery.linux_coordinates import (
     RND_COORDINATES,
     PackageCoordinates,
@@ -139,9 +140,48 @@ def coordinates(
         raise ReleaseValidationError("Package release coordinates are inconsistent") from error
 
 
+def native_coordinates(app: Path, package_format: str, facts: dict) -> PackageCoordinates:
+    if package_format == "deb":
+        apt_build.add_distribution(facts)
+    identity = package_identity(facts)
+    require_selection(app, identity, package_format)
+    if package_format == "rpm":
+        dnf4.select_distribution(facts)
+        if dnf4.selected(facts):
+            dnf4.require_application(app)
+    return identity
+
+
 def rpm_spec(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
     identity = package_identity(facts)
-    arch = {"arm64": "aarch64", "x86_64": "x86_64"}[facts["architecture"]]
+    arch = dnf4.RPM_ARCH[facts["architecture"]]
+    helper_header = ""
+    helper_files = ""
+    if dnf4.selected(facts):
+        requirements = (dnf4.dependency(facts),)
+        helper = dnf4.build.PACKAGE
+        helper_header = (
+            f"%package -n {helper}\nSummary: Transaction coordinator for Branespace on DNF4\n"
+            "AutoReqProv: no\n"
+            + "".join(f"Requires: {row}\n" for row in dnf4.helper_requirements(native_requires))
+            + f"\n%description -n {helper}\nCoordinates the selected Branespace DNF4 transaction.\n"
+        )
+        installs = [(path.name, path) for path in dnf4.MEMBERS]
+        main_files = ""
+        helper_files = f"\n%files -n {helper}\n%defattr(0644,root,root,-)\n" + "".join(
+            f"{path}\n" for path in dnf4.MEMBERS
+        )
+    else:
+        requirements = ("dnf5 >= 5.4.6.0, libdnf5 >= 5.4.6.0, rpm-libs >= 6.0.2", *native_requires)
+        installs = [
+            (f"{identity.name}.so", identity.dnf_plugin),
+            (f"{identity.name}.conf", identity.dnf_configuration),
+        ]
+        main_files = f"{identity.dnf_plugin}\n{identity.dnf_configuration}\n"
+    integration_install = "".join(
+        f'install -D -m 644 "$RPM_SOURCE_DIR/{source}" "%{{buildroot}}{target}"\n'
+        for source, target in installs
+    )
     return f"""# Unsigned package preparation; not release qualification or publication approval.
 %global debug_package %{{nil}}
 %global __os_install_post %{{nil}}
@@ -158,22 +198,19 @@ AutoReqProv: no
 Requires: glibc >= {facts["glibc_minimum"]}, systemd >= {facts["systemd_minimum"]}
 Requires: libgcc, libstdc++, zlib, libX11, libXft, fontconfig, freetype, libXrender, xdg-utils, dbus-daemon
 Requires: /bin/sh, /usr/bin/xterm, /usr/bin/pkexec
-Requires: dnf5 >= 5.4.6.0, libdnf5 >= 5.4.6.0, rpm-libs >= 6.0.2
-{"".join(f"Requires: {row}\n" for row in native_requires)}
+{"".join(f"Requires: {row}\n" for row in requirements)}
 
 %description
 Branespace personal AI operating space.
 First-party code retains AGPL-3.0-only; third-party notices remain unchanged.
 No instances or services are registered. Existing instances use normal update controls.
-
+{helper_header}
 %install
 mkdir -p "%{{buildroot}}/opt" "%{{buildroot}}/usr/bin" "%{{buildroot}}/usr/share/applications"
 cp -a --no-preserve=ownership "$RPM_SOURCE_DIR/payload" "%{{buildroot}}{identity.target}"
 ln -s "{identity.target}/bin/branespace" "%{{buildroot}}{identity.command}"
 install -m 644 "$RPM_SOURCE_DIR/{identity.name}.desktop" "%{{buildroot}}{identity.menu}"
-install -D -m 644 "$RPM_SOURCE_DIR/{identity.name}.so" "%{{buildroot}}{identity.dnf_plugin}"
-install -D -m 644 "$RPM_SOURCE_DIR/{identity.name}.conf" "%{{buildroot}}{identity.dnf_configuration}"
-
+{integration_install}
 %post -p /bin/sh
 {rpm_postinstall(identity)}
 %files
@@ -181,22 +218,23 @@ install -D -m 644 "$RPM_SOURCE_DIR/{identity.name}.conf" "%{{buildroot}}{identit
 {identity.target}
 {identity.command}
 {identity.menu}
-{identity.dnf_plugin}
-{identity.dnf_configuration}
-"""
+{main_files}{helper_files}"""
 
 
-def deb_control(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
+def deb_control(facts: dict, native_requires: tuple[str, ...]) -> str:
     identity = package_identity(facts)
     arch = {"arm64": "arm64", "x86_64": "amd64"}[facts["architecture"]]
     dependencies = apt_build.validate_requirements(native_requires)
+    distribution = facts.get("apt_distribution")
+    managers = apt_build.manager_requirements(distribution, dependencies)
     return (
         f"Package: {identity.name}\nVersion: {identity.deb_version}\nSection: utils\nPriority: optional\n"
         f"Architecture: {arch}\nMaintainer: Branespace <noreply@branespace.ai>\n"
+        f"X-Branespace-APT-Distribution: {distribution}\n"
         f"Depends: libc6 (>= {facts['glibc_minimum']}), systemd (>= {facts['systemd_minimum']}), "
         "libgcc-s1, libstdc++6, zlib1g, libx11-6, libxft2, libfontconfig1, libfreetype6, "
-        "libxrender1, xdg-utils, dbus, xterm, pkexec, apt (>= 3.0.3)"
-        + (", " + ", ".join(dependencies) if dependencies else "")
+        "libxrender1, xdg-utils, dbus, xterm, pkexec, "
+        + ", ".join((*managers, *dependencies))
         + "\nDescription: Branespace personal AI operating space\n"
         " First-party AGPL-3.0-only and third-party notices remain unchanged.\n"
         " No instances or services are registered. Existing instances use normal update controls.\n"
@@ -260,8 +298,19 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     )
     native = workspace / "dnf-build"
     native.mkdir(mode=0o700)
-    plugin = workspace / f"SOURCES/{identity.name}.so"
-    dnf_build.build_plugin(plugin, workspace=native, package_name=identity.name)
+    enterprise = dnf4.selected(facts)
+    if enterprise:
+        dnf4.write_module_files(workspace / "SOURCES", workspace=native)
+        plugin = workspace / "SOURCES" / dnf4.build.LIBRARY.name
+        dnf4.build.build_library(plugin, workspace=native)
+    else:
+        plugin = workspace / f"SOURCES/{identity.name}.so"
+        dnf_build.build_plugin(plugin, workspace=native, package_name=identity.name)
+        _write(
+            workspace / f"SOURCES/{identity.name}.conf",
+            dnf_build.configuration(identity.name),
+            public=True,
+        )
     inspect_elf(
         plugin,
         workspace=native,
@@ -270,11 +319,6 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     )
     if not 0 < plugin.stat().st_size <= dnf_build.MAX_PLUGIN_BYTES:
         raise ReleaseValidationError("DNF integration exceeds its native package bound")
-    _write(
-        workspace / f"SOURCES/{identity.name}.conf",
-        dnf_build.configuration(identity.name),
-        public=True,
-    )
     spec = workspace / f"SPECS/{identity.name}.spec"
     _write(spec, rpm_spec(facts, dnf_build.rpm_requirements(plugin, workspace=native)))
     run_step(
@@ -283,10 +327,12 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         label="rpm-build",
         timeout=300,
     )
-    packages = list((workspace / "RPMS").rglob("*.rpm"))
-    if len(packages) != 1:
-        raise ReleaseValidationError("RPM build did not produce exactly one package")
-    package = packages[0]
+    package = dnf4.rpm_path(workspace, facts, identity.name)
+    wanted = {package}
+    if enterprise:
+        wanted.add(dnf4.rpm_path(workspace, facts, dnf4.build.PACKAGE))
+    if set((workspace / "RPMS").rglob("*.rpm")) != wanted:
+        raise ReleaseValidationError("RPM build did not produce its exact selected packages")
     for query in ("scripts", "triggers"):
         observed = (
             run_step(
@@ -325,9 +371,9 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     expected = {str(identity.target / name) for name in selected} | {
         str(identity.command),
         str(identity.menu),
-        str(identity.dnf_plugin),
-        str(identity.dnf_configuration),
     }
+    if not enterprise:
+        expected.update((str(identity.dnf_plugin), str(identity.dnf_configuration)))
     if names != expected:
         raise ReleaseValidationError("RPM contains unexpected installation paths")
     archive = workspace / "payload.cpio"
@@ -500,8 +546,7 @@ def prepare(
     if inventory_digest(selected) != expected_sha256:
         raise ReleaseValidationError("Application differs from the explicitly inspected digest")
     facts = coordinates(app, package_name=package_name, package_revision=package_revision)
-    identity = package_identity(facts)
-    require_selection(app, identity, package_format)
+    identity = native_coordinates(app, package_format, facts)
     workspace.mkdir(mode=0o700)
     try:
         _write(
@@ -522,8 +567,38 @@ def prepare(
             identity.target
         ):
             raise ReleaseValidationError("Built package changed its desktop entry")
+        with package.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
         integration = {}
-        if package_format == "rpm":
+        if dnf4.selected(facts):
+            from tools.web_shell.delivery.linux_package_inspection import inspect_package
+
+            helper = dnf4.rpm_path(workspace, facts, dnf4.build.PACKAGE)
+            with helper.open("rb") as stream:
+                helper_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+            library = file_facts(
+                workspace / "SOURCES" / dnf4.build.LIBRARY.name, label="Built DNF4 library"
+            )
+            inspected = inspect_package(
+                app=app,
+                artifact=package,
+                workspace=workspace / "paired-inspection",
+                package_format="rpm",
+                expected_application_sha256=expected_sha256,
+                expected_package_sha256=digest,
+                package_name=package_name,
+                package_revision=package_revision,
+                dnf4_helper_artifact=helper,
+                expected_dnf4_helper_sha256=helper_sha256,
+                expected_dnf4_library_sha256=library.sha256,
+            )
+            integration = {
+                "dnf4_update_hook": True,
+                "dnf4_helper_package": str(helper),
+                "dnf4_helper_package_bytes": helper.stat().st_size,
+                **{key: value for key, value in inspected.items() if key.startswith("dnf4_")},
+            }
+        elif package_format == "rpm":
             built = file_facts(workspace / f"SOURCES/{identity.name}.so", label="Built DNF hook")
             unpacked = file_facts(
                 extracted / identity.dnf_plugin.relative_to("/"), label="Packaged DNF hook"
@@ -545,8 +620,6 @@ def prepare(
             ):
                 raise ReleaseValidationError("Built package changed its APT integration")
             integration["apt_hook_sha256"] = built.sha256
-        with package.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
         result = {
             "mode": "R&D",
             "release_qualified": False,
@@ -560,7 +633,7 @@ def prepare(
             "archive_payload_verified": True,
             "package_consumer_initialization_only": False,
             "apt_update_hook": package_format == "deb",
-            "dnf5_update_hook": package_format == "rpm",
+            "dnf5_update_hook": package_format == "rpm" and not dnf4.selected(facts),
             "release_admission_executed": False,
             **integration,
             **facts,

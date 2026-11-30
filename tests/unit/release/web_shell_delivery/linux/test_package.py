@@ -18,7 +18,9 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
 from tools.web_shell.delivery import linux_package_inspection as inspection
 from tools.web_shell.delivery import linux_repository as repository
+from tools.web_shell.delivery import linux_rpm_dnf4 as dnf4
 from tools.web_shell.delivery.linux_package_payload import copy_payload, inventory, inventory_digest
+from tools.web_shell.package_apt import build as apt_build
 
 
 class LinuxPackagePreparationTests(unittest.TestCase):
@@ -118,7 +120,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         self.digest = inventory_digest(self.original)
 
     def prepare(self):
-        with patch.object(package.sys, "platform", "linux"):
+        with (
+            patch.object(package.sys, "platform", "linux"),
+            patch.object(apt_build, "host_distribution", return_value="debian/13"),
+        ):
             return package.prepare(
                 app=self.app,
                 workspace=self.output,
@@ -127,8 +132,6 @@ class LinuxPackagePreparationTests(unittest.TestCase):
             )
 
     def fake_build(self, app, workspace, facts, selected):
-        from tools.web_shell.package_apt import build as apt_build
-
         extracted = workspace / "extracted"
         (extracted / "opt").mkdir(parents=True)
         copy_payload(app, extracted / package.TARGET.relative_to("/"), selected)
@@ -298,6 +301,44 @@ class LinuxPackagePreparationTests(unittest.TestCase):
                     )
                 self.assertEqual(path.read_bytes(), before)
 
+    def test_production_native_update_configuration_binds_the_observed_distro(self):
+        from branespace.app.runtime.inspection import linux_update_distribution
+        from branespace.app.runtime.inspection.application_updates import read_distribution
+        from tools.web_shell.delivery.linux_distribution import (
+            require_selection,
+            write_distribution,
+        )
+
+        self.assertEqual(
+            set(apt_build.APT_DISTRIBUTIONS), linux_update_distribution.DISTRIBUTIONS["apt"]
+        )
+        config = self.update_configuration() | {"channel": "production"}
+        identity = package.PackageCoordinates("branespace", "0.1.0rc1", 3)
+        for fmt, owner, scope in (("deb", "apt", "ubuntu/24.04"), ("rpm", "dnf", "centos/10")):
+            with (
+                self.subTest(scope=scope),
+                patch.object(
+                    linux_update_distribution, "host_distribution", return_value=scope
+                ) as current,
+            ):
+                value = write_distribution(self.app, config, identity=identity, package_format=fmt)
+                selected = read_distribution(self.app)
+                self.assertEqual(value["linux_distribution"], scope)
+                self.assertEqual(
+                    selected.index_url,
+                    f"{config['origin']}/downloads/updates/v1/preview/linux/{owner}/{scope}/arm64.json",
+                )
+                current.return_value = "ubuntu/26.04"
+                with self.assertRaises(ReleaseValidationError):
+                    require_selection(self.app, identity, fmt)
+                (self.app / "distribution.json").unlink()
+        with (
+            patch.object(linux_update_distribution, "host_distribution", return_value="ubuntu/99"),
+            self.assertRaises(ReleaseValidationError),
+        ):
+            write_distribution(self.app, config, identity=identity, package_format="deb")
+        self.assertFalse((self.app / "distribution.json").exists())
+
     def test_configured_package_refuses_other_revision_and_rnd_identity(self):
         self.configure_update()
         for selection in ({"package_name": "branespace", "package_revision": 4}, {}):
@@ -417,7 +458,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
     def test_normal_package_labels_are_derived_from_the_exact_selected_lock(self):
         facts = package.coordinates(self.app, package_name="branespace", package_revision=3)
         self.assertEqual(facts["package_coordinates"]["release_version"], "0.1.0rc1")
-        self.assertIn("Package: branespace\nVersion: 0.1.0~rc1-3\n", package.deb_control(facts))
+        control = package.deb_control(
+            {**facts, "apt_distribution": "debian/13"}, ("libapt-pkg7.0",)
+        )
+        self.assertIn("Package: branespace\nVersion: 0.1.0~rc1-3\n", control)
         self.assertIn("Name: branespace\nVersion: 0.1.0~rc1\nRelease: 3\n", package.rpm_spec(facts))
         self.assertIn(
             "/opt/branespace/bin/branespace", package.deb_postinst(package.package_identity(facts))
@@ -448,15 +492,59 @@ class LinuxPackagePreparationTests(unittest.TestCase):
             with patch.object(platform, "machine", return_value=machine):
                 self.select_native_architecture()
             self.assertIn(
-                f"Architecture: {expected}\n", package.deb_control(package.coordinates(self.app))
+                f"Architecture: {expected}\n",
+                package.deb_control(
+                    {**package.coordinates(self.app), "apt_distribution": "debian/13"},
+                    ("libapt-pkg7.0",),
+                ),
             )
         facts = package.coordinates(self.app)
         self.assertIn("glibc >= 2.41, systemd >= 257", package.rpm_spec(facts))
-        self.assertIn("libc6 (>= 2.41), systemd (>= 257)", package.deb_control(facts))
+        self.assertIn(
+            "libc6 (>= 2.41), systemd (>= 257)",
+            package.deb_control({**facts, "apt_distribution": "debian/13"}, ("libapt-pkg7.0",)),
+        )
         self.record["envelope"]["support_profile"]["operating_system"]["libc"]["family"] = "musl"
         self.write_record()
         with self.assertRaises(ReleaseValidationError):
             package.coordinates(self.app)
+
+    def test_apt_distribution_requires_its_native_abi_and_compatible_application(self):
+        for distro, version, loader, glibc, systemd, lower, upper in (
+            ("debian", "13", "libapt-pkg7.0", "2.41", 257, "3.0.3", "4~"),
+            ("ubuntu", "24.04", "libapt-pkg6.0t64", "2.39", 255, "2.8.4ubuntu0.1", "3~"),
+            ("ubuntu", "26.04", "libapt-pkg7.0", "2.43", 259, "3.2.1ubuntu0.1", "4~"),
+        ):
+            with (
+                self.subTest(distro=distro, version=version),
+                patch.object(
+                    platform,
+                    "freedesktop_os_release",
+                    return_value={"ID": distro, "VERSION_ID": version},
+                ),
+            ):
+                facts = {
+                    **package.coordinates(self.app),
+                    "glibc_minimum": glibc,
+                    "systemd_minimum": systemd,
+                }
+                apt_build.add_distribution(facts)
+                control = package.deb_control(facts, (loader + " (>= 1.0)",))
+                self.assertIn(f"X-Branespace-APT-Distribution: {distro}/{version}\n", control)
+                self.assertIn(f"apt (>= {lower}), apt (<< {upper})", control)
+                for requirements in ((), ("libapt-pkg9.0",), (loader, "libapt-pkg9.0")):
+                    with self.assertRaises(ReleaseValidationError):
+                        package.deb_control(facts, requirements)
+                for update in ({"systemd_minimum": systemd + 1}, {"glibc_minimum": "100.0"}):
+                    with self.assertRaises(ReleaseValidationError):
+                        apt_build.add_distribution({**facts, **update})
+        for release in (
+            {},
+            {"ID": "ubuntu", "VERSION_ID": "25.10"},
+            {"ID": "linuxmint", "VERSION_ID": "24.04", "ID_LIKE": "ubuntu"},
+        ):
+            with self.assertRaises(ReleaseValidationError):
+                apt_build.distribution_from_os_release(release)
 
     def test_rpm_update_does_not_reinitialize_the_held_consumer_registry(self):
         for argument, status in (("2", 0), ("0", 1), ("3", 1), ("", 1)):
@@ -470,6 +558,54 @@ class LinuxPackagePreparationTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual(result.stdout + result.stderr, "")
+
+    def test_enterprise_spec_separates_the_exact_isa_and_five_helper_files(self):
+        for machine, isa in (("arm64", "aarch-64"), ("x86_64", "x86-64")):
+            facts = package.coordinates(self.app, package_name="branespace", package_revision=1)
+            facts.update(architecture=machine, dnf_distribution="centos/10")
+            spec = package.rpm_spec(facts, ("librpm.so.10()(64bit)",))
+            main, helper = spec.split("%package -n branespace-dnf4-transaction\n")
+            self.assertIn(f"Requires: branespace-dnf4-transaction({isa}) = 0.1.0~rc1-1\n", main)
+            self.assertNotIn("dnf5", spec)
+            self.assertNotIn("librpm.so.10", main)
+            self.assertIn("Requires: librpm.so.10()(64bit)\n", helper)
+            app_files, helper_files = helper.split("%files\n", 1)[1].split(
+                "%files -n branespace-dnf4-transaction\n"
+            )
+            self.assertEqual(
+                set(app_files.split()),
+                {
+                    "%defattr(-,root,root,-)",
+                    "/opt/branespace",
+                    "/usr/bin/branespace",
+                    "/usr/share/applications/branespace.desktop",
+                },
+            )
+            self.assertEqual(
+                set(helper_files.split()), {"%defattr(0644,root,root,-)", *map(str, dnf4.MEMBERS)}
+            )
+            self.assertEqual(len(dnf4.MEMBERS), 5)
+        with patch.object(
+            platform, "freedesktop_os_release", return_value={"ID": "centos", "VERSION_ID": "10"}
+        ):
+            facts = package.coordinates(self.app, package_name="branespace", package_revision=1)
+            with self.assertRaisesRegex(ReleaseValidationError, "requirement exceeds"):
+                dnf4.select_distribution(facts)
+            facts["glibc_minimum"] = "2.39"
+            dnf4.select_distribution(facts)
+            self.assertEqual(facts["dnf_distribution"], "centos/10")
+            with self.assertRaisesRegex(ReleaseValidationError, "branespace package"):
+                dnf4.select_distribution(package.coordinates(self.app))
+        for distro, release in (("centos", "9"), ("rhel", "10.1")):
+            with (
+                patch.object(
+                    platform,
+                    "freedesktop_os_release",
+                    return_value={"ID": distro, "VERSION_ID": release},
+                ),
+                self.assertRaisesRegex(ReleaseValidationError, "centos/10"),
+            ):
+                dnf4.select_distribution({})
 
     def test_mismatched_release_and_inconsistent_architecture_refused(self):
         self.write("desktop.json", b"{}")
@@ -503,6 +639,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         "explicit disposable unprivileged native DEB build only",
     )
     def test_native_deb_includes_exact_hook_and_dependencies(self):
+        selected = apt_build.APT_DISTRIBUTIONS[apt_build.host_distribution()]
+        profile = self.record["envelope"]["support_profile"]
+        profile["operating_system"]["libc"]["minimum"] = selected.glibc
+        profile["service"]["minimum"] = selected.systemd
         self.select_native_architecture()
         for package_name, revision in (("branespace-rd", None), ("branespace", 2)):
             with self.subTest(package=package_name):
@@ -537,6 +677,8 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         )
         inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
         self.assertTrue(result["apt_update_hook"])
+        self.assertEqual(inspected["apt_distribution"], apt_build.host_distribution())
+        self.assertEqual(result["apt_distribution"], inspected["apt_distribution"])
         self.assertEqual(inspected["apt_hook_sha256"], result["apt_hook_sha256"])
         self.assertTrue(
             any(row.startswith("libapt-pkg") for row in inspected["apt_native_requirements"])
@@ -571,7 +713,8 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"
         and sys.platform == "linux"
         and os.getuid() != 0
-        and Path("/usr/bin/rpmbuild").is_file(),
+        and Path("/usr/bin/rpmbuild").is_file()
+        and Path("/usr/bin/dnf5").is_file(),
         "explicit disposable unprivileged native RPM build only",
     )
     def test_native_rpm_includes_exact_installed_dnf_hook(self):
@@ -579,6 +722,150 @@ class LinuxPackagePreparationTests(unittest.TestCase):
         for package_name, revision in (("branespace-rd", None), ("branespace", 2)):
             with self.subTest(package=package_name):
                 self._native_rpm_package(package_name, revision)
+
+    @unittest.skipUnless(
+        os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"
+        and sys.platform == "linux"
+        and os.getuid() != 0
+        and Path("/usr/bin/rpmbuild").is_file()
+        and platform.freedesktop_os_release().get("ID") in {"centos", "rhel"},
+        "explicit disposable unprivileged native EL10 build only",
+    )
+    def test_native_el10_inspects_both_rpms_and_refuses_substitutions(self):
+        from tools.web_shell.delivery.linux_distribution import write_distribution
+
+        def stamp(revision, channel="production"):
+            configuration = {**self.update_configuration(), "channel": channel}
+            write_distribution(
+                self.app,
+                configuration,
+                identity=package.PackageCoordinates("branespace", "0.1.0rc1", revision),
+                package_format="rpm",
+            )
+
+        profile = self.record["envelope"]["support_profile"]
+        profile["operating_system"]["libc"]["minimum"] = "2.39"
+        profile["service"]["minimum"] = 257
+        self.select_native_architecture()
+        stamp(1, channel="staging")
+        with self.assertRaisesRegex(ReleaseValidationError, "centos/10 update feed"):
+            package.prepare(
+                app=self.app,
+                workspace=self.root / "wrong-feed",
+                expected_sha256=inventory_digest(inventory(self.app)),
+                package_format="rpm",
+                package_name="branespace",
+                package_revision=1,
+            )
+        (self.app / "distribution.json").unlink()
+        pairs = []
+        for revision in (1, 2):
+            stamp(revision)
+            digest = inventory_digest(inventory(self.app))
+            result = package.prepare(
+                app=self.app,
+                workspace=self.root / f"build-{revision}",
+                expected_sha256=digest,
+                package_format="rpm",
+                package_name="branespace",
+                package_revision=revision,
+            )
+            pairs.append(result)
+            self.assertEqual(set(result["dnf4_helper_member_sha256"]), set(map(str, dnf4.MEMBERS)))
+            self.assertTrue(result["dnf4_update_hook"])
+            self.assertFalse(result["dnf5_update_hook"])
+            (self.app / "distribution.json").unlink()
+        stamp(1)
+        first, second = pairs
+        arguments = dict(
+            app=self.app,
+            artifact=Path(first["package"]),
+            package_format="rpm",
+            package_name="branespace",
+            package_revision=1,
+            expected_application_sha256=first["application_sha256"],
+            expected_package_sha256=first["package_sha256"],
+            dnf4_helper_artifact=Path(first["dnf4_helper_package"]),
+            expected_dnf4_helper_sha256=first["dnf4_helper_package_sha256"],
+            expected_dnf4_library_sha256=first["dnf4_library_sha256"],
+        )
+        observed = inspection.inspect_package(
+            workspace=self.root / "publisher-inspection", **arguments
+        )
+        self.assertEqual(observed["dnf4_helper_member_sha256"], first["dnf4_helper_member_sha256"])
+        for label, replacement in (
+            ("unpaired", {"dnf4_helper_artifact": None}),
+            ("changed-helper", {"expected_dnf4_helper_sha256": "0" * 64}),
+            ("changed-elf", {"expected_dnf4_library_sha256": "0" * 64}),
+            ("foreign-hook", {"expected_dnf_plugin_sha256": "0" * 64}),
+            (
+                "wrong-role",
+                {
+                    "dnf4_helper_artifact": Path(first["package"]),
+                    "expected_dnf4_helper_sha256": first["package_sha256"],
+                },
+            ),
+            (
+                "wrong-revision",
+                {
+                    "dnf4_helper_artifact": Path(second["dnf4_helper_package"]),
+                    "expected_dnf4_helper_sha256": second["dnf4_helper_package_sha256"],
+                    "expected_dnf4_library_sha256": second["dnf4_library_sha256"],
+                },
+            ),
+        ):
+            with self.subTest(label=label), self.assertRaises(ReleaseValidationError):
+                inspection.inspect_package(
+                    workspace=self.root / label, **{**arguments, **replacement}
+                )
+        build = self.root / "build-1"
+        spec = (build / "SPECS/branespace.spec").read_text()
+        cache = build / "SOURCES" / dnf4.CACHES[1].name
+        for label, changed_spec, expected_error in (
+            (
+                "helper-script",
+                spec + f"\n%post -n {dnf4.build.PACKAGE}\n:\n",
+                "installation behavior",
+            ),
+            ("different-bytecode", spec, "file bytes differ"),
+        ):
+            altered = self.root / label
+            altered.mkdir(mode=0o700)
+            if label == "different-bytecode":
+                # Keep the original PEP 552 magic/flags/source hash. Matching the full
+                # independently generated cache must still detect a changed body.
+                original = cache.read_bytes()
+                cache.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+            changed = altered / "changed.spec"
+            changed.write_text(changed_spec)
+            package.run_step(
+                [
+                    "/usr/bin/rpmbuild",
+                    "-bb",
+                    "--define",
+                    f"_topdir {build}",
+                    "--define",
+                    f"_rpmdir {altered}/RPMS",
+                    str(changed),
+                ],
+                workspace=altered,
+                label="repack-fixture",
+            )
+            helper = dnf4.rpm_path(altered, first, dnf4.build.PACKAGE)
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ReleaseValidationError, expected_error),
+            ):
+                inspection.inspect_package(
+                    workspace=altered / "independent",
+                    **{
+                        **arguments,
+                        "dnf4_helper_artifact": helper,
+                        "expected_dnf4_helper_sha256": hashlib.sha256(
+                            helper.read_bytes()
+                        ).hexdigest(),
+                    },
+                )
 
     def _native_rpm_package(self, package_name, revision):
 
@@ -703,6 +990,10 @@ class LinuxPackagePreparationTests(unittest.TestCase):
             )
             self.assertIn(
                 f"Package: branespace\nVersion: {identity.deb_version}\n", index.read_text()
+            )
+            self.assertIn(
+                f"X-Branespace-APT-Distribution: {apt_build.host_distribution()}\n",
+                index.read_text(),
             )
         else:
             self.assertNotEqual(packaged["sha256"], arguments["expected_package_sha256"])

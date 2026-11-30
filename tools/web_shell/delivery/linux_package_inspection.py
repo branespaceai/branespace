@@ -22,12 +22,12 @@ from typing import BinaryIO
 from branespace.app.runtime.desktop.files import directory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
+from tools.web_shell.delivery import linux_rpm_dnf4 as dnf4
 from tools.web_shell.delivery.linux_coordinates import (
     RND_COORDINATES,
     PackageCoordinates,
     package_identity,
 )
-from tools.web_shell.delivery.linux_distribution import require_selection
 from tools.web_shell.delivery.linux_package_payload import MAX_BYTES, inventory, inventory_digest
 from tools.web_shell.linux.native import inspect_elf
 from tools.web_shell.native.commands import run_step
@@ -256,13 +256,14 @@ def payload_selection(
     identity: PackageCoordinates = RND_COORDINATES,
     expected_dnf_plugin_sha256: str | None = None,
     expected_apt_hook_sha256: str | None = None,
+    dnf4_application: bool = False,
 ) -> dict:
     digest = expected_apt_hook_sha256 if debian else expected_dnf_plugin_sha256
     foreign = expected_dnf_plugin_sha256 if debian else expected_apt_hook_sha256
     if (
         foreign is not None
-        or not isinstance(digest, str)
-        or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+        or (dnf4_application and (debian or digest is not None or identity.name != "branespace"))
+        or (not dnf4_application and not _digest(digest))
     ):
         _reject("Select the exact built native hook digest for this package format only")
     result = {
@@ -301,7 +302,7 @@ def payload_selection(
         result[str(identity.apt_configuration.relative_to("/"))] = _bytes_record(
             apt_build.configuration(identity.name).encode()
         )
-    else:
+    elif not dnf4_application:
         result[str(identity.dnf_plugin.relative_to("/"))] = {
             "sha256": expected_dnf_plugin_sha256,
             "maximum_size": dnf_build.MAX_PLUGIN_BYTES,
@@ -311,6 +312,10 @@ def payload_selection(
             dnf_build.configuration(identity.name).encode()
         )
     return result
+
+
+def _digest(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
 def _capture(source: Path, target: Path, expected_sha256: str) -> None:
@@ -423,9 +428,16 @@ def _rpm_files(stream: BinaryIO, expected: dict) -> None:
 
 
 def _rpm_header(
-    artifact: Path, workspace: Path, facts: dict, expected: dict, native_requires: tuple[str, ...]
+    artifact: Path,
+    workspace: Path,
+    facts: dict,
+    expected: dict,
+    native_requires: tuple[str, ...],
+    *,
+    helper: bool = False,
 ) -> None:
     identity = package_identity(facts)
+    name = dnf4.build.PACKAGE if helper else identity.name
 
     def query(option: str, label: str) -> str:
         return (
@@ -448,12 +460,11 @@ def _rpm_header(
         workspace=workspace,
         label="rpm-identity",
     ).decode()
-    if (
-        observed_identity
-        != f"{identity.name}\n0\n{identity.native_version}\n{identity.rpm_release}\n{arch}"
-    ):
+    if observed_identity != f"{name}\n0\n{identity.native_version}\n{identity.rpm_release}\n{arch}":
         _reject("Native RPM package coordinates differ")
-    if query("--scripts", "rpm-scripts") != package.rpm_scripts(identity).strip():
+    if query("--scripts", "rpm-scripts") != (
+        "" if helper else package.rpm_scripts(identity).strip()
+    ):
         _reject("Native RPM contains unadmitted installation behavior")
     for field in (
         "triggers",
@@ -475,8 +486,8 @@ def _rpm_header(
         _reject("Native RPM installation paths are relocatable")
     isa = {"aarch64": "aarch-64", "x86_64": "x86-64"}[arch]
     if set(query("--provides", "rpm-provides").splitlines()) != {
-        f"{identity.name} = {identity.native_version}-{identity.rpm_release}",
-        f"{identity.name}({isa}) = {identity.native_version}-{identity.rpm_release}",
+        f"{name} = {identity.native_version}-{identity.rpm_release}",
+        f"{name}({isa}) = {identity.native_version}-{identity.rpm_release}",
     }:
         _reject("Native RPM exports unadmitted package identities")
     rows = _spool(
@@ -493,15 +504,64 @@ def _rpm_header(
     )
     with rows.open("rb") as stream:
         _rpm_files(stream, expected)
-    wanted = {
-        entry
-        for line in package.rpm_spec(facts, native_requires).splitlines()
-        if line.startswith("Requires: ")
-        for entry in line.removeprefix("Requires: ").split(", ")
-    }
+    wanted = (
+        set(dnf4.helper_requirements(native_requires))
+        if helper
+        else {
+            entry
+            for line in package.rpm_spec(facts, native_requires)
+            .split("%description", 1)[0]
+            .splitlines()
+            if line.startswith("Requires: ")
+            for entry in line.removeprefix("Requires: ").split(", ")
+        }
+    )
     required = set(query("--requires", "rpm-requires").splitlines())
     if {row for row in required if not row.startswith("rpmlib(")} != wanted:
         _reject("Native RPM dependencies differ")
+
+
+def inspect_dnf4_helper(
+    artifact: Path, workspace: Path, facts: dict, *, package_sha256: str, library_sha256: str
+) -> dict:
+    """Check the separately selected companion against the app's exact version, release and ISA."""
+    if not dnf4.selected(facts) or not _digest(package_sha256) or not _digest(library_sha256):
+        _reject("Select both exact enterprise helper digests")
+    workspace.mkdir(mode=0o700)
+    captured = workspace / "helper.rpm"
+    _capture(artifact, captured, package_sha256)
+    derived = workspace / "derived"
+    derived.mkdir(mode=0o700)
+    dnf4.write_module_files(derived, workspace=workspace)
+    expected = {
+        str(path.relative_to("/")): _bytes_record((derived / path.name).read_bytes())
+        for path in (dnf4.build.PLUGIN, *dnf4.CACHES)
+    }
+    library = str(dnf4.build.LIBRARY.relative_to("/"))
+    expected[library] = {
+        "sha256": library_sha256,
+        "maximum_size": dnf_build.MAX_PLUGIN_BYTES,
+        "mode": 0o644,
+    }
+    data = _payload(["/usr/bin/rpm2cpio", str(captured)], workspace, "rpm-data", expected)
+    native = workspace / dnf4.build.LIBRARY.name
+    with data.open("rb") as stream, native.open("xb") as output:
+        native.chmod(0o600)
+        inspect_cpio(stream, expected, capture=(library, output))
+    inspect_elf(
+        native,
+        workspace=workspace,
+        label="dnf4-library",
+        expected_machine={"arm64": 183, "x86_64": 62}[facts["architecture"]],
+    )
+    requirements = dnf_build.rpm_requirements(native, workspace=workspace)
+    _rpm_header(captured, workspace, facts, expected, requirements, helper=True)
+    return {
+        "dnf4_helper_package_sha256": package_sha256,
+        "dnf4_library_sha256": library_sha256,
+        "dnf4_helper_member_sha256": {"/" + name: row["sha256"] for name, row in expected.items()},
+        "dnf4_helper_dependency": dnf4.dependency(facts),
+    }
 
 
 def _debian_checksums(checksums: dict[str, str]) -> bytes:
@@ -522,6 +582,9 @@ def inspect_package(
     expected_package_sha256: str,
     expected_dnf_plugin_sha256: str | None = None,
     expected_apt_hook_sha256: str | None = None,
+    dnf4_helper_artifact: Path | None = None,
+    expected_dnf4_helper_sha256: str | None = None,
+    expected_dnf4_library_sha256: str | None = None,
     package_name: str = "branespace-rd",
     package_revision: int | None = None,
 ) -> dict:
@@ -545,8 +608,24 @@ def inspect_package(
     if inventory_digest(selected) != expected_application_sha256:
         _reject("Application differs from the selected inventory")
     facts = package.coordinates(app, package_name=package_name, package_revision=package_revision)
-    identity = package_identity(facts)
-    require_selection(app, identity, package_format)
+    identity = package.native_coordinates(app, package_format, facts)
+    enterprise = dnf4.selected(facts)
+    if enterprise:
+        if (
+            dnf4_helper_artifact is None
+            or not _digest(expected_dnf4_helper_sha256)
+            or not _digest(expected_dnf4_library_sha256)
+        ):
+            _reject("The enterprise RPM requires the exact companion artifact and digests")
+    elif any(
+        value is not None
+        for value in (
+            dnf4_helper_artifact,
+            expected_dnf4_helper_sha256,
+            expected_dnf4_library_sha256,
+        )
+    ):
+        _reject("The DNF4 helper belongs only to an enterprise RPM")
     workspace.mkdir(mode=0o700)
     captured = workspace / ("application." + package_format)
     try:
@@ -557,7 +636,9 @@ def inspect_package(
             identity=identity,
             expected_dnf_plugin_sha256=expected_dnf_plugin_sha256,
             expected_apt_hook_sha256=expected_apt_hook_sha256,
+            dnf4_application=enterprise,
         )
+        integration = {}
         if package_format == "deb":
             data = _payload(
                 ["/usr/bin/dpkg-deb", "--fsys-tarfile", str(captured)],
@@ -595,6 +676,22 @@ def inspect_package(
             )
             with control.open("rb") as stream:
                 inspect_tar(stream, metadata)
+            integration = {
+                "apt_hook_sha256": expected_apt_hook_sha256,
+                "apt_native_requirements": list(requirements),
+            }
+        elif enterprise:
+            data = _payload(["/usr/bin/rpm2cpio", str(captured)], workspace, "rpm-data", expected)
+            with data.open("rb") as stream:
+                inspect_cpio(stream, expected)
+            _rpm_header(captured, workspace, facts, expected, ())
+            integration = inspect_dnf4_helper(
+                dnf4_helper_artifact,
+                workspace / "dnf4-helper",
+                facts,
+                package_sha256=expected_dnf4_helper_sha256,
+                library_sha256=expected_dnf4_library_sha256,
+            )
         else:
             data = _payload(["/usr/bin/rpm2cpio", str(captured)], workspace, "rpm-data", expected)
             plugin = workspace / "dnf-plugin"
@@ -605,6 +702,7 @@ def inspect_package(
                 )
             requirements = dnf_build.rpm_requirements(plugin, workspace=workspace)
             _rpm_header(captured, workspace, facts, expected, requirements)
+            integration = {"dnf_plugin_sha256": expected_dnf_plugin_sha256}
         if inventory(app) != selected:
             _reject("Selected application changed during package inspection")
         result = {
@@ -614,14 +712,7 @@ def inspect_package(
             "archive_payload_verified": True,
             "release_admission_executed": False,
             "publication_eligible": False,
-            **(
-                {"dnf_plugin_sha256": expected_dnf_plugin_sha256}
-                if package_format == "rpm"
-                else {
-                    "apt_hook_sha256": expected_apt_hook_sha256,
-                    "apt_native_requirements": list(requirements),
-                }
-            ),
+            **integration,
             **facts,
         }
         (workspace / "inspection.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -647,8 +738,11 @@ def main() -> int:
     parser.add_argument("--expected-application-sha256", required=True)
     parser.add_argument("--expected-package-sha256", required=True)
     parser.add_argument(
-        "--expected-dnf-plugin-sha256", help="Required for RPM: exact built native DNF hook"
+        "--expected-dnf-plugin-sha256", help="Exact built DNF5 hook for a Fedora RPM"
     )
+    parser.add_argument("--dnf4-helper-artifact", type=Path)
+    parser.add_argument("--expected-dnf4-helper-sha256")
+    parser.add_argument("--expected-dnf4-library-sha256")
     parser.add_argument(
         "--expected-apt-hook-sha256", help="Required for DEB: exact built native APT hook"
     )

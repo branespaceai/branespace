@@ -116,6 +116,9 @@ std::map<std::string, Entry> entries(Rpm &rpm, const RpmStageRequest &request, c
     require(index == -1 && result.contains(installed.string()) &&
         S_ISDIR(result.at(installed.string()).mode), "Package application directory is missing");
     require(result.contains(plugin) == result.contains(configuration), "Package DNF integration is incomplete");
+    if (request.separate_manager)
+        require(!result.contains(plugin) && result.contains(command) && result.contains(menu),
+            "DNF4 application must contain its entrypoints and no embedded package-manager hook");
     for (const auto &[path, entry] : result) {
         if (!entry.application || path == installed) continue;
         auto parent = result.find(fs::path(path).parent_path().string());
@@ -235,7 +238,7 @@ void verify_retained_rpm(const RpmStageRequest &request, const fs::path &workspa
     capture_package(original.package, original.sha256, -1);
 }
 
-void verify_rpm_removal(const std::string &name) {
+void verify_rpm_removal(const std::string &name, bool separate_manager) {
     require(getuid() == 0 && geteuid() == 0 && (name == "branespace-rd" || name == "branespace"),
         "RPM removal verification requires its installation owner");
     Rpm rpm;
@@ -245,9 +248,12 @@ void verify_rpm_removal(const std::string &name) {
     rpm.installed = rpmtsInitIterator(rpm.transaction, RPMDBI_NAME, name.c_str(), name.size());
     require(!rpm.installed || !rpmdbNextIterator(rpm.installed),
         "Branespace is still present in the installed RPM database");
-    for (const auto &path : {
+    const std::vector<fs::path> paths = separate_manager ? std::vector<fs::path>{
+        fs::path("/usr/bin") / name,
+        fs::path("/usr/share/applications") / (name + ".desktop")} : std::vector<fs::path>{
         fs::path("/usr/lib64/libdnf5/plugins") / (name + ".so"),
-        fs::path("/etc/dnf/libdnf5-plugins") / (name + ".conf")}) {
+        fs::path("/etc/dnf/libdnf5-plugins") / (name + ".conf")};
+    for (const auto &path : paths) {
         ancestry(path.parent_path());
         struct stat value{};
         require(lstat(path.c_str(), &value) == -1 && errno == ENOENT,
@@ -257,7 +263,7 @@ void verify_rpm_removal(const std::string &name) {
 
 void verify_rpm_installation(const RpmStageRequest &request, const RpmStageResult &staged) {
     const auto &name = request.name;
-    require(getuid() == 0 && geteuid() == 0 && staged.dnf_integration &&
+    require(getuid() == 0 && geteuid() == 0 && (request.separate_manager != staged.dnf_integration) &&
         (name == "branespace-rd" || name == "branespace"), "DNF integration verification requires its installation owner");
     Rpm rpm;
     rpm.transaction = rpmtsCreate();
@@ -270,9 +276,18 @@ void verify_rpm_installation(const RpmStageRequest &request, const RpmStageResul
         headerGetNumber(header, RPMTAG_EPOCH) == request.epoch && !rpmdbNextIterator(rpm.installed),
         "Installed RPM identity differs from the selected Branespace package");
     ancestry(staged.application.parent_path());
-    for (const auto &[source, target] : std::vector<std::pair<fs::path, fs::path>>{
+    std::vector<std::pair<fs::path, fs::path>> installed_files;
+    if (request.separate_manager) {
+        const fs::path command = fs::path("/usr/bin") / name;
+        ancestry(command.parent_path());
+        require(fs::read_symlink(command) == fs::path("/opt") / name / "bin/branespace",
+            "Installed command differs from the selected Branespace launcher");
+        installed_files.emplace_back(staged.application.parent_path() / "desktop-entry",
+            fs::path("/usr/share/applications") / (name + ".desktop"));
+    } else installed_files = {
         {staged.application.parent_path() / "dnf-plugin", fs::path("/usr/lib64/libdnf5/plugins") / (name + ".so")},
-        {staged.application.parent_path() / "dnf-configuration", fs::path("/etc/dnf/libdnf5-plugins") / (name + ".conf")}}) {
+        {staged.application.parent_path() / "dnf-configuration", fs::path("/etc/dnf/libdnf5-plugins") / (name + ".conf")}};
+    for (const auto &[source, target] : installed_files) {
         ancestry(target.parent_path());
         Descriptor left(open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
         Descriptor right(open(target.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));

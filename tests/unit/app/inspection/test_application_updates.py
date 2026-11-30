@@ -280,6 +280,71 @@ class UpdateSelectionTests(unittest.TestCase):
                         offered,
                     )
 
+    def test_scoped_linux_offer_requires_exact_distro_index_owner_and_content_path(self):
+        host = RuntimeHost(
+            "linux", "6.1.0", "arm64", "CPython", "3.14.0", "glibc", "2.39", None, 255
+        )
+        choices = (("apt", "ubuntu/24.04", "pool", "deb"), ("dnf", "centos/10", "packages", "rpm"))
+        for owner, scope, directory, suffix in choices:
+            selected = updates.replace(
+                self.distribution,
+                channel="production",
+                platform="linux",
+                installation_owner=owner,
+                linux_distribution=scope,
+            )
+            candidate = release()
+            candidate.update(installation_owner=owner, package_version="1.1.0-1")
+            profile = candidate["support_profile"]
+            profile["operating_system"] = {
+                "name": "linux",
+                "versions": {"minimum": "5.4", "maximum_exclusive": "7.0"},
+                "libc": {"family": "glibc", "minimum": "2.28"},
+            }
+            profile["browser"]["name"] = "chrome"
+            profile["service"] = {"manager": "systemd", "scope": "user-login", "minimum": 252}
+            path = (
+                f"/downloads/linux/production/{owner}/{scope}/arm64/{directory}/{'b' * 64}.{suffix}"
+            )
+            candidate["delivery"]["path"] = path
+            fields = {"channel": "production", "platform": "linux", "linux_distribution": scope}
+            with self.subTest(scope=scope):
+                self.assertEqual(
+                    updates.select_candidate(index(candidate, **fields), selected, host), candidate
+                )
+                for invalid in (
+                    path.replace(scope, "ubuntu/26.04"),
+                    path.replace("b" * 64, "c" * 64),
+                    path.replace("/arm64/", "/x86_64/"),
+                    path.replace("production", "staging"),
+                ):
+                    candidate["delivery"]["path"] = invalid
+                    with self.assertRaises(updates.UpdateCheckError):
+                        updates.select_candidate(index(candidate, **fields), selected, host)
+                candidate["delivery"]["path"] = path
+                with self.assertRaises(updates.UpdateCheckError):
+                    updates.select_candidate(
+                        index(candidate, **(fields | {"linux_distribution": "ubuntu/26.04"})),
+                        selected,
+                        host,
+                    )
+                legacy_fields = {"channel": "production", "platform": "linux"}
+                for target in (selected, updates.replace(selected, linux_distribution=None)):
+                    with self.assertRaises(updates.UpdateCheckError):
+                        updates.select_candidate(index(candidate, **legacy_fields), target, host)
+                wrong_owner = "dnf" if owner == "apt" else "apt"
+                candidate["installation_owner"] = wrong_owner
+                with self.assertRaises(updates.UpdateCheckError):
+                    updates.select_candidate(index(candidate, **fields), selected, host)
+                with patch.object(
+                    updates.linux_update_distribution, "host_distribution", return_value=scope
+                ):
+                    self.assertTrue(selected.matches_host(host))
+                with patch.object(
+                    updates.linux_update_distribution, "host_distribution", return_value="debian/13"
+                ):
+                    self.assertFalse(selected.matches_host(host))
+
     def test_windows_server_offer_does_not_match_client_or_another_architecture(self):
         distribution = updates.replace(
             self.distribution,

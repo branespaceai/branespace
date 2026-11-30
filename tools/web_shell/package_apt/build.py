@@ -1,9 +1,13 @@
 """Build the native APT integration without installing or executing it."""
 
+import platform
 import re
 import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.web_shell.runtime_support import version
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.linux.native import private_directory
 from tools.web_shell.native.commands import run_step
@@ -11,6 +15,60 @@ from tools.web_shell.native.commands import run_step
 HOOK = Path("/usr/libexec/branespace-rd-apt")
 CONFIGURATION = Path("/etc/apt/apt.conf.d/60branespace-rd")
 MAX_HOOK_BYTES = 16 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class AptDistribution:
+    loader_package: str
+    apt_minimum: str
+    apt_next_major: str
+    glibc: str
+    systemd: int
+
+
+APT_DISTRIBUTIONS = {
+    "debian/13": AptDistribution("libapt-pkg7.0", "3.0.3", "4~", "2.41", 257),
+    "ubuntu/24.04": AptDistribution("libapt-pkg6.0t64", "2.8.4ubuntu0.1", "3~", "2.39", 255),
+    "ubuntu/26.04": AptDistribution("libapt-pkg7.0", "3.2.1ubuntu0.1", "4~", "2.43", 259),
+}
+
+
+def distribution_from_os_release(os_release: Mapping[str, str]) -> str:
+    distribution = f"{os_release.get('ID', '')}/{os_release.get('VERSION_ID', '')}"
+    if distribution not in APT_DISTRIBUTIONS:
+        raise ReleaseValidationError("The native APT distribution or release is unsupported")
+    return distribution
+
+
+def host_distribution() -> str:
+    try:
+        return distribution_from_os_release(platform.freedesktop_os_release())
+    except OSError as error:
+        raise ReleaseValidationError("The native APT distribution is unavailable") from error
+
+
+def add_distribution(facts: dict) -> None:
+    """Preserve the authenticated application minima and reject an incompatible target."""
+    distribution = host_distribution()
+    selected = APT_DISTRIBUTIONS[distribution]
+    if (
+        version(facts["glibc_minimum"]) > version(selected.glibc)
+        or facts["systemd_minimum"] > selected.systemd
+    ):
+        raise ReleaseValidationError(
+            f"The selected application's glibc or systemd requirement exceeds {distribution}"
+        )
+    facts["apt_distribution"] = distribution
+
+
+def manager_requirements(distribution: str, native_requires: tuple[str, ...]) -> tuple[str, str]:
+    selected = APT_DISTRIBUTIONS.get(distribution)
+    loader_packages = [
+        row.partition(" ")[0] for row in native_requires if row.startswith("libapt-pkg")
+    ]
+    if selected is None or loader_packages != [selected.loader_package]:
+        raise ReleaseValidationError("The selected distribution and native APT hook ABI differ")
+    return f"apt (>= {selected.apt_minimum})", f"apt (<< {selected.apt_next_major})"
 
 
 def validate_requirements(rows: tuple[str, ...]) -> tuple[str, ...]:
@@ -96,6 +154,7 @@ def build_hook(destination: Path, *, workspace: Path, package_name="branespace-r
             "-Wl,-z,relro,-z,now",
             "-Wl,--as-needed",
             f'-DBRANE_PACKAGE_NAME="{package_name}"',
+            f'-DBRANE_APT_DISTRIBUTION="{host_distribution()}"',
             *(
                 str(sources / name)
                 for name in (
