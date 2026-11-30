@@ -567,13 +567,13 @@ class PluginBoundaryReleaseWrapperTests(unittest.TestCase):
         public_text = Path("/private/tmp/public-text-link-filter")
         spatial = Path("/private/tmp/spatial-local-lexical")
 
-        def canonical(path: Path, *, label: str) -> Path:
+        def canonical(path: Path, *, role: str) -> Path:
             expected = {
-                "public-text link-filter": public_text,
-                "spatial local-lexical": spatial,
+                "public_text_link_filter": public_text,
+                "spatial_local_lexical": spatial,
             }
-            self.assertEqual(Path(path), expected[label])
-            return expected[label]
+            self.assertEqual(Path(path), expected[role])
+            return expected[role]
 
         with (
             patch.dict(
