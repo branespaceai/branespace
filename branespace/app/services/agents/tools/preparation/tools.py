@@ -719,6 +719,8 @@ def resolve_model_tool_contract_compatibility(
     model_id: str,
     contract_id: str,
     session=None,
+    detached=False,
+    reviewed_scope=None,
 ):
     matches = [
         (owner, item)
@@ -732,6 +734,16 @@ def resolve_model_tool_contract_compatibility(
             reviewed_model_compatibility,
         )
 
+        if detached:
+            from branespace.app.services.agents.tools.native.model_checks import (
+                model_check_route,
+                model_compatibility_from_scope,
+            )
+
+            if reviewed_scope is None:
+                raise AgentToolContractValidationError("model_tool_compatibility_unavailable")
+            route = model_check_route(runtime, provider_id, contract_id)
+            return model_compatibility_from_scope(route, model_id, reviewed_scope)
         return reviewed_model_compatibility(
             runtime, provider_id, model_id, contract_id, session=session
         )

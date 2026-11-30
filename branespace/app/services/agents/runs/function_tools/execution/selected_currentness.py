@@ -662,6 +662,7 @@ class SelectedFunctionToolCurrentness:
                             context=context_request if boundary == 1 else None,
                             public_catalogs=() if public is None else public.selectors,
                             fresh_authority=provider_entry or not pure_context,
+                            reviewed_model_scope=profile.agent.model.reviewed_scope,
                             settings_plugin_ids=()
                             if memory_request is None
                             else memory_request.settings_plugin_ids,

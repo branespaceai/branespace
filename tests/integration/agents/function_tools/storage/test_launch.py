@@ -422,6 +422,119 @@ class SelectedLaunchContract(
         self.assertEqual(self.source.requests(), [])
 
 
+class SQLiteReviewedModelLaunchTests(SelectedWorkerFixture, unittest.TestCase):
+    connection_model = True
+    consume = SelectedLaunchContract.consume
+    reopen = test_profile.SQLiteProfileTests.reopen
+
+    def setUp(self):
+        original = fixture.declare_model_connection
+
+        def staged(root):
+            original(root)
+            source = root / fixture.MODEL_PLUGIN / "runtime.py"
+            lines = source.read_text().splitlines(keepends=True)
+            for index, line in enumerate(lines):
+                if "context.declare_model_tool_contract_compatibility(" in line:
+                    lines[index - 1] = "    for reference in ():\n"
+            text = (
+                "".join(lines)
+                .replace(
+                    "def prepare(request, context):",
+                    "def prepare(request, context):\n"
+                    f"    context.require_default_connection({fixture.CONNECTION_TYPE!r})",
+                )
+                .replace(
+                    "def handle(request, context):",
+                    "def handle(request, context):\n"
+                    "    if request.command_name == 'native_tool.compatibility.check':\n"
+                    "        context.consume_prepared_model_request(request.payload)\n"
+                    "        return {'schema_version':1, 'response_kind':'tool_proposal',"
+                    "'proposal':{'tool_alias':'tool_0001', 'arguments_json':'{\"value\":\"confirmed\"}'}}",
+                )
+            )
+            source.write_text(text)
+
+        from tests.integration.models.context.agent_fixture import setup_context_worker
+
+        with patch.object(fixture, "declare_model_connection", staged):
+            setup_context_worker(self, test_profile.SQLiteProfileTests.setUp)
+
+    def catalog(self):
+        from uuid import uuid4
+
+        from branespace.app.services.agents.tools.native.compatibility_checks import (
+            check_native_tool_compatibility,
+        )
+        from branespace.app.services.agents.tools.native.model_checks import review_function_model
+
+        if not hasattr(self, "reviewed_digest"):
+            query = dict(
+                app_home=self.home,
+                source_roots=(self.root,),
+                mounted_runtime=self.mounted,
+                provider_id=fixture.QUERY["model_provider_id"],
+                provider_plugin_id=fixture.MODEL_PLUGIN,
+                model_id=fixture.QUERY["model_id"],
+                contract_id=fixture.QUERY["model_contract_id"],
+            )
+            self.reviewed_digest = review_function_model(**query)["scope_digest"]
+            state = check_native_tool_compatibility(
+                **query,
+                storage_provider=self.provider,
+                capability_name="model.infer",
+                operation_id=str(uuid4()),
+                expected_scope_digest=self.reviewed_digest,
+                allow_billable_check=True,
+            )
+            self.assertEqual(state, "supported")
+        return super().catalog()
+
+    def test_reviewed_model_first_send_uses_the_receipt_in_closed_run_currentness(self):
+        custody = self.consume()
+        self.addCleanup(self.sessions.close)
+        observed = []
+        acquire = RunStorage.currentness_facts
+
+        def read(storage, request):
+            result = acquire(storage, request)
+            if getattr(request, "reviewed_model_scope", None) is not None:
+                observed.append(result.reviewed_model_digest)
+            return result
+
+        with patch.object(RunStorage, "currentness_facts", read):
+            result = execute_function_tool_cli_launch(custody)
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(set(observed), {self.reviewed_digest})
+        self.assertEqual(len(self.source.requests()), 1)
+
+    def test_missing_reviewed_receipt_refuses_first_send_without_model_dispatch(self):
+        from branespace.data_layer.sqlite.agents.native_tools.checks import (
+            SQLiteNativeToolCheckStore,
+        )
+
+        custody = self.consume()
+        self.addCleanup(self.sessions.close)
+        acquire = RunStorage.currentness_facts
+        missing = []
+
+        def read(storage, request):
+            if getattr(request, "reviewed_model_scope", None) is None:
+                return acquire(storage, request)
+            with patch.object(
+                SQLiteNativeToolCheckStore, "supported_models", return_value=frozenset()
+            ):
+                result = acquire(storage, request)
+            missing.append(result.reviewed_model_digest)
+            return result
+
+        with patch.object(RunStorage, "currentness_facts", read):
+            result = execute_function_tool_cli_launch(custody)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(set(missing), {None})
+        self.assertEqual(self.source.requests(), [])
+
+
 class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):
     def setUp(self):
         self.setup_launch(test_profile.SQLiteProfileTests.setUp)

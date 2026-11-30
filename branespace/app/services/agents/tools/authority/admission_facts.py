@@ -71,7 +71,14 @@ def require_model_release_facts(owner, facts, evidence, source_binding_digests):
     ):
         raise FunctionToolAdmissionError("tool_run_not_live")
     release = owner._require_agent(runtime, evidence.activated_manifests)
-    owner._require_model_contract(runtime, evidence.activated_manifests)
+    reviewed_scope = getattr(facts.request, "reviewed_model_scope", None)
+    if reviewed_scope is not None and facts.reviewed_model_digest != scoped_authority_scope_digest(
+        reviewed_scope
+    ):
+        raise FunctionToolAdmissionError("tool_model_compatibility_stale")
+    owner._require_model_contract(
+        runtime, evidence.activated_manifests, detached=True, reviewed_scope=reviewed_scope
+    )
     for expected in (owner._execution_facts.model_scope, owner._execution_facts.context_scope):
         require_grant_facts(
             facts,

@@ -9,14 +9,10 @@ from branespace.app.services.governance.connections.lifecycle.queries import (
 )
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_DEFAULT_SET_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
     connection_binding_digest,
-    parse_connection_default_set_payload,
 )
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import ImageGenerationRequest
 from branespace.kernel.domain.tools.capabilities.web_search import WebSearchRequest
-from branespace.kernel.ports.substrate.events import EventReadWindow
 
 
 def synthetic_request(capability_name, model_id, contract_id=None):
@@ -105,33 +101,10 @@ def model_check_route_in_session(route, session):
     )
 
     authority = route.authority
-    default = session.connections.get_global_default(authority.connection_type_id)
-    if default is None:
-        raise ValueError("model check connection unavailable")
-    (events,) = session.events.read_event_windows(
-        (
-            EventReadWindow(
-                (CONNECTION_DEFAULT_SET_EVENT_TYPE,),
-                1,
-                connection_type_id=authority.connection_type_id,
-                latest=True,
-            ),
-        )
+    from branespace.kernel.services.permissions.native_tool_checks import (
+        model_check_connection_fields,
     )
-    if len(events) != 1 or events[0].source != CONNECTION_EVENT_SOURCE:
-        raise ValueError("model check default selection unavailable")
-    selected = parse_connection_default_set_payload(events[0].payload)
-    if (selected["connection_type_id"], selected["connection_id"]) != (
-        authority.connection_type_id,
-        default.connection_id,
-    ):
-        raise ValueError("model check default selection changed")
-    record, revision = session.connections.get_active_with_event_revision(default.connection_id)
-    if (record.declaring_plugin_id, record.connection_type_id) != (
-        authority.provider_plugin_id,
-        authority.connection_type_id,
-    ):
-        raise ValueError("model check connection changed")
+
     return {
         "schema_id": "native_tool.compatibility_scope.v1",
         "provider_id": route.provider.provider_id,
@@ -141,11 +114,8 @@ def model_check_route_in_session(route, session):
         "runtime_artifact_revision": route.activation.runtime_artifact_revision,
         "contract_id": route.contract.contract_id,
         "contract_digest": route.contract.contract_digest,
-        "connection_id": record.connection_id,
-        "connection_revision": revision,
-        "connection_binding_digest": connection_binding_digest(record),
-        "default_selection_digest": scoped_authority_scope_digest(
-            {"event_id": events[0].id, "sequence": events[0].sequence}
+        **model_check_connection_fields(
+            session, authority.connection_type_id, authority.provider_plugin_id
         ),
         "template_digest": model_check_template_digest(route.contract.contract_id),
     }

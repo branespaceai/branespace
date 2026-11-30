@@ -844,7 +844,9 @@ class FunctionToolRunAdmission:
             ),
         )
 
-    def _require_model_contract(self, runtime, manifests, session):
+    def _require_model_contract(
+        self, runtime, manifests, session=None, *, detached=False, reviewed_scope=None
+    ):
         value = self._binding.payload
         activated = _exact_manifest(
             FunctionToolRuntimeEvidence(runtime, manifests),
@@ -869,6 +871,8 @@ class FunctionToolRunAdmission:
         owner, compatibility = resolve_model_tool_contract_compatibility(
             runtime,
             session=session,
+            detached=detached,
+            reviewed_scope=reviewed_scope,
             provider_id=provider.provider_id,
             model_id=value["model_id"],
             contract_id=value["model_contract_id"],

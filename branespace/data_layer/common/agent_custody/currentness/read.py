@@ -168,6 +168,13 @@ def _read_model_facts(session, request, *, dialect, graph_adapter):
         selected_grants=selected_grants,
         frontiers=frontiers,
     )
+    reviewed_digest = None
+    if (reviewed_scope := getattr(request, "reviewed_model_scope", None)) is not None:
+        from branespace.kernel.services.permissions.native_tool_checks import (
+            observed_model_check_digest,
+        )
+
+        reviewed_digest = observed_model_check_digest(session, reviewed_scope)
     return FunctionToolCurrentnessFacts(
         request,
         request.history,
@@ -186,6 +193,7 @@ def _read_model_facts(session, request, *, dialect, graph_adapter):
         profile_changes,
         runtime_changes,
         steering_inputs=steering_inputs,
+        reviewed_model_digest=reviewed_digest,
         settings=tuple(settings),
     )
 
@@ -422,14 +430,18 @@ def acquire_function_tool_currentness(
     if catalogs:
         request = replace(request, public_catalogs=())
     expected_history = read_history_pin(provider.expected_history, request.history)
-    fresh = request.fresh_authority or (
-        request.context is not None and request.context.fresh_authority
+    reviewed_scope = getattr(request, "reviewed_model_scope", None)
+    fresh = (
+        reviewed_scope is not None
+        or request.fresh_authority
+        or (request.context is not None and request.context.fresh_authority)
     )
     known = None if fresh else known_facts(provider, request, dialect=dialect)
     # The combined model query can terminate an Oracle session during routed execution.
     # Read its graph and authority in bounded parts within the same admitted snapshot.
     if (
         dialect != "oracle"
+        and reviewed_scope is None
         and all(globals()[name] is original for name, original in _MODEL_READERS)
         and not catalogs
         and not request.expected_turn.attachments

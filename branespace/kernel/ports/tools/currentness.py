@@ -1,5 +1,6 @@
 """Detached selected Run observations; facts never grant an effect or disclosure."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -191,7 +192,19 @@ class FunctionToolCurrentnessRequest:
     settings_plugin_ids: tuple[str, ...] = ()
     fresh_authority: bool = False
 
+    reviewed_model_scope: Mapping | None = None
+
     def __post_init__(self):
+        if self.reviewed_model_scope is not None:
+            from branespace.kernel.domain.substrate.json_values import freeze_json_like
+            from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
+                validate_native_tool_check_scope,
+            )
+
+            scope = validate_native_tool_check_scope(self.reviewed_model_scope)
+            if scope["capability_name"] != "model.infer":
+                raise ValueError("function_tool_currentness_request_invalid")
+            object.__setattr__(self, "reviewed_model_scope", freeze_json_like(scope))
         _validate_settings_selectors(self.settings_plugin_ids)
         if (
             type(self.acquisition_id) is not str
@@ -426,6 +439,7 @@ class FunctionToolCurrentnessFacts:
     context: ContextCurrentnessFacts | None = None
     public_catalogs: tuple[PublicSavedBindingFacts, ...] = ()
     settings: tuple[tuple[str, PluginSettingsSnapshot | None], ...] = ()
+    reviewed_model_digest: str | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)

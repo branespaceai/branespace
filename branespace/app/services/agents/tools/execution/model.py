@@ -223,7 +223,7 @@ class _BoundFunctionToolModel:
         self._model_input_capture, self._capture_profile = model_input_capture, capture_profile
         if configured_profile is not None:
             self._require_configured_model_identity()
-            self.prepared._require_loaded_route(self.document)
+            self.prepared._require_loaded_route(self.document, metadata_only=True)
         self.identity, self.session, self.transactions, self.vault = (
             identity,
             session,
@@ -397,7 +397,7 @@ class _BoundFunctionToolModel:
         provider_entry=False,
     ) -> FunctionToolCurrentnessFacts:
         self._require_configured_model_identity()
-        self.prepared._require_loaded_route(self.document)
+        self.prepared._require_loaded_route(self.document, metadata_only=True)
         self.session._affinity(
             self.identity.run_id, self.identity.binding_digest, self.identity.worker_generation_id
         )
@@ -413,7 +413,7 @@ class _BoundFunctionToolModel:
             provider_entry=provider_entry,
         )
         self._require_configured_model_identity()
-        self.prepared._require_loaded_route(self.document)
+        self.prepared._require_loaded_route(self.document, metadata_only=True)
         self.session._affinity(
             self.identity.run_id, self.identity.binding_digest, self.identity.worker_generation_id
         )

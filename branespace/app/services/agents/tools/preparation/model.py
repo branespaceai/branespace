@@ -6,6 +6,7 @@ The Run coordinator still owns worker, parent, leaf and context-egress admission
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -68,6 +69,7 @@ class _ResolvedFunctionToolModel:
     binding_context: ModelInferenceProviderBindingContext
     model_compatibility_digest: str
     handler: ProviderHandlerReference = field(compare=False)
+    reviewed_scope: Mapping | None = field(default=None, kw_only=True, repr=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -77,7 +79,11 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
     mounted_runtime: MountedPluginRuntime = field(compare=False)
 
     def _require_loaded_route(
-        self, document: SequentialAgentRunFunctionToolPresetDocument, *, session=None
+        self,
+        document: SequentialAgentRunFunctionToolPresetDocument,
+        *,
+        session=None,
+        metadata_only=False,
     ) -> None:
         """Compare mounted route facts without repeating a provider-options callback.
 
@@ -86,7 +92,12 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
         must still fail even when the generation object itself is unchanged.
         """
         current = _resolve(
-            self.generation, document, self.provider_contract.contract_id, session=session
+            self.generation,
+            document,
+            self.provider_contract.contract_id,
+            session=session,
+            detached=metadata_only,
+            reviewed_scope=self.reviewed_scope,
         )
         expected = _ResolvedFunctionToolModel(
             self.provider,
@@ -96,6 +107,7 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
             self.binding_context,
             self.model_compatibility_digest,
             self.handler,
+            reviewed_scope=self.reviewed_scope,
         )
         if current != expected or current.handler is not self.handler:
             raise FunctionToolModelUnavailable("function_tool_model_stale")
@@ -268,16 +280,21 @@ def _prepare_current(
         observation,
         generation,
         mounted,
+        reviewed_scope=current.reviewed_scope,
     )
 
 
-def _resolve(runtime, document, contract, *, session=None):
+def _resolve(runtime, document, contract, *, session=None, detached=False, reviewed_scope=None):
+    from branespace.app.services.agents.tools.native.model_checks import ReviewedModelCompatibility
+
     owner, compatibility = resolve_model_tool_contract_compatibility(
         runtime,
         provider_id=document.model_provider_id,
         model_id=document.model_id,
         contract_id=contract,
         session=session,
+        detached=detached,
+        reviewed_scope=reviewed_scope,
     )
     if owner.plugin_id != document.model_provider_plugin_id:
         raise ValueError
@@ -365,6 +382,9 @@ def _resolve(runtime, document, contract, *, session=None):
         binding,
         compatibility.digest,
         handler,
+        reviewed_scope=compatibility.payload
+        if isinstance(compatibility, ReviewedModelCompatibility)
+        else None,
     )
 
 

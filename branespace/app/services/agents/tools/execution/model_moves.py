@@ -443,7 +443,7 @@ class FunctionToolModelMoves:
         self._bound.custody.result_source_binding_digests()
         if self._bound._configured_profile is not None:
             self._bound._require_configured_model_identity()
-        self._bound.prepared._require_loaded_route(self._bound.document)
+        self._bound.prepared._require_loaded_route(self._bound.document, metadata_only=True)
         self._bound.session.require_model_start_lifetime(identity)
 
     def _read_receipt(

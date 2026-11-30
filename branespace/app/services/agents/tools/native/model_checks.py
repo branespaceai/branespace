@@ -103,6 +103,30 @@ def model_check_route(runtime, provider_id, contract_id, *, provider_plugin_id=N
     return ModelCheckRoute(provider, activation, authority, contract, handler)
 
 
+def model_compatibility_from_scope(route, model_id, scope):
+    from branespace.kernel.domain.substrate.json_values import freeze_json_like
+    from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
+        validate_native_tool_check_scope,
+    )
+
+    scope = validate_native_tool_check_scope(scope)
+    expected = {
+        "capability_name": "model.infer",
+        "provider_id": route.provider.provider_id,
+        "provider_plugin_id": route.plugin_id,
+        "model_id": model_id,
+        "contract_id": route.contract.contract_id,
+        "contract_digest": route.contract.contract_digest,
+        "manifest_digest": route.activated_manifest_digest,
+        "runtime_artifact_revision": route.runtime_artifact_revision,
+    }
+    if any(scope[key] != value for key, value in expected.items()):
+        raise ValueError("model check scope changed")
+    return route, ReviewedModelCompatibility(
+        freeze_json_like(scope), scoped_authority_scope_digest(scope)
+    )
+
+
 def reviewed_model_compatibility(runtime, provider_id, model_id, contract_id, *, session=None):
     try:
         route = model_check_route(runtime, provider_id, contract_id)
@@ -117,7 +141,7 @@ def reviewed_model_compatibility(runtime, provider_id, model_id, contract_id, *,
                 scope["route_digest"], model_id=model_id
             ):
                 raise ValueError
-        return route, ReviewedModelCompatibility(scope, scoped_authority_scope_digest(scope))
+        return model_compatibility_from_scope(route, model_id, scope)
     except Exception:
         raise AgentToolContractValidationError("model_tool_compatibility_unavailable") from None
 

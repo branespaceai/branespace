@@ -140,3 +140,64 @@ class NativeToolCheckPolicy:
 def _require_operation_id(value):
     if type(value) is not str or str(UUID(value)) != value:
         raise NativeToolCheckDenied
+
+
+def model_check_connection_fields(session, connection_type_id, provider_plugin_id):
+    from branespace.kernel.domain.substrate.connections import (
+        CONNECTION_DEFAULT_SET_EVENT_TYPE,
+        CONNECTION_EVENT_SOURCE,
+        connection_binding_digest,
+        parse_connection_default_set_payload,
+    )
+    from branespace.kernel.ports.substrate.events import EventReadWindow
+
+    default = session.connections.get_global_default(connection_type_id)
+    if default is None:
+        raise ValueError("model check connection unavailable")
+    (events,) = session.events.read_event_windows(
+        (
+            EventReadWindow(
+                (CONNECTION_DEFAULT_SET_EVENT_TYPE,),
+                1,
+                connection_type_id=connection_type_id,
+                latest=True,
+            ),
+        )
+    )
+    if len(events) != 1 or events[0].source != CONNECTION_EVENT_SOURCE:
+        raise ValueError("model check default selection unavailable")
+    selected = parse_connection_default_set_payload(events[0].payload)
+    if (selected["connection_type_id"], selected["connection_id"]) != (
+        connection_type_id,
+        default.connection_id,
+    ):
+        raise ValueError("model check default selection changed")
+    record, revision = session.connections.get_active_with_event_revision(default.connection_id)
+    if (record.declaring_plugin_id, record.connection_type_id) != (
+        provider_plugin_id,
+        connection_type_id,
+    ):
+        raise ValueError("model check connection changed")
+    return {
+        "connection_id": record.connection_id,
+        "connection_revision": revision,
+        "connection_binding_digest": connection_binding_digest(record),
+        "default_selection_digest": scoped_authority_scope_digest(
+            {"event_id": events[0].id, "sequence": events[0].sequence}
+        ),
+    }
+
+
+def observed_model_check_digest(session, scope):
+    """Resolve the current connection, canonical selection and immutable receipt in this snapshot."""
+    record, _ = session.connections.get_active_with_event_revision(scope["connection_id"])
+    current = model_check_connection_fields(
+        session, record.connection_type_id, scope["provider_plugin_id"]
+    )
+    if any(scope[key] != value for key, value in current.items()):
+        return None
+    if scope["model_id"] not in session.native_tool_checks.supported_models(
+        scope["route_digest"], model_id=scope["model_id"]
+    ):
+        return None
+    return scoped_authority_scope_digest(scope)
