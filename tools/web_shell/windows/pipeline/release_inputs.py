@@ -22,8 +22,10 @@ from tools.web_shell.distribution.web_shell_compatibility import (
     INTEGRATION_CONTRACT_PATH,
     create_web_shell_compatibility_record_bytes,
 )
+from tools.web_shell.windows.pipeline import production_target
 from tools.web_shell.windows.pipeline.inputs import HERE, build_selection, digest
 from tools.web_shell.windows.pipeline.native import capture_inputs
+from tools.web_shell.windows.preparation.starter import INVENTORY, read_starter_bytes
 
 
 def capture(
@@ -35,6 +37,8 @@ def capture(
     core_commit: str,
     installation_owner: str = "direct",
     revision: int = 1,
+    *,
+    production: dict | None = None,
 ) -> tuple[dict, bytes, dict, bytes]:
     """Reject crossed jobs before constructing any candidate output."""
     build = json.loads((shell_output / "result.json").read_bytes())
@@ -59,6 +63,9 @@ def capture(
         revision=revision,
     )
     wheel = files["wheels/" + record["core_wheel"]]
+    if production is not None:
+        starter, _ = read_starter_bytes(files["windows-starter.zip"], record["starter_sha256"])
+        production_target.verify_binding(production, record, core, starter[INVENTORY])
     if any(
         core["artifacts"][name]["sha256"] != "sha256:" + hashlib.sha256(value).hexdigest()
         for name, value in (("core_wheel", wheel), ("dependency_lock", files["pylock.toml"]))
@@ -78,7 +85,12 @@ def prepare(
     output: Path,
     installation_owner: str = "direct",
     revision: int = 1,
+    production_target_path: Path | None = None,
+    production_target_sha256: str | None = None,
 ) -> dict:
+    production = production_target.load(
+        production_target_path, production_target_sha256, core_commit, revision
+    )
     build, raw, core, wheel = capture(
         shell_output,
         desktop_inputs,
@@ -88,10 +100,15 @@ def prepare(
         core_commit,
         installation_owner,
         revision,
+        production=production,
     )
-    target = json.loads((HERE / "rnd-target.json").read_bytes())
-    if target["qualified"] is not False:
-        raise ReleaseValidationError("This builder accepts only the selected R&D target")
+    target = production or json.loads((HERE / "rnd-target.json").read_bytes())
+    if target["qualified"] is not False or (
+        production is None and target["distribution"]["channel"] != "staging"
+    ):
+        raise ReleaseValidationError(
+            "Production release binding requires its own explicitly selected target"
+        )
     profile = validate_profile(target["profile"])
     browser = target["browser_observation"]["identity"]
     host = core["observed_host"]
@@ -173,7 +190,9 @@ def prepare(
         "sha256": digest(packaged),
         "compatibility_sha256": "sha256:" + hashlib.sha256(record).hexdigest(),
         "shell_sha256": identity.artifact_sha256,
-        "target_sha256": digest(HERE / "rnd-target.json"),
+        "target_sha256": production_target_sha256
+        if production is not None
+        else digest(HERE / "rnd-target.json"),
         "new_browser_rehearsal": False,
     }
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
@@ -184,6 +203,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
     parser.add_argument("--revision", type=int, required=True)
+    parser.add_argument("--production-target-path", type=Path)
+    parser.add_argument("--production-target-sha256")
     for name in ("shell-output", "desktop-inputs", "source-archive", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("desktop-inputs-sha256", "source-sha256", "core-commit"):

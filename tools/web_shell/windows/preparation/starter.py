@@ -62,6 +62,11 @@ def _validate(contents: dict[str, bytes | None]) -> dict:
 
 def read_starter(archive_path: Path, expected_sha256: str) -> tuple[dict[str, bytes], dict]:
     raw = read_regular_input(archive_path, label="Windows starter catalog archive")
+    return read_starter_bytes(raw, expected_sha256)
+
+
+def read_starter_bytes(raw: bytes, expected_sha256: str) -> tuple[dict[str, bytes], dict]:
+    """Read the same closed source inventory from a captured build archive."""
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise ReleaseValidationError("Windows starter archive differs from its explicit pin")
     contents, total = {}, 0
@@ -106,7 +111,11 @@ def capture_starter(sources: tuple, output: Path) -> dict:
     bundle = output / "windows-starter.zip"
     with zipfile.ZipFile(bundle, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, raw in sorted(contents.items()):
-            archive.writestr(name, raw)
+            # Match the desktop payload writer's fixed ZIP timestamp for reproducible owner builds.
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFREG | 0o644) << 16
+            archive.writestr(entry, raw, compress_type=zipfile.ZIP_DEFLATED)
     bundle.chmod(0o600)
     digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
     captured, verified = read_starter(bundle, digest)

@@ -356,6 +356,7 @@
 "tests.unit.release.web_shell_delivery.windows_bootstrap.test_update_selection" = "unit"
 "tests.unit.release.web_shell_delivery.windows_build.test_assemble" = "unit"
 "tests.unit.release.web_shell_delivery.windows_build.test_inputs" = "unit"
+"tests.unit.release.web_shell_delivery.windows_build.test_production_target" = "unit"
 "tests.unit.release.web_shell_delivery.windows_build.test_release_inputs" = "unit"
 "tests.unit.release.web_shell_delivery.windows_build.test_selection" = "unit"
 "tests.unit.release.web_shell_delivery.windows_build.test_shell" = "unit"

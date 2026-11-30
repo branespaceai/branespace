@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.preparation import starter
@@ -52,6 +53,30 @@ class StarterArchiveTests(unittest.TestCase):
         path, _digest = self.archive()
         with self.assertRaisesRegex(ReleaseValidationError, "explicit pin"):
             starter.read_starter(path, "0" * 64)
+
+    def test_two_source_captures_use_the_same_bytes_and_fixed_archive_metadata(self):
+        def capture(_sources, output, *, computer_plugin_id):
+            self.assertEqual(computer_plugin_id, starter.WINDOWS_COMPUTER_PLUGIN)
+            (output / starter.INVENTORY).write_text(json.dumps(self.record))
+            for name, raw in self.files.items():
+                path = output / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(raw)
+
+        with patch(
+            "tools.web_shell.distribution.starter_plugins.capture_starter_plugins",
+            side_effect=capture,
+        ):
+            for name in ("direct", "chocolatey"):
+                starter.capture_starter((), self.root / name)
+        first = self.root / "direct/windows-starter.zip"
+        self.assertEqual(
+            first.read_bytes(), (self.root / "chocolatey/windows-starter.zip").read_bytes()
+        )
+        with zipfile.ZipFile(first) as archive:
+            for entry in archive.infolist():
+                self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
+                self.assertEqual(entry.external_attr >> 16, stat.S_IFREG | 0o644)
 
     def test_changed_missing_or_extra_file_is_refused(self):
         for case in ("changed", "missing", "extra"):

@@ -14,8 +14,10 @@ import zipfile
 from pathlib import Path
 
 from branespace.app.runtime.desktop.application import RELEASE_FILES
+from branespace.app.runtime.web_shell.runtime_support import current_host
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.delivery.payload import prepare_payload
+from tools.web_shell.windows.pipeline import production_target
 from tools.web_shell.windows.pipeline.inputs import (
     HERE,
     NUGET_INPUT,
@@ -80,7 +82,12 @@ def prepare(
     output: Path,
     installation_owner: str = "direct",
     revision: int = 1,
+    production_target_path: Path | None = None,
+    production_target_sha256: str | None = None,
 ) -> dict:
+    production = production_target.load(
+        production_target_path, production_target_sha256, core_commit, revision
+    )
     prepared = capture_archive(prepared_archive, prepared_sha256)
     release = capture_archive(release_archive, release_sha256)
     if set(release) != set(RELEASE_FILES.values()) or any(v is None for v in release.values()):
@@ -99,6 +106,22 @@ def prepare(
         revision=revision,
     )
     selection = native_selection(repository)
+    if production is not None:
+        from tools.web_shell.windows.preparation.starter import INVENTORY, read_starter_bytes
+
+        starter, _ = read_starter_bytes(
+            sources["windows-starter.zip"], source_record["starter_sha256"]
+        )
+        lock = json.loads(release["compatibility-lock.json"])
+        production_target.verify_binding(production, source_record, lock, starter[INVENTORY])
+        envelope = json.loads(release["shell-compatibility.json"])["envelope"]
+        production_target.verify_assembly(
+            production, envelope, selection["signer_sha256"], current_host()
+        )
+        if prepared[INVENTORY] != starter[INVENTORY]:
+            raise ReleaseValidationError(
+                "The production release contains another Starter inventory"
+            )
     if release["core.whl"] != sources["wheels/" + source_record["core_wheel"]]:
         raise ReleaseValidationError("Assembly Core differs from its selected source job")
     for name, claim in selection["entries"].items():
@@ -111,9 +134,13 @@ def prepare(
             and prepared["bin/" + name] != sources["native/" + name]
         ):
             raise ReleaseValidationError("Assembly launcher differs from its selected signed input")
-    target = json.loads((HERE / "rnd-target.json").read_bytes())
-    if target["qualified"] is not False:
-        raise ReleaseValidationError("Assembly accepts only the selected R&D target")
+    target = production or json.loads((HERE / "rnd-target.json").read_bytes())
+    if target["qualified"] is not False or (
+        production is None and target["distribution"]["channel"] != "staging"
+    ):
+        raise ReleaseValidationError(
+            "Production assembly requires its own explicitly selected target"
+        )
     selected = build_selection(installation_owner, revision)
     distribution = {
         **target["distribution"],
@@ -160,6 +187,8 @@ def prepare(
         "assembly": assembly,
         "payload": payload,
     }
+    if production is not None:
+        result["target_sha256"] = production_target_sha256
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
@@ -183,6 +212,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
     parser.add_argument("--revision", type=int, required=True)
+    parser.add_argument("--production-target-path", type=Path)
+    parser.add_argument("--production-target-sha256")
     for name in ("repository", "source-archive", "prepared-archive", "release-archive", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in (

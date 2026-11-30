@@ -1,0 +1,211 @@
+"""Production Windows assembly requires its selected client, Starter, signer and owner audience."""
+
+import copy
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+
+from branespace.app.runtime.web_shell.runtime_support import RuntimeHost, SupportProfileError
+from tests.unit.release.web_shell_delivery.windows_build import test_inputs, test_release_inputs
+from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows.pipeline import inputs, production_target, release_inputs
+from tools.web_shell.windows.preparation import starter
+
+
+class ProductionTargetTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        target = json.loads((inputs.HERE / "rnd-target.json").read_bytes())
+        self.core = test_inputs.COMMIT
+        self.plugins = "e" * 40
+        target.update(
+            schema="branespace.windows_client_release_target.v1",
+            core_commit=self.core,
+            plugins_commit=self.plugins,
+            version="1.0.0",
+            revision=1,
+            signer_sha256="b" * 64,
+        )
+        target["distribution"] = {
+            "origin": production_target.ORIGIN,
+            "channel": "production",
+            "track": "stable",
+        }
+        system = target["profile"]["operating_system"]
+        system.update(
+            kind="client", versions={"minimum": "10.0.26300", "maximum_exclusive": "10.0.26301"}
+        )
+        browser = target["browser_observation"]["identity"]
+        browser["version"] = browser["msedgedriver_version"] = "155.0.1.9"
+        target["profile"]["browser"]["versions"] = {
+            "minimum": "155.0.1.9",
+            "maximum_exclusive": "155.0.1.10",
+        }
+        self.target = target
+        self.host = RuntimeHost(
+            "windows", "10.0.26300", "AMD64", "CPython", "3.14.8", "", "", "client", 0
+        )
+
+    def load(self, target, digest=None):
+        path = self.root / "target.json"
+        path.write_text(json.dumps(target))
+        return production_target.load(
+            path, digest if digest is not None else inputs.digest(path), self.core, 1
+        )
+
+    def test_requires_all_independent_target_bytes_and_exact_browser_evidence(self):
+        self.assertEqual(self.load(self.target), self.target)
+        self.assertIsNone(production_target.load(None, None, self.core, 1))
+        selections = [
+            (("distribution", "origin"), "https://staging.example"),
+            (("distribution", "track"), "preview"),
+            (("qualified",), True),
+            (("core_commit",), "1" * 40),
+            (("plugins_commit",), None),
+            (("revision",), True),
+            (("version",), "1.0.0rc1"),
+            (("profile", "operating_system", "kind"), "server"),
+            (("profile", "browser", "versions", "maximum_exclusive"), "156.0"),
+            (("browser_observation", "existing_profile_used"), True),
+            (("browser_observation", "features", "indexeddb_write"), False),
+            (("browser_observation", "identity", "architecture"), "arm64"),
+            (("browser_observation", "identity", "msedgedriver_version"), "155.0.2.1"),
+        ]
+        for keys, value in selections:
+            with self.subTest(keys=keys), self.assertRaises(ReleaseValidationError):
+                altered = copy.deepcopy(self.target)
+                branch = altered
+                for field in keys[:-1]:
+                    branch = branch[field]
+                branch[keys[-1]] = value
+                self.load(altered)
+        with self.assertRaises(ReleaseValidationError):
+            self.load(self.target, "1" * 64)
+
+    def test_native_starter_source_pins_and_desktop_lock_match(self):
+        args = test_release_inputs.ReleaseInputTests().fixture(self.root)
+        lock = json.loads(args["desktop_inputs"].read_bytes())
+        lock["observed_host"].update(
+            operating_system_version=self.host.os_version, windows_kind="client"
+        )
+        source = {"plugins_commit": self.plugins, "core_commit": self.core}
+        plugins = {
+            "base": {"source": 0, "commit": self.core},
+            "provider": {"source": 1, "commit": self.plugins},
+        }
+
+        def install_lock(items):
+            raw = json.dumps({"plugins": items}).encode()
+            lock["artifacts"]["starter_inventory"]["sha256"] = (
+                "sha256:" + hashlib.sha256(raw).hexdigest()
+            )
+            return raw
+
+        starter = install_lock(plugins)
+        production_target.verify_binding(self.target, source, lock, starter)
+        for case in ("other-build", "source", "missing", "hash", "wrong-commit"):
+            with self.subTest(case=case), self.assertRaises(ReleaseValidationError):
+                changed_lock = copy.deepcopy(lock)
+                changed_source = source.copy()
+                data = starter
+                if case == "other-build":
+                    changed_lock["observed_host"]["operating_system_version"] = "10.0.26310"
+                if case == "source":
+                    changed_source["core_commit"] = "1" * 40
+                if case == "missing":
+                    data = install_lock({"base": plugins["base"]})
+                    changed_lock = copy.deepcopy(lock)
+                if case == "hash":
+                    changed_lock["artifacts"]["starter_inventory"]["sha256"] = "sha256:" + "1" * 64
+                if case == "wrong-commit":
+                    data = install_lock(
+                        {"base": plugins["base"], "provider": {"source": 1, "commit": self.core}}
+                    )
+                    changed_lock = copy.deepcopy(lock)
+                production_target.verify_binding(self.target, changed_source, changed_lock, data)
+
+    def test_relocation_must_match_the_measured_client_publisher_and_profile(self):
+        envelope = {
+            "support_profile": self.target["profile"],
+            "browser": self.target["browser_observation"]["identity"],
+        }
+        production_target.verify_assembly(
+            self.target, envelope, self.target["signer_sha256"], self.host
+        )
+        for altered, pin, host in (
+            (envelope, "a" * 64, self.host),
+            ({**envelope, "browser": {}}, self.target["signer_sha256"], self.host),
+            ({**envelope, "support_profile": {}}, self.target["signer_sha256"], self.host),
+            (envelope, self.target["signer_sha256"], replace(self.host, windows_kind="server")),
+            (envelope, self.target["signer_sha256"], replace(self.host, architecture="ARM64")),
+        ):
+            with (
+                self.subTest(host=host, pin=pin),
+                self.assertRaises((ReleaseValidationError, SupportProfileError)),
+            ):
+                production_target.verify_assembly(self.target, altered, pin, host)
+
+    def test_release_capture_binds_the_actual_bytes_of_the_original_starter_archive(self):
+        arguments = test_release_inputs.ReleaseInputTests().fixture(self.root)
+        payload = b"read-only manifest"
+        name = "plugins/sample/plugin.json"
+        inventory = {
+            "schema": "branespace.desktop_starter_inventory.v1",
+            "release_qualified": False,
+            "plugins": {
+                "base": {"source": 0, "commit": self.core},
+                starter.WINDOWS_COMPUTER_PLUGIN: {"source": 1, "commit": self.plugins},
+            },
+            "files": {
+                name: {
+                    "size": len(payload),
+                    "sha256": "sha256:" + test_inputs.sha(payload),
+                    "executable": False,
+                }
+            },
+        }
+        encoded = json.dumps(inventory).encode()
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            archive.writestr(starter.INVENTORY, encoded)
+            archive.writestr(name, payload)
+
+        def select(files, record):
+            files["windows-starter.zip"] = packed.getvalue()
+            record.update(
+                plugins_commit=self.plugins, starter_sha256=test_inputs.sha(packed.getvalue())
+            )
+            record["files"]["windows-starter.zip"] = record["starter_sha256"]
+
+        source_dir = self.root / "selected"
+        source_dir.mkdir()
+        source, digest, _, _ = test_inputs.BuildInputTests().fixture(source_dir, change=select)
+        path = arguments["desktop_inputs"]
+        lock = json.loads(path.read_bytes())
+        lock["observed_host"].update(
+            operating_system_version=self.host.os_version, windows_kind="client"
+        )
+        lock["artifacts"]["starter_inventory"]["sha256"] = "sha256:" + test_inputs.sha(encoded)
+        path.write_text(json.dumps(lock))
+        arguments.update(
+            source_archive=source, source_sha256=digest, desktop_inputs_sha256=inputs.digest(path)
+        )
+        self.assertEqual(
+            release_inputs.capture(**arguments, production=self.load(self.target))[2], lock
+        )
+        wrong_source = {**self.target, "plugins_commit": "c" * 40}
+        with self.assertRaises(ReleaseValidationError):
+            release_inputs.prepare(
+                **arguments,
+                output=self.root / "unused",
+                production_target_path=self.root / "target.json",
+                production_target_sha256="e" * 64,
+            )
+        with self.assertRaises(ReleaseValidationError):
+            release_inputs.capture(**arguments, production=self.load(wrong_source))
+        self.assertFalse((self.root / "unused").exists())
