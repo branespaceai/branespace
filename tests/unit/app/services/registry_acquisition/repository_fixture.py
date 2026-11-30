@@ -10,6 +10,7 @@ from tuf.api.metadata import Metadata, MetaFile, Root, Snapshot, TargetFile, Tar
 
 from branespace.app.runtime.registry_acquisition.archive import package_bytes
 from branespace.app.runtime.registry_acquisition.profile import PROFILE, digest, encode
+from branespace.release_identity import __version__
 
 PLUGIN = "ai.branespace.test.registry_skill"
 VERSION = "0.1.0"
@@ -69,7 +70,7 @@ def example_package():
         "license": "AGPL-3.0-only",
         "compatibility": {
             "python": "3.14",
-            "coreVersion": "0.1.0rc1",
+            "coreVersion": __version__,
             "platforms": ["darwin", "linux", "win32"],
             "architectures": ["arm64", "x86_64"],
         },
