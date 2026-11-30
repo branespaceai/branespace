@@ -2,9 +2,9 @@
 
 import hashlib
 import os
-import platform
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -42,3 +42,25 @@ with tempfile.TemporaryDirectory(prefix="rd-packaged-") as directory:
                             cwd=state, timeout=20, check=False)
     if result.returncode:
         raise SystemExit(result.returncode)
+    candidate_archive = here / "candidate-native.tar.gz"
+    if hashlib.sha256(candidate_archive.read_bytes()).hexdigest() != "13414d226c48c141d9c6b91d3244c060223875191a302e0744a506ffa93f350e":
+        raise ValueError("candidate test or provider fixture changed")
+    with tarfile.open(candidate_archive, mode="r:gz") as candidate:
+        candidate.extractall(path=state / "candidate", filter="data")
+    # Build the unchanged product package on the bootstrapping interpreter and
+    # install it only into this temporary portable Python. Spawned -I workers
+    # must resolve the wheel through their own installed normal site.
+    dist = state / "dist"
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-m", "pip", "wheel", "--disable-pip-version-check", "--no-deps",
+         "--wheel-dir", str(dist), str(checkout)], check=True, timeout=90, stdout=subprocess.DEVNULL,
+    )
+    wheel, = dist.glob("branespace-*.whl")
+    site = runtime / "lib/python3.14/site-packages"
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-m", "pip", "install", "--disable-pip-version-check",
+         "--no-deps", "--no-index", "--no-compile", "--target", str(site), str(wheel)],
+        check=True, timeout=45, stdout=subprocess.DEVNULL,
+    )
+    subprocess.run([str(binary), "-I", "-B", str(here / "candidate_suite.py"), str(state / "candidate")],
+                   cwd=state, timeout=100, check=True)
