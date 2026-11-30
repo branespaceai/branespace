@@ -1,4 +1,4 @@
-"""Render and inspect the exact staging recipe before signing credentials are used."""
+"""Render and inspect the exact selected Chocolatey recipe before requesting a signature."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import re
+import tempfile
 import zipfile
 from io import BytesIO
 from pathlib import Path
@@ -13,12 +14,21 @@ from xml.etree import ElementTree as ET
 
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.web_shell.windows.chocolatey.render import render_package
+from tools.web_shell.windows.signing.production_recipe import ORIGIN, verify_production_archive
 
 HERE = Path(__file__).resolve().parent
 TOOLS = ("branespace.ps1", "chocolateyInstall.ps1", "chocolateyUninstall.ps1", "payload.json")
 
 
-def render_recipe(*, manifest: Path, sha256: str, revision: int, output: Path) -> str:
+def render_recipe(
+    *,
+    manifest: Path,
+    sha256: str,
+    revision: int,
+    output: Path,
+    production_archive: Path | None = None,
+    signer_sha256: list[str] | None = None,
+) -> str:
     raw = read_regular_input(manifest, label="selected Windows payload manifest")
     if not 1 <= len(raw) <= 4096 or hashlib.sha256(raw).hexdigest() != sha256:
         raise ValueError("The manifest differs from its independent selection")
@@ -36,20 +46,36 @@ def render_recipe(*, manifest: Path, sha256: str, revision: int, output: Path) -
         }
     except KeyError, TypeError, ValueError:
         raise ValueError("A complete payload selection is required") from None
-    target = json.loads((HERE.parent / "pipeline/rnd-target.json").read_bytes())["distribution"]
-    pin = json.loads((HERE.parent / "pipeline/native-inputs.json").read_bytes())["signer_sha256"]
-    if target["channel"] != "staging":
-        raise ValueError("This signing rehearsal supports staging only")
-    base = f"{target['origin']}/downloads/windows/staging/{selection['version']}/x86_64/{revision}/chocolatey"
-    return render_package(
+    if (production_archive is None) != (signer_sha256 is None):
+        raise ValueError(
+            "Production requires the selected archive and an independent signer policy"
+        )
+    if production_archive is not None:
+        verify_production_archive(production_archive, value, revision, signer_sha256)
+        origin, channel, pins = ORIGIN, "production", signer_sha256
+    else:
+        target = json.loads((HERE.parent / "pipeline/rnd-target.json").read_bytes())["distribution"]
+        if target["channel"] != "staging":
+            raise ValueError("The R&D signing target must select staging")
+        origin, channel = target["origin"], "staging"
+        pins = [
+            json.loads((HERE.parent / "pipeline/native-inputs.json").read_bytes())["signer_sha256"]
+        ]
+    base = (
+        f"{origin}/downloads/windows/{channel}/{selection['version']}/x86_64/{revision}/chocolatey"
+    )
+    version = render_package(
         output=output,
         payload_manifest=manifest,
         revision=revision,
-        channel="staging",
+        channel=channel,
         base_url=base,
-        signer_sha256=[pin],
+        signer_sha256=pins,
         **selection,
     )
+    if (output / "tools/payload.json").read_bytes() != raw:
+        raise ValueError("The recipe contains a different payload manifest")
+    return version
 
 
 def _metadata(raw: bytes, *, packed: bool = False) -> dict[str, str]:
@@ -115,20 +141,60 @@ def capture_recipe(*, recipe: Path, package: Path) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def admit_production_recipe(
+    *,
+    manifest: Path,
+    sha256: str,
+    revision: int,
+    production_archive: Path,
+    signer_sha256: list[str],
+    package: Path,
+    package_sha256: str,
+) -> str:
+    """Match the independently approved package to the frozen archive and trusted renderer."""
+    if not re.fullmatch("[0-9a-f]{64}", package_sha256):
+        raise ValueError("An independently selected unsigned package SHA-256 is required")
+    with tempfile.TemporaryDirectory(prefix="branespace-recipe-admission-") as directory:
+        recipe = Path(directory) / "recipe"
+        render_recipe(
+            manifest=manifest,
+            sha256=sha256,
+            revision=revision,
+            output=recipe,
+            production_archive=production_archive,
+            signer_sha256=signer_sha256,
+        )
+        observed = capture_recipe(recipe=recipe, package=package)
+    if observed != package_sha256:
+        raise ValueError("The packed recipe differs from the independently approved bytes")
+    return observed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
     render = commands.add_parser("render")
-    render.add_argument("--manifest", type=Path, required=True)
-    render.add_argument("--sha256", required=True)
-    render.add_argument("--revision", type=int, required=True)
     render.add_argument("--output", type=Path, required=True)
     capture = commands.add_parser("capture")
     capture.add_argument("--recipe", type=Path, required=True)
     capture.add_argument("--package", type=Path, required=True)
+    admit = commands.add_parser("admit-production")
+    admit.add_argument("--package", type=Path, required=True)
+    admit.add_argument("--package-sha256", required=True)
+    for command in (render, admit):
+        command.add_argument("--manifest", type=Path, required=True)
+        command.add_argument("--sha256", required=True)
+        command.add_argument("--revision", type=int, required=True)
+        command.add_argument("--production-archive", type=Path, required=command is admit)
+        command.add_argument("--signer-sha256", action="append", required=command is admit)
     args = vars(parser.parse_args())
     operation = args.pop("operation")
-    print(render_recipe(**args) if operation == "render" else capture_recipe(**args))
+    operations = {
+        "render": render_recipe,
+        "capture": capture_recipe,
+        "admit-production": admit_production_recipe,
+    }
+    print(operations[operation](**args))
     return 0
 
 

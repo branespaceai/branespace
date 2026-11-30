@@ -1,5 +1,24 @@
 # Windows signing connectivity rehearsal
 
+## Production Chocolatey recipe preparation
+
+Use the frozen Core renderer, the Chocolatey-owned production Windows application archive and its exact payload manifest. Obtain the manifest SHA-256, package revision and production signer fingerprint from the independent release selection. The following commands run on the private Windows packaging host before the credential-bearing signing step.
+
+```powershell
+python -B -m tools.web_shell.windows.signing.chocolatey_recipe render --manifest $Manifest --sha256 $ManifestSha256 --revision $Revision --production-archive $Archive --signer-sha256 $SignerSha256 --output $NewRecipe
+choco pack (Join-Path $NewRecipe 'branespace.nuspec') --outputdirectory $PrivatePackages --no-progress
+```
+
+Have the release custodian independently approve the complete packed unsigned `.nupkg` and its digest. Supply its unchanged bytes to the signer. Before exposing signing credentials, run the following admission check against those same inputs.
+
+```powershell
+python -B -m tools.web_shell.windows.signing.chocolatey_recipe admit-production --manifest $Manifest --sha256 $ManifestSha256 --revision $Revision --production-archive $Archive --signer-sha256 $SignerSha256 --package $UnsignedPackage --package-sha256 $ApprovedPackageSha256
+```
+
+Admission recomputes the archive digest, checks its protected owner, production origin, signer policy and release records, renders the recipe again, and matches the packed package to its trusted scripts and approved unsigned digest. A successful command prints that digest. Pass it to the existing native recipe signer and retain the distinct final NuGet author/timestamp, SHA-256 and exact payload observations. A timed-out signing request requires provider readback before any retry. The historical R&D workflow remains staging-only. Final signing requires an explicitly authorized protected operation. Publishing the signed recipe to Chocolatey Community is a later maintainer action.
+
+## Private staging workflow
+
 This manual R&D check uses the private `windows-signing` GitHub environment on
 `codex/macos-package-coordinator-rnd`. Its default `signing_access_only=true`
 checks certificate loading without requesting a signature. With that input
