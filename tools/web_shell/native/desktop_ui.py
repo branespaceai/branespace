@@ -146,6 +146,26 @@ def read_response(process, deadline):
             raise ValueError("Oversized native response")
 
 
+def linux_browser_data_dirs(configured: str) -> str:
+    """Preserve the login's system desktop registries for the default browser handoff."""
+    selected = []
+    for value in configured.split(":"):
+        root = Path(value)
+        if root.anchor != "/" or root == root.parent or ".." in root.parts:
+            continue
+        registry = root / "applications"
+        try:
+            for path in (*reversed(registry.parents), registry):
+                info = path.lstat()
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                    break
+            else:
+                selected.append(str(root))
+        except OSError:
+            continue
+    return ":".join(dict.fromkeys(selected))
+
+
 class NativeCommands:
     """Own only direct CLI children; lifecycle authority remains in Core."""
 
@@ -183,6 +203,15 @@ class NativeCommands:
             command.extend(["--expected-update", expected_update])
         environment = {name: os.environ[name] for name in SESSION_ENV if name in os.environ}
         environment.update(HOME=str(self.user_home), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+        if sys.platform == "linux" and action in {
+            "open",
+            "pair",
+            "storage-review",
+            "update-review",
+        }:
+            data_dirs = linux_browser_data_dirs(os.environ.get("XDG_DATA_DIRS", ""))
+            if data_dirs:
+                environment["XDG_DATA_DIRS"] = data_dirs
         options = {}
         if self.windows:
             environment = desktop_environment(self.context)

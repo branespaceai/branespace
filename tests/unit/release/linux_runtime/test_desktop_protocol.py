@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -203,6 +204,40 @@ class DesktopProtocolTests(unittest.TestCase):
         self.assertEqual(options["cwd"], "/")
         self.assertEqual(options["stdout"], subprocess.DEVNULL)
         self.assertEqual(options["stderr"], subprocess.DEVNULL)
+
+    def test_linux_browser_actions_preserve_only_protected_system_desktop_registries(self):
+        def metadata(path):
+            if path == Path("/missing"):
+                raise FileNotFoundError
+            user = 1000 if path == Path("/home/person") else 0
+            mode = stat.S_IFDIR | (0o775 if path == Path("/writable") else 0o755)
+            if path == Path("/indirect") or path == Path("/redirected/applications"):
+                mode = stat.S_IFLNK | 0o777
+            return os.stat_result((mode, 0, 0, 0, user, 0, 0, 0, 0, 0))
+
+        configured = (
+            "/usr/share:/home/person/share:/writable/share:/indirect/data:"
+            "/var/lib/snapd/desktop:/redirected:/missing:relative:/unsafe/../other:/usr/share"
+        )
+        with (
+            patch.object(ui.sys, "platform", "linux"),
+            patch.dict(os.environ, {"XDG_DATA_DIRS": configured}, clear=True),
+            patch.object(Path, "lstat", metadata),
+            patch.object(ui.subprocess, "Popen") as spawn,
+        ):
+            commands = ui.NativeCommands(Path("/app"), Path("/home/person"))
+            for action in ("open", "pair", "storage-review", "update-review"):
+                with self.subTest(action=action):
+                    commands.spawn(action, Path("/instance"))
+                    self.assertEqual(
+                        spawn.call_args.kwargs["env"]["XDG_DATA_DIRS"],
+                        "/usr/share:/var/lib/snapd/desktop",
+                    )
+            commands.spawn("status", Path("/instance"))
+            self.assertNotIn("XDG_DATA_DIRS", spawn.call_args.kwargs["env"])
+            os.environ["XDG_DATA_DIRS"] = "/home/person/share"
+            commands.spawn("open", Path("/instance"))
+            self.assertNotIn("XDG_DATA_DIRS", spawn.call_args.kwargs["env"])
 
     def test_update_check_output_is_bounded_and_cannot_become_instance_status(self):
         reply = {
