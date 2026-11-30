@@ -363,6 +363,7 @@
 "tests.integration.agents.runs.sequential.storage.test_initialization_restore" = "integration"
 "tests.integration.agents.runs.sequential.storage.test_lifecycle" = "integration"
 "tests.integration.agents.runs.sequential.storage.test_native_restore" = "integration"
+"tests.integration.agents.runs.sequential.storage.test_sqlite_cancellation_receipt" = "integration"
 "tests.integration.agents.runs.sequential.storage.test_turn_binding" = "integration"
 "tests.integration.agents.session_execution.test_concurrent_worker" = "integration"
 "tests.integration.agents.session_execution.test_current_intake" = "integration"
