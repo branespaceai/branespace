@@ -21,10 +21,12 @@ from branespace.app.runtime.inspection.status import local_kernel_status
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.runtime.storage_setup.admission import is_storage_setup_launch
 from branespace.app.runtime.web_shell.processes import WebShellLaunchError
-from branespace.app.server.application.local_transport import ServerDependencyError
-from branespace.app.server.application.main import (
+from branespace.app.server.application.local_transport import (
     DEFAULT_SERVER_HOST,
     DEFAULT_SERVER_PORT,
+    ServerDependencyError,
+)
+from branespace.app.server.application.shell_launch import (
     SHELL_AUTHORITY_HANDOFF_CODE_ERROR,
     SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR,
     ShellAuthorityHandoffCodeError,

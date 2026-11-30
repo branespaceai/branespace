@@ -30,6 +30,51 @@ TRUSTED_URL = (
 
 
 class WebShellCliTests(unittest.TestCase):
+    def test_native_status_uses_its_registered_cli_without_composing_http(self):
+        script = """
+import contextlib
+import io
+import json
+import runpy
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+argv = ["shell", "desktop", "status", "--resources", str(root / "absent"), "--home", str(root / "home")]
+sys.argv = ["branespace", *argv]
+native_output = io.StringIO()
+with contextlib.redirect_stdout(native_output):
+    try:
+        runpy.run_module("branespace", run_name="__main__", alter_sys=True)
+    except SystemExit as result:
+        native_code = result.code
+assert "branespace.app.cli.main" not in sys.modules
+assert "branespace.app.server.application.main" not in sys.modules
+from branespace.app.cli.main import main
+ordinary_output = io.StringIO()
+with contextlib.redirect_stdout(ordinary_output):
+    ordinary_code = main(argv)
+assert native_code == ordinary_code == 1
+assert json.loads(native_output.getvalue()) == json.loads(ordinary_output.getvalue())
+assert "branespace.app.server.application.main" not in sys.modules
+assert not (root / "home").exists()
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run(
+                [sys.executable, "-B", "-c", script, temporary],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_cli_server_runner_preserves_explicit_options(self):
+        from branespace.app.cli.main import run_server
+
+        with patch("branespace.app.server.application.main.run_server", return_value=7) as server:
+            self.assertEqual(run_server(app_home=Path("instance"), port=0), 7)
+        server.assert_called_once_with(app_home=Path("instance"), port=0)
+
     def test_cli_metadata_import_does_not_require_posix_locking(self) -> None:
         # Preload host stdlib, then simulate Windows' missing native primitives.
         script = """

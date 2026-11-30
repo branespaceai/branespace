@@ -5,7 +5,7 @@ import json
 import sys
 
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
-from branespace.app.server.application.main import DEFAULT_SERVER_PORT
+from branespace.app.server.application.local_transport import DEFAULT_SERVER_PORT
 from branespace.app.services.governance.authorizations.ceremony.discovery import (
     OAuthDiscoveryDeclined,
     OAuthDiscoveryOutcomeUnknown,
