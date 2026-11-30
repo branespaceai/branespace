@@ -1,0 +1,164 @@
+"""Drive the installed Ubuntu app through its own Tk, GIO, browser, and one binding."""
+import contextlib
+import hashlib
+import json
+import os
+import pathlib
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from urllib.error import HTTPError,URLError
+from urllib.request import Request,urlopen
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+from native_controls import wait_control,dismiss_main
+home=pathlib.Path.home()
+assert os.getuid()>0 and os.environ.get("XDG_SESSION_TYPE")=="x11"
+session=None
+owned=[]
+base='http://127.0.0.1:4448'
+def request(method,path,obj=None,timeout=5):
+    req=Request(base+path,method=method,headers={'Content-Type':'application/json'},data=json.dumps(obj).encode() if obj is not None else None)
+    try:
+        with urlopen(req,timeout=timeout) as response:return json.load(response)['value']
+    except HTTPError as error:
+        try:code=json.load(error).get('value',{}).get('error')
+        except Exception:code='undecoded'
+        # A WebDriver error may carry secret fragments or arguments. Return only its fixed class.
+        raise RuntimeError(("WebDriver",error.code,code)) from None
+def control(method,suffix,data=None,timeout=5):
+    return request(method,'/session/'+session+suffix,data,timeout)
+def evaluate(script,*args):
+    return control('POST','/execute/sync',{'script':script,'args':list(args)})
+def open_process(argv):
+    p=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    owned.append(p);return p
+def wait_for(predicate,label,timeout=42):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        try:
+            value=predicate()
+            if value:return value
+        except (RuntimeError,HTTPError,URLError,TimeoutError):pass
+        time.sleep(.25)
+    raise RuntimeError("Missing expected UI state: "+label)
+def across(predicate):
+    for h in control('GET','/window/handles'):
+        control('POST','/window',{'handle':h})
+        if evaluate("return /^https?:$/.test(location.protocol) && ['127.0.0.1','localhost','[::1]'].includes(location.hostname)") and predicate():
+            return True
+    return False
+def body_contains(text):
+    return evaluate("return document.body?.innerText.includes(arguments[0])===true",text)
+def button(label):
+    return evaluate("return [...document.querySelectorAll('button')].find(b=>b.offsetWidth>0&&!b.disabled&&(b.innerText.trim()===arguments[0]||b.getAttribute('aria-label')===arguments[0]))||null",label)
+def click(el):
+    ref=el['element-6066-11e4-a52e-4f735466cecf'];control('POST','/element/'+ref+'/click',{})
+def press(el, key):
+    ref=el['element-6066-11e4-a52e-4f735466cecf'];control('POST','/element/'+ref+'/value',{'text':key})
+def public_click(label):
+    click(wait_for(lambda:button(label),'enabled button '+label))
+    print("SHELL_USER_BUTTON_CLICKED",label,flush=True)
+def public_binding():
+    data_home=home/'.branespace'
+    suffixes={'.db','.sqlite','.sqlite3'}
+    candidates=[f for f in data_home.rglob('*') if f.is_file() and not f.is_symlink() and f.suffix in suffixes]
+    for f in candidates:
+        with contextlib.closing(sqlite3.connect(f.absolute().as_uri()+'?mode=ro',uri=True,timeout=2)) as con:
+            exists=con.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_shell_browser_bindings'").fetchone()
+            if not exists:continue
+            # These are the public registration and immutable event identities, never credential bytes.
+            rows=con.execute("SELECT installation_id,binding_id,registered_event_id,lifecycle_state FROM local_shell_browser_bindings ORDER BY binding_id").fetchall()
+            count=con.execute("SELECT count(*) FROM events WHERE event_type=?",("kernel.local_shell_browser_binding.registered.v1",)).fetchone()[0]
+            assert len(rows)==1 and count==1 and rows[0][-1]=='active',(len(rows),count)
+            return len(rows),count,hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+    raise RuntimeError("Binding database not found under the fresh instance")
+def status():
+    obj=control('POST','/execute/async',{'script':"""const done=arguments[arguments.length-1];fetch('/api/v1/status',{credentials:'same-origin'}).then(async r=>{const j=await r.json();done({code:r.status,healthy:j.healthy,checks:(j.checks||[]).length})}).catch(()=>done({code:0}));""",'args':[]})
+    assert obj.get('code')==200 and obj.get('healthy') is True,obj
+    print("NORMAL_AUTHORIZED_SHELL_STATUS",json.dumps(obj),flush=True)
+def menu_item(label):
+    return evaluate("""return [...document.querySelectorAll('[role^="menuitem"]')].find(e=>e.offsetWidth>0&&(e.innerText.trim()===arguments[0]||(e.getAttribute('aria-haspopup')==='true'&&e.firstElementChild?.textContent===arguments[0])))||null;""",label)
+def choose_theme():
+    trigger=wait_for(lambda:evaluate("return document.querySelector('.system-menu__trigger')"),"system menu")
+    click(trigger)
+    press(wait_for(lambda:menu_item('Themes'),'Themes submenu'),'\ue014')
+    press(wait_for(lambda:menu_item('Pearl'),'Pearl theme'),'\ue007')
+    wait_for(lambda:evaluate("return document.documentElement.dataset.skin==='pearl'"),"selected Pearl theme")
+    print("PERSISTED_BROWSER_CHOICE Pearl",flush=True)
+def launch():
+    desktop=pathlib.Path('/usr/share/applications/branespace.desktop')
+    assert desktop.is_file() and desktop.stat().st_uid==0
+    subprocess.run(['/usr/bin/gio','launch',str(desktop)],check=True,timeout=7,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+def confirm_active(tab='paired shell'):
+    # The shell exposes the authority state in its real DOM, independently of optional first-run dialogs.
+    wait_for(lambda:across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')")),tab,73)
+    print("NORMAL_SHELL_AUTHORITY_ACTIVE",flush=True);status()
+try:
+    test_home=home/'.branespace'
+    assert not test_home.exists(),"Requires an unused personal product home"
+    firefox='/snap/bin/firefox'
+    gecko=next(str(x) for x in (pathlib.Path('/snap/bin/geckodriver'),pathlib.Path('/snap/bin/firefox.geckodriver')) if x.exists())
+    open_process([firefox,'--marionette','about:blank'])
+    open_process([gecko,'--connect-existing','--marionette-port','2828','--port','4448','--host','127.0.0.1'])
+    wait_for(lambda:request('GET','/status')['ready'],"the ordinary desktop browser driver")
+    handshake=request('POST','/session',{'capabilities':{'alwaysMatch':{'browserName':'firefox'}}},timeout=53)
+    session=handshake['sessionId'];caps=handshake['capabilities']
+    assert caps['moz:headless'] is False
+    print("PRODUCT_ACTUAL_BROWSER",json.dumps({k:caps.get(k) for k in ('browserVersion','moz:geckodriverVersion','moz:headless')}),flush=True)
+    launch()
+    wait_control("Branespace","Welcome to Branespace")
+    wait_control("Branespace","Set up Branespace",press=True)
+    wait_for(lambda:across(lambda:button('Next: Review') and body_contains('SQLite')),'default local Personal SQLite selection',65)
+    assert evaluate("return !!document.querySelector('input[type=radio]:checked')") and body_contains('SQLite')
+    public_click("Next: Review")
+    public_click("Create database storage")
+    wait_for(lambda:body_contains("Personal storage is ready"),'published Personal storage')
+    print("STORAGE_PERSONAL_READY",flush=True);public_click("Open Branespace")
+    confirm_active()
+    dialog=evaluate("return !!document.querySelector('dialog.onboarding[open]')")
+    print("NORMAL_SHELL_ONBOARDING_WIZARD_PRESENT",bool(dialog),flush=True)
+    if dialog:
+        # No configured model endpoint in hosted x86 desktop. Use its actual finish-later action.
+        preferred=button("Finish later") or button("Close setup") or button("Close")
+        if not preferred:raise RuntimeError("Normal onboarding could not be deferred through a visible action")
+        click(preferred)
+        wait_for(lambda:not evaluate("return !!document.querySelector('dialog.onboarding[open]')"),"closed optional onboarding")
+    choose_theme()
+    public_origin=evaluate("return location.origin")
+    assert public_origin.startswith(("http://127.0.0.1:","http://localhost:","http://[::1]:"))
+    first=public_binding()
+    print("BROWSER_BINDING_BEFORE_REOPEN count=%d registered_events=%d identity=%s"%first,flush=True)
+    wait_control("Branespace","Stop Branespace",press=True)
+    wait_control("Stop Branespace?","OK",press=True)
+    def core_stopped():
+        try:
+            with urlopen(public_origin+"/api/v1/status",timeout=.6) as response:
+                return response.status!=200
+        except (URLError,TimeoutError,ConnectionError):return True
+    wait_for(core_stopped,"stopped Core's first public endpoint",35)
+    print("INSTALLED_CORE_STOP_CONFIRMED",flush=True)
+    control("POST","/window/new",{"type":"tab"})
+    for handle in control("GET","/window/handles"):
+        control("POST","/window",{"handle":handle})
+        try:belongs=evaluate("return location.origin===arguments[0]",public_origin)
+        except Exception:belongs=False
+        if belongs:control("DELETE","/window")
+    wait_control("Branespace","Open Branespace")
+    dismiss_main()
+    launch()
+    wait_control("Branespace","Open Branespace",press=True)
+    confirm_active("same paired shell after reopening")
+    wait_for(lambda:evaluate("return document.documentElement.dataset.skin==='pearl'"),"restored ordinary browser preference")
+    after=public_binding();assert after==first
+    print("BROWSER_BINDING_AFTER_REOPEN count=%d registered_events=%d identity=%s"%after,flush=True)
+    assert not body_contains('Create database storage')
+    print("INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED",flush=True)
+finally:
+    if session:
+        with contextlib.suppress(Exception):control('DELETE','',timeout=4)
+    for p in reversed(owned):
+        if p.poll() is None:
+            with contextlib.suppress(ProcessLookupError,subprocess.TimeoutExpired):
+                os.killpg(p.pid,signal.SIGTERM);p.wait(4)

@@ -1,0 +1,100 @@
+name: Sign and open the real Ubuntu Desktop package (R&D)
+on:
+  push:
+    branches:
+      - codex/rd-centos-stream-guest-20261130
+    paths:
+      - .github/workflows/rd-ubuntu-graphical-package-and-guest.yml
+      - .github/diagnostics/ubuntu-graphical-package/phase-b*
+      - .github/diagnostics/ubuntu-graphical-package/release/**
+      - .github/diagnostics/ubuntu-graphical-package/selected-release.sha256
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      feed_artifact_id: ${{ steps.publish.outputs.artifact-id }}
+      feed_sha: ${{ steps.native.outputs.feed_sha }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          ref: 1ddc06b564d0084e125ce5fd79ed05c829bce2fc
+          path: packaging-source
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: "46456117403"
+          artifact-ids: "15395562883"
+          digest-mismatch: error
+          path: ${{ runner.temp }}/graphical-native-payload
+      - name: Install signed native Ubuntu packaging dependencies
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install g++ gcc libapt-pkg-dev libarchive-dev dpkg-dev gnupg gpgv
+      - name: Verify the selected app and sign its disposable public repository
+        id: native
+        run: |
+          set -euo pipefail
+          cfg=.github/diagnostics/ubuntu-graphical-package
+          payload=$(find "$RUNNER_TEMP/graphical-native-payload" -name native-payload.tgz -type f)
+          test -f "$payload"
+          cd "$cfg/release"
+          sha256sum --strict -c ../selected-release.sha256
+          cd "$GITHUB_WORKSPACE"
+          compat=$(awk '$2=="shell-compatibility.json"{print $1}' "$cfg/selected-release.sha256")
+          test "${#compat}" = 64
+          bash "$cfg/phase-b.sh" "$cfg" packaging-source .github/diagnostics/ubuntu-installed-package/branespace-0.1.0-py3-none-any.whl "$payload" d78e4189b40b97a4426df7dd31e07d7d1593c263e0b02eb2133009d8f831d7ae "$cfg/release" "$compat" "$RUNNER_TEMP/graphical-package"
+          cd "$RUNNER_TEMP/graphical-package"
+          sha256sum --strict -c ubuntu-noble-graphical-feed.sha256
+          read -r feedhash _ < ubuntu-noble-graphical-feed.sha256
+          printf 'feed_sha=%s\n' "$feedhash" >> "$GITHUB_OUTPUT"
+      - name: Retain only the freshly signed public offline R&D package repository
+        id: publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ubuntu-noble-graphical-feed
+          path: |
+            ${{ runner.temp }}/graphical-package/ubuntu-noble-graphical-feed.tgz
+            ${{ runner.temp }}/graphical-package/ubuntu-noble-graphical-feed.sha256
+            ${{ runner.temp }}/graphical-package/rd/transfer/research.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+  whole-desktop:
+    needs: native-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.native-package.outputs.feed_artifact_id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/graphical-apt
+      - name: Install signed Ubuntu virtualization and image-inspection tools
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
+      - name: Install and open the real desktop, choose storage, pair, stop and reopen
+        env:
+          EXPECTED_GUI_FEED_SHA: ${{ needs.native-package.outputs.feed_sha }}
+        run: |
+          set -euo pipefail
+          feed=$(find "$RUNNER_TEMP/graphical-apt" -type f -name ubuntu-noble-graphical-feed.tgz)
+          test -f "$feed"
+          bash .github/diagnostics/ubuntu-graphical-product-guest/runner.sh "$feed" "$EXPECTED_GUI_FEED_SHA"
