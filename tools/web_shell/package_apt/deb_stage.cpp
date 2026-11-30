@@ -224,6 +224,9 @@ void coordinates(const DebStageRequest &request) {
     require(section.Find("Package") == request.name && section.Find("Version") == request.version &&
         section.Find("Architecture") == request.architecture && !section.Exists("Multi-Arch") &&
         !section.Exists("Essential"), "DEB identity differs from its selected transaction");
+    require(!request.distribution.empty() &&
+        section.Find("X-Branespace-APT-Distribution") == request.distribution,
+        "DEB distribution differs from its native APT installation");
 }
 }
 

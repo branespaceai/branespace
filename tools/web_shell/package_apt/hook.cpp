@@ -98,7 +98,7 @@ void prepare() {
     const auto id = identifier();
     const auto sha256 = apt::authenticate_deb(selected, candidates / (id + ".authentication"));
     const auto staged = apt::stage_deb({selected.package, candidates / id, sha256,
-        selected.name, selected.version, selected.architecture});
+        selected.name, selected.version, selected.architecture, BRANE_APT_DISTRIBUTION});
     require(staged.apt_integration, "Selected Branespace package is missing its native APT integration");
     require_reviewed_candidate(application, staged.application, "apt", selected.name, selected.version, sha256);
     if (initial) return;  // Initial package postinst owns registry creation only.

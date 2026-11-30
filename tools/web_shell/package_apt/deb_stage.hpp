@@ -6,7 +6,7 @@
 namespace branespace::package_apt {
 struct DebStageRequest {
     std::filesystem::path package, workspace;
-    std::string sha256, name, version, architecture;
+    std::string sha256, name, version, architecture, distribution;
 };
 
 struct DebStageResult {

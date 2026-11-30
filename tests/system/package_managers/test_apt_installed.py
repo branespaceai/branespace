@@ -173,6 +173,7 @@ class AptInstalledTransactionTests(native_update.PackageTransactionFixture):
         control.mkdir(parents=True)
         (control / "control").write_text(
             f"Package: {identity.name}\nVersion: {package_version}\nArchitecture: {self.arch}\n"
+            f"X-Branespace-APT-Distribution: {apt_build.host_distribution()}\n"
             "Maintainer: Fixture <fixture@example.invalid>\nDescription: installed APT integration fixture\n"
         )
         (payload / "opt").mkdir()
