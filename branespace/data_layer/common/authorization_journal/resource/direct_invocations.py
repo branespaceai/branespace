@@ -22,7 +22,7 @@ from branespace.data_layer.common.transactions.phase import (
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE as SOURCE,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
     DIRECT_TRACE_FIELD,
     direct_resource_dispatch,
     direct_resource_reservation,
@@ -314,7 +314,7 @@ class DirectResourceInvocationJournal:
 
 
 def _require_closed_authority(environment, facts):
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+    from branespace.kernel.services.connections.oauth._authorization.credentials import (
         OAuthCredentialBundleMetadata,
     )
 
@@ -365,18 +365,18 @@ def _require_closed_authority(environment, facts):
 
 
 def _closed_trace(command, environment, facts):
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_commands import (
+    from branespace.kernel.services.connections.oauth._authorization.direct_commands import (
         DispatchDirectResource,
         ReserveDirectResource,
         SettleDirectResource,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.response_custody import (
+    from branespace.kernel.services.connections.oauth._authorization.response_custody import (
         typed_response_binding,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
+    from branespace.kernel.services.connections.oauth._protocol.selections import (
         consumer_binding_digest,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    from branespace.kernel.services.connections.oauth._protocol.values import (
         value_digest,
     )
 
@@ -444,13 +444,13 @@ def execute_fixed_resource(owner, command, *, environment, request):
     )
     from branespace.kernel.ports.external_authorizations.resources import OAuthResourceReadRequest
     from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_commands import (
+    from branespace.kernel.services.connections.oauth._authorization.direct_commands import (
         DirectResourceCompletionRequired,
         DispatchDirectResource,
         ReserveDirectResource,
         SettleDirectResource,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_environment import (
+    from branespace.kernel.services.connections.oauth._authorization.direct_environment import (
         OAuthDirectEnvironment,
     )
 

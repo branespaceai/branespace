@@ -3,12 +3,12 @@
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     parse_protocol_json,
 )
 

@@ -18,10 +18,10 @@ from branespace.kernel.ports.relevance.message_vectors import (
     MessageVectorCandidate,
 )
 from branespace.kernel.ports.relevance.projection_generations import ProjectionSourceTombstone
-from branespace.kernel.ports.relevance.record_vectors import RecordVectorReference
-from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+from branespace.kernel.ports.relevance.projection_storage import (
     ProjectionStorageUnavailable,
 )
+from branespace.kernel.ports.relevance.record_vectors import RecordVectorReference
 
 from ..maintenance.contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,

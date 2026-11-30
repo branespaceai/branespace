@@ -21,7 +21,7 @@ from branespace.app.services.governance.authorizations.registration.selections i
 )
 from branespace.app.services.governance.connections import update_connection
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENTS,
 )
 from tests.integration.extensions.authorization.registration_storage.fixture import storage

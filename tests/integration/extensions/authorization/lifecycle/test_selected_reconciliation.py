@@ -19,11 +19,11 @@ from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremo
     AuthorizationCeremonyJournal,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
     refresh_grant_key,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.extensions.authorization.lifecycle.test_http_callback import callback_client
 from tests.integration.extensions.authorization.lifecycle.test_selected_refresh import (
     SelectedRefreshContract,

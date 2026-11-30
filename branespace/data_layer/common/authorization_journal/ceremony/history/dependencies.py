@@ -19,19 +19,19 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     refresh_grant_key,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_EVENT_FIELDS,
     EFFECT_RESERVED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     parse_protocol_json,
 )
 

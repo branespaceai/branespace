@@ -11,21 +11,21 @@ from branespace.data_layer.common.authorization_journal.ceremony.projection.redu
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     EFFECT_OPERATION_RELATION,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     operation_authority,
     replay_approval_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAUTH_AUTHORIZATION_RELATION,
     OAUTH_OPERATION_RELATION,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
 )
 

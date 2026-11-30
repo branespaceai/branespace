@@ -16,16 +16,16 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.custody_events import (
+from branespace.kernel.services.connections.oauth._journals.custody_events import (
     custody_intent_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAuthAuthorizationOperation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
 

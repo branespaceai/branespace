@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata import (
+from branespace.kernel.services.connections.oauth._discovery.metadata import (
     OAuthPublicMetadataDocument,
     metadata_discovery_origin,
 )

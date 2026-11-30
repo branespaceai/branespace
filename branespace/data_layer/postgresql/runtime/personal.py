@@ -30,7 +30,7 @@ from branespace.data_layer.postgresql.runtime.provider_selection import (
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.maintenance_v1 import (
+from branespace.kernel.ports.infrastructure.maintenance import (
     CoreStorageMaintenanceScope,
     CoreStorageMigration,
     require_maintenance_transition,

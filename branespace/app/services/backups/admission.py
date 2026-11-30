@@ -16,7 +16,7 @@ from branespace.bootstrap.storage.files import _read_bindings
 from branespace.bootstrap.storage.maintenance import _read_intent
 from branespace.data_layer.sqlite.database.snapshot_inspection import CORE_DATABASE_RELATIVE_PATH
 from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.core_storage_v1 import CORE_STORAGE_CONTRACT
+from branespace.kernel.ports.infrastructure.core_storage import CORE_STORAGE_CONTRACT
 
 
 def snapshot_storage_revision(home: Path) -> CoreStorageRevision:

@@ -7,7 +7,7 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OAuthOperationSnapshot,
 )
 

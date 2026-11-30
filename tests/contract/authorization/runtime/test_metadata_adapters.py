@@ -15,14 +15,14 @@ from branespace.app.services.extensions.runtime.loading.registration import (
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.services.connections.oauth._protocol.values import (
+    value_digest,
+)
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.plugin_api.contracts import connection_authorization_oauth_v1 as api
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
-    value_digest,
-)
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 from tests.support.plugins.catalog import conformance_plugin_directory
 

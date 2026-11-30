@@ -36,10 +36,10 @@ from branespace.kernel.domain.external_authorizations.operations import (
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     BINDING_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     identity,
     record,

@@ -54,12 +54,12 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.services.connections.oauth._protocol.values import (
+    value_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
-    value_digest,
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate

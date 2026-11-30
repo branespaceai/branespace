@@ -35,16 +35,16 @@ from branespace.kernel.ports.agents.conversation_storage import (
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.kernel.ports.extensions.record_fields import RecordSchemaMaintenance
 from branespace.kernel.ports.governance.browser_bindings import LocalShellBrowserBindingStore
-from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
-from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
-from branespace.kernel.ports.substrate.storage import CoreStorageBootstrap
-from branespace.plugin_api.infrastructure.core_storage_v1 import (
+from branespace.kernel.ports.infrastructure.core_storage import (
     CORE_STORAGE_CONTRACT,
     CoreStorageContext,
     CoreStorageFactory,
     CoreStorageServices,
 )
+from branespace.kernel.ports.memory.native_vector_layouts import MemoryNativeVectorLayoutProvisioner
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutProvisioner
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
+from branespace.kernel.ports.substrate.storage import CoreStorageBootstrap
 
 from .providers import CoreStorageOperationResult, StorageProviderEligibility
 

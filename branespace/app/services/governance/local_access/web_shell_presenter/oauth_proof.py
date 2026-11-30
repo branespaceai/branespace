@@ -5,17 +5,17 @@ from __future__ import annotations
 import hmac
 import time
 
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_WEB_PROOF_SCHEMA_ID,
     OAuthWebPresenterProof,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.approvals import (
+from branespace.kernel.services.connections.oauth._discovery.approvals import (
     OAuthMetadataDiscoveryApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.web_proof import (
+from branespace.kernel.services.connections.oauth._protocol.web_proof import (
     _PARENT_FIELDS,
 )
 

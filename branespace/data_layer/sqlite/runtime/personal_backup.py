@@ -24,8 +24,8 @@ from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreStorageUnavailable,
 )
+from branespace.kernel.ports.infrastructure.maintenance import CoreStorageMaintenanceScope
 from branespace.kernel.ports.substrate.namespace import CapturedCoreBackup
-from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMaintenanceScope
 
 
 def backup_for_update(path, revision, scope, *, expected_history=None):

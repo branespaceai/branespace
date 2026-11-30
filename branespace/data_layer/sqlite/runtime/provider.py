@@ -31,7 +31,7 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
 from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
 from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.core_storage_v1 import (
+from branespace.kernel.ports.infrastructure.core_storage import (
     CoreStorageContext,
     CoreStorageServices,
 )

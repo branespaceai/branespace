@@ -23,32 +23,32 @@ from branespace.data_layer.common.authorization_journal.ceremony.projection.publ
     validation_event,
 )
 from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     POINTER_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
     OAuthCredentialValidation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     OAuthRefreshValidation,
     maintenance_scope,
     refresh_grant_key,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     operation_authority,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     effect_event,
     trace_record,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_SETTLED_EVENT,
     OAuthOperationSnapshot,
     operation_settled_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 
 def validate_candidate(journal, *, scope, expected_operation, candidate, require_evidence):

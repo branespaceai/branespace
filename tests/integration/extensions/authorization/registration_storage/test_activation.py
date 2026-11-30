@@ -27,7 +27,7 @@ from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPersistenceUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_EVENTS,
     REGISTRATION_PUBLISHED_EVENT,
 )

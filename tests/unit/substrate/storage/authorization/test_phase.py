@@ -35,12 +35,12 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthClientRegistrationSelection,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     selection_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthClientRegistrationSelection,
 )
 from tests.contract.authorization.registrations.test_registration_selections import (
     selection_payload,
@@ -323,7 +323,7 @@ class PhaseRefreshAuthorityTests(unittest.TestCase):
             SCOPED_PERMISSION_EVENT_SOURCE,
             SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh import (
             refresh_grant_key,
         )
 
@@ -461,7 +461,7 @@ class PhaseRefreshAuthorityTests(unittest.TestCase):
                     )
 
     def test_unrelated_grant_history_does_not_expand_authority_query_work(self):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh import (
             refresh_grant_key,
         )
 

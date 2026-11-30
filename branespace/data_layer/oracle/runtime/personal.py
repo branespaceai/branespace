@@ -29,7 +29,7 @@ from branespace.data_layer.oracle.runtime.provider_selection import (
 )
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.maintenance_v1 import (
+from branespace.kernel.ports.infrastructure.maintenance import (
     CoreStorageMaintenanceScope,
     CoreStorageMigration,
     require_maintenance_transition,

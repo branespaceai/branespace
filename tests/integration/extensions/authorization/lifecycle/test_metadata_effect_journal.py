@@ -35,23 +35,23 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
+from branespace.kernel.services.connections.oauth._discovery.issuer_candidates import (
     OAuthAuthorizationServerCandidates,
     metadata_document_result_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     OAuthMetadataEffect,
     metadata_operation_seal,
     metadata_source_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_DISPATCHED_EVENT,
     EFFECT_RESERVED_EVENT,
     effect_event,
     trace_record,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthMetadataDiscoveryApproval,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import DIGEST, EPOCH, uid
 from tests.contract.authorization.ceremonies.test_issuer_candidates import (

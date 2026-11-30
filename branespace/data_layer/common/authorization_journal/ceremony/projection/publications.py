@@ -14,15 +14,15 @@ from branespace.kernel.domain.external_authorizations.operations import (
     ExternalAuthorizationOperationState,
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
     ceremony_allows_granted_scopes,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
     OAuthPendingAttempt,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     BINDING_SCHEMA_ID,
     POINTER_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
@@ -30,24 +30,24 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     authorization_binding,
     credential_pointer,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     OAuthRefreshEffect,
     OAuthRefreshValidation,
     require_refresh_candidate,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
+from branespace.kernel.services.connections.oauth._discovery.issuer_candidates import (
     OAuthAuthorizationServerCandidates,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     OAuthMetadataEffectSnapshot,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OAuthOperationSnapshot,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAuthAuthorizationOperation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     record,
     value_digest,

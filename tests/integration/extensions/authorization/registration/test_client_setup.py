@@ -40,7 +40,7 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterProofRejectedError,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
+from branespace.kernel.services.connections.oauth._authorization.client_setup import (
     SETUP_PROOF,
 )
 from tests.integration.extensions.authorization.discovery.test_discovery_attempt import (

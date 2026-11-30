@@ -36,14 +36,14 @@ from branespace.app.services.governance.connections import update_connection
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_STEWARD_PLUGIN_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_PUBLISHED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_PUBLISHED_EVENT,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_STEWARD_PLUGIN_ID,
 )
 from tests.integration.extensions.mcp_gateway.catalog.test_catalog_parent_reads import (
     allow_canonical_corruption,

@@ -45,6 +45,9 @@ from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import 
     ComputerArtifactAcquisitionCallbackError,
     ComputerArtifactAcquisitionResult,
 )
+from branespace.kernel.domain.tools.agent.execution.unified import (
+    UnifiedToolModelCallbackResult,
+)
 from branespace.kernel.domain.tools.agent.execution.worker_values import (
     BoundToolDefinition,
     ToolHandle,
@@ -63,9 +66,6 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
 from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_digest,
-)
-from branespace.plugin_api.runtime.agent_tool_execution_context_v1.unified import (
-    UnifiedToolModelCallbackResult,
 )
 
 # Retained private callers omit this metadata; explicit values never use a fallback.

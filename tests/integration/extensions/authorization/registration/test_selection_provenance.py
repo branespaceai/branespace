@@ -603,7 +603,7 @@ with sqlite3.connect(path) as db:
                 self.assertEqual(store.get_selection(record.payload["selection_id"]), record)
 
     def test_historical_registration_cutoff_rejects_later_choice_with_old_parent(self):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+        from branespace.kernel.services.connections.oauth._journals.selection_events import (
             SELECTION_EVENT_SOURCE,
             selection_event,
         )

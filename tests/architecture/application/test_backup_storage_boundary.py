@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from tests.support.architecture.import_references import (
     imported_module_names,
@@ -73,14 +74,11 @@ class BackupStorageBoundaryTests(unittest.TestCase):
             .split()
         )
         for clause in (
-            "Owner-approved 2026-10-18",
-            "personal instance's native owner",
-            "backup/recovery does not enroll a managed service",
-            "typed infrastructure ports",
-            "Separately capture referenced physical files",
+            "the personal native owner, without managed enrollment",
+            "Typed ports provide native exclusion, coherent export and schema/archive validation",
+            "Capture referenced files and non-secret configuration separately",
             "complete current tail, including ADR-143 deletion exclusions",
-            "restoration requires a separate owner action",
-            "schema/artifact recovery route must be demonstrated",
+            "restoration needs separate owner action and a demonstrated schema/artifact route",
         ):
             self.assertIn(clause, storage)
         self.assertIn("Amended by ADR-175 on 2026-10-18", runtime)
@@ -162,7 +160,15 @@ class BackupStorageBoundaryTests(unittest.TestCase):
                 for name in imported_module_names(contract)
             )
         )
-        source = contract.read_text()
+        from branespace.kernel.ports.infrastructure import backup as owner
+        from branespace.plugin_api.infrastructure import backup_v1 as public
+
+        self.assertIs(public.PersonalCoreStorageBackup, owner.PersonalCoreStorageBackup)
+        self.assertIs(public.PersonalCoreStorageRestoration, owner.PersonalCoreStorageRestoration)
+        owner_path = Path(owner.__file__)
+        for name in imported_module_names(owner_path):
+            self.assertFalse(imports_forbidden_prefix(name, forbidden))
+        source = owner_path.read_text()
         self.assertIn("class PersonalCoreStorageBackup(Protocol)", source)
         self.assertIn("A yielded capture is database evidence", source)
         self.assertIn("class PersonalCoreStorageRestoration(Protocol)", source)

@@ -6,10 +6,10 @@ from branespace.app.services.governance.authorizations.ceremony.discovery import
 from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
 )
 

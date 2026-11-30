@@ -41,15 +41,15 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import SavedTool
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
+from branespace.kernel.services.connections.oauth._protocol.resource_bindings import (
+    OAuthEndpointProjection,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
     OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL_DIGEST,
     OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY_DIGEST,
     OAuthClientRegistrationDeclaration,
     OAuthProtectedResourceCompatibility,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
-    OAuthEndpointProjection,
 )
 from branespace.plugin_api.runtime.agent_tool_contributions_v1 import AgentToolContractFamily
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_schemas import (

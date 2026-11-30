@@ -20,13 +20,13 @@ from branespace.kernel.ports.relevance.message_vectors import (
     MessageVectorSearch,
 )
 from branespace.kernel.ports.relevance.projection_generations import ProjectionPublicationState
+from branespace.kernel.ports.relevance.projection_storage import (
+    ProjectionQueryGeneration,
+    ProjectionStorageUnavailable,
+)
 from branespace.kernel.ports.relevance.record_vectors import RecordVector
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
-)
-from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
-    ProjectionQueryGeneration,
-    ProjectionStorageUnavailable,
 )
 
 from .vector_sources import projection_source_kind

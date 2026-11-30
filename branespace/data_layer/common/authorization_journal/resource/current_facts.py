@@ -28,7 +28,7 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS, replay_catalog_event
 from branespace.kernel.domain.tools.remote.recipient_acceptance import RECIPIENT_ACCEPTANCE_EVENTS
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     digest,
 )
 

@@ -11,13 +11,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
-    OAuthClientRegistration,
-    OAuthClientRegistrationSelection,
-    OAuthContractValidationError,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
+from branespace.kernel.services.connections.oauth._protocol.resource_bindings import (
     BINDING_FIELDS,
     ENDPOINT_FIELDS,
     INDICATOR_FIELDS,
@@ -27,6 +21,12 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     oauth_endpoint_digest,
     oauth_protected_resource_digest,
     oauth_registration_issuer_digest,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
+    OAuthClientRegistration,
+    OAuthClientRegistrationSelection,
+    OAuthContractValidationError,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import DIGEST, OTHER, uid
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen

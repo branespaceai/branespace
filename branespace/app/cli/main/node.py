@@ -220,7 +220,7 @@ def run_storage_provider(args: argparse.Namespace) -> int:
         inspect_storage_package,
         list_storage_packages,
     )
-    from branespace.plugin_api.infrastructure.core_storage_v1 import CORE_STORAGE_CONTRACT
+    from branespace.kernel.ports.infrastructure.core_storage import CORE_STORAGE_CONTRACT
 
     if args.storage_action == "host":
         result = {"contract_id": CORE_STORAGE_CONTRACT, "api_digest": storage_api_digest()}

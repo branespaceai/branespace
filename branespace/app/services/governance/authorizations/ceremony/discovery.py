@@ -39,24 +39,24 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.commands import CommandPolicy
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_METADATA_READ,
     OAUTH_STEWARD_PLUGIN_ID,
     OAuthBrowserLaunchResponse,
     OAuthMetadataReadResponse,
     canonical_oauth_issuer,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
+from branespace.kernel.services.connections.oauth._discovery.issuer_candidates import (
     OAuthAuthorizationServerCandidates,
     require_resource_header_method,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.custody_events import (
+from branespace.kernel.services.connections.oauth._journals.custody_events import (
     custody_intent_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     trace_record,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OAuthOperationSnapshot,
 )
 

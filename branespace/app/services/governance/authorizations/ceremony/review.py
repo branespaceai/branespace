@@ -26,14 +26,14 @@ from branespace.kernel.domain.external_authorizations.operations import (
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID,
     OAUTH_OPERATION_RECORD_SCHEMA_ID,
     OAuthAuthorizationOperation,
     OAuthMetadataDiscoveryApproval,
     oauth_metadata_candidate_uri,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     CEREMONY_APPROVAL_SCHEMA_ID,
     NETWORK_BINDING_SCHEMA_ID,
     REGISTRATION_SCOPE_POLICY,
@@ -41,31 +41,31 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     ceremony_requested_scopes,
     network_binding,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_environment import (
+from branespace.kernel.services.connections.oauth._authorization.refresh_environment import (
     OAuthRefreshEnvironment,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.source_environment import (
+from branespace.kernel.services.connections.oauth._authorization.source_environment import (
     OAuthSourceEnvironment,
     refresh_activation_coordinates,
     refresh_source_coordinates,
     require_saved_parent_values,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.approvals import (
+from branespace.kernel.services.connections.oauth._discovery.approvals import (
     ADAPTER_SELECTION_SCHEMA_ID,
     APPROVAL_FIELDS,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
+from branespace.kernel.services.connections.oauth._discovery.issuer_candidates import (
     OAuthIssuerSelectionProof,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     metadata_source_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
+from branespace.kernel.services.connections.oauth._protocol.resource_bindings import (
     OAuthResourceEndpointBinding,
     OAuthResourceIndicator,
     oauth_registration_issuer_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     value_digest,
 )

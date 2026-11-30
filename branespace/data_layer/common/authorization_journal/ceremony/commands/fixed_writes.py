@@ -28,10 +28,10 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_RESERVED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     OPERATION_SETTLED_EVENT,

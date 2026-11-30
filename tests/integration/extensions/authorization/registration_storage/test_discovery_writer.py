@@ -133,7 +133,7 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             )
         )
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+            from branespace.kernel.services.connections.oauth._authorization.refresh import (
                 maintenance_scope,
                 refresh_grant_key,
             )
@@ -779,7 +779,7 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
         self.assertEqual(self.inspect(), current)
 
     def test_duplicate_effect_identity_blocks_the_next_request_after_reopen(self):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+        from branespace.kernel.services.connections.oauth._journals.effect_events import (
             EFFECT_RESERVED_EVENT,
         )
 

@@ -4,13 +4,13 @@ from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
+from branespace.kernel.services.connections.oauth._authorization.client_setup import (
     SETUP_EVENT,
     SETUP_SCHEMA,
     SETUP_SOURCE,
     OAuthClientSetup,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
 )
 

@@ -40,21 +40,21 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthAuthorizationOperation,
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
     approval_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     operation_reserved_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAUTH_OPERATION_RELATION,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthAuthorizationOperation,
+    OAuthMetadataDiscoveryApproval,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import (
     CONNECTION_ID,

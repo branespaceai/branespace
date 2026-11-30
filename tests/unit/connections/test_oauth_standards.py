@@ -7,10 +7,10 @@ from types import SimpleNamespace
 from branespace.app.services.governance.authorizations.custody.pending import (
     validate_response_issuer,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     ceremony_requested_scopes,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata import (
+from branespace.kernel.services.connections.oauth._discovery.metadata import (
     OAuthPublicMetadataDocument,
 )
 from branespace.plugin_api.runtime.connection_authorization_v1.client_metadata import (

@@ -8,7 +8,7 @@ from branespace.kernel.domain.tools.remote.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
     REMOTE_SOURCE_CONNECTION_RELATION,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
     OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,

@@ -30,20 +30,20 @@ from branespace.kernel.domain.substrate.connections import (
     validate_connection_id,
 )
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_EVENT_SOURCE,
     REGISTRATION_PUBLISHED_EVENT,
     registration_head,
     registration_publication,
     replay_registration_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     SELECTION_PUBLISHED_EVENT,
     replay_selection_event,
     selection_head,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
 )
 

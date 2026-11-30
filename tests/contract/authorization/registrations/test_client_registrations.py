@@ -5,6 +5,9 @@ from __future__ import annotations
 import unittest
 from uuid import uuid4
 
+from branespace.kernel.services.connections.oauth._protocol.values import (
+    value_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID,
@@ -12,9 +15,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistration,
     OAuthClientRegistrationDeclaration,
     OAuthContractValidationError,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
-    value_digest,
 )
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 

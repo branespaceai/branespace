@@ -10,18 +10,18 @@ from uuid import uuid4
 from branespace.kernel.domain.external_authorizations.registrations import ExternalRegistrationSlot
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.remote.sources import CustomRemoteSourceContent
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
+    replay_selection_event,
+    selection_event,
+)
+from branespace.kernel.services.connections.oauth._protocol.values import (
+    value_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
     OAuthClientRegistrationSelection,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
-    replay_selection_event,
-    selection_event,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
-    value_digest,
 )
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 from tests.contract.tools.remote.test_custom_sources import custom_content, source_record

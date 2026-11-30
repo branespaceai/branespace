@@ -5,11 +5,11 @@ from branespace.app.services.extensions.runtime.facets.authorization_metadata im
     normalize_authorization_metadata,
     require_current_metadata_adapter,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAuthPublicMetadataDocument,
     OAuthPublicMetadataRequest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
 

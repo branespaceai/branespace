@@ -19,11 +19,11 @@ from branespace.app.services.governance.authorizations.registration.sources impo
     read_oauth_source_registration,
     resolve_oauth_source_origin,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAuthClientRegistration,
     OAuthClientRegistrationSelection,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
+from branespace.kernel.services.connections.oauth._protocol.selections import (
     registration_selection_slot,
 )
 

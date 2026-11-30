@@ -297,7 +297,7 @@ class SelectorRootParityTests(
         from branespace.kernel.ports.external_authorizations.ceremonies import (
             AuthorizationCeremonyUnavailable,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+        from branespace.kernel.services.connections.oauth._operation_records.events import (
             OPERATION_RESERVED_EVENT,
         )
 

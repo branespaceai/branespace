@@ -29,7 +29,7 @@ from branespace.kernel.domain.tools.agent.declarations.projections import _valid
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 from branespace.kernel.ports.external_authorizations.resources import OAuthResourceReadRequest
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_commands import (
+from branespace.kernel.services.connections.oauth._authorization.direct_commands import (
     DirectResourceCompletionRequired,
 )
 
@@ -663,10 +663,10 @@ class _DirectInvocation:
         from branespace.app.services.governance.authorizations.lifecycle.refresh import (
             refresh_oauth_authorization,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+        from branespace.kernel.services.connections.oauth._authorization.credentials import (
             POINTER_SCHEMA_ID,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+        from branespace.kernel.services.connections.oauth._protocol.values import (
             value_digest,
         )
 
@@ -720,10 +720,10 @@ class _DirectInvocation:
         self.authorization = after
 
     def _consume_normalized(self, ticket, current):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.response_custody import (
+        from branespace.kernel.services.connections.oauth._authorization.response_custody import (
             typed_response_binding,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+        from branespace.kernel.services.connections.oauth._protocol.values import (
             value_digest,
         )
 

@@ -13,7 +13,7 @@ from branespace.app.services.governance.authorizations.lifecycle.readiness impor
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.services.capabilities.registry import ActivePluginDescriptor
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_environment import (
+from branespace.kernel.services.connections.oauth._authorization.direct_environment import (
     OAuthDirectEnvironment,
 )
 

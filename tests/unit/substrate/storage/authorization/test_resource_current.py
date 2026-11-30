@@ -39,7 +39,7 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENTS,
     recipient_invalidated_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
     direct_resource_dispatch,
     direct_resource_trace,
 )

@@ -40,24 +40,24 @@ from branespace.kernel.domain.external_authorizations.operations import (
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     POINTER_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
     _operation_approval,
     operation_authority,
     replay_approval_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_DISPATCHED_EVENT,
     EFFECT_EVENT_FIELDS,
     EFFECT_RESERVED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_EVENTS,
     OPERATION_RESERVED_EVENT,
@@ -65,7 +65,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     OAuthCallbackAdmission,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
     value_digest,
 )

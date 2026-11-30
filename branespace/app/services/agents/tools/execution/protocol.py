@@ -10,6 +10,9 @@ from branespace.kernel.domain.governance.agent_run_policy import (
     AgentRunPolicy,
 )
 from branespace.kernel.domain.tools.agent.declarations.definitions import validate_tool_definitions
+from branespace.kernel.domain.tools.agent.execution.unified import (
+    ValidatedOperationProposal,
+)
 from branespace.kernel.domain.tools.agent.execution.worker_values import (
     validate_worker_tool_model_response,
     validate_worker_tool_request,
@@ -18,9 +21,6 @@ from branespace.kernel.domain.tools.agent.execution.worker_values import (
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     parse_bounded_json,
-)
-from branespace.plugin_api.runtime.agent_tool_execution_context_v1.unified import (
-    ValidatedOperationProposal,
 )
 
 OPERATION_CALLBACKS = {

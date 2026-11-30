@@ -44,16 +44,16 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
-    OAuthClientRegistration,
-    OAuthClientRegistrationSelection,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     SELECTION_EVENTS,
     replay_selection_event,
     selection_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
+    OAuthClientRegistration,
+    OAuthClientRegistrationSelection,
 )
 from tests.contract.authorization.registrations.test_client_registrations import (
     registration_payload,

@@ -24,14 +24,14 @@ from branespace.kernel.domain.substrate.json_values import json_object_without_d
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     EFFECT_OPERATION_RELATION,
     INVOCATION_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.custody_events import (
+from branespace.kernel.services.connections.oauth._journals.custody_events import (
     CUSTODY_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAUTH_AUTHORIZATION_RECORD_SCHEMA_ID,
     OAUTH_AUTHORIZATION_RELATION,
     OAUTH_OPERATION_RECORD_SCHEMA_ID,

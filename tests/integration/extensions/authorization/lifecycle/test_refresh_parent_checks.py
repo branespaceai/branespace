@@ -23,15 +23,15 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     OAuthCredentialValidation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     OAuthRefreshValidation,
     maintenance_scope,
     refresh_grant_key,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_environment import (
+from branespace.kernel.services.connections.oauth._authorization.refresh_environment import (
     OAuthRefreshEnvironment,
 )
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as scenario

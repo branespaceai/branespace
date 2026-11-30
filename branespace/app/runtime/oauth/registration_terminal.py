@@ -8,7 +8,7 @@ from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+from branespace.kernel.services.connections.oauth._journals.registration_events import (
     identity_payload,
 )
 

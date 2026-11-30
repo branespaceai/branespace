@@ -9,6 +9,15 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
+from branespace.kernel.services.connections.oauth import (
+    OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
+    OAuthClientRegistration,
+    OAuthClientRegistrationDeclaration,
+)
+from branespace.kernel.services.connections.oauth._protocol.values import (
+    value_digest,
+)
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
@@ -18,15 +27,6 @@ from branespace.kernel.services.extensions.plugins.activation import (
 )
 from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
     connection_type_digest,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
-    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
-    OAuthClientRegistration,
-    OAuthClientRegistrationDeclaration,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
-    value_digest,
 )
 
 

@@ -18,7 +18,7 @@ from branespace.data_layer.common.authorization_journal.ceremony.acquisition.sta
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
 )
 

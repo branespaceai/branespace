@@ -8,7 +8,7 @@ from branespace.data_layer.common.native_files.sqlserver import SQLServerMediaLo
 from branespace.data_layer.common.transport.security import native_host, validate_transport
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.setup_fields_v1 import StorageSetupField
+from branespace.kernel.ports.infrastructure.setup_fields import StorageSetupField
 
 _CONNECTION_FIELDS = (
     StorageSetupField(

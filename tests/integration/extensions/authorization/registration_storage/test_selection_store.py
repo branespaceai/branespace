@@ -17,11 +17,11 @@ from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
+    SELECTION_EVENTS,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistrationSelection,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
-    SELECTION_EVENTS,
 )
 from tests.integration.extensions.authorization.registration_storage.fixture import storage
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (

@@ -1,7 +1,7 @@
 """Sealed transport for the finite standard discovery sequence, without credentials."""
 
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.plugin_api.runtime.connection_authorization_v1.discovery import (
+from branespace.kernel.services.connections.oauth_context.discovery import (
     MCP_DISCOVERY_BODY,
     discover_metadata,
 )

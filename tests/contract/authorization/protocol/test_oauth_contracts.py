@@ -11,11 +11,11 @@ from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
-from branespace.plugin_api.contracts import connection_authorization_oauth_v1 as api
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     parse_protocol_json,
 )
+from branespace.plugin_api.contracts import connection_authorization_oauth_v1 as api
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 

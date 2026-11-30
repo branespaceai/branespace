@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from random import Random
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     OAuthContractValidationError,
     bounded_value,
 )

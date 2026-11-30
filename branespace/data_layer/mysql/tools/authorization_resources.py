@@ -38,7 +38,7 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
     RECIPIENT_ACCEPTANCE_EVENTS,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
+from branespace.kernel.services.connections.oauth._journals.resource_use import (
     recipient_rejection_receipt,
 )
 

@@ -15,7 +15,7 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.core_storage_v1 import StorageSetupProbeFailure
+from branespace.kernel.ports.infrastructure.core_storage import StorageSetupProbeFailure
 
 from .connection_test import ConnectionTestCredentials
 from .credentials import SetupMutation, SetupOperationFailure

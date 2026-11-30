@@ -15,15 +15,10 @@ from branespace.kernel.domain.external_authorizations.operations import (
     ExternalAuthorizationState,
 )
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_AUTHORIZATION_PROFILE_ID,
-    OAUTH_CODE_EXCHANGE,
-    OAUTH_STEWARD_PLUGIN_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_effects import (
     PENDING_SCHEMA_ID,
     OAuthCeremonyEffect,
     OAuthPendingAttempt,
@@ -31,18 +26,18 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     ceremony_operation_seal,
     ceremony_scope,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     _PARENTS,
     BINDING_SCHEMA_ID,
     BUNDLE_METADATA_SCHEMA_ID,
     POINTER_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     OAuthRefreshEffect,
     OAuthRefreshValidation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
     DispatchRefresh,
     PublishRefreshCandidate,
     ReadRefreshCurrent,
@@ -52,21 +47,26 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     ValidateRefreshCandidate,
     build_refresh_reservation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     INVOCATION_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     OAuthMetadataEffectSnapshot,
     trace_record,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OAuthOperationSnapshot,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAuthAuthorizationOperation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_AUTHORIZATION_PROFILE_ID,
+    OAUTH_CODE_EXCHANGE,
+    OAUTH_STEWARD_PLUGIN_ID,
 )
 
 from .test_ceremony_records import CONNECTION_ID, DIGEST, EPOCH, OTHER, operation_payload, uid

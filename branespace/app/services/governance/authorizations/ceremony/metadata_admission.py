@@ -19,11 +19,10 @@ from branespace.kernel.domain.governance.commands import CommandDescriptor, Comm
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.services.commands.policy import CommandPolicy
-from branespace.kernel.services.permissions.one_shot import OneShotEffectPolicy, OneShotEffectRule
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
+from branespace.kernel.services.connections.oauth._discovery.issuer_candidates import (
     OAuthAuthorizationServerCandidates,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     INVOCATION_SCHEMA_ID,
     METADATA_SCOPE_SCHEMA_ID,
     METADATA_SEAL_SCHEMA_ID,
@@ -31,10 +30,11 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discover
     metadata_operation_seal,
     metadata_source_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.effects import (
+from branespace.kernel.services.connections.oauth._protocol.effects import (
     OAUTH_METADATA_READ,
     OAUTH_STEWARD_PLUGIN_ID,
 )
+from branespace.kernel.services.permissions.one_shot import OneShotEffectPolicy, OneShotEffectRule
 
 _COMMAND = "connection.authorization.oauth.connect"
 _COMMANDS = CommandPolicy(descriptors=(CommandDescriptor(_COMMAND, ("local.cli", "local.http")),))

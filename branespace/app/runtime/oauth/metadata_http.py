@@ -23,13 +23,13 @@ from branespace.app.services.governance.connections.network.public_addresses imp
     require_public_address,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAuthCodeExchangeRequest,
     OAuthMetadataReadRequest,
     OAuthTokenRefreshRequest,
     canonical_oauth_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
 

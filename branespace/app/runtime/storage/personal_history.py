@@ -11,7 +11,7 @@ from inspect import Parameter, signature
 
 from branespace.app.runtime.storage.managed_history import HistoryBoundStorage
 from branespace.bootstrap.storage.history import CoreHistoryBinding, admitted_history
-from branespace.plugin_api.infrastructure.core_storage_v1 import CoreStorageServices
+from branespace.kernel.ports.infrastructure.core_storage import CoreStorageServices
 
 
 def _call(binding, operation, *args, **kwargs):

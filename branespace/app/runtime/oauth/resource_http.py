@@ -18,17 +18,19 @@ from branespace.app.runtime.oauth.metadata_http import (
 from branespace.kernel.domain.governance.credential_response_policy import (
     require_unreflected_credential_response,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.ports.external_authorizations.remote_connection import (
+    is_http_bearer_credential,
+)
+from branespace.kernel.services.connections.oauth import (
     OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY_DIGEST,
     protected_resource_request_commitment,
     require_protected_resource_target,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     digest,
     identity,
     value_digest,
 )
-from branespace.plugin_api.runtime.remote_connection_context_v1 import is_http_bearer_credential
 
 
 class OAuthResourceTransportUnavailable(RuntimeError):

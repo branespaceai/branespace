@@ -14,7 +14,7 @@ from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+from branespace.kernel.ports.infrastructure.maintenance import CoreStorageMigration
 
 
 @dataclass(frozen=True, slots=True)

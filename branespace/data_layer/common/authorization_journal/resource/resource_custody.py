@@ -8,12 +8,12 @@ from branespace.kernel.domain.tools.agent.values.primitives import tool_timestam
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
+from branespace.kernel.services.connections.oauth._journals.resource_use import (
     recipient_rejection_receipt,
     resource_commitments,
     resource_use_fences,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     value_digest,
 )
@@ -94,10 +94,10 @@ def recipient_rejection_binding(event_type, source, payload, *, reservation_payl
         CATALOG_EVENTS,
         replay_catalog_event,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+    from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
         parse_direct_resource_trace,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
+    from branespace.kernel.services.connections.oauth._journals.resource_use import (
         RECIPIENT_REJECTION_SCHEMA_ID,
     )
 

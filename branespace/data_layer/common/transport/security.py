@@ -5,7 +5,7 @@ import re
 import ssl
 from pathlib import Path
 
-from branespace.plugin_api.infrastructure.setup_fields_v1 import StorageSetupField
+from branespace.kernel.ports.infrastructure.setup_fields import StorageSetupField
 
 
 def setup_fields(*, personal=False, certificate=True):

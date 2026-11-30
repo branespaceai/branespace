@@ -22,14 +22,14 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.permissions import PermissionGrantStatus
 from branespace.kernel.services.capabilities.registry import ActivePluginDescriptor
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
     ceremony_operation_seal,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     trace_coordinates,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.effects import (
+from branespace.kernel.services.connections.oauth._protocol.effects import (
     RECORDED_PRE_AMENDMENT_CONTRACTS,
 )
 

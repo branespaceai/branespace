@@ -153,15 +153,15 @@ class AcceptedOAuthAdrTests(unittest.TestCase):
         from branespace.kernel.domain.external_authorizations.registrations import (
             ExternalRegistrationSlot,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-            OAuthClientRegistration,
-        )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+        from branespace.kernel.services.connections.oauth._journals.registration_events import (
             REGISTRATION_PUBLISHED_EVENT,
             REGISTRATION_RETIRED_EVENT,
             publication_event,
             replay_registration_event,
             retirement_event,
+        )
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+            OAuthClientRegistration,
         )
         from tests.contract.authorization.registrations.test_client_registrations import (
             registration_payload,
@@ -187,11 +187,11 @@ class AcceptedOAuthAdrTests(unittest.TestCase):
         ):
             self.assertNotRegex(path.read_text(), r"(?i)\b(?:oauth|pkce|browser|endpoint|token)\b")
 
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+        from branespace.kernel.services.connections.oauth._journals.approval_events import (
             APPROVAL_EVENT_FIELDS,
             APPROVAL_TRANSITIONED_EVENT,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+        from branespace.kernel.services.connections.oauth._operation_records.events import (
             OPERATION_EVENT_FIELDS,
         )
 

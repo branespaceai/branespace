@@ -502,7 +502,7 @@ class RemoteCatalogDiscovery:
                     and _original_source_pipeline(self)
                     and prepare_catalog_credentials is _PREPARE_CREDENTIALS
                 ):
-                    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+                    from branespace.kernel.services.connections.oauth._authorization import (
                         direct_environment,
                     )
 
@@ -561,7 +561,7 @@ class RemoteCatalogDiscovery:
                     if checked_oauth is None:
                         checked_oauth = self._authority._oauth(requirement.selection)
                     else:
-                        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+                        from branespace.kernel.services.connections.oauth._authorization import (
                             direct_environment,
                         )
 

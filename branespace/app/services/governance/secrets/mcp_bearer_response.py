@@ -24,11 +24,13 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_digest,
 )
 from branespace.kernel.domain.tools.remote.catalog import MAX_CATALOG_BYTES
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.response_custody import (
+from branespace.kernel.ports.external_authorizations.remote_connection import (
+    is_http_bearer_credential,
+)
+from branespace.kernel.services.connections.oauth._authorization.response_custody import (
     _TypedResponseCell,
     typed_response_binding,
 )
-from branespace.plugin_api.runtime.remote_connection_context_v1 import is_http_bearer_credential
 
 MCP_RAW_RESPONSE_LIMIT = 1_048_576
 MCP_NORMALIZED_RESPONSE_LIMIT = 6 * MAX_CATALOG_BYTES + 4096

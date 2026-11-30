@@ -193,7 +193,7 @@ def _read_bearer_inputs(context, phase):
                 transaction_scope=phase.scope,
             )
         else:
-            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+            from branespace.kernel.services.connections.oauth._authorization import (
                 direct_environment,
             )
 

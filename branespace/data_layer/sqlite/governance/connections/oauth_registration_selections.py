@@ -56,11 +56,11 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     SELECTION_EVENTS,
     SELECTION_PUBLISHED_EVENT,
@@ -68,7 +68,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     selection_event,
     selection_head,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
     parse_protocol_json,
 )

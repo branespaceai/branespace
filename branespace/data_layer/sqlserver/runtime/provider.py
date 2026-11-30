@@ -68,7 +68,7 @@ def compose_core_storage(context):
     from branespace.data_layer.sqlserver.runtime.restoration import SQLServerPersonalCoreRestoration
     from branespace.data_layer.sqlserver.substrate.statistics import SQLServerNativeStatsRepository
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-    from branespace.plugin_api.infrastructure.core_storage_v1 import (
+    from branespace.kernel.ports.infrastructure.core_storage import (
         CoreStorageServices,
     )
 
@@ -150,7 +150,7 @@ def compose_managed_core_storage(context):
         SQLServerManagedStorageRestoration,
     )
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-    from branespace.plugin_api.infrastructure.managed_storage_v1 import (
+    from branespace.kernel.ports.infrastructure.managed_storage import (
         ManagedCoreStorageServices,
     )
 

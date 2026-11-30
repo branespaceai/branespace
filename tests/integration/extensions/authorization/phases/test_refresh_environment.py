@@ -18,12 +18,12 @@ from branespace.app.services.governance.authorizations.ceremony.sources import (
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.tools.remote.sources import CustomRemoteSourceContent
 from branespace.kernel.services.capabilities.registry import ActivePluginDescriptor
+from branespace.kernel.services.connections.oauth._protocol.effects import (
+    OAUTH_TOKEN_REFRESH,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_STEWARD_PLUGIN_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.effects import (
-    OAUTH_TOKEN_REFRESH,
 )
 from tests.integration.extensions.authorization.discovery.test_discovery_attempt import (
     OAuthDiscoveryScenario,
@@ -128,7 +128,7 @@ class RefreshEnvironmentTests(OAuthDiscoveryScenario, unittest.TestCase):
             AuthorizationCeremonyUnavailable,
         )
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
             ReadRefreshCurrent,
         )
 

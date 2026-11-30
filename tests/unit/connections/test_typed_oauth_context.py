@@ -33,12 +33,12 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
     ToolInvocationReservation,
     tool_invocation_dispatch_fact,
 )
+from branespace.kernel.services.connections.oauth._protocol.resource_bindings import (
+    oauth_endpoint_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthEndpointProjection,
     protected_resource_request_commitment,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
-    oauth_endpoint_digest,
 )
 from branespace.plugin_api.runtime.connection_authorization_v1 import (
     send_protected_resource_request,

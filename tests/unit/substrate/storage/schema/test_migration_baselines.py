@@ -53,10 +53,10 @@ class FreshBaselineTests(unittest.TestCase):
             SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
             SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh import (
             MAINTENANCE_SCOPE_SCHEMA_ID,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.effects import (
+        from branespace.kernel.services.connections.oauth._protocol.effects import (
             OAUTH_STEWARD_PLUGIN_ID,
             OAUTH_TOKEN_REFRESH,
         )
@@ -677,7 +677,7 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
         from branespace.kernel.ports.external_authorizations.ceremonies import (
             AuthorizationCeremonyUnavailable,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+        from branespace.kernel.services.connections.oauth._operation_records.events import (
             OPERATION_EVENT_SOURCE,
             OPERATION_RESERVED_EVENT,
         )
@@ -714,17 +714,17 @@ class CeremonyProjectionBackfillTests(unittest.TestCase):
         from branespace.kernel.domain.external_authorizations.registrations import (
             ExternalRegistrationSlot,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-            OAuthClientRegistration,
-            OAuthClientRegistrationSelection,
-        )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+        from branespace.kernel.services.connections.oauth._journals.registration_events import (
             REGISTRATION_EVENT_SOURCE,
             REGISTRATION_PUBLISHED_EVENT,
             publication_event,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+        from branespace.kernel.services.connections.oauth._journals.selection_events import (
             selection_event,
+        )
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+            OAuthClientRegistration,
+            OAuthClientRegistrationSelection,
         )
         from tests.contract.authorization.registrations.test_client_registrations import (
             registration_payload,

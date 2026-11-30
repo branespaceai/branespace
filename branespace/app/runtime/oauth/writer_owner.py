@@ -5,7 +5,7 @@ import stat
 import time
 
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
 )
 
@@ -264,7 +264,7 @@ class _StoppedToolOwnerWitness:
 
         from branespace.bootstrap.storage.runtime import RUNTIME_LOCK_FILENAME
         from branespace.kernel.domain.tools.agent.values.primitives import tool_timestamp
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+        from branespace.kernel.services.connections.oauth._protocol.values import (
             identity,
         )
 

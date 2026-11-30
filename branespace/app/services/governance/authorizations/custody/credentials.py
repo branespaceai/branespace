@@ -7,16 +7,16 @@ import secrets
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     parse_protocol_json,
     record,
     value_digest,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1 import _PrivateValue
-from branespace.plugin_api.runtime.connection_authorization_v1.token import parse_token_response
+from branespace.kernel.services.connections.oauth_context import _PrivateValue
+from branespace.kernel.services.connections.oauth_context.token import parse_token_response
 
 
 class OAuthCredentialCustodyUnavailable(RuntimeError):

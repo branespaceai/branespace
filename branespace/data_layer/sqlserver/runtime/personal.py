@@ -28,7 +28,7 @@ from branespace.data_layer.sqlserver.runtime.provider_selection import (
 )
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.maintenance_v1 import (
+from branespace.kernel.ports.infrastructure.maintenance import (
     CoreStorageMaintenanceScope,
     CoreStorageMigration,
     require_maintenance_transition,

@@ -12,7 +12,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScopeError,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_commands import (
+from branespace.kernel.services.connections.oauth._authorization.direct_commands import (
     DispatchDirectResource,
     ReserveDirectResource,
 )

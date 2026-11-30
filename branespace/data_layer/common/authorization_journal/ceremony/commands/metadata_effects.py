@@ -12,19 +12,19 @@ from branespace.data_layer.common.authorization_journal.ceremony.projection.cust
     CUSTODY_RESERVED,
     reserve_bundle_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     OAuthRefreshEffect,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
+from branespace.kernel.services.connections.oauth._discovery.issuer_candidates import (
     OAuthAuthorizationServerCandidates,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     OAuthMetadataEffect,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_RESERVED_EVENT,
     EFFECT_TRACED_EVENT,
     OAuthMetadataEffectSnapshot,
@@ -359,7 +359,7 @@ class AuthorizationMetadataEffectStore:
             from branespace.data_layer.common.authorization_journal.ceremony.commands.refresh import (
                 require_refresh_effect,
             )
-            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+            from branespace.kernel.services.connections.oauth._journals.approval_events import (
                 operation_authority,
             )
 

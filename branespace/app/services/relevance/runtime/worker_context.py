@@ -16,8 +16,8 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.ports.relevance.projection_storage import ProjectionStateStorage
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.plugin_api.contracts.relevance.projection_storage_v1 import ProjectionStateStorage
 
 from .context import _valid_document_inputs
 

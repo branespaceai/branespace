@@ -211,7 +211,7 @@ class LogicalResourceReadOwner:
     def execute_command(self, command, *, environment):
         """Run one exact contract command; no session or callback escapes."""
         from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+        from branespace.kernel.services.connections.oauth._authorization import (
             direct_environment,
         )
 

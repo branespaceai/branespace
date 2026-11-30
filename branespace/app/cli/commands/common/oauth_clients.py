@@ -21,7 +21,7 @@ from branespace.app.services.governance.authorizations.registration.selections i
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
 

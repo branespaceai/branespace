@@ -24,18 +24,18 @@ from branespace.data_layer.common.authorization_journal.ceremony.commands.metada
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     POINTER_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
     refresh_grant_key,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.extensions.authorization.registration_storage.fixture import storage
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
     SelectionFixture,

@@ -21,18 +21,18 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     POINTER_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
     refresh_grant_key,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as fixture
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -82,7 +82,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
 
     def test_recovery_publishes_only_the_saved_refresh_candidate_after_the_dispatch_deadline(self):
         from branespace.app.services.governance.authorizations.lifecycle import reconciliation
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
             PublishRefreshCandidate,
         )
 

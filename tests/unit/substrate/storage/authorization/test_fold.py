@@ -28,7 +28,7 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_RESERVED_EVENT,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import uid

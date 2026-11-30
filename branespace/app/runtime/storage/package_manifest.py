@@ -12,8 +12,8 @@ from branespace.data_layer.common.native_files import resources
 from branespace.kernel.domain.extensions.runtime_artifacts import validate_runtime_artifact_paths
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.core_storage_v1 import CORE_STORAGE_CONTRACT
-from branespace.plugin_api.infrastructure.setup_fields_v1 import (
+from branespace.kernel.ports.infrastructure.core_storage import CORE_STORAGE_CONTRACT
+from branespace.kernel.ports.infrastructure.setup_fields import (
     StorageSetupField,
     storage_setup_fields,
 )

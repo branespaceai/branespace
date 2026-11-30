@@ -5,15 +5,15 @@ from branespace.app.runtime.oauth.client_setup_http import (
     OAuthClientRegistrationTransport,
 )
 from branespace.app.runtime.oauth.discovery_http import OAuthMetadataDiscoveryTransport
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
+from branespace.kernel.services.connections.oauth._authorization.client_setup import (
     OAuthClientSetupResponse,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     value_digest,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1._private import _PrivateValue
-from branespace.plugin_api.runtime.connection_authorization_v1.client_setup import (
+from branespace.kernel.services.connections.oauth_context._private import _PrivateValue
+from branespace.kernel.services.connections.oauth_context.client_setup import (
     OAuthClientSetupHttpResponse,
     encode_client_registration,
     parse_client_setup_result,

@@ -27,13 +27,13 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.ports.relevance.projection_storage import (
+    projection_request_digest,
+)
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
-from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
-    projection_request_digest,
-)
 
 from ..persistence.current_operation import (
     ProjectionChildNotEntered,

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from branespace.data_layer.sqlite.database.manager import Migration, load_migrations
 from branespace.data_layer.sqlite.runtime.provider_selection import migration_manifest_digest
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+from branespace.kernel.ports.infrastructure.maintenance import CoreStorageMigration
 
 # A release adds an exact identity only after its native recovery transformation
 # has been reviewed and demonstrated. No historical migration is adopted merely

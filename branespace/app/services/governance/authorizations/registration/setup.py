@@ -27,27 +27,27 @@ from branespace.kernel.domain.governance.commands import CommandDescriptor, Comm
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.services.commands import CommandPolicy
-from branespace.kernel.services.permissions.one_shot import OneShotEffectPolicy, OneShotEffectRule
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAuthClientRegistration,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
+from branespace.kernel.services.connections.oauth._authorization.client_setup import (
     OAUTH_CLIENT_SETUP,
     SETUP_SCHEMA,
     SETUP_SCOPE,
     OAuthClientSetup,
     OAuthClientSetupRequest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata import (
+from branespace.kernel.services.connections.oauth._discovery.metadata import (
     oauth_metadata_candidate_uri,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1.client_metadata import (
+from branespace.kernel.services.connections.oauth_context.client_metadata import (
     DEFAULT_CLIENT_METADATA_URI,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1.token import canonical_scopes
+from branespace.kernel.services.connections.oauth_context.token import canonical_scopes
+from branespace.kernel.services.permissions.one_shot import OneShotEffectPolicy, OneShotEffectRule
 
 from .adapters import (
     adapter_release,

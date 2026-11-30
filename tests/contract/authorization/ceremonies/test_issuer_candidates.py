@@ -8,12 +8,7 @@ import unittest
 
 from branespace.kernel.domain.external_authorizations.effects import ExternalEffectState
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthClientRegistration,
-    OAuthMetadataDiscoveryApproval,
-    OAuthPublicMetadataDocument,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
+from branespace.kernel.services.connections.oauth._discovery.issuer_candidates import (
     CANDIDATES_FIELDS,
     CANDIDATES_MAX_BYTES,
     CANDIDATES_SCHEMA_ID,
@@ -24,22 +19,27 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discover
     OAuthIssuerSelectionProof,
     metadata_document_result_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     SERVER_SCOPE_FIELDS,
     OAuthMetadataEffect,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     SERVER_RESERVED_FIELDS,
     OAuthMetadataEffectSnapshot,
     effect_event,
     replay_effect_event,
     trace_record,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
+from branespace.kernel.services.connections.oauth._protocol.resource_bindings import (
     INDICATOR_SCHEMA_ID,
     OAuthResourceIndicator,
     oauth_protected_resource_digest,
     oauth_registration_issuer_digest,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthClientRegistration,
+    OAuthMetadataDiscoveryApproval,
+    OAuthPublicMetadataDocument,
 )
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 from tests.contract.authorization.registrations.test_client_registrations import (

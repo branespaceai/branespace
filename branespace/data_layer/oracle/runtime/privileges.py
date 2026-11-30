@@ -10,7 +10,7 @@ from branespace.data_layer.oracle.database.connection import (
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.core_storage_v1 import StorageSetupProbeFailure
+from branespace.kernel.ports.infrastructure.core_storage import StorageSetupProbeFailure
 
 CORE_PROTECTED_TABLES = (
     "MESSAGE_EMBEDDING_SPACES",
@@ -139,11 +139,11 @@ def probe_initialization_credentials(operator, runtime, *, inspect_native_index=
             from branespace.data_layer.oracle.models.native_vector_layout import (
                 admitted_index_version,
             )
+            from branespace.kernel.ports.infrastructure.core_storage import (
+                StorageSetupNativeIndexFact,
+            )
             from branespace.kernel.ports.relevance.native_vector_layouts import (
                 NativeVectorLayoutPreconditionUnavailable,
-            )
-            from branespace.plugin_api.infrastructure.core_storage_v1 import (
-                StorageSetupNativeIndexFact,
             )
 
             if admitted_index_version(connection.version):

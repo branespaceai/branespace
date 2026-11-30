@@ -12,13 +12,13 @@ from branespace.data_layer.common.authorization_journal.ceremony.commands.discon
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_EVENT_FIELDS,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENTS,
 )
 

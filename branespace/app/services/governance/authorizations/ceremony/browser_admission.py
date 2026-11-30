@@ -15,20 +15,20 @@ from branespace.kernel.domain.governance.commands import CommandDescriptor, Comm
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.services.commands import CommandPolicy
-from branespace.kernel.services.permissions.one_shot import OneShotEffectPolicy, OneShotEffectRule
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
     ceremony_operation_seal,
     ceremony_scope,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     INVOCATION_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.effects import (
+from branespace.kernel.services.connections.oauth._protocol.effects import (
     OAUTH_BROWSER_LAUNCH,
     OAUTH_CODE_EXCHANGE,
     OAUTH_STEWARD_PLUGIN_ID,
 )
+from branespace.kernel.services.permissions.one_shot import OneShotEffectPolicy, OneShotEffectRule
 
 _COMMAND = "connection.authorization.oauth.connect"
 _COMMANDS = CommandPolicy(descriptors=(CommandDescriptor(_COMMAND, ("local.cli", "local.http")),))

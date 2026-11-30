@@ -497,10 +497,10 @@ class DisconnectContract(CallbackRecoveryFixture):
         from branespace.data_layer.common.authorization_journal.ceremony.projection.owner import (
             CurrentCeremonyProjection,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+        from branespace.kernel.services.connections.oauth._operation_records.events import (
             OPERATION_RESERVED_EVENT,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+        from branespace.kernel.services.connections.oauth._operation_records.operations import (
             OAUTH_AUTHORIZATION_RECORD_SCHEMA_ID,
         )
 

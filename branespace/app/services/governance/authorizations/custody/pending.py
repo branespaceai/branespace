@@ -13,28 +13,28 @@ from urllib.parse import parse_qsl
 
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_effects import (
     PENDING_SCHEMA_ID,
     OAuthPendingAttempt,
     authorization_parameters_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     CALLBACK_SCHEMA_ID,
     OAuthCallbackAdmission,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     parse_protocol_json,
     record,
     value_digest,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1 import (
+from branespace.kernel.services.connections.oauth_context import (
     OAuthPrivateBrowserParameters,
     _PrivateValue,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1.token import (
+from branespace.kernel.services.connections.oauth_context.token import (
     OAuthPrivateTokenParameters,
 )
 

@@ -8,17 +8,17 @@ import time
 from threading import RLock
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAuthCodeExchangeRequest,
     OAuthCodeExchangeResponse,
     OAuthTokenRefreshRequest,
     OAuthTokenRefreshResponse,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1 import _PrivateValue
-from branespace.plugin_api.runtime.connection_authorization_v1.token import (
+from branespace.kernel.services.connections.oauth_context import _PrivateValue
+from branespace.kernel.services.connections.oauth_context.token import (
     OAuthPrivateTokenParameters,
     OAuthPrivateTokenResult,
     OAuthTokenHttpResponse,

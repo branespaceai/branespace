@@ -49,19 +49,18 @@ from branespace.kernel.domain.governance.permissions import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.capabilities.registry import ActivePluginDescriptor
-from branespace.kernel.services.permissions.broker import PermissionBroker
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_STEWARD_PLUGIN_ID,
     OAUTH_TOKEN_REFRESH,
     OAuthTokenRefreshResponse,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     BUNDLE_METADATA_SCHEMA_ID,
     POINTER_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
     DispatchRefresh,
     PublishRefreshCandidate,
     ReadRefreshCurrent,
@@ -70,13 +69,14 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     TraceRefresh,
     ValidateRefreshCandidate,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     operation_authority,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1 import OAuthPrivateTokenParameters
+from branespace.kernel.services.connections.oauth_context import OAuthPrivateTokenParameters
+from branespace.kernel.services.permissions.broker import PermissionBroker
 
 
 class OAuthRefreshUnavailable(RuntimeError):

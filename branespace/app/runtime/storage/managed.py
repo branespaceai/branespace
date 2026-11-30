@@ -19,16 +19,16 @@ from branespace.bootstrap.storage.runtime import (
     require_storage_maintenance,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.infrastructure.core_storage import CoreStorageContext
+from branespace.kernel.ports.infrastructure.managed_storage import (
+    ManagedCoreStorageContext,
+    ManagedCoreStorageFactory,
+    ManagedCoreStorageServices,
+)
 from branespace.kernel.ports.substrate.namespace import (
     ManagedNamespace,
     ManagedStorageMaintenance,
     ManagedStorageRestoration,
-)
-from branespace.plugin_api.infrastructure.core_storage_v1 import CoreStorageContext
-from branespace.plugin_api.infrastructure.managed_storage_v1 import (
-    ManagedCoreStorageContext,
-    ManagedCoreStorageFactory,
-    ManagedCoreStorageServices,
 )
 
 from .selection import (

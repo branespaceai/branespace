@@ -52,10 +52,10 @@ def prepare_catalog_credentials(owner, requirement, deadline, command, current=N
         OAuthRefreshUnavailable,
         refresh_oauth_authorization,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+    from branespace.kernel.services.connections.oauth._authorization.credentials import (
         POINTER_SCHEMA_ID,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    from branespace.kernel.services.connections.oauth._protocol.values import (
         value_digest,
     )
 

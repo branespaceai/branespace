@@ -32,20 +32,20 @@ from branespace.app.services.governance.connections.lifecycle.storage import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     ceremony_allows_granted_scopes,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_environment import (
+from branespace.kernel.services.connections.oauth._authorization.direct_environment import (
     require_resource_credential,
     require_resource_state,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
+from branespace.kernel.services.connections.oauth._journals.resource_use import (
     recipient_acceptance,
     resource_commitments,
     resource_use_fences,

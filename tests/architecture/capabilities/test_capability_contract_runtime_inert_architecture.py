@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import unittest
 
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -9,6 +10,37 @@ PACKAGE_ROOT = REPOSITORY_ROOT / "branespace"
 
 
 class CapabilityContractRuntimeInertArchitectureTests(unittest.TestCase):
+    def test_host_consumed_plugin_contracts_alias_their_canonical_owners(self) -> None:
+        modules = (
+            ("contracts.connection_authorization_oauth_v1", "services.connections.oauth"),
+            ("runtime.connection_authorization_v1", "services.connections.oauth_context"),
+            (
+                "runtime.remote_connection_context_v1",
+                "ports.external_authorizations.remote_connection",
+            ),
+            (
+                "runtime.agent_tool_execution_context_v1.unified",
+                "domain.tools.agent.execution.unified",
+            ),
+            ("contracts.relevance.projection_storage_v1", "ports.relevance.projection_storage"),
+            ("memory.corpus_v1", "ports.memory.corpus_context"),
+            ("infrastructure.backup_v1", "ports.infrastructure.backup"),
+            ("infrastructure.core_storage_v1", "ports.infrastructure.core_storage"),
+            ("infrastructure.maintenance_v1", "ports.infrastructure.maintenance"),
+            ("infrastructure.managed_storage_v1", "ports.infrastructure.managed_storage"),
+            ("infrastructure.setup_fields_v1", "ports.infrastructure.setup_fields"),
+        )
+        for leaf, canonical in modules:
+            with self.subTest(leaf=leaf):
+                public = importlib.import_module("branespace.plugin_api." + leaf)
+                owner = importlib.import_module("branespace.kernel." + canonical)
+                self.assertTrue(public.__all__)
+                if hasattr(owner, "__all__"):
+                    self.assertEqual(public.__all__, owner.__all__)
+                for name in public.__all__:
+                    self.assertFalse(name.startswith("_"))
+                    self.assertIs(getattr(public, name), getattr(owner, name))
+
     def test_contract_schema_digest_and_catalog_modules_are_runtime_inert(self) -> None:
         paths = (
             PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "contract_declarations.py",

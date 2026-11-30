@@ -41,29 +41,29 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
     OAuthPendingAttempt,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     BINDING_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.approvals import (
+from branespace.kernel.services.connections.oauth._discovery.approvals import (
     OAuthMetadataDiscoveryApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
     _operation_approval,
     approval_event,
     operation_authority,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     effect_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     OPERATION_SETTLED_EVENT,
@@ -75,10 +75,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     operation_staged_event,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAuthAuthorizationOperation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     identity,
     record,
@@ -174,7 +174,7 @@ class AuthorizationCeremonyJournal:
         )
 
     def require_connection_custody_removed(self, *, scope, connection_id):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+        from branespace.kernel.services.connections.oauth import (
             OAUTH_AUTHORIZATION_PROFILE_ID,
         )
 

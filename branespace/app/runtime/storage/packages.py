@@ -27,11 +27,11 @@ from branespace.bootstrap.storage.packages import (
 )
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.core_storage_v1 import (
+from branespace.kernel.ports.infrastructure.core_storage import (
     CoreStorageContext,
     CoreStorageServices,
 )
-from branespace.plugin_api.infrastructure.managed_storage_v1 import (
+from branespace.kernel.ports.infrastructure.managed_storage import (
     ManagedCoreStorageContext,
     ManagedCoreStorageServices,
 )

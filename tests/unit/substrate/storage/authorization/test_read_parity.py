@@ -300,19 +300,19 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
         from branespace.kernel.ports.external_authorizations.selections import (
             RegistrationSelectionUnavailable,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-            OAuthClientRegistration,
-        )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+        from branespace.kernel.services.connections.oauth._journals.registration_events import (
             REGISTRATION_EVENT_SOURCE,
             REGISTRATION_PUBLISHED_EVENT,
             publication_event,
             registration_publication,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+        from branespace.kernel.services.connections.oauth._journals.selection_events import (
             SELECTION_EVENT_SOURCE,
             selection_event,
             selection_head,
+        )
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+            OAuthClientRegistration,
         )
 
         selected = self.scenario.publish(self.scenario.record())

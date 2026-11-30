@@ -40,6 +40,9 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
     PluginManifestValidationError,
 )
+from branespace.kernel.services.connections.oauth._journals.registration_events import (
+    REGISTRATION_PUBLISHED_EVENT,
+)
 from branespace.kernel.services.extensions.plugins.activation import (
     manifest_contract_digest,
     manifest_contract_payload,
@@ -49,9 +52,6 @@ from branespace.kernel.services.extensions.plugins.connection_type_catalog impor
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
-    REGISTRATION_PUBLISHED_EVENT,
 )
 from tests.contract.authorization.registrations.test_client_registrations import declaration_payload
 from tests.contract.extensions.catalogs.manifests.test_plugin_connection_types_manifest import (

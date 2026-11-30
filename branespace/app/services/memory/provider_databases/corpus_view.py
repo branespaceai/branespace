@@ -1,7 +1,7 @@
 """Callback-scoped view; owner and operation facts never come from a plugin."""
 
 from branespace.kernel.ports.memory.corpus import MemoryCorpusSnapshot
-from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
+from branespace.kernel.ports.memory.corpus_context import MemoryCorpusUnavailable
 
 
 def unavailable():

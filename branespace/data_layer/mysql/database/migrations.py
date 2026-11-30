@@ -11,7 +11,7 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
 )
-from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+from branespace.kernel.ports.infrastructure.maintenance import CoreStorageMigration
 
 _SOURCES = (
     "baseline/0001_substrate",

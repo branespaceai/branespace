@@ -20,16 +20,16 @@ from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_AUTHORIZATION_PROFILE_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     operation_reserved_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAuthAuthorizationOperation,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_AUTHORIZATION_PROFILE_ID,
 )
 from tests.support.extensions.mcp_gateway import fault_server, reply
 

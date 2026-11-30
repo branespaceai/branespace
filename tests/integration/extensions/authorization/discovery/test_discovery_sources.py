@@ -24,13 +24,13 @@ from branespace.data_layer.sqlite.database.manager import connect_existing_datab
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import ConnectionStatus
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_STEWARD_PLUGIN_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
+from branespace.kernel.services.connections.oauth._protocol.resource_bindings import (
     OAuthEndpointProjection,
     OAuthResourceEndpointBinding,
     OAuthResourceIndicator,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_STEWARD_PLUGIN_ID,
 )
 from tests.integration.extensions.authorization.registration import (
     test_source_setup as setup_fixture,

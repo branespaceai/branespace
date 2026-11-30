@@ -15,12 +15,12 @@ from branespace.kernel.domain.substrate.connections import (
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthClientRegistration,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     selection_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthClientRegistration,
 )
 
 from . import test_selection_journal as fixture

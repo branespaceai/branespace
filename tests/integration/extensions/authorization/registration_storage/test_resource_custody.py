@@ -25,11 +25,11 @@ from branespace.kernel.domain.tools.remote.operations import (
     catalog_reservation_fact,
     replay_catalog_event,
 )
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
     direct_resource_dispatch,
     direct_resource_trace,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.contract.authorization.ceremonies.test_direct_resource_invocations import records
 from tests.contract.tools.agent.test_binding_authority import DIGEST
 from tests.contract.tools.remote.test_catalog_operations import record_payload
@@ -314,7 +314,7 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
             RECIPIENT_ACCEPTANCE_EVENTS,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
+        from branespace.kernel.services.connections.oauth._journals.resource_use import (
             recipient_rejection_receipt,
         )
 

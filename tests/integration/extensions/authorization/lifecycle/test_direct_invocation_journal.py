@@ -16,7 +16,7 @@ from branespace.data_layer.sqlite.governance.authorizations.direct_invocations i
     SQLiteDirectResourceInvocationStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
     direct_resource_dispatch,
     direct_resource_trace,
 )

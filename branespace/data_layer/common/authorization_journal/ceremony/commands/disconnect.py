@@ -11,14 +11,14 @@ from branespace.data_layer.common.authorization_journal.ceremony.projection.cust
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     BINDING_SCHEMA_ID,
     POINTER_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.custody_events import (
+from branespace.kernel.services.connections.oauth._journals.custody_events import (
     custody_intent_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     OPERATION_SETTLED_EVENT,
@@ -28,7 +28,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     operation_staged_event,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     identity,
     record,

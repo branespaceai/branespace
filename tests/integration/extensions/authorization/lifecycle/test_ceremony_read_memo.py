@@ -22,20 +22,20 @@ from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, to_json_compatible
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthAuthorizationOperation,
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_RESERVED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     operation_reserved_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthAuthorizationOperation,
+    OAuthMetadataDiscoveryApproval,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import EPOCH, uid
 from tests.integration.extensions.authorization.lifecycle import test_ceremony_journal as fixture

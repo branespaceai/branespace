@@ -59,7 +59,7 @@ from branespace.kernel.domain.governance.agent_run_policy import (
     AgentRunPolicySnapshot,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionError, TransactionScopeError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profiles

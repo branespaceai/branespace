@@ -27,10 +27,10 @@ from branespace.app.services.governance.authorizations.lifecycle.refresh import 
 from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.custody_events import (
+from branespace.kernel.services.connections.oauth._journals.custody_events import (
     custody_intent_digest,
 )
 

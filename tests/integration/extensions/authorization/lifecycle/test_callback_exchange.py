@@ -23,7 +23,7 @@ PendingVault = fixture.PendingVault
 
 class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
     def test_unnamed_request_publishes_the_large_provider_selected_grant(self):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh import (
             maintenance_scope,
         )
 
@@ -59,12 +59,12 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             SQLiteScopedPermissionGrantStore,
         )
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-        from branespace.kernel.services.permissions.scoped_grants import (
-            ScopedPermissionGrantService,
-        )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh import (
             maintenance_scope,
             refresh_grant_key,
+        )
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
         )
 
         result, _ = self._exchange_case(

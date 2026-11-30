@@ -29,14 +29,14 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
     OAuthClientRegistrationSelection,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
+from branespace.kernel.services.connections.oauth._protocol.selections import (
     registration_selection_slot,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     identity,
     value_digest,

@@ -24,7 +24,7 @@ from branespace.data_layer.common.authorization_journal.resource.current_project
 from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     digest,
 )
 

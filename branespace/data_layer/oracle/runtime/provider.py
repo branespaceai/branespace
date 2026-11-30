@@ -70,7 +70,7 @@ def compose_core_storage(context):
     from branespace.data_layer.oracle.runtime.restoration import OraclePersonalCoreRestoration
     from branespace.data_layer.oracle.substrate.statistics import OracleNativeStatsRepository
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-    from branespace.plugin_api.infrastructure.core_storage_v1 import (
+    from branespace.kernel.ports.infrastructure.core_storage import (
         CoreStorageServices,
     )
 
@@ -156,7 +156,7 @@ def compose_managed_core_storage(context):
     from branespace.data_layer.oracle.runtime.privileges import probe_initialization_credentials
     from branespace.data_layer.oracle.runtime.restoration import OracleManagedStorageRestoration
     from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-    from branespace.plugin_api.infrastructure.managed_storage_v1 import (
+    from branespace.kernel.ports.infrastructure.managed_storage import (
         ManagedCoreStorageServices,
     )
 

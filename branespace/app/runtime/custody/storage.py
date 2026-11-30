@@ -43,7 +43,7 @@ from branespace.bootstrap.storage.runtime import (
     require_storage_maintenance,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageRecovery, CoreStorageUnavailable
-from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMaintenanceScope
+from branespace.kernel.ports.infrastructure.maintenance import CoreStorageMaintenanceScope
 
 
 @dataclass(frozen=True, slots=True)

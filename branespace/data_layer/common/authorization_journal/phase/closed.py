@@ -29,13 +29,13 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
     DispatchRefresh,
     PublishRefreshCandidate,
     ReadRefreshCurrent,
@@ -46,13 +46,13 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     ValidateRefreshCandidate,
     build_refresh_reservation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_environment import (
+from branespace.kernel.services.connections.oauth._authorization.refresh_environment import (
     OAuthRefreshEnvironment,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     operation_authority,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     trace_record,
 )
 

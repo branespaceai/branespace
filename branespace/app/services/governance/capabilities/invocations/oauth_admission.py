@@ -6,7 +6,7 @@ from branespace.app.runtime.oauth.resource_http import OAuthPublicDnsResolver
 from branespace.app.services.governance.authorizations.custody.resource import (
     ProtectedResourceOAuthContext,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1._private import _PrivateValue
+from branespace.kernel.services.connections.oauth_context._private import _PrivateValue
 
 
 class DirectOAuthAdmission(_PrivateValue):

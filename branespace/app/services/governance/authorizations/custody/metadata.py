@@ -10,16 +10,16 @@ from __future__ import annotations
 import time
 from threading import RLock
 
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAuthMetadataReadRequest,
     OAuthMetadataReadResponse,
     OAuthPublicMetadataDocument,
     canonical_oauth_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
-from branespace.plugin_api.runtime.connection_authorization_v1 import (
+from branespace.kernel.services.connections.oauth_context import (
     OAuthMetadataHttpResponse,
     OAuthPrivateMetadataResult,
 )

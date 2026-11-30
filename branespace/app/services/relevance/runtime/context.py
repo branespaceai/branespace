@@ -23,11 +23,11 @@ from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_ITEMS,
     MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES,
 )
-from branespace.kernel.ports.relevance.relevance_sources import RelevanceQuerySourceReader
-from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
+from branespace.kernel.ports.relevance.projection_storage import (
     MessageProjectionQueryStorage,
     RecordProjectionQueryStorage,
 )
+from branespace.kernel.ports.relevance.relevance_sources import RelevanceQuerySourceReader
 
 from ..query.diagnostics import _RelevanceQueryTimings
 

@@ -8,11 +8,11 @@ from unittest.mock import Mock, patch
 from branespace.app.services.governance.authorizations.ceremony import exchange
 from branespace.app.services.governance.authorizations.lifecycle import refresh_credentials
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
     refresh_grant_key,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.extensions.authorization.lifecycle import test_selected_refresh as selected
 from tests.integration.extensions.authorization.registration_storage import selection_fixture
 from tests.integration.extensions.authorization.registration_storage.test_callback_recovery import (
@@ -171,7 +171,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             refresh,
             refresh_receipts,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
             ReserveRefresh,
         )
 
@@ -215,7 +215,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
         from branespace.data_layer.common.authorization_journal.phase.ownership import (
             LogicalRefreshSession,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
             ReadRefreshReceipt,
         )
 
@@ -308,7 +308,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
         from branespace.data_layer.common.authorization_journal.phase.ownership import (
             LogicalRefreshSession,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
             ReadRefreshReceipt,
             ReserveRefresh,
         )
@@ -388,7 +388,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             refresh,
             refresh_receipts,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
             PublishRefreshCandidate,
         )
 
@@ -444,7 +444,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
         from branespace.kernel.ports.external_authorizations.ceremonies import (
             AuthorizationCeremonyUnavailable,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
             ReadRefreshReceipt,
         )
 

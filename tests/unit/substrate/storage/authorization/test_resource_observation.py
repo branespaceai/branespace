@@ -31,7 +31,7 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import CorePromptReadObservation
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
     direct_resource_trace,
 )
 from tests.contract.authorization.ceremonies.test_direct_resource_invocations import records

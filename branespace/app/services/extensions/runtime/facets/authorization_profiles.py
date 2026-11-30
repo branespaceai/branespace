@@ -6,11 +6,7 @@ from dataclasses import dataclass, field
 
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
-from branespace.kernel.services.extensions.plugins.activated_contracts import (
-    ActivatedPluginManifest,
-)
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_BROWSER_LAUNCH,
     OAUTH_CODE_EXCHANGE,
@@ -19,9 +15,13 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_TOKEN_REFRESH,
     OAuthAuthorizationProfile,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     digest,
 )
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 from .authorization_metadata import AuthorizationMetadataRuntimeRegistration
 

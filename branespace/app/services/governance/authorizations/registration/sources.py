@@ -45,8 +45,7 @@ from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
 )
 from branespace.kernel.domain.tools.remote.sources import CustomRemoteSource
-from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_STEWARD_PLUGIN_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
@@ -54,19 +53,20 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     canonical_oauth_endpoint,
     oauth_resource_matches_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
+from branespace.kernel.services.connections.oauth._protocol.resource_bindings import (
     ENDPOINT_SCHEMA_ID,
     OAuthEndpointProjection,
     oauth_endpoint_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
+from branespace.kernel.services.connections.oauth._protocol.selections import (
     consumer_binding_digest,
     registration_selection_slot,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     value_digest,
 )
+from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
 
 
 class OAuthSourceUnavailable(ValueError):

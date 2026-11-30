@@ -42,28 +42,28 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthAuthorizationOperation,
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
     approval_event,
     operation_authority,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     OPERATION_STAGED_EVENT,
     operation_reserved_event,
     operation_staged_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAUTH_AUTHORIZATION_RELATION,
     OAUTH_OPERATION_RELATION,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthAuthorizationOperation,
+    OAuthMetadataDiscoveryApproval,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import approval_payload, uid
 
@@ -436,7 +436,7 @@ class CeremonyGraphReplayTests(unittest.TestCase):
         import json
 
         from branespace.data_layer.common.authorization_journal.ceremony.history import dependencies
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+        from branespace.kernel.services.connections.oauth._journals.effect_events import (
             EFFECT_RESERVED_EVENT,
         )
 

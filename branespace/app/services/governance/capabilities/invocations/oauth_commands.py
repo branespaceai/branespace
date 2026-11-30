@@ -5,7 +5,7 @@ import time
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _borrow_observed_runtime_sources,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.direct_commands import (
+from branespace.kernel.services.connections.oauth._authorization.direct_commands import (
     DispatchDirectResource,
     ReserveDirectResource,
     SettleDirectResource,

@@ -9,7 +9,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
     _borrow_observed_runtime_sources,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
+from branespace.kernel.services.connections.oauth._discovery.issuer_candidates import (
     OAuthIssuerSelectionProof,
 )
 

@@ -9,14 +9,14 @@ from uuid import UUID, uuid5
 
 from branespace.kernel.domain.substrate.connections import CONNECTION_CREATED_EVENT_TYPE
 from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_CONNECTION_RELATION
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_EVENTS,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
+from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENTS,
 )
 
@@ -305,7 +305,7 @@ def catalog_coordinate_parts(bind, dialect):
     from branespace.data_layer.common.authorization_journal.ceremony.acquisition.connection_lookup import (
         reservation_sql,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+    from branespace.kernel.services.connections.oauth._operation_records.events import (
         OPERATION_RESERVED_EVENT,
     )
 

@@ -109,7 +109,7 @@ def _trace_entry_from_event(event: Event) -> CapabilityInvocationTraceEntry:
         )
 
     if event.payload.get("schema_version") == 3:
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+        from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
             parse_direct_resource_trace,
         )
 

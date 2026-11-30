@@ -3,10 +3,10 @@
 from contextlib import nullcontext
 
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+from branespace.kernel.services.connections.oauth import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
     DispatchRefresh,
     PublishRefreshCandidate,
     ReadRefreshCurrent,

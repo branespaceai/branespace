@@ -4,12 +4,12 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
     direct_resource_dispatch,
     direct_resource_trace,
     parse_direct_resource_trace,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
+from branespace.kernel.services.connections.oauth._protocol.selections import (
     _TYPED_PARENT,
 )
 from tests.contract.tools.agent.test_binding_authority import DIGEST, typed_binding_payload

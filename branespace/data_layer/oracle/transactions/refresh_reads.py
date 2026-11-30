@@ -30,7 +30,7 @@ from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
 from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
+from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
     ReadRefreshCurrent,
     ReadRefreshReceipt,
 )

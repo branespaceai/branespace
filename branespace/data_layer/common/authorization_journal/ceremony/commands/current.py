@@ -10,7 +10,7 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     replay_operation_event,
@@ -85,20 +85,20 @@ def _closed_source_values(arguments):
     here. Supplied evidence functions run only through the journal's callback
     boundary; no other callable or caller-defined container enters a fixed body.
     """
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+    from branespace.kernel.services.connections.oauth._authorization import (
         ceremony_approvals,
         ceremony_effects,
         credentials,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery import (
+    from branespace.kernel.services.connections.oauth._discovery import (
         approvals,
         issuer_candidates,
         metadata_effects,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals import (
+    from branespace.kernel.services.connections.oauth._journals import (
         effect_events,
     )
-    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records import (
+    from branespace.kernel.services.connections.oauth._operation_records import (
         events,
         operations,
     )

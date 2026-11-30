@@ -193,7 +193,7 @@ class RecipientProjectionTests(unittest.TestCase):
         self.assertEqual(SQLiteEventStore(old).list_events(), before)
 
     def test_direct_rejection_remains_unknown_and_blocks_only_its_binding(self):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+        from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
             direct_resource_dispatch,
             direct_resource_trace,
         )

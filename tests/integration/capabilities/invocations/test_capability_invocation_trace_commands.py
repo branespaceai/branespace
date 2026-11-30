@@ -78,7 +78,7 @@ from tests.support.substrate.home import initialized_home, sqlite_storage_provid
 
 class CapabilityInvocationTraceCommandTests(unittest.TestCase):
     def test_optional_trace_preserves_exact_direct_resource_terminal_trace(self) -> None:
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+        from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
             direct_resource_dispatch,
             direct_resource_trace,
         )

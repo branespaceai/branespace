@@ -21,6 +21,28 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 from branespace.kernel.services.commands.policy import CommandPolicy
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
+    INVOCATION_FIELDS,
+    INVOCATION_SCHEMA_ID,
+    METADATA_SCOPE_SCHEMA_ID,
+    METADATA_SEAL_SCHEMA_ID,
+    SCOPE_FIELDS,
+    OAuthMetadataEffect,
+    metadata_operation_seal,
+    metadata_source_digest,
+)
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
+    EFFECT_EVENT_FIELDS,
+    EFFECT_TRACED_EVENT,
+    TRACE_FIELDS,
+    OAuthMetadataEffectSnapshot,
+    effect_event,
+    replay_effect_event,
+    trace_record,
+)
+from branespace.kernel.services.connections.oauth._operation_records.events import (
+    OAuthOperationSnapshot,
+)
 from branespace.kernel.services.permissions.one_shot import (
     OneShotEffectDenied,
     OneShotEffectPolicy,
@@ -31,28 +53,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
     OAuthAuthorizationOperation,
     OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
-    INVOCATION_FIELDS,
-    INVOCATION_SCHEMA_ID,
-    METADATA_SCOPE_SCHEMA_ID,
-    METADATA_SEAL_SCHEMA_ID,
-    SCOPE_FIELDS,
-    OAuthMetadataEffect,
-    metadata_operation_seal,
-    metadata_source_digest,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
-    EFFECT_EVENT_FIELDS,
-    EFFECT_TRACED_EVENT,
-    TRACE_FIELDS,
-    OAuthMetadataEffectSnapshot,
-    effect_event,
-    replay_effect_event,
-    trace_record,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
-    OAuthOperationSnapshot,
 )
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 
@@ -158,7 +158,7 @@ def effect_payload(*, operation=None, approval=None, read_number=1, candidates=N
 
 class MetadataEffectRecordTests(unittest.TestCase):
     def test_pre_amendment_effect_history_remains_decodable_without_changing_new_effects(self):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.effects import (
+        from branespace.kernel.services.connections.oauth._protocol.effects import (
             RECORDED_PRE_AMENDMENT_CONTRACTS,
         )
 

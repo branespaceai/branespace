@@ -40,27 +40,27 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+from branespace.kernel.services.connections.oauth._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+from branespace.kernel.services.connections.oauth._authorization.refresh import (
     OAuthRefreshEffect,
     OAuthRefreshValidation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
     operation_authority,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+from branespace.kernel.services.connections.oauth._journals.effect_events import (
     EFFECT_EVENT_FIELDS,
     EFFECT_RESERVED_EVENT,
     EFFECT_TRACED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     digest,
     identity,
 )
@@ -739,7 +739,7 @@ class CurrentCeremonyProjection:
             self._entries[auth] = entry
         before = entry.reducer.state()
         if kind == OPERATION_RESERVED_EVENT:
-            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+            from branespace.kernel.services.connections.oauth._operation_records.events import (
                 replay_operation_event,
             )
 

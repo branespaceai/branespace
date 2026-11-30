@@ -21,7 +21,7 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageFingerprint,
     CoreStorageUnavailable,
 )
-from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
+from branespace.kernel.ports.infrastructure.maintenance import CoreStorageMigration
 
 TOOL_VERSION = "branespace-sqlite-native-backup-v1"
 _CHUNK_BYTES = 1024 * 1024

@@ -6,16 +6,16 @@ from unittest.mock import patch
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, to_json_compatible
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+from branespace.kernel.services.connections.oauth._authorization import (
     ceremony_approvals as ceremony,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+from branespace.kernel.services.connections.oauth._authorization import (
     credentials as credentials,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+from branespace.kernel.services.connections.oauth._authorization import (
     refresh as refresh,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     OAuthContractValidationError,
     bounded_value,
     value_digest,

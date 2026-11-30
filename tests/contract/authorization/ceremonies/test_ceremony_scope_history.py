@@ -13,10 +13,10 @@ from branespace.kernel.domain.substrate.json_values import (
     detached_value,
     to_json_compatible,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+from branespace.kernel.services.connections.oauth._authorization import (
     ceremony_approvals,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
+from branespace.kernel.services.connections.oauth._authorization.ceremony_approvals import (
     CEREMONY_APPROVAL_SCHEMA_ID,
     NETWORK_BINDING_SCHEMA_ID,
     REGISTRATION_SCOPE_POLICY,
@@ -24,12 +24,12 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
     ceremony_requested_scopes,
     network_binding,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
     approval_event,
     replay_approval_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
 )
 

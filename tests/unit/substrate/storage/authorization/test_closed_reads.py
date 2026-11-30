@@ -36,11 +36,11 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionRollbackOutcomeUnknownError,
     TransactionScopeError,
 )
+from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
+    ReadRefreshCurrent,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh_commands import (
-    ReadRefreshCurrent,
 )
 
 

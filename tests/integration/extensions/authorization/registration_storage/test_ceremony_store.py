@@ -20,14 +20,14 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthAuthorizationOperation,
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     operation_reserved_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthAuthorizationOperation,
+    OAuthMetadataDiscoveryApproval,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import (
     CONNECTION_ID,
@@ -240,7 +240,7 @@ class CeremonyStoreContract:
     def test_current_rows_revalidate_graph_after_a_different_writer_changes_it(self):
         from uuid import UUID, uuid5
 
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+        from branespace.kernel.services.connections.oauth._operation_records.operations import (
             OAUTH_OPERATION_RELATION,
         )
 
@@ -341,7 +341,7 @@ class CeremonyStoreContract:
     def test_coherent_reads_recheck_raw_graph_changes_and_live_parent_admission(self):
         from uuid import UUID, uuid5
 
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+        from branespace.kernel.services.connections.oauth._operation_records.operations import (
             OAUTH_OPERATION_RELATION,
         )
 
@@ -393,7 +393,7 @@ class CeremonyStoreContract:
         from branespace.data_layer.common.authorization_journal.ceremony.history.dependencies import (
             HistoryDependencies,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+        from branespace.kernel.services.connections.oauth._journals.effect_events import (
             EFFECT_RESERVED_EVENT,
         )
 
@@ -438,7 +438,7 @@ class CeremonyStoreContract:
     def test_owned_graph_repair_preserves_all_canonical_facts(self):
         from uuid import UUID, uuid5
 
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+        from branespace.kernel.services.connections.oauth._operation_records.operations import (
             OAUTH_OPERATION_RELATION,
         )
 

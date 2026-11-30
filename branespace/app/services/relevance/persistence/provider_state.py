@@ -29,15 +29,15 @@ from branespace.kernel.ports.relevance.projection_journal import (
     ProjectionOperationRecord,
     ProjectionOperationState,
 )
+from branespace.kernel.ports.relevance.projection_storage import (
+    ProjectionStorageBinding,
+    ProjectionStorageUnavailable,
+)
 from branespace.kernel.ports.relevance.record_vectors import RecordVector, RecordVectorReference
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
-    ProjectionStorageBinding,
-    ProjectionStorageUnavailable,
-)
 
 from .vector_sources import projection_source_kind
 

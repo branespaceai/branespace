@@ -12,21 +12,13 @@ from branespace.kernel.domain.external_authorizations.operations import (
     ExternalAuthorizationState,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_AUTHORIZATION_PROFILE_ID,
-    OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID,
-    OAUTH_OPERATION_RECORD_SCHEMA_ID,
-    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
-    OAuthAuthorizationOperation,
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_EVENT_FIELDS,
     APPROVAL_TRANSITIONED_EVENT,
     approval_event,
     replay_approval_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+from branespace.kernel.services.connections.oauth._operation_records.events import (
     OPERATION_EVENT_FIELDS,
     OPERATION_RESERVED_EVENT,
     OPERATION_STAGED_EVENT,
@@ -34,8 +26,16 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     operation_staged_event,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_AUTHORIZATION_PROFILE_ID,
+    OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID,
+    OAUTH_OPERATION_RECORD_SCHEMA_ID,
+    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
+    OAuthAuthorizationOperation,
+    OAuthMetadataDiscoveryApproval,
 )
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 from tests.contract.authorization.runtime.test_metadata_adapters import adapter

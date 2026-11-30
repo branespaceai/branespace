@@ -32,12 +32,12 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     CoreStoreIdentity,
 )
-from branespace.kernel.services.runtime.storage_admission import require_provider_admission_chain
-from branespace.plugin_api.infrastructure.maintenance_v1 import (
+from branespace.kernel.ports.infrastructure.maintenance import (
     CoreStorageMaintenanceScope,
     CoreStorageMigration,
     require_maintenance_transition,
 )
+from branespace.kernel.services.runtime.storage_admission import require_provider_admission_chain
 
 # Only explicitly reviewed, exact native migration identities belong here.
 # An undeclared future migration requires recovery review before a normal update.
