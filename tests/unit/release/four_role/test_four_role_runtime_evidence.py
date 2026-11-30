@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import base64
 import hashlib
 import shutil
 import socket
@@ -33,6 +32,7 @@ from tools.four_role_acceptance_support.base import (
     FourRoleAcceptanceError,
     RepositoryPin,
     RunIdentity,
+    RunReceipt,
     http_json,
     open_sqlite_read_only,
     run_process,
@@ -185,8 +185,7 @@ sys.stdout.flush()
             packet_write.assert_not_called()
 
     def test_live_memory_seed_is_a_stable_user_fact(self) -> None:
-        computer_cwd = Path("/private/tmp/computer")
-        markers = ContentMarkers.create(computer_cwd=computer_cwd)
+        markers = ContentMarkers.create()
 
         self.assertRegex(markers.marker, r"\ACobalt Finch [0-9a-f]{16}\Z")
         self.assertEqual(
@@ -196,26 +195,6 @@ sys.stdout.flush()
         self.assertEqual(
             markers.seed_goal,
             f"{markers.fact} Please use it in future sessions until I tell you otherwise.",
-        )
-        self.assertIn("preferred form of address", markers.first_computer_prompt)
-        expected_model_computer_request = live_base.canonical_json(
-            {
-                "schema_id": "agentic_engine.strategy.model_computer_request.v1",
-                "schema_version": 1,
-                "request": {
-                    "schema_version": 1,
-                    "executable": "/usr/bin/printf",
-                    "arguments": ["%s", "THE_EXACT_RECALLED_FORM_OF_ADDRESS"],
-                    "cwd": str(computer_cwd),
-                },
-            }
-        )
-        self.assertTrue(
-            markers.first_computer_prompt.endswith(f"Markdown:\n{expected_model_computer_request}")
-        )
-        self.assertEqual(
-            markers.first_computer_prompt.count("THE_EXACT_RECALLED_FORM_OF_ADDRESS"),
-            1,
         )
         self.assertIn("future sessions", markers.seed_goal)
         for release_fixture_term in (
@@ -227,34 +206,39 @@ sys.stdout.flush()
         ):
             self.assertNotIn(release_fixture_term, markers.seed_goal)
 
+    def test_each_surface_reads_fresh_private_files_linked_by_recall(self) -> None:
+        markers = ContentMarkers.create()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = markers.prepare_file_recall(root)
+            second = markers.prepare_file_recall(root)
+            self.assertNotEqual(first.code, second.code)
+            self.assertNotEqual(first.suffix, second.suffix)
+            for probe in (first, second):
+                index = next(path for path in root.glob("index-*.txt") if path.name in probe.goal)
+                self.assertEqual(index.read_text(), probe.suffix)
+                target = root / f"{markers.marker}-{probe.suffix}.txt"
+                self.assertEqual(target.read_text(), probe.code)
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+                for hidden in (markers.marker, probe.suffix, first.code, second.code):
+                    self.assertNotIn(hidden, probe.goal)
+                self.assertNotIn(probe.code, repr(probe))
+
     def test_live_ollama_acceptance_uses_deterministic_temperature(self) -> None:
         self.assertEqual(
             _ollama_acceptance_connection_settings("http://127.0.0.1:11434"),
             {"base_url": "http://127.0.0.1:11434", "temperature": 0.0},
         )
 
-    def test_live_recall_proves_exact_decoded_terminal_computer_stdout(self) -> None:
-        marker = "Cobalt Finch 0123456789abcdef"
-        terminal_response = {
-            "schema_id": "agent.run.sequential.computer_callback_result.v1",
-            "schema_version": 1,
-            "allowance_ordinal": 2,
-            "allowance_remaining": 0,
-            "delegation_state": "exhausted",
-            "response": {
-                "schema_version": 1,
-                "outcome": "completed",
-                "termination": {"kind": "exit_code", "code": 0},
-                "stdout": {
-                    "data_base64": base64.b64encode(marker.encode()).decode("ascii"),
-                    "byte_count": len(marker.encode()),
-                    "complete": True,
-                },
-                "stderr": {"data_base64": "", "byte_count": 0, "complete": True},
-            },
+    def test_live_recall_requires_the_code_only_and_sufficient_moves(self) -> None:
+        code = "c803458cc4dd4e01a3e6ec9d07e4f713"
+        job_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
+        response = {
+            "job_id": job_id,
+            "run_id": run_id,
+            "move_count": 8,
+            "output": [{"type": "text", "text": code}],
         }
-        job_id = str(uuid.uuid4())
-        run_id = str(uuid.uuid4())
         payload = {
             "schema_id": "agent.run.sequential.command_result.v1",
             "schema_version": 1,
@@ -264,40 +248,24 @@ sys.stdout.flush()
             "observation_lane_state": "succeeded",
             "job_id": job_id,
             "run_id": run_id,
-            "response": {
-                "job_id": job_id,
-                "run_id": run_id,
-                "move_count": len(WORKFLOW_MOVE_TYPES),
-                "output": [
-                    {
-                        "type": "text",
-                        "text": live_base.canonical_json(terminal_response),
-                    }
-                ],
-            },
+            "response": response,
         }
 
-        identity = assert_successful_sequential_result(
-            payload,
-            expected_move_types=WORKFLOW_MOVE_TYPES,
-            expected_marker=marker,
-        )
-        self.assertEqual(identity.job_id, job_id)
-
-        terminal_response["response"]["stdout"] = {  # type: ignore[index]
-            "data_base64": base64.b64encode(f"{marker}x".encode()).decode("ascii"),
-            "byte_count": len(f"{marker}x".encode()),
-            "complete": True,
-        }
-        payload["response"]["output"] = [  # type: ignore[index]
-            {"type": "text", "text": live_base.canonical_json(terminal_response)}
-        ]
-        with self.assertRaisesRegex(FourRoleAcceptanceError, "did not reproduce"):
-            assert_successful_sequential_result(
-                payload,
-                expected_move_types=WORKFLOW_MOVE_TYPES,
-                expected_marker=marker,
+        def verify():
+            return assert_successful_sequential_result(
+                payload, expected_move_types=WORKFLOW_MOVE_TYPES, expected_marker=code
             )
+
+        self.assertEqual(verify(), RunReceipt(job_id, run_id, 8))
+        for wrong in ("recalled name", code + "x", "The code is " + code):
+            response["output"] = [{"type": "text", "text": wrong}]
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "did not reproduce"):
+                verify()
+        response["output"] = [{"type": "text", "text": code}]
+        for count in (True, 2, 4, 5):
+            response["move_count"] = count
+            with self.assertRaises(FourRoleAcceptanceError):
+                verify()
 
     def test_process_capture_preserves_bounded_nonzero_stdout_and_stderr(self) -> None:
         completed = run_process(
@@ -642,39 +610,46 @@ sys.stdout.flush()
             with self.assertRaisesRegex(Exception, "not exactly clean"):
                 verify_repository_pin(RepositoryPin("fixture", repository, original))
 
-    def test_public_inspection_requires_exact_four_role_move_order(self) -> None:
-        job_id = str(uuid.uuid4())
-        payload = {
-            "schema_id": "agent.run.sequential.inspection.v1",
-            "classification": "completed",
-            "reason_code": None,
-            "record": {
-                "job_id": job_id,
-                "move_count": 4,
-                "move_page": {
-                    "observed_total": 4,
-                    "items": [
-                        {"move_type": move_type, "state": "completed"}
-                        for move_type in WORKFLOW_MOVE_TYPES
-                    ],
-                },
-            },
-        }
+    def test_public_inspection_requires_two_completed_reads_between_model_calls(self) -> None:
+        job, run = str(uuid.uuid4()), str(uuid.uuid4())
+        recall, model, computer, *_ = WORKFLOW_MOVE_TYPES
+        roles = (recall, model, model, computer, model, computer, model, model)
 
-        assert_inspection_payload(
-            payload,
-            expected_job_id=job_id,
-            expected_move_types=WORKFLOW_MOVE_TYPES,
-        )
-        payload["record"]["move_page"]["items"][1]["move_type"] = (  # type: ignore[index]
-            "agent.run.model_inference.v1"
-        )
-        with self.assertRaisesRegex(Exception, "not coherent"):
-            assert_inspection_payload(
-                payload,
-                expected_job_id=job_id,
-                expected_move_types=WORKFLOW_MOVE_TYPES,
+        def inspect(moves, *, count=None, state="completed", returned_run=run):
+            receipt = RunReceipt(job, run, len(moves) if count is None else count)
+            payload = {
+                "schema_id": "agent.run.sequential.inspection.v1",
+                "classification": "completed",
+                "reason_code": None,
+                "record": {
+                    "job_id": job,
+                    "run_id": returned_run,
+                    "move_count": len(moves),
+                    "move_page": {
+                        "observed_total": len(moves),
+                        "items": [{"move_type": move, "state": state} for move in moves],
+                    },
+                },
+            }
+            return assert_inspection_payload(
+                payload, receipt=receipt, expected_move_types=WORKFLOW_MOVE_TYPES
             )
+
+        self.assertEqual(inspect(roles).move_types, roles)
+        self.assertEqual(inspect(WORKFLOW_MOVE_TYPES).move_types, WORKFLOW_MOVE_TYPES)
+        for invalid in (
+            (recall, model),
+            roles[:-2],
+            roles[1:],
+            roles + (computer,),
+            (recall, model, computer, computer, model),
+            (recall, model, model, model),
+        ):
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "not coherent"):
+                inspect(invalid)
+        for kwargs in ({"count": 7}, {"state": "failed"}, {"returned_run": str(uuid.uuid4())}):
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "not coherent"):
+                inspect(roles, **kwargs)
 
     def test_durable_lifecycle_requires_exact_moves_and_terminal_computer_rows(
         self,
@@ -707,7 +682,7 @@ sys.stdout.flush()
                             "INSERT INTO moves VALUES (?, ?, ?, 'completed')",
                             (identity.run_id, sequence, move_type),
                         )
-                    for sequence in (2, 4) if identity is workflow else ():
+                    for sequence in (3, 5) if identity is workflow else ():
                         connection.execute(
                             """
                             INSERT INTO agent_run_sequential_computer_operations
@@ -730,7 +705,7 @@ sys.stdout.flush()
                     """
                     UPDATE agent_run_sequential_computer_operations
                     SET state = 'intent_recorded', provider_outcome = NULL
-                    WHERE run_id = ? AND move_sequence = 4
+                    WHERE run_id = ? AND move_sequence = 5
                     """,
                     (workflow.run_id,),
                 )

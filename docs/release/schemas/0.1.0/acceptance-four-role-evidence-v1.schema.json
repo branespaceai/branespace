@@ -240,13 +240,16 @@
       "const": 2
     },
     "cli_recall_move_count": {
-      "const": 4
+      "type": "integer",
+      "minimum": 6
     },
     "http_move_count": {
-      "const": 4
+      "type": "integer",
+      "minimum": 6
     },
     "post_revectorization_move_count": {
-      "const": 4
+      "type": "integer",
+      "minimum": 6
     },
     "source_vector_space_digest": {
       "$ref": "acceptance-audit-v1.schema.json#/$defs/sha256"

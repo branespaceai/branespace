@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import errno
 import json
 import os
@@ -34,9 +32,11 @@ from tools.four_role_acceptance_support.base import (
     PTY_TIMEOUT_SECONDS,
     PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
     TARGET_EMBEDDING_MODEL_ID,
+    WORKFLOW_MOVE_TYPES,
     AcceptanceConfig,
     FourRoleAcceptanceError,
     RunIdentity,
+    RunReceipt,
     canonical_json,
     canonical_json_bytes,
     required_mapping,
@@ -317,11 +317,12 @@ def invoke_sequential_cli(
         hidden_packet=None,
         expected_schema_id="agent.run.sequential.command_result.v1",
     )
-    return assert_successful_sequential_result(
+    receipt = assert_successful_sequential_result(
         payload,
         expected_move_types=expected_move_types,
         expected_marker=expected_marker,
     )
+    return inspect_sequential_cli(config, receipt, expected_move_types=expected_move_types)
 
 
 def run_pty_dialog(
@@ -777,9 +778,9 @@ def assert_successful_sequential_result(
     *,
     expected_move_types: tuple[str, ...],
     expected_marker: str | None,
-) -> RunIdentity:
-    expected_move_count = len(expected_move_types)
+) -> RunReceipt:
     response = required_mapping(payload.get("response"), "sequential response")
+    move_count = response.get("move_count")
     if (
         payload.get("schema_id") != "agent.run.sequential.command_result.v1"
         or payload.get("schema_version") != 1
@@ -787,7 +788,9 @@ def assert_successful_sequential_result(
         or payload.get("lifecycle_present") is not True
         or payload.get("reason_code") is not None
         or payload.get("observation_lane_state") != "succeeded"
-        or response.get("move_count") != expected_move_count
+        or type(move_count) is not int
+        or move_count < len(expected_move_types)
+        or (expected_move_types != WORKFLOW_MOVE_TYPES and move_count != len(expected_move_types))
     ):
         raise FourRoleAcceptanceError("Sequential production Run did not succeed exactly.")
     job_id = required_uuid(payload.get("job_id"), label="sequential Job")
@@ -797,94 +800,24 @@ def assert_successful_sequential_result(
     output = response.get("output")
     if type(output) is not list or not output:
         raise FourRoleAcceptanceError("Sequential response output is invalid.")
-    if expected_marker is not None:
-        _assert_exact_terminal_computer_stdout(output, expected_marker=expected_marker)
-    return RunIdentity(job_id=job_id, run_id=run_id, move_types=expected_move_types)
+    if expected_marker is not None and output != [{"type": "text", "text": expected_marker}]:
+        raise FourRoleAcceptanceError("Recall workflow did not reproduce the exact file contents.")
+    return RunReceipt(job_id, run_id, move_count)
 
 
-def _assert_exact_terminal_computer_stdout(
-    output: list[object],
+def inspect_sequential_cli(
+    config: AcceptanceConfig,
+    receipt: RunReceipt | RunIdentity,
     *,
-    expected_marker: str,
-) -> None:
-    if len(output) != 1:
-        raise FourRoleAcceptanceError("Recall workflow terminal output is invalid.")
-    block = output[0]
-    if (
-        not isinstance(block, Mapping)
-        or set(block) != {"type", "text"}
-        or block.get("type") != "text"
-        or type(block.get("text")) is not str
-    ):
-        raise FourRoleAcceptanceError("Recall workflow terminal output is invalid.")
-    try:
-        callback = json.loads(block["text"])
-    except json.JSONDecodeError, RecursionError:
-        raise FourRoleAcceptanceError("Recall workflow terminal output is invalid.") from None
-    if (
-        not isinstance(callback, Mapping)
-        or block["text"] != canonical_json(callback)
-        or set(callback)
-        != {
-            "schema_id",
-            "schema_version",
-            "allowance_ordinal",
-            "allowance_remaining",
-            "delegation_state",
-            "response",
-        }
-        or callback.get("schema_id") != "agent.run.sequential.computer_callback_result.v1"
-        or callback.get("schema_version") != 1
-        or callback.get("allowance_ordinal") != 2
-        or callback.get("allowance_remaining") != 0
-        or callback.get("delegation_state") != "exhausted"
-    ):
-        raise FourRoleAcceptanceError("Recall workflow terminal output is invalid.")
-    response = callback["response"]
-    if (
-        not isinstance(response, Mapping)
-        or set(response) != {"schema_version", "outcome", "termination", "stdout", "stderr"}
-        or response.get("schema_version") != 1
-        or response.get("outcome") != "completed"
-        or response.get("termination") != {"kind": "exit_code", "code": 0}
-    ):
-        raise FourRoleAcceptanceError("Recall workflow terminal output is invalid.")
-    stdout = response["stdout"]
-    stderr = response["stderr"]
-    if not _exact_complete_stream(stderr, expected=b""):
-        raise FourRoleAcceptanceError("Recall workflow terminal output is invalid.")
-    if not _exact_complete_stream(stdout, expected=expected_marker.encode("utf-8")):
-        raise FourRoleAcceptanceError("Recall workflow did not reproduce the retained marker.")
-
-
-def _exact_complete_stream(value: object, *, expected: bytes) -> bool:
-    if (
-        not isinstance(value, Mapping)
-        or set(value) != {"data_base64", "byte_count", "complete"}
-        or type(value.get("data_base64")) is not str
-        or type(value.get("byte_count")) is not int
-        or value.get("complete") is not True
-    ):
-        return False
-    try:
-        decoded = base64.b64decode(value["data_base64"], validate=True)
-    except binascii.Error, ValueError:
-        return False
-    return (
-        base64.b64encode(decoded).decode("ascii") == value["data_base64"]
-        and value["byte_count"] == len(decoded)
-        and decoded == expected
-    )
-
-
-def inspect_sequential_cli(config: AcceptanceConfig, identity: RunIdentity) -> None:
+    expected_move_types: tuple[str, ...],
+) -> RunIdentity:
     result = run_cli(
         config,
         "fresh sequential inspection",
         [
             "agent-runs",
             "inspect",
-            identity.job_id,
+            receipt.job_id,
             "--home",
             str(config.home),
             "--after-sequence",
@@ -893,36 +826,47 @@ def inspect_sequential_cli(config: AcceptanceConfig, identity: RunIdentity) -> N
             "256",
         ],
     )
-    assert_inspection_payload(
+    return assert_inspection_payload(
         single_json_object(result.stdout, label="sequential inspection"),
-        expected_job_id=identity.job_id,
-        expected_move_types=identity.move_types,
+        receipt=receipt,
+        expected_move_types=expected_move_types,
     )
 
 
 def assert_inspection_payload(
     payload: Mapping[str, object],
     *,
-    expected_job_id: str,
+    receipt: RunReceipt | RunIdentity,
     expected_move_types: tuple[str, ...],
-) -> None:
+) -> RunIdentity:
     record = required_mapping(payload.get("record"), "sequential inspection record")
-    expected_move_count = len(expected_move_types)
     page = required_mapping(record.get("move_page"), "sequential inspection move page")
     items = page.get("items")
     if type(items) is not list or any(type(item) is not dict for item in items):
         raise FourRoleAcceptanceError("Fresh sequential inspection Moves are invalid.")
-    actual_moves = tuple((item.get("move_type"), item.get("state")) for item in items)
+    moves = tuple(item.get("move_type") for item in items)
+    # Only adjacent model calls may repeat (planning, repair, and final review).
+    ordered_roles = moves
+    if expected_move_types == WORKFLOW_MOVE_TYPES:
+        ordered_roles = tuple(
+            role
+            for index, role in enumerate(moves)
+            if not (index and role == "agent.run.model_inference.v1" and moves[index - 1] == role)
+        )
     if (
         payload.get("schema_id") != "agent.run.sequential.inspection.v1"
         or payload.get("classification") != "completed"
         or payload.get("reason_code") is not None
-        or record.get("job_id") != expected_job_id
-        or record.get("move_count") != expected_move_count
-        or page.get("observed_total") != expected_move_count
-        or actual_moves != tuple((move_type, "completed") for move_type in expected_move_types)
+        or record.get("job_id") != receipt.job_id
+        or record.get("run_id") != receipt.run_id
+        or record.get("move_count") != receipt.move_count
+        or page.get("observed_total") != receipt.move_count
+        or len(moves) != receipt.move_count
+        or ordered_roles != expected_move_types
+        or any(item.get("state") != "completed" for item in items)
     ):
         raise FourRoleAcceptanceError("Fresh sequential inspection is not coherent.")
+    return RunIdentity(receipt.job_id, receipt.run_id, moves)
 
 
 def start_revectorization(

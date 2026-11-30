@@ -262,7 +262,7 @@ def invoke_sequential_http(
         require_no_store(first)
         if first.status != 200:
             raise FourRoleAcceptanceError("HTTP sequential start returned the wrong status.")
-        identity = assert_successful_sequential_result(
+        receipt = assert_successful_sequential_result(
             required_mapping(first.body, "HTTP sequential start"),
             expected_move_types=WORKFLOW_MOVE_TYPES,
             expected_marker=expected_marker,
@@ -281,22 +281,22 @@ def invoke_sequential_http(
             duplicate.status != 200
             or duplicate_body.get("state") != "duplicate_completed"
             or duplicate_body.get("duplicate_state") != "completed"
-            or duplicate_body.get("job_id") != identity.job_id
-            or duplicate_body.get("run_id") != identity.run_id
+            or duplicate_body.get("job_id") != receipt.job_id
+            or duplicate_body.get("run_id") != receipt.run_id
             or duplicate_body.get("response") is not None
         ):
             raise FourRoleAcceptanceError("HTTP duplicate suppression was not exact.")
 
         inspection = http_json(
             "GET",
-            f"{session.base_url}/api/v1/agent-runs/{identity.job_id}",
+            f"{session.base_url}/api/v1/agent-runs/{receipt.job_id}",
             headers=authority,
             timeout=120,
         )
         require_no_store(inspection)
-        assert_inspection_payload(
+        identity = assert_inspection_payload(
             required_mapping(inspection.body, "HTTP sequential inspection"),
-            expected_job_id=identity.job_id,
+            receipt=receipt,
             expected_move_types=WORKFLOW_MOVE_TYPES,
         )
         return identity, (

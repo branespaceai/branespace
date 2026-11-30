@@ -225,7 +225,7 @@ def run_acceptance(
         locked_plugins=lock.plugins,
     )
     assert_memory_scope_empty(config)
-    markers = markers or ContentMarkers.create(computer_cwd=config.computer_cwd)
+    markers = markers or ContentMarkers.create()
 
     print("[3/9] empty-scope CLI seed and terminal Observe")
     seed = invoke_sequential_cli(
@@ -234,28 +234,28 @@ def run_acceptance(
         expected_move_types=SEED_MOVE_TYPES,
         expected_marker=None,
     )
-    inspect_sequential_cli(config, seed)
     assert_fact_retained(config, marker=markers.marker)
 
     print("[4/9] restarted CLI Recall and computer-model-computer")
+    cli_probe = markers.prepare_file_recall(config.computer_cwd)
     cli_recall = invoke_sequential_cli(
         config,
-        goal=markers.workflow_goal,
+        goal=cli_probe.goal,
         expected_move_types=WORKFLOW_MOVE_TYPES,
-        expected_marker=markers.marker,
+        expected_marker=cli_probe.code,
     )
-    inspect_sequential_cli(config, cli_recall)
 
     print("[5/9] authenticated HTTP lock projection, approval, Run, and retry")
+    http_probe = markers.prepare_file_recall(config.computer_cwd)
     http_run, http_secrets = invoke_sequential_http(
         config,
-        goal=markers.workflow_goal,
-        expected_marker=markers.marker,
+        goal=http_probe.goal,
+        expected_marker=http_probe.code,
         idempotency_key=markers.http_idempotency_key,
         locked_plugins=lock.plugins,
         locked_sidecars=lock.provider_sidecars,
     )
-    inspect_sequential_cli(config, http_run)
+    inspect_sequential_cli(config, http_run, expected_move_types=http_run.move_types)
 
     print("[6/9] qwen3-embedding:4b to qwen3-embedding:0.6b promotion")
     revectorization_job_id, target_settings_revision = start_revectorization(
@@ -271,13 +271,13 @@ def run_acceptance(
     )
 
     print("[7/9] post-promotion restarted CLI Recall")
+    post_probe = markers.prepare_file_recall(config.computer_cwd)
     post_revectorization = invoke_sequential_cli(
         config,
-        goal=markers.workflow_goal,
+        goal=post_probe.goal,
         expected_move_types=WORKFLOW_MOVE_TYPES,
-        expected_marker=markers.marker,
+        expected_marker=post_probe.code,
     )
-    inspect_sequential_cli(config, post_revectorization)
 
     print("[8/9] durable metadata, private-content boundary, and SQLite integrity")
     identities = (seed, cli_recall, http_run, post_revectorization)
@@ -293,8 +293,11 @@ def run_acceptance(
             markers.marker,
             markers.fact,
             markers.seed_goal,
-            markers.workflow_goal,
-            markers.first_computer_prompt,
+            *(
+                value
+                for probe in (cli_probe, http_probe, post_probe)
+                for value in (probe.goal, probe.suffix, probe.code)
+            ),
             *http_secrets,
         ),
         http_idempotency_key=markers.http_idempotency_key,

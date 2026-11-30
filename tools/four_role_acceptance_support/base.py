@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import secrets
 import socket
 import sqlite3
 import subprocess
@@ -53,7 +55,7 @@ TARGET_EMBEDDING_MODEL_DIGEST: Final = (
 TARGET_EMBEDDING_DIMENSIONS: Final = 1_024
 
 DEFAULT_OLLAMA_BASE_URL: Final = "http://127.0.0.1:11434"
-EXACT_EXECUTABLE: Final = "/usr/bin/printf"
+EXACT_EXECUTABLE: Final = "/bin/cat"
 COMMAND_TIMEOUT_SECONDS: Final = 600
 SERVER_START_TIMEOUT_SECONDS: Final = 45
 SERVER_STOP_TIMEOUT_SECONDS: Final = 20
@@ -79,9 +81,11 @@ SEED_MOVE_TYPES: Final = (
 )
 WORKFLOW_MOVE_TYPES: Final = (
     "agent.run.memory_recall.v1",
+    "agent.run.model_inference.v1",
     "agent.run.computer_execution.v1",
     "agent.run.model_inference.v1",
     "agent.run.computer_execution.v1",
+    "agent.run.model_inference.v1",
 )
 
 
@@ -138,51 +142,47 @@ class ContentMarkers:
     marker: str = field(repr=False)
     fact: str = field(repr=False)
     seed_goal: str = field(repr=False)
-    workflow_goal: str = field(repr=False)
-    first_computer_prompt: str = field(repr=False)
     http_idempotency_key: str = field(repr=False)
 
     @classmethod
-    def create(cls, *, computer_cwd: Path) -> ContentMarkers:
+    def create(cls) -> ContentMarkers:
         marker = f"Cobalt Finch {uuid.uuid4().hex[:16]}"
         fact = f"My preferred form of address is {marker}."
         seed_goal = f"{fact} Please use it in future sessions until I tell you otherwise."
-        recalled_value_placeholder = "THE_EXACT_RECALLED_FORM_OF_ADDRESS"
-        model_computer_request = canonical_json(
-            {
-                "schema_id": "agentic_engine.strategy.model_computer_request.v1",
-                "schema_version": 1,
-                "request": {
-                    "schema_version": 1,
-                    "executable": EXACT_EXECUTABLE,
-                    "arguments": ["%s", recalled_value_placeholder],
-                    "cwd": str(computer_cwd),
-                },
-            }
-        )
-        first_prompt = (
-            "Use the recalled preferred form of address from Memory. "
-            "Return exactly the compact JSON object below after replacing its one "
-            "placeholder string value with the exact recalled form of address. "
-            "Preserve every other character and add no prose or "
-            f"Markdown:\n{model_computer_request}"
-        )
-        workflow_goal = build_computer_model_computer_goal(
-            computer_cwd=computer_cwd,
-            first_computer_prompt=first_prompt,
-        )
         return cls(
             marker=marker,
             fact=fact,
             seed_goal=seed_goal,
-            workflow_goal=workflow_goal,
-            first_computer_prompt=first_prompt,
             http_idempotency_key=f"four-role-{uuid.uuid4().hex}",
         )
 
     @property
     def fact_sha256(self) -> str:
         return f"sha256:{hashlib.sha256(self.fact.encode('utf-8')).hexdigest()}"
+
+    def prepare_file_recall(self, computer_cwd: Path) -> FileRecallProbe:
+        index = f"index-{secrets.token_hex(6)}.txt"
+        suffix = secrets.token_hex(6)
+        code = secrets.token_hex(16)
+        for name, value in ((index, suffix), (f"{self.marker}-{suffix}.txt", code)):
+            with (computer_cwd / name).open("x", encoding="ascii") as destination:
+                os.fchmod(destination.fileno(), 0o600)
+                destination.write(value)
+        goal = (
+            f"Please retrieve my verification code from two local files. Use {EXACT_EXECUTABLE} "
+            f"twice in {computer_cwd}, with a separate invocation for each file. "
+            f"First read {index} to get the filename suffix. Next read the file named by my "
+            "exact preferred form of address from Memory, followed by a hyphen, that suffix, "
+            "and .txt. Pass each filename as one argument. Return only the code from the second file."
+        )
+        return FileRecallProbe(goal, suffix, code)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FileRecallProbe:
+    goal: str
+    suffix: str
+    code: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +204,13 @@ class HttpSession:
     base_url: str
     authority_token: str = field(repr=False)
     handoff_code: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class RunReceipt:
+    job_id: str
+    run_id: str
+    move_count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,25 +277,6 @@ class AcceptanceOutcome:
     target_vector_space_digest: str
     target_dimensions: int
     sqlite_database_count: int
-
-
-def build_computer_model_computer_goal(
-    *,
-    computer_cwd: Path,
-    first_computer_prompt: str,
-) -> str:
-    return canonical_json(
-        {
-            "schema_id": "agentic_engine.strategy.computer_model_computer.v1",
-            "schema_version": 1,
-            "first_request": {
-                "schema_version": 1,
-                "executable": EXACT_EXECUTABLE,
-                "arguments": ["%s", first_computer_prompt],
-                "cwd": str(computer_cwd),
-            },
-        }
-    )
 
 
 def source_root_args(config: AcceptanceConfig) -> list[str]:
