@@ -1,0 +1,28 @@
+name: Disposable macOS Homebrew host
+on:
+  push:
+    branches: [codex/homebrew-macos-27-host]
+permissions: {}
+jobs:
+  host:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private == true
+    runs-on: xcode-27
+    timeout-minutes: 4
+    steps:
+      - name: Compare actual machine, package manager and native assessment policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          os=$(/usr/bin/sw_vers -productVersion)
+          build=$(/usr/bin/sw_vers -buildVersion)
+          arch=$(/usr/bin/uname -m)
+          brew_version=$(HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 /opt/homebrew/bin/brew --version | /usr/bin/head -1)
+          policy=$(/usr/sbin/spctl --status)
+          printf 'macOS %s (%s), %s\n%s\nGatekeeper %s\n' "$os" "$build" "$arch" "$brew_version" "$policy"
+          /usr/bin/sudo -n /usr/bin/true
+          /bin/launchctl print "gui/$(/usr/bin/id -u)" >/dev/null
+          test ! -e /Applications/Branespace.app
+          test "$os/$build/$arch" = 27.0.1/26A434/arm64
+          test "$policy" = "assessments enabled"
+          /usr/bin/awk -v version="$brew_version" 'BEGIN {split(version,v," "); split(v[2],n,"."); exit !(n[1]>7 || (n[1]==7 && (n[2]>0 || n[3]>=10)))}'
+          echo "Required native OS, Homebrew, Gatekeeper, clean Applications, GUI launch domain and passwordless sudo observed."
