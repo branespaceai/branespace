@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from branespace.app.services.governance.permissions.commands import grant_permission
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
     PERMISSION_GATE_CALLER_PLUGIN_ID,
@@ -18,6 +17,7 @@ from tests.support.capabilities.admission import (
     PLUGIN_SOURCE_ROOT,
     grant_and_revoke_permission_gate,
     permission_grant_rows,
+    remove_canonical_grant_projection,
 )
 from tests.support.capabilities.local_http import (
     assert_no_permission_prompt_events,
@@ -210,9 +210,7 @@ class HttpPermissionRecoverySurfaceTests(unittest.TestCase):
     def test_recovery_endpoint_reports_grant_read_error_without_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_permission_gate_home(tmpdir)
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute("DROP TABLE permission_grants")
-                connection.commit()
+            remove_canonical_grant_projection(app_home)
             before_event_types = event_types(app_home)
 
             response = TestClient(

@@ -230,7 +230,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "append_recovery",
             "recovery_event",
             "prompt_id",
-            "request_id",
             "Idempotency-Key",
             "reserve_command_idempotency",
             "CapabilityInvocationRequestEnvelope",
@@ -242,8 +241,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "retry_denied_request",
         )
         offenders = []
+        recovery_adapter = (
+            PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py"
+        )
+        app_composition = PACKAGE_ROOT / "app/server/application/main.py"
         for path in server_python_paths:
             offenders.extend(text_symbol_references(path, forbidden_recovery_symbols))
+            if path == recovery_adapter:
+                # Other host workflows have their own request IDs; fixed recovery has none.
+                offenders.extend(text_symbol_references(path, ("request_id",)))
+            else:
+                offenders.extend(
+                    text_symbol_references(path, ("recover_system_permission_gate_prompt",))
+                )
+            if path not in (recovery_adapter, app_composition):
+                offenders.extend(
+                    text_symbol_references(
+                        path, ("AppPermissionRecoveryCommand", "permission_recovery_command")
+                    )
+                )
 
         self.assertEqual(offenders, [])
 
@@ -338,6 +354,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in service_call.keywords),
             (
                 ("home", "self._app_home"),
+                ("storage_provider", "self._storage_provider"),
                 ("plugin_source_roots", "self._plugin_source_roots"),
                 ("command_origin", "LOCAL_HTTP_COMMAND_ORIGIN"),
             ),
@@ -382,6 +399,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (
                 ("app_home", "app_home"),
                 ("plugin_source_roots", "source_roots"),
+                ("storage_provider", "conversation_storage"),
             ),
         )
 

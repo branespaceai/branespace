@@ -70,7 +70,7 @@ class ProjectMetadataTests(unittest.TestCase):
             setuptools["dynamic"]["version"],
             {"attr": "branespace.release_identity.__version__"},
         )
-        self.assertEqual(CORE_VERSION, "0.1.0rc1")
+        self.assertEqual(CORE_VERSION, "0.1.0")
         validate_project_metadata()
 
     def test_project_license_metadata_and_exact_legal_files(self) -> None:

@@ -240,6 +240,7 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
                     "mcp.catalog.read.v1",
                     "mcp.tool.invoke.v1",
                     "profile.route.v1",
+                    "schedule.next.v1",
                 )
             ),
         )
@@ -248,6 +249,10 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(self.image.contract_digest, IMAGE_GENERATE_CONTRACT_DIGEST)
         self.assertEqual(self.image_v2.contract_digest, IMAGE_GENERATE_V2_CONTRACT_DIGEST)
         self.assertEqual(self.web.contract_digest, WEB_SEARCH_CONTRACT_DIGEST)
+        self.assertEqual(
+            self.packages["schedule.next.v1"].contract_digest,
+            "sha256:c6f55b4b4643a5eb5c36b4c2206799a7960ff018e34686747d66996ec356df31",
+        )
 
         manifest = next(
             record.manifest

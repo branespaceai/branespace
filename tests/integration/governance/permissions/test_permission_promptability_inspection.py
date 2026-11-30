@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +11,7 @@ from branespace.app.services.governance.permissions import (
 )
 from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
     HIGH_RISK_REASON,
@@ -24,6 +23,7 @@ from tests.support.capabilities.admission import (
     grant_and_revoke_permission_gate,
     permission_grant_rows,
     plugin_lifecycle_rows,
+    remove_canonical_grant_projection,
 )
 from tests.support.capabilities.local_http import (
     assert_no_permission_prompt_events,
@@ -194,9 +194,7 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute("DROP TABLE permission_grants")
-                connection.commit()
+            remove_canonical_grant_projection(app_home)
             before_event_types = event_types(app_home)
 
             result = inspect_system_permission_gate_promptability(

@@ -26,6 +26,12 @@ EXPECTED_DIGESTS = {
         "response": "sha256:86243725169c7596633a212ce8bfb16c8e2d24862f0734bcf50b77b52bea4f2b",
         "package": "sha256:fe203dd7519ca4a26a861f6bfbe87d69a69d6a602e5afee5e232d135290d531b",
     },
+    "computer.artifact.acquire.v1": {
+        "semantic": "sha256:ada910170c363592c434d49a161874f4025dc4b0ec478e864cff054b7dfdecc2",
+        "request": "sha256:5ecb8bf72cf1c70a5b434ad46b953a8aaba6a3b0636a24066c5a3fba1ac1c5dc",
+        "response": "sha256:d6d76ed967b38ff52582fd59a39929f846c5a807536e5d3b846106b12495bfdd",
+        "package": "sha256:20ae5c0036089d3d222c8380468b17f77458b2d6e8dd5014b965200ab5438a82",
+    },
 }
 
 

@@ -21,7 +21,7 @@ from branespace.app.services.governance.permissions.recovery_commands import (
     recover_system_permission_gate_prompt_from_local_http,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -34,6 +34,7 @@ from tests.support.capabilities.admission import (
     PLUGIN_SOURCE_ROOT,
     grant_and_revoke_permission_gate,
     permission_grant_rows,
+    remove_canonical_grant_projection,
 )
 from tests.support.capabilities.local_http import (
     assert_no_permission_prompt_events,
@@ -56,15 +57,17 @@ class PermissionRecoveryCommandTests(unittest.TestCase):
     def test_selected_recovery_retains_explicit_provider_for_diagnostics_and_write(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             home = initialized_permission_gate_home(tmpdir)
-            provider = select_core_storage(home).conversation_storage()
-            with patch(
-                "branespace.app.services.governance.permissions.storage.select_core_storage",
-                side_effect=AssertionError("unexpected default reselection"),
+            with (
+                closing(select_core_storage(home)) as selected,
+                patch(
+                    "branespace.app.runtime.storage.selection.select_core_storage",
+                    side_effect=AssertionError("unexpected default reselection"),
+                ),
             ):
                 result = recover_system_permission_gate_prompt(
                     home=home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    storage_provider=provider,
+                    storage_provider=selected.conversation_storage(),
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
             self.assertEqual(result.recovery_state, "recovered")
@@ -500,9 +503,7 @@ class PermissionRecoveryCommandTests(unittest.TestCase):
     def test_grant_read_error_refuses_recovery_without_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_permission_gate_home(tmpdir)
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute("DROP TABLE permission_grants")
-                connection.commit()
+            remove_canonical_grant_projection(app_home)
             before_event_types = event_types(app_home)
 
             result = recover_system_permission_gate_prompt(

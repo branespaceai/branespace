@@ -79,6 +79,31 @@ def grant_and_revoke_permission_gate(app_home: Path) -> None:
         )
 
 
+def remove_canonical_grant_projection(
+    app_home: Path,
+    *,
+    caller_plugin_id: str = PERMISSION_GATE_CALLER_PLUGIN_ID,
+    capability_name: str = PERMISSION_GATE_CAPABILITY_NAME,
+    risk_class: str = "high",
+) -> None:
+    """Keep the selected schema and canonical grant event, remove only its projected row."""
+    grant_permission(
+        home=app_home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        risk_class=risk_class,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    with closing(connect_database(database_path(app_home))) as connection, connection:
+        deleted = connection.execute(
+            "DELETE FROM permission_grants WHERE caller_plugin_id = ? AND capability_name = ? "
+            "AND risk_class = ?",
+            (caller_plugin_id, capability_name, risk_class),
+        )
+        if deleted.rowcount != 1:
+            raise AssertionError("Expected one projected grant for the permission read fixture.")
+
+
 def permission_grant_rows(app_home: Path) -> tuple[dict[str, object], ...]:
     with closing(connect_database(database_path(app_home))) as connection:
         rows = connection.execute(
