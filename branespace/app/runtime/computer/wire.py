@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import socket
+import sys
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
@@ -27,7 +28,11 @@ _COMPUTER_SUPERVISOR_EXECUTION_RESPONSE_MAX_FRAME_BYTES = 2_228_224
 _COMPUTER_SUPERVISOR_ACQUISITION_RESPONSE_MAX_FRAME_BYTES = 22_400_000
 _COMPUTER_SUPERVISOR_CONTROL_MAX_FRAME_BYTES = 4_096
 
-_COMPUTER_SUPERVISOR_HANDSHAKE_MAX_WAIT_NS = 5_000_000_000
+# A Windows child starts its isolated interpreter and verifies the staged provider
+# before it sends its first frame. One absolute deadline covers launch through ready.
+_COMPUTER_SUPERVISOR_HANDSHAKE_MAX_WAIT_NS = (
+    10_000_000_000 if sys.platform == "win32" else 5_000_000_000
+)
 _COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS = 152_000_000_000
 _COMPUTER_SUPERVISOR_POLL_QUANTUM_NS = 50_000_000
 _COMPUTER_SUPERVISOR_WIRE_FAILURE = "computer supervisor wire protocol failure."

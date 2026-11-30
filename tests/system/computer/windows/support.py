@@ -82,6 +82,9 @@ class WindowsSupervisorFixture:
     def __init__(self, *, mode="complete", directory=None):
         self.temporary = TemporaryDirectory(prefix="branespace-supervisor-", dir=directory)
         self.root = Path(self.temporary.name)
+        self.allow_registration = self.root / "allow-registration"
+        self.startup_checkpoint = self.root / "startup-checkpoint"
+        self.invocations = self.root / "invocations"
         self.app_home, self.source = self.root / "home", self.root / "source"
         self.app_home.mkdir()
         self.source.mkdir()
@@ -99,6 +102,8 @@ def resolve():
     return ComputerResourceDescriptorDeclaration.from_payload({DECLARATION!r})
 
 def execute(request, context):
+    with open({str(self.invocations)!r}, "ab") as called:
+        called.write(b"x")
     if {mode!r} == "crash":
         os._exit(9)
     if {mode!r} == "cancel":
@@ -114,6 +119,17 @@ def execute(request, context):
     }}, contract_id={CONTRACT!r})
 
 def register(context):
+    if {mode!r} == "wait_for_registration":
+        with open({str(self.startup_checkpoint)!r}, "xb") as checkpoint:
+            checkpoint.write(b"waiting")
+        while not os.path.isfile({str(self.allow_registration)!r}):
+            time.sleep(0.01)
+    if {mode!r} == "malformed_handshake":
+        def malformed(stream, identity, *, deadline_monotonic_ns):
+            with open({str(self.startup_checkpoint)!r}, "xb") as checkpoint:
+                checkpoint.write(b"malformed")
+            stream.sendall((2).to_bytes(4, "big") + b"{{}}")
+        sys.modules["__main__"]._send_computer_supervisor_handshake = malformed
     if {mode!r} == "register_crash":
         os._exit(9)
     if {mode!r} == "competing_thread":

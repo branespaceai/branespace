@@ -4,7 +4,9 @@ import sys
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
+from branespace.app.runtime.computer import supervisor
 from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorManager,
     ComputerProviderSupervisorOutcomeUnknownError,
@@ -15,6 +17,56 @@ from tests.system.computer.windows.support import OPERATION, WindowsSupervisorFi
 
 @unittest.skipUnless(sys.platform == "win32", "requires native Windows supervision")
 class WindowsSupervisorTests(unittest.TestCase):
+    def test_slow_start_reaches_verified_readiness_without_dispatch(self):
+        fixture = WindowsSupervisorFixture(mode="wait_for_registration")
+        self.addCleanup(fixture.close)
+        manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
+        self.addCleanup(manager.close)
+        send_launch = supervisor._send_launch
+        release = threading.Timer(5.25, fixture.allow_registration.touch)
+
+        def send_and_start_timer(*args, **kwargs):
+            send_launch(*args, **kwargs)
+            release.start()
+
+        try:
+            with patch.object(supervisor, "_send_launch", send_and_start_timer):
+                proxy = fixture.launch(manager)
+        finally:
+            release.cancel()
+            if release.ident is not None:
+                release.join()
+        self.assertTrue(fixture.allow_registration.exists())
+        self.assertEqual(fixture.startup_checkpoint.read_bytes(), b"waiting")
+        self.assertTrue(
+            manager.recognizes_exact_ready_proxy(
+                proxy,
+                recipe=fixture.recipe,
+                mounted_resource=fixture.mounted,
+                binding=fixture.binding,
+                declaration=fixture.declaration,
+            )
+        )
+        self.assertFalse(fixture.invocations.exists())
+
+    def test_missing_and_malformed_startup_identity_never_dispatch(self):
+        for mode, checkpoint in (
+            ("wait_for_registration", b"waiting"),
+            ("malformed_handshake", b"malformed"),
+        ):
+            with self.subTest(mode=mode):
+                fixture = WindowsSupervisorFixture(mode=mode)
+                try:
+                    with (
+                        ComputerProviderSupervisorManager(app_home=fixture.app_home) as manager,
+                        self.assertRaises(ComputerProviderSupervisorUnavailableError),
+                    ):
+                        fixture.launch(manager)
+                    self.assertEqual(fixture.startup_checkpoint.read_bytes(), checkpoint)
+                    self.assertFalse(fixture.invocations.exists())
+                finally:
+                    fixture.close()
+
     def test_owner_death_terminates_exact_core_worker(self):
         from tests.system.computer.windows.parent_death import exercise_parent_death
 
@@ -100,6 +152,7 @@ class WindowsSupervisorTests(unittest.TestCase):
                     limits=fixture.declaration.limits,
                 )
                 self.assertEqual(response.outcome, "completed")
+                self.assertEqual(fixture.invocations.read_bytes(), b"x")
                 observation = proxy._custody.snapshot()
                 self.assertTrue(observation.is_clean_exit)
                 self.assertEqual(observation.windows_exit_code, 0)
