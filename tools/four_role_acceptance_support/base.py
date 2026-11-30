@@ -555,8 +555,8 @@ def sanitize_server_line(line: str) -> str:
     return line if line.isascii() and line.isprintable() else "[server line redacted]"
 
 
-def memory_database_path(home: Path) -> Path:
-    return home / "data" / "plugins" / MEMORY_PLUGIN_ID / "plugin.sqlite3"
+def instance_database_path(home: Path) -> Path:
+    return home / "data" / "branespace.sqlite3"
 
 
 @contextmanager

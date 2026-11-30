@@ -495,8 +495,9 @@ sys.stdout.flush()
                 self.assertLess(time.monotonic() - started, 1.5)
                 self.assertTrue(server.wait_for_request())
                 self.assertTrue(server.wait_for_peer_disconnect())
-                self.assertEqual(len(processes), 1)
-                self.assertIsNotNone(processes[0].poll())
+                workers = [child for child in processes if "--worker" in child.args]
+                self.assertEqual(len(workers), 1)
+                self.assertTrue(all(child.poll() is not None for child in processes))
             server.assert_clean()
 
     def test_every_live_python_child_is_isolated_and_disables_bytecode(self) -> None:
@@ -535,22 +536,15 @@ sys.stdout.flush()
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "runtime"
-            for relative in (
-                "tools/compatibility/compatibility_lock.py",
-                "tools/compatibility/_compatibility_lock_evidence.py",
-                "tools/compatibility/_compatibility_lock_procedures.py",
-                "tools/compatibility/compatibility_bundle_inventory.py",
-                "tools/compatibility/compatibility_primitives.py",
-                "tools/repository/repository_paths.py",
-            ):
-                destination = root / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(PROJECT_ROOT / relative, destination)
-            shutil.copytree(
-                PROJECT_ROOT / "tools/release_foundation",
-                root / "tools/release_foundation",
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
+            repository_paths = Path("tools/repository/repository_paths.py")
+            (root / repository_paths.parent).mkdir(parents=True)
+            shutil.copy2(PROJECT_ROOT / repository_paths, root / repository_paths)
+            for package in ("tools/compatibility", "tools/release_foundation"):
+                shutil.copytree(
+                    PROJECT_ROOT / package,
+                    root / package,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
             (root / "tools/release_support").mkdir()
             for name in ("__init__.py", "identity.py"):
                 shutil.copy2(
@@ -751,20 +745,29 @@ sys.stdout.flush()
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             config = _minimal_config(core=workspace, workspace=workspace)
-            memory = config.home / ("data/plugins/ai.branespace.memory.local_vector/plugin.sqlite3")
-            memory.parent.mkdir(parents=True)
-            with closing(sqlite3.connect(memory)) as connection, connection:
+            core = config.home / "data/branespace.sqlite3"
+            core.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(core)) as connection, connection:
+                connection.execute(
+                    "CREATE TABLE memory_corpus_scopes (scope_key TEXT PRIMARY KEY, "
+                    "plugin_id TEXT, memory_scope_id TEXT)"
+                )
                 for table in (
-                    "memory_generations",
-                    "memory_revisions",
-                    "memory_vectors",
-                    "memory_revectorizations",
+                    "memory_corpus_observations",
+                    "memory_corpus_generations",
+                    "memory_corpus_vectors",
+                    "memory_corpus_rebuilds",
                 ):
-                    connection.execute(f"CREATE TABLE {table} (memory_scope_id TEXT)")
+                    connection.execute(f"CREATE TABLE {table} (scope_key TEXT)")
+                connection.execute(
+                    "CREATE TABLE memory_corpus_revisions (scope_key TEXT, proposition_text TEXT)"
+                )
+                connection.execute(
+                    "INSERT INTO memory_corpus_scopes VALUES ('own', ?, ?)",
+                    (config.memory_plugin_id, config.memory_scope_id),
+                )
             assert_memory_scope_empty(config)
 
-            core = config.home / "data/branespace.sqlite3"
-            core.parent.mkdir(parents=True, exist_ok=True)
             key = "four-role-idempotency-custody"
             with closing(sqlite3.connect(core)) as connection, connection:
                 connection.execute(
@@ -790,18 +793,43 @@ sys.stdout.flush()
                     ),
                 )
             secret = "BRANESPACE_RC_PRIVATE_CUSTODY_FIXTURE"
+            with closing(sqlite3.connect(core)) as connection, connection:
+                connection.execute(
+                    "INSERT INTO memory_corpus_revisions VALUES ('own', ?)", (secret,)
+                )
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "not empty"):
+                assert_memory_scope_empty(config)
             assert_private_content_boundary(
                 config,
                 private_values=(secret,),
+                retained_values=(secret,),
                 http_idempotency_key=key,
             )
 
+            with closing(sqlite3.connect(core)) as connection, connection:
+                connection.execute(
+                    "INSERT INTO memory_corpus_revisions VALUES ('other', ?)", (secret,)
+                )
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "Private Memory content escaped"):
+                assert_private_content_boundary(
+                    config,
+                    private_values=(secret,),
+                    retained_values=(secret,),
+                    http_idempotency_key=key,
+                )
+            with closing(sqlite3.connect(core)) as connection, connection:
+                connection.execute("DELETE FROM memory_corpus_revisions WHERE scope_key = 'other'")
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "Private Memory content escaped"):
+                assert_private_content_boundary(
+                    config, private_values=(secret,), http_idempotency_key=key
+                )
             leak = config.home / "digest-leak.bin"
             leak.write_text(hashlib.sha256(secret.encode()).hexdigest(), encoding="ascii")
             with self.assertRaisesRegex(Exception, "Private Memory content escaped"):
                 assert_private_content_boundary(
                     config,
                     private_values=(secret,),
+                    retained_values=(secret,),
                     http_idempotency_key=key,
                 )
             leak.unlink()
@@ -811,6 +839,7 @@ sys.stdout.flush()
                 assert_private_content_boundary(
                     config,
                     private_values=(secret,),
+                    retained_values=(secret,),
                     http_idempotency_key=key,
                 )
 

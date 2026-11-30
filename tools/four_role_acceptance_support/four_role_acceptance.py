@@ -288,6 +288,7 @@ def run_acceptance(
     )
     assert_private_content_boundary(
         config,
+        retained_values=(markers.marker, markers.fact),
         private_values=(
             markers.marker,
             markers.fact,

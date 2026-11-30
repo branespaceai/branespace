@@ -15,7 +15,7 @@ from tools.four_role_acceptance_support.base import (
     FourRoleAcceptanceError,
     GenerationEvidence,
     RunIdentity,
-    memory_database_path,
+    instance_database_path,
     open_sqlite_read_only,
     require_prefixed_sha256,
 )
@@ -30,44 +30,50 @@ def inspect_promoted_generation(
     expected_target_dimensions: int,
 ) -> GenerationEvidence:
     try:
-        with open_sqlite_read_only(memory_database_path(config.home)) as connection:
+        with open_sqlite_read_only(instance_database_path(config.home)) as connection:
+            scope = _memory_scope_key(connection, config)
             generation_rows = tuple(
                 connection.execute(
                     """
-                    SELECT generation_pin, state, embedding_model_id,
-                           embedding_revision_id, vector_space_digest,
-                           dimensions, desired_settings_revision,
-                           created_action_id
-                    FROM memory_generations
-                    WHERE memory_scope_id = ?
-                    ORDER BY state, generation_pin
-                    """,
-                    (config.memory_scope_id,),
+                SELECT g.generation_pin,
+                       CASE WHEN a.generation_pin = g.generation_pin THEN 'active'
+                            WHEN EXISTS (
+                                SELECT 1 FROM memory_corpus_rebuilds r
+                                WHERE r.scope_key = g.scope_key AND r.state = 'promoted'
+                                  AND r.source_generation_pin = g.generation_pin
+                            ) THEN 'superseded' ELSE 'unselected' END,
+                       v.model_id, v.revision_id, v.space_digest, v.dimensions,
+                       g.desired_settings_revision, g.origin_job_id
+                FROM memory_corpus_generations g
+                JOIN memory_corpus_active a ON a.scope_key = g.scope_key
+                JOIN relevance_vector_spaces v ON v.space_digest = g.space_digest
+                WHERE g.scope_key = ?
+                """,
+                    (scope,),
                 )
             )
             action = connection.execute(
                 """
-                SELECT action_id, core_job_id, source_generation_pin,
-                       target_generation_pin, desired_settings_revision, state
-                FROM memory_revectorizations
-                WHERE memory_scope_id = ? AND core_job_id = ?
+                SELECT r.job_id, j.id, r.source_generation_pin, r.target_generation_pin,
+                       g.desired_settings_revision, r.state
+                FROM memory_corpus_rebuilds r JOIN jobs j ON j.id = r.job_id
+                JOIN memory_corpus_generations g
+                  ON g.scope_key = r.scope_key AND g.generation_pin = r.target_generation_pin
+                WHERE r.scope_key = ? AND r.job_id = ?
                 """,
-                (config.memory_scope_id, revectorization_job_id),
+                (scope, revectorization_job_id),
             ).fetchone()
             proposition_count = connection.execute(
-                "SELECT COUNT(*) FROM memory_revisions WHERE memory_scope_id = ?",
-                (config.memory_scope_id,),
+                "SELECT COUNT(*) FROM memory_corpus_revisions WHERE scope_key = ?",
+                (scope,),
             ).fetchone()
             target_vector_count = connection.execute(
                 """
-                SELECT COUNT(*) FROM memory_vectors
-                WHERE memory_scope_id = ?
-                  AND generation_pin = (
-                      SELECT generation_pin FROM memory_generations
-                      WHERE memory_scope_id = ? AND state = 'active'
-                  )
+                SELECT COUNT(*) FROM memory_corpus_vectors v
+                JOIN memory_corpus_active a USING(scope_key, generation_pin)
+                WHERE v.scope_key = ?
                 """,
-                (config.memory_scope_id, config.memory_scope_id),
+                (scope,),
             ).fetchone()
     except sqlite3.Error as exc:
         raise FourRoleAcceptanceError("Promoted Memory generation inspection failed.") from exc
@@ -125,47 +131,47 @@ def inspect_promoted_generation(
     )
 
 
+def _memory_scope_key(connection: sqlite3.Connection, config: AcceptanceConfig) -> str | None:
+    row = connection.execute(
+        "SELECT scope_key FROM memory_corpus_scopes WHERE plugin_id = ? AND memory_scope_id = ?",
+        (config.memory_plugin_id, config.memory_scope_id),
+    ).fetchone()
+    return row[0] if row is not None else None
+
+
 def assert_fact_retained(config: AcceptanceConfig, *, marker: str) -> None:
     try:
-        with open_sqlite_read_only(memory_database_path(config.home)) as connection:
-            rows = tuple(
-                connection.execute(
-                    """
-                    SELECT proposition_text
-                    FROM memory_revisions
-                    WHERE memory_scope_id = ?
-                    ORDER BY mutation_sequence, memory_id, revision
-                    """,
-                    (config.memory_scope_id,),
-                )
-            )
+        with open_sqlite_read_only(instance_database_path(config.home)) as connection:
+            retained = connection.execute(
+                "SELECT 1 FROM memory_corpus_revisions WHERE scope_key = ? "
+                "AND instr(proposition_text, ?) > 0 LIMIT 1",
+                (_memory_scope_key(connection, config), marker),
+            ).fetchone()
     except sqlite3.Error as exc:
         raise FourRoleAcceptanceError("Private Memory retention inspection failed.") from exc
-    if not any(type(row[0]) is str and marker in row[0] for row in rows):
+    if retained is None:
         raise FourRoleAcceptanceError("Empty-scope Observe did not retain the unique fact.")
 
 
 def assert_memory_scope_empty(config: AcceptanceConfig) -> None:
-    database = memory_database_path(config.home)
-    if not database.exists() and not database.is_symlink():
-        return
+    database = instance_database_path(config.home)
     if database.is_symlink() or not database.is_file():
         raise FourRoleAcceptanceError("Initial Memory scope custody is invalid.")
-    checks = (
-        ("memory_generations", "memory_scope_id"),
-        ("memory_revisions", "memory_scope_id"),
-        ("memory_vectors", "memory_scope_id"),
-        ("memory_revectorizations", "memory_scope_id"),
-    )
     try:
         with open_sqlite_read_only(database) as connection:
-            for table, column in checks:
-                count = connection.execute(
-                    f"SELECT COUNT(*) FROM {_quoted_sqlite_identifier(table)} "
-                    f"WHERE {_quoted_sqlite_identifier(column)} = ?",
-                    (config.memory_scope_id,),
-                ).fetchone()
-                if count is None or count[0] != 0:
+            scope = _memory_scope_key(connection, config)
+            if scope is None:
+                return
+            for table in (
+                "memory_corpus_observations",
+                "memory_corpus_generations",
+                "memory_corpus_revisions",
+                "memory_corpus_vectors",
+                "memory_corpus_rebuilds",
+            ):
+                if connection.execute(
+                    f"SELECT 1 FROM {table} WHERE scope_key = ? LIMIT 1", (scope,)
+                ).fetchone():
                     raise FourRoleAcceptanceError(
                         "The locked Memory scope was not empty before seeding."
                     )
@@ -248,21 +254,33 @@ def assert_private_content_boundary(
     *,
     private_values: Sequence[str],
     http_idempotency_key: str,
+    retained_values: Sequence[str] = (),
 ) -> None:
     forbidden = _private_value_encodings(private_values)
     if not forbidden:
         raise FourRoleAcceptanceError("Private content scan has no inputs.")
-    private_root = memory_database_path(config.home).parent
+    database = instance_database_path(config.home)
+    if database.is_symlink() or not database.is_file() or database.parent.is_symlink():
+        raise FourRoleAcceptanceError("Selected-store Memory database custody is invalid.")
+    error = "Private Memory content escaped into Core durable state."
+    try:
+        with open_sqlite_read_only(database) as connection:
+            scope = _memory_scope_key(connection, config)
+            _assert_scoped_values(
+                connection,
+                forbidden=forbidden,
+                table="memory_corpus_revisions",
+                column="proposition_text",
+                allowed=_private_value_encodings(retained_values),
+                memory_scope=scope,
+                error=error,
+            )
+    except sqlite3.Error as exc:
+        raise FourRoleAcceptanceError("Selected-store Memory inspection failed.") from exc
     for path in sorted(config.home.rglob("*")):
         if path.is_symlink():
             raise FourRoleAcceptanceError("Durable home contains an unexpected symlink.")
-        if not path.is_file():
-            continue
-        try:
-            path.relative_to(private_root)
-        except ValueError:
-            pass
-        else:
+        if not path.is_file() or path == database:
             continue
         try:
             data = path.read_bytes()
@@ -301,12 +319,11 @@ def _assert_http_idempotency_key_custody(
     if type(idempotency_key) is not str or not idempotency_key:
         raise FourRoleAcceptanceError("HTTP idempotency custody input is invalid.")
     encoded = idempotency_key.encode("utf-8")
-    core_database = config.home / "data/branespace.sqlite3"
-    private_root = memory_database_path(config.home).parent
+    core_database = instance_database_path(config.home)
     for path in sorted(config.home.rglob("*")):
-        if not path.is_file() or path.is_relative_to(private_root):
+        if not path.is_file():
             continue
-        if path == core_database or path.name.startswith(f"{core_database.name}-"):
+        if path == core_database:
             continue
         try:
             data = path.read_bytes()
@@ -338,43 +355,54 @@ def _assert_http_idempotency_key_custody(
                 ),
             ):
                 raise FourRoleAcceptanceError("HTTP idempotency key registry custody is invalid.")
-            _assert_value_absent_from_other_core_columns(
+            _assert_scoped_values(
                 connection,
-                value=idempotency_key,
+                forbidden=(encoded,),
+                table="command_idempotency",
+                column="idempotency_key",
+                allowed=(encoded,),
+                memory_scope=None,
+                error="HTTP idempotency key escaped its bounded registry.",
             )
     except sqlite3.Error as exc:
         raise FourRoleAcceptanceError("HTTP idempotency custody inspection failed.") from exc
 
 
-def _assert_value_absent_from_other_core_columns(
+def _assert_scoped_values(
     connection: sqlite3.Connection,
     *,
-    value: str,
+    forbidden: tuple[bytes, ...],
+    table: str,
+    column: str,
+    allowed: tuple[bytes, ...],
+    memory_scope: str | None,
+    error: str,
 ) -> None:
-    encoded = value.encode("utf-8")
-    table_names = tuple(
-        row[0]
-        for row in connection.execute(
-            """
-            SELECT name FROM sqlite_schema
-            WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
-            ORDER BY name
-            """
-        )
-    )
-    for table_name in table_names:
-        quoted_table = _quoted_sqlite_identifier(table_name)
-        columns = tuple(row[1] for row in connection.execute(f"PRAGMA table_info({quoted_table})"))
-        for row in connection.execute(f"SELECT * FROM {quoted_table}"):
-            for column, item in zip(columns, row, strict=True):
-                if table_name == "command_idempotency" and column == "idempotency_key":
+    names = [
+        "sqlite_schema",
+        *(
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"
+            )
+        ),
+    ]
+    for name in names:
+        quoted = _quoted_sqlite_identifier(name)
+        cursor = connection.execute(f"SELECT * FROM {quoted}")
+        columns = tuple(item[0] for item in cursor.description)
+        for row in cursor:
+            in_scope = name == table and (
+                table != "memory_corpus_revisions"
+                or (memory_scope is not None and row[columns.index("scope_key")] == memory_scope)
+            )
+            for field, item in zip(columns, row, strict=True):
+                raw = item.encode("utf-8") if type(item) is str else item
+                if type(raw) is not bytes:
                     continue
-                if (type(item) is str and value in item) or (
-                    type(item) is bytes and encoded in item
-                ):
-                    raise FourRoleAcceptanceError(
-                        "HTTP idempotency key escaped its bounded registry."
-                    )
+                for value in forbidden:
+                    if value in raw and not (in_scope and field == column and value in allowed):
+                        raise FourRoleAcceptanceError(error)
 
 
 def _quoted_sqlite_identifier(value: object) -> str:
