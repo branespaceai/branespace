@@ -1,0 +1,69 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C
+fixture=$(realpath "$1")
+product=$(realpath "$2")
+input=$(realpath "$3")
+output=$(realpath -m "$4")
+tools="$fixture/.github/diagnostics/ubuntu-native-package-producer"
+core=c37ade4223ad5e30bd1bbbf1345feabdb13693c8
+test "$(uname -m)" = x86_64 && test -c /dev/kvm
+test "$(git -C "$product" rev-parse HEAD)" = "$core"
+test -z "$(git -C "$product" status --porcelain --ignored)"
+test ! -e "$output"
+python3 -I -S -B "$tools/read_inputs.py" "$input"
+stage=$(mktemp -d)
+seed="$stage/seed"
+mkdir -m 700 "$seed" "$stage/cd" "$stage/status" "$stage/deps" "$stage/deps/partial"
+chmod 0755 "$stage/deps" "$stage/deps/partial"
+base=https://releases.ubuntu.com/26.04
+iso=ubuntu-26.04.1-desktop-amd64.iso
+digest=601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f
+curl -fsSL --proto '=https' --max-time 30 "$base/SHA256SUMS" -o "$stage/SHA256SUMS"
+curl -fsSL --proto '=https' --max-time 30 "$base/SHA256SUMS.gpg" -o "$stage/SHA256SUMS.gpg"
+gpgv --status-fd=1 --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg "$stage/SHA256SUMS.gpg" "$stage/SHA256SUMS" | grep -F 'VALIDSIG 843938DF228D22F7B3742BC0D94AA3F0EFE21092 '
+grep -Fx "$digest *$iso" "$stage/SHA256SUMS"
+curl -fsSL --proto '=https' --max-time 240 "$base/$iso" -o "$stage/media.iso"
+printf '%s  %s\n' "$digest" "$stage/media.iso" | sha256sum --strict -c -
+sudo mount -o loop,ro "$stage/media.iso" "$stage/cd"
+cat "$stage/cd/.disk/info"
+cp "$stage/cd/casper/vmlinuz" "$stage/vmlinuz"
+cp "$stage/cd/casper/initrd" "$stage/initrd"
+for layer in minimal minimal.en minimal.standard minimal.standard.en minimal.standard.live; do
+  unsquashfs -processors 1 -cat "$stage/cd/casper/$layer.squashfs" var/lib/dpkg/status >"$stage/status/$layer.status" 2>/dev/null || true
+done
+sudo umount "$stage/cd"
+python3 -I -S -B "$fixture/.github/diagnostics/ubuntu-installed-package/select_desktop_status.py" "$stage/status" "$stage/live.status"
+docker run --rm --platform linux/amd64 --cpus=2 --memory=1g \
+  -v "$stage/live.status:/inputs/live.status:ro" -v "$stage/deps:/dest:rw" -v "$tools/dependencies.sh:/resolve.sh:ro" \
+  ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db /bin/bash /resolve.sh
+cp -a "$stage/deps" "$seed/deps"
+cp "$input" "$seed/input.tar"
+git -C "$product" rev-parse 'HEAD^{tree}' > "$seed/source-tree.txt"
+git -C "$product" rev-list --objects --no-object-names HEAD | git -C "$product" pack-objects --threads=2 --stdout > "$seed/source.pack"
+cp "$tools"/{guest.sh,ordinary.sh,read_inputs.py} "$seed/"
+cp "$fixture/.github/diagnostics/ubuntu-desktop-guest/user-data" "$seed/"
+cp "$fixture/.github/diagnostics/distro-guest"/{meta-data,network-config} "$seed/"
+genisoimage -quiet -volid cidata -joliet -rational-rock -o "$stage/seed.iso" "$seed"
+truncate -s 13G "$stage/work.raw"
+mkfs.ext4 -q -L BRANEWORK "$stage/work.raw"
+sudo chmod 0666 /dev/kvm
+df -h "$stage"
+set +e
+timeout -k 5 660 qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 5512 -vnc unix:"$stage/private-vnc" -vga virtio -device qemu-xhci -device usb-kbd -device usb-tablet -no-reboot -nic none -monitor none -serial stdio \
+  -device virtio-serial-pci -chardev file,id=proof,path="$stage/proof.log" -device virtconsole,chardev=proof \
+  -kernel "$stage/vmlinuz" -initrd "$stage/initrd" -append 'boot=casper noprompt noeject autoinstall ds=nocloud console=tty0 console=ttyS0,115200' \
+  -drive media=cdrom,format=raw,readonly=on,file="$stage/media.iso" \
+  -drive if=virtio,format=raw,readonly=on,file="$stage/seed.iso" -drive if=virtio,format=raw,file="$stage/work.raw" >"$stage/boot.log" 2>&1
+rc=$?
+set -e
+tr -d '\r' <"$stage/proof.log" >"$stage/markers"
+grep -E '^(NATIVE_|PRIVATE_APT_PRESIGN |[A-Za-z.]+(Error|Exception):|E:)' "$stage/markers" | cut -c1-300 | tail -16 || true
+test "$rc" = 0 && grep -Fx 'NATIVE_PRODUCER_FINISHED 0' "$stage/markers"
+mkdir -m 700 "$output"
+for name in feed.tar.gz feed.json public.sha256; do
+  debugfs -R "dump /public/$name $output/$name" "$stage/work.raw"
+done
+(cd "$output" && sha256sum --strict -c public.sha256)
+test "$(find "$output" -maxdepth 1 -type f | wc -l)" = 3
+

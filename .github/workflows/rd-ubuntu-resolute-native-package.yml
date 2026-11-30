@@ -1,0 +1,89 @@
+name: Build and verify the Ubuntu 26.04 native application in a signed guest
+on:
+  push:
+    branches:
+      - codex/rd-ubuntu-resolute-native-build-20261201
+    paths:
+      - .github/workflows/rd-ubuntu-resolute-native-package.yml
+      - .github/diagnostics/ubuntu-native-package-producer/**
+permissions:
+  contents: read
+jobs:
+  stage-fixed-input:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      artifact: ${{ steps.retain.outputs.artifact-id }}
+    steps:
+      - name: Read and verify the one unpublished input without checking out source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/rd-ubuntu-resolute-producer.tar"
+          gh api "/repos/branespaceai/branespace/releases/assets/814925521" --header 'Accept: application/octet-stream' > "$archive"
+          test "$(stat -c %s "$archive")" = 202762240
+          printf '%s  %s\n' 49c95f728e910b74fddc22224fc74109d28386b70aed27cde68232c2c87e3461 "$archive" | sha256sum --strict -c -
+      - id: retain
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: resolute-native-fixed-input
+          path: ${{ runner.temp }}/rd-ubuntu-resolute-producer.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+  native-producer:
+    needs: stage-fixed-input
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 19
+    steps:
+      - name: Read the diagnostic guest
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: fixture
+          persist-credentials: false
+          sparse-checkout: |
+            .github/diagnostics/ubuntu-native-package-producer
+            .github/diagnostics/ubuntu-installed-package
+            .github/diagnostics/ubuntu-desktop-guest
+            .github/diagnostics/distro-guest
+      - name: Read the selected product source without persisting GitHub credentials
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: c37ade4223ad5e30bd1bbbf1345feabdb13693c8
+          path: product
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.stage-fixed-input.outputs.artifact }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/native-immutable
+      - name: Install Ubuntu's signed media and virtualization tools
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
+      - name: Build once as a new ordinary Ubuntu 26.04 user and verify the signed feed
+        run: |
+          set -euo pipefail
+          archive=$(find "$RUNNER_TEMP/native-immutable" -type f -name rd-ubuntu-resolute-producer.tar)
+          test -f "$archive"
+          bash fixture/.github/diagnostics/ubuntu-native-package-producer/host.sh "$PWD/fixture" "$PWD/product" "$archive" "$RUNNER_TEMP/native-public"
+      - name: Retain the sealed public feed and its independent receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: resolute-native-signed-public
+          path: |
+            ${{ runner.temp }}/native-public/feed.tar.gz
+            ${{ runner.temp }}/native-public/feed.json
+            ${{ runner.temp }}/native-public/public.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
