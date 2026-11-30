@@ -1,0 +1,41 @@
+name: Exercise the signed Ubuntu package in GNOME (R&D)
+on:
+  push:
+    branches:
+      - codex/rd-centos-stream-guest-20261130
+    paths:
+      - .github/workflows/rd-ubuntu-graphical-guest-check.yml
+      - .github/diagnostics/ubuntu-graphical-product-guest/**
+permissions:
+  contents: read
+  actions: read
+jobs:
+  whole-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: "46460541577"
+          artifact-ids: "15398761003"
+          digest-mismatch: error
+          path: ${{ runner.temp }}/graphical-apt
+      - name: Install signed Ubuntu virtualization and image-inspection tools
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
+      - name: Install and open the real desktop, choose storage, pair, stop and reopen
+        env:
+          EXPECTED_GUI_FEED_SHA: d5ab511ebec50a8e32561844ec66c2ce6b7fc48c46b4807bd31ccf7857ad7bfa
+        run: |
+          set -euo pipefail
+          feed=$(find "$RUNNER_TEMP/graphical-apt" -type f -name ubuntu-noble-graphical-feed.tgz)
+          test -f "$feed"
+          bash .github/diagnostics/ubuntu-graphical-product-guest/runner.sh "$feed" "$EXPECTED_GUI_FEED_SHA"

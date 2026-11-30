@@ -13,11 +13,22 @@ def window(title):
         ids = run("/usr/bin/xdotool", "search", "--onlyvisible", "--name", "^" + re.escape(title) + "$").split()
     except subprocess.CalledProcessError:
         return None
-    if not ids:
-        return None
-    if len(ids) != 1:
-        raise RuntimeError("More than one visible package window matched " + title)
-    return int(ids[0])
+    # xdotool also reports Tk's X11 child windows. GNOME's EWMH client list
+    # contains only actual top-level clients and preserves separate modal windows.
+    stack=run("/usr/bin/xprop","-root","_NET_CLIENT_LIST_STACKING")
+    clients={int(x,16) for x in re.findall(r"0x[0-9a-fA-F]+",stack)}
+    def owner(xid):
+        props=run("/usr/bin/xprop","-id",str(xid),"WM_CLASS","WM_TRANSIENT_FOR")
+        classes=[x.casefold() for x in re.findall(r'"([^"]+)"',props.splitlines()[0])]
+        if "branespace" in classes:return True
+        parent=re.search(r"WM_TRANSIENT_FOR[^\n]*?(0x[0-9a-fA-F]+)",props)
+        if not parent:return False
+        inherited=run("/usr/bin/xprop","-id",parent.group(1),"WM_CLASS")
+        return "branespace" in [x.casefold() for x in re.findall(r'"([^"]+)"',inherited)]
+    matched=[int(w) for w in ids if int(w) in clients and owner(int(w))]
+    if not matched:return None
+    if len(matched)!=1:raise RuntimeError("Multiple separately managed Branespace windows matched "+title)
+    return matched[0]
 
 def words(wid):
     run("/usr/bin/xdotool","windowactivate","--sync",str(wid))
@@ -40,12 +51,15 @@ def words(wid):
 
 def target(tokens,label):
     desired=[re.sub(r"[^a-z0-9]","",t.casefold()) for t in label.split()]
-    for i in range(len(tokens)-len(desired)+1):
-        selected=tokens[i:i+len(desired)]
-        if [t[0] for t in selected]!=desired:continue
-        top=max(t[2] for t in selected);bottom=min(t[2]+t[4] for t in selected)
-        if top>=bottom:continue
-        return ((selected[0][1] + selected[-1][1]+selected[-1][3])//2,(top+bottom)//2)
+    expected="".join(desired)
+    for i in range(len(tokens)):
+        joined=""; top=0; bottom=float("inf")
+        for j in range(i,min(len(tokens),i+len(desired)+3)):
+            token=tokens[j];joined+=token[0]
+            top=max(top,token[2]);bottom=min(bottom,token[2]+token[4])
+            if top>=bottom or not expected.startswith(joined):break
+            if joined==expected:
+                return ((tokens[i][1]+token[1]+token[3])//2,int((top+bottom)//2))
     return None
 
 def wait_control(title,label,*,press=False,timeout=45):
@@ -60,6 +74,12 @@ def wait_control(title,label,*,press=False,timeout=45):
                 print("NATIVE_VISIBLE_CONTROL",repr(title),repr(label),"clicked" if press else "observed",flush=True)
                 return
         time.sleep(.3)
+    if wid:
+        known=("Welcome to Branespace","Set up Branespace","Open Branespace","Stop Branespace","Choose instance","Check for updates","Branespace is ready","Keep the instance","Repair","storage","installation","OK","Cancel")
+        captured=words(wid)
+        print("NATIVE_FAILURE_VISIBLE_MARKERS",[item for item in known if target(captured,item)],"word_count",len(captured),flush=True)
+    else:
+        print("NATIVE_EXPECTED_WINDOW_ABSENT",repr(title),flush=True)
     raise RuntimeError("Missing visible native control " + repr(label) + " in " + repr(title))
 
 def dismiss_main():

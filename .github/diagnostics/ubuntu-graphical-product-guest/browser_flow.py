@@ -117,22 +117,25 @@ try:
     wait_for(lambda:body_contains("Personal storage is ready"),'published Personal storage')
     print("STORAGE_PERSONAL_READY",flush=True);public_click("Open Branespace")
     confirm_active()
-    dialog=evaluate("return !!document.querySelector('dialog.onboarding[open]')")
+    dialog=evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')")
     print("NORMAL_SHELL_ONBOARDING_WIZARD_PRESENT",bool(dialog),flush=True)
     if dialog:
         # No configured model endpoint in hosted x86 desktop. Use its actual finish-later action.
         if button("Continue with local plugin sources only"):
             public_click("Continue with local plugin sources only")
-            public_click("Next: Inference")
-            wait_for(lambda:evaluate("return !!document.querySelector('input[name=provider]')"),"local-source selection reached inference")
+            def inference_visible():
+                return evaluate("return document.querySelector('[aria-labelledby=onboarding-step-inference]')?.hidden===false")
+            if not inference_visible():
+                public_click("Next: Inference")
+            wait_for(inference_visible,"local-source selection reached inference")
             print("LOCAL_PLUGIN_SOURCE_SELECTION_CONFIRMED",flush=True)
-        preferred=button("Finish later") or button("Close setup") or evaluate("return document.querySelector('dialog.onboarding[open] button[aria-label=Close]')")
+        preferred=button("Finish later") or button("Close setup") or evaluate("return document.querySelector('.onboarding[role=dialog][aria-modal=true] button[aria-label=Close]')")
         if not preferred:raise RuntimeError("Normal onboarding could not be deferred through its visible action")
         click(preferred)
-        confirm=wait_for(lambda:button("Close setup") or not evaluate("return !!document.querySelector('dialog.onboarding[open]')"),"explicit close confirmation")
+        confirm=wait_for(lambda:button("Close setup") or not evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')"),"explicit close confirmation")
         if isinstance(confirm,dict):
             click(confirm)
-        wait_for(lambda:not evaluate("return !!document.querySelector('dialog.onboarding[open]')"),"closed optional onboarding")
+        wait_for(lambda:not evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')"),"closed optional onboarding")
     choose_theme()
     public_origin=evaluate("return location.origin")
     assert public_origin.startswith(("http://127.0.0.1:","http://localhost:","http://[::1]:"))
@@ -165,6 +168,16 @@ try:
     print("INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED",flush=True)
     import browser_apis
     browser_apis.run(control)
+except Exception:
+    if session:
+        # Only publish allowlisted UI text markers and shape counts, never URLs or credentials.
+        for handle in control('GET','/window/handles'):
+            try:
+                control('POST','/window',{'handle':handle})
+                evidence=evaluate("""const text=document.body?.innerText || ''; const labels=['Welcome to Branespace','Set up Branespace','Next: Review','Create database storage','Personal storage is ready','Open Branespace','Command authority active','Command authority unavailable','Choose your workspace','Close setup?','Inference provider','Continue with local plugin sources only','Branespace is unavailable','Finish pairing'];return {kind:location.protocol==='about:'?'internal':(['127.0.0.1','localhost','[::1]'].includes(location.hostname)?'local':'other'), markers:labels.filter(x=>text.includes(x)), controls:document.querySelectorAll('button').length, dialogs:[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter(x=>x.getBoundingClientRect().width>0).length};""")
+                print('GUI_FAILURE_SURFACE',json.dumps(evidence,sort_keys=True),flush=True)
+            except Exception:pass
+    raise
 finally:
     if session:
         with contextlib.suppress(Exception):control('DELETE','',timeout=4)

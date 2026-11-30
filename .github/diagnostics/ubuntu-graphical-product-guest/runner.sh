@@ -45,7 +45,7 @@ test -f "$seed/transfer/research.json" && test -f "$seed/transfer/staging/applic
 deb=$(find "$seed/transfer/staging/apt/x86_64/pool" -name '*.deb')
 test -f "$deb"
 mkdir "$stage/archives" "$stage/archives/partial" "$seed/ubuntu-dependencies"
-sudo apt-get -o Dir::State::status="$stage/live.status" -o Debug::NoLocking=true -o Dir::Cache::archives="$stage/archives" -o APT::Get::AllowUnauthenticated=false --download-only --no-remove --no-install-recommends -y install "$deb" xdotool tesseract-ocr tesseract-ocr-eng python3-gi gir1.2-gtk-3.0
+sudo apt-get -o Dir::State::status="$stage/live.status" -o Debug::NoLocking=true -o Dir::Cache::archives="$stage/archives" -o APT::Get::AllowUnauthenticated=false --download-only --no-remove --no-install-recommends -y install "$deb" xdotool x11-utils tesseract-ocr tesseract-ocr-eng python3-gi gir1.2-gtk-3.0
 # The public distribution packages are verified by Ubuntu's signed indexes.
 find "$stage/archives" -maxdepth 1 -type f -name '*.deb' ! -name 'branespace_*' -exec cp -t "$seed/ubuntu-dependencies" '{}' +
 (cd "$seed/ubuntu-dependencies" && find . -type f -name '*.deb' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
