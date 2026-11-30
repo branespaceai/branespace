@@ -21,6 +21,7 @@ def lock_fixture() -> dict[str, object]:
         "openai": "ai.branespace.provider.openai",
         "public_text_link_filter": PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
         "agentic_engine": "ai.branespace.core.agentic_engine",
+        "context_compaction": "ai.branespace.context.compaction",
         "memory": "ai.branespace.memory.local_vector",
         "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
         "spatial_local_lexical": "ai.branespace.spatial.local_lexical",
@@ -91,8 +92,8 @@ def lock_fixture() -> dict[str, object]:
         "schema_version": 1,
         "release": {
             "product": "branespace",
-            "version": "0.1.0rc1",
-            "channel": "internal_private_engineering_rc",
+            "version": "0.1.0",
+            "channel": "stable",
             "execution_profile": "agent.run.sequential.trusted_host.v1",
             "support_envelope": "macos_arm64_single_node_loopback.v1",
         },
@@ -187,6 +188,10 @@ def lock_fixture() -> dict[str, object]:
                 "operator_recovery",
                 "web_shell_integration",
                 "compatibility_lock_schema",
+                "source_pins_schema",
+                "four_role_evidence_schema",
+                "official_plugin_inventory",
+                "official_registry_root",
                 "subgoal4_release_plan",
                 "web_shell_presenter_proof_vector",
                 "acceptance_audit_schema",
@@ -196,8 +201,8 @@ def lock_fixture() -> dict[str, object]:
         },
         "qualified_host": {
             "operating_system": "macos",
-            "operating_system_version": "26.5.2",
-            "operating_system_build": "25F84",
+            "operating_system_version": "27.0.1",
+            "operating_system_build": "26A434",
             "architecture": "arm64",
             "python_implementation": "CPython",
             "python_version": "3.14.5",
@@ -207,16 +212,16 @@ def lock_fixture() -> dict[str, object]:
             "base_url": "http://127.0.0.1:11434",
             "client_executable_path": "/Applications/Ollama.app/Contents/Resources/ollama",
             "client_executable_sha256": digest(b"ollama-client"),
-            "client_version": "0.32.6",
-            "server_version": "0.32.6",
+            "client_version": "0.40.16",
+            "server_version": "0.40.16",
         },
         "models": {
             "inference": {
                 "provider_id": OLLAMA_INFERENCE_PROVIDER_ID,
                 "capability_name": "model.infer",
-                "model_id": "qwen3.6:27b",
+                "model_id": "qwen3.8:27b-mlx",
                 "manifest_sha256": (
-                    "sha256:a50eda8ed977ab48a12431878896b27ffd5cef552c17af3317d9623b939a7f1e"
+                    "sha256:5642e97495e1a088883805981563dcdc4a040c2f53388b7a41d1f24d3622cf7e"
                 ),
             },
             "embedding_source": {
@@ -226,7 +231,7 @@ def lock_fixture() -> dict[str, object]:
                 "manifest_sha256": (
                     "sha256:df5bd2e3c74cd8d069d21dc038f1b359fcdc9458fce1c99bd43c9eb1518ff907"
                 ),
-                "dimensions": 2048,
+                "dimensions": 2560,
             },
             "embedding_target": {
                 "provider_id": "ai.branespace.provider.ollama.embedding",
@@ -240,11 +245,11 @@ def lock_fixture() -> dict[str, object]:
         },
         "artifacts": {
             "core_wheel": {
-                "bundle_path": "artifacts/branespace-0.1.0rc1-py3-none-any.whl",
+                "bundle_path": "artifacts/branespace-0.1.0-py3-none-any.whl",
                 "sha256": digest(b"wheel"),
             },
             "core_sdist": {
-                "bundle_path": "artifacts/branespace-0.1.0rc1.tar.gz",
+                "bundle_path": "artifacts/branespace-0.1.0.tar.gz",
                 "sha256": digest(b"sdist"),
             },
         },

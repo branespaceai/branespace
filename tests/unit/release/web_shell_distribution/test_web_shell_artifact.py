@@ -107,6 +107,21 @@ class WebShellArtifactTests(unittest.TestCase):
             "sha256:" + hashlib.sha256(captured).hexdigest(),
         )
 
+    def test_stable_artifact_binds_the_stable_integration_contract(self) -> None:
+        from dataclasses import replace
+
+        spec = replace(self.fixture.spec("stable.tar.gz"), artifact_version="0.1.0")
+        built = web_shell_artifact.build_artifact(spec)
+        manifest = web_shell_artifact.validate_manifest_bytes(built.manifest_bytes)
+        contract = manifest["integration_contract"]
+        source = web_shell_artifact.INTEGRATION_CONTRACT_SOURCE_PATH.with_name(
+            "0.1.0-web-shell-integration-v2.md"
+        )
+        self.assertEqual(contract["bundle_path"], "docs/release/" + source.name)
+        self.assertEqual(
+            contract["sha256"], "sha256:" + hashlib.sha256(source.read_bytes()).hexdigest()
+        )
+
     def test_builder_captures_fixed_integration_contract_and_rejects_substitutes(self) -> None:
         self.assertNotIn(
             "integration_contract", web_shell_artifact.ArtifactSpec.__dataclass_fields__

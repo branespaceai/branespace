@@ -58,9 +58,11 @@ from tools.compatibility.compatibility_primitives import (  # noqa: E402
 from tools.compatibility.compatibility_primitives import (  # noqa: E402
     validate_schema_value as _validate_schema_value,
 )
+from tools.compatibility.operator_documents import validate_official_inventory  # noqa: E402
 from tools.compatibility.schema_documents import load_release_schema  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.source_coordinates import (  # noqa: E402
+    COMPACTION_PROJECT,
     CORE_STEWARD_DIRECTORIES,
     SourcePin,
 )
@@ -580,6 +582,15 @@ def verify_bundle(root: Path) -> dict[str, object]:
                     )
                 allowed_paths.add(relative)
 
+        if release_version == "0.1.0":
+            documents = _mapping(lock["operator_documents"], path="operator_documents")
+            inventory = _mapping(
+                documents["official_plugin_inventory"], path="official archive inventory"
+            )
+            validate_official_inventory(
+                _required_bundle_bytes(bundle_files, _safe_relative_path(inventory["bundle_path"])),
+                _mapping(lock["source_pins"], path="source_pins"),
+            )
         catalogs = _mapping(lock["catalogs"], path="catalogs")
         if catalogs["digest_protocol"] != CATALOG_DIGEST_PROTOCOL:
             raise CompatibilityLockError("catalog digest protocol is unavailable")
@@ -588,14 +599,13 @@ def verify_bundle(root: Path) -> dict[str, object]:
             record = _mapping(catalogs[role], path=f"catalogs.{role}")
             catalog_relative = _safe_relative_path(record["bundle_path"])
             files = initial.subtree_files(catalog_relative)
-            _validate_manifest_whitelist_catalog(
-                files,
-                expected_directories=(
-                    CORE_STEWARD_DIRECTORIES
-                    if role == "core" and release_version == "0.1.0"
-                    else EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role]
-                ),
-            )
+            directories = EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role]
+            if release_version == "0.1.0":
+                if role == "core":
+                    directories = CORE_STEWARD_DIRECTORIES
+                if role == "agentic_engine":
+                    directories = (*directories, COMPACTION_PROJECT)
+            _validate_manifest_whitelist_catalog(files, expected_directories=directories)
             if _catalog_tree_sha256(files) != record["tree_sha256"]:
                 raise CompatibilityLockError("a release catalog digest does not match")
             catalog_files[role] = files
@@ -799,6 +809,8 @@ def _verify_plugin_manifests(
         "macos_computer_resource": "macos_computer_resource",
         "spatial_local_lexical": "spatial_local_lexical",
     }
+    if "context_compaction" in plugins:
+        catalog_role["context_compaction"] = "agentic_engine"
     for plugin_role, role in catalog_role.items():
         plugin = _mapping(plugins[plugin_role], path=f"plugins.{plugin_role}")
         matches: list[bytes] = []

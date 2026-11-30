@@ -37,9 +37,7 @@ from branespace.app.runtime.web_shell.runtime_support import (
     validate_observations,
     validate_profile,
 )
-from tests.unit.release.four_role.four_role_lock_fixture import (
-    lock_fixture,
-)
+from tests.support.release.compatibility_lock_fixtures import _lock_fixture as lock_fixture
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
     support_profile,

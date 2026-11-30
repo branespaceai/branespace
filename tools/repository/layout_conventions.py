@@ -76,9 +76,62 @@ DIRECTORY_CONVENTIONS: Final = {
         allowed_files=frozenset(
             {
                 "README.md",
+                "0.1.0-web-shell-integration-v2.md",
+                "0.1.0-web-shell-accessibility-review.md",
                 "0.1.0rc1-web-shell-integration-v1.md",
                 "0.1.0rc1-web-shell-integration-v2.md",
                 "0.1.0rc1-web-shell-accessibility-review.md",
+            }
+        ),
+    ),
+    "docs/release/locks": DirectoryConvention(
+        reason="Historical locks keep their paths. Stable locks have version-specific directories.",
+        allowed_files=frozenset(
+            {
+                "compatibility-lock.json",
+                "pylock.dev-macos-arm64-py314.toml",
+                "pylock.server-macos-arm64-py314.toml",
+            }
+        ),
+    ),
+    "docs/release/schemas": DirectoryConvention(
+        reason="Historical schemas retain their published paths. Stable schemas have version-specific directories.",
+        allowed_files=frozenset(
+            {
+                "acceptance-audit-v1.schema.json",
+                "acceptance-four-role-evidence-v1.schema.json",
+                "compatibility-lock-v1.schema.json",
+                "desktop-release-inputs-v1.schema.json",
+                "release-tag-receipt-v1.schema.json",
+                "source-pins-v1.schema.json",
+                "web-shell-acceptance-result-v1.schema.json",
+                "web-shell-accessibility-owner-review-v1.schema.json",
+                "web-shell-artifact-manifest-v1.schema.json",
+                "web-shell-artifact-manifest-v2.schema.json",
+                "web-shell-compatibility-v1.schema.json",
+                "web-shell-compatibility-v2.schema.json",
+                "web-shell-rollback-selection-v1.schema.json",
+            }
+        ),
+    ),
+    "tests/fixtures/plugin_catalog/provider.ollama": DirectoryConvention(
+        reason="The verified upstream package owns this manifest beside its declared runtime packages.",
+        allowed_files=frozenset(
+            {
+                "plugin.json",
+            }
+        ),
+    ),
+    "tests/fixtures/plugin_catalog/provider.openai": DirectoryConvention(
+        reason="The verified upstream package owns this manifest and its exact top-level runtime modules.",
+        allowed_files=frozenset(
+            {
+                "branespace_openai_http_transport.py",
+                "openai_function_tools.py",
+                "openai_responses_tools.py",
+                "openai_structured_outputs.py",
+                "openai_token_usage.py",
+                "plugin.json",
             }
         ),
     ),

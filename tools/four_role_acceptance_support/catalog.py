@@ -43,6 +43,11 @@ from tools.four_role_acceptance_support.base import (
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
 from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_foundation.source_coordinates import (
+    COMPACTION_PLUGIN_ID,
+    COMPACTION_PROJECT,
+    compaction_source_subpath,
+)
 from tools.release_foundation.trusted_tools import trusted_git_executable
 from tools.release_support.identity import QUALIFIED_MACOS_BUILD, QUALIFIED_MACOS_VERSION
 
@@ -229,6 +234,15 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
             source_relative=PurePosixPath("plugins/provider.computer.local_macos"),
             destination=role_roots["macos_computer_resource"] / "provider.computer.local_macos",
             expected_id=COMPUTER_PLUGIN_ID,
+        )
+    )
+    agentic = config.agentic_engine
+    staged.append(
+        stage_manifest_plugin(
+            pin=replace(agentic, source_subpath=compaction_source_subpath(agentic.source_subpath)),
+            source_relative=PurePosixPath("."),
+            destination=role_roots["agentic_engine"] / COMPACTION_PROJECT,
+            expected_id=COMPACTION_PLUGIN_ID,
         )
     )
     staged_ids = tuple(item.plugin_id for item in staged)

@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 from branespace.kernel.domain.capabilities.contract_manifests import (
@@ -34,8 +34,11 @@ from tools.release_foundation.repository import (
     verify_exact_pinned_worktree,
 )
 from tools.release_foundation.source_coordinates import (
+    COMPACTION_PLUGIN_ID,
+    COMPACTION_PROJECT,
     CORE_STEWARD_LAYOUT,
     SourcePin,
+    compaction_source_subpath,
     locate_project_source,
 )
 from tools.release_foundation.trusted_tools import (
@@ -53,6 +56,7 @@ LOCKED_PLUGIN_IDS = {
     "openai": "ai.branespace.provider.openai",
     "public_text_link_filter": "ai.branespace.provider.public_text_link_filter",
     "agentic_engine": "ai.branespace.core.agentic_engine",
+    "context_compaction": COMPACTION_PLUGIN_ID,
     "memory": "ai.branespace.memory.local_vector",
     "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
     "spatial_local_lexical": "ai.branespace.spatial.local_lexical",
@@ -271,7 +275,19 @@ def capture_catalogs(
             expected_id=expected_id,
         )
         _add_capture(captures, capture)
+    agentic = repositories["agentic_engine"]
+    compaction = replace(agentic, source_subpath=compaction_source_subpath(agentic.source_subpath))
+    _add_capture(
+        captures,
+        _capture_plugin(
+            compaction,
+            source_root=PurePosixPath("."),
+            destination=catalog_roots["agentic_engine"] / COMPACTION_PROJECT,
+            expected_id=COMPACTION_PLUGIN_ID,
+        ),
+    )
     if set(captures) != {
+        COMPACTION_PLUGIN_ID,
         *(plugin_id for _directory, plugin_id in CORE_PLUGIN_LAYOUT),
         LOCKED_PLUGIN_IDS["ollama"],
         LOCKED_PLUGIN_IDS["openai"],

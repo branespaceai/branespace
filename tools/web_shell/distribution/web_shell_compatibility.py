@@ -119,7 +119,6 @@ def create_web_shell_compatibility_record_bytes(
     """Derive canonical record bytes from validated release inputs without hand editing."""
 
     try:
-        _require_canonical_integration_contract(integration_contract_bytes)
         lock = _validate_core_inputs(compatibility_lock_bytes)
         artifact_identity = validate_artifact_bytes(
             shell_archive_bytes,
@@ -129,6 +128,9 @@ def create_web_shell_compatibility_record_bytes(
             _project_legal_policy=_project_legal_policy,
         )
         manifest = validate_manifest_bytes(artifact_identity.manifest_bytes)
+        _require_canonical_integration_contract(
+            integration_contract_bytes, mapping(manifest["artifact"], path="artifact")["version"]
+        )
         browser_identity = _stable_browser_identity(browser_runtime_coordinates)
         record = _derived_record_value(
             lock=lock,
@@ -339,7 +341,6 @@ def _validate_record_bytes(
     expected_record_sha256: str | None,
     _project_legal_policy: _ProjectLegalPolicy | None,
 ) -> ValidatedWebShellCompatibilityRecord:
-    _require_canonical_integration_contract(integration_contract_bytes)
     record = parse_json_object(raw, label="Web Shell compatibility record")
     if raw != canonical_json_bytes(record):
         raise WebShellCompatibilityError(
@@ -349,6 +350,10 @@ def _validate_record_bytes(
     schema_path = SCHEMA_PATH
     if record.get("schema_id") == "branespace.web_shell_compatibility.v2":
         schema_path = SCHEMA_PATH.with_name("web-shell-compatibility-v2.schema.json")
+    artifact_version = mapping(record.get("shell"), path="$.shell").get("version")
+    _require_canonical_integration_contract(integration_contract_bytes, artifact_version)
+    if artifact_version == "0.1.0":
+        schema_path = schema_path.parent / "0.1.0" / schema_path.name
     schema = parse_json_object(
         read_regular_file(schema_path, label="Web Shell compatibility schema"),
         label="Web Shell compatibility schema",
@@ -838,9 +843,12 @@ def _require_digest(value: object, *, label: str) -> str:
     return value
 
 
-def _require_canonical_integration_contract(contents: bytes) -> None:
+def _require_canonical_integration_contract(contents: bytes, artifact_version: object) -> None:
+    path = INTEGRATION_CONTRACT_PATH
+    if artifact_version == "0.1.0":
+        path = path.with_name("0.1.0-web-shell-integration-v2.md")
     canonical = _capture_file(
-        INTEGRATION_CONTRACT_PATH,
+        path,
         role="canonical Web Shell integration contract v2",
     )
     if contents != canonical.contents:

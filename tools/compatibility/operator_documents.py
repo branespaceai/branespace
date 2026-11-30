@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import PurePosixPath
 
-from tools.compatibility.compatibility_primitives import parse_json_object
+from tools.compatibility.compatibility_primitives import (
+    CompatibilityLockError,
+    parse_json_object,
+    safe_relative_path,
+)
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.release_foundation.source_coordinates import MONOREPO_ID, PROJECT_BY_ROLE
 
 BUNDLE_DOCUMENTS = {
     "docs/release/runbooks/0.1.0rc1-release-notes.md": (
@@ -82,7 +88,7 @@ def _stable_document_source(source: str, role: str) -> str:
     if role == "release_readme":
         return "docs/release/runbooks/0.1.0-release-operations.md"
     if role == "web_shell_integration":
-        return source.replace("integration-v1.md", "integration-v2.md")
+        return source.replace("0.1.0rc1", "0.1.0").replace("integration-v1.md", "integration-v2.md")
     return source.replace("0.1.0rc1", "0.1.0")
 
 
@@ -113,6 +119,59 @@ def bundle_documents_for(records: Mapping[str, object]) -> dict[str, tuple[str, 
     if set(records) - expected or expected - set(records) - REFERENCED_SCHEMA_ROLES:
         raise ReleaseValidationError("compatibility lock operator-document roles are invalid")
     return {path: coordinate for path, coordinate in documents.items() if coordinate[0] in records}
+
+
+def validate_official_inventory(contents: bytes, pins: Mapping[str, object]) -> None:
+    """Bind the reviewed stable archive inventory to its actual upstream source coordinates."""
+    value = parse_json_object(contents, label="official archive inventory")
+    commit = value.get("pluginCommit")
+    if (
+        set(value) != {"coreVersion", "held", "packages", "pluginCommit", "pluginRepository"}
+        or value.get("coreVersion") != "0.1.0"
+        or value.get("pluginRepository") != "https://github.com/branespaceai/branespace_plugins"
+        or value.get("held") != ["ai.branespace.skill.adobe_pdf"]
+        or not isinstance(commit, str)
+        or re.fullmatch("[a-f0-9]{40}", commit) is None
+    ):
+        raise CompatibilityLockError("official archive inventory has invalid release coordinates")
+    for role, project in PROJECT_BY_ROLE.items():
+        if role != "core" and pins.get(role) != {
+            "repository_id": MONOREPO_ID,
+            "source_subpath": project,
+            "commit": commit,
+        }:
+            raise CompatibilityLockError(
+                "official archive inventory differs from a locked plugin source"
+            )
+    packages = value["packages"]
+    if type(packages) is not list or len(packages) != 84:
+        raise CompatibilityLockError("official archive inventory must include 84 selected packages")
+    ids = set()
+    paths = set()
+    for item in packages:
+        if type(item) is not dict or set(item) != {"id", "path", "sha256", "sizeBytes", "version"}:
+            raise CompatibilityLockError("official archive package record is invalid")
+        plugin_id, digest, version = item["id"], item["sha256"], item["version"]
+        path = safe_relative_path(item["path"])
+        if (
+            type(plugin_id) is not str
+            or re.fullmatch(r"ai\.branespace\.[a-z0-9_.-]+", plugin_id) is None
+            or type(digest) is not str
+            or re.fullmatch("[a-f0-9]{64}", digest) is None
+            or type(item["sizeBytes"]) is not int
+            or item["sizeBytes"] < 1
+            or type(version) is not str
+            or not version
+            or version != version.strip()
+            or plugin_id in value["held"]
+            or plugin_id in ids
+            or path in paths
+        ):
+            raise CompatibilityLockError(
+                "official archive package coordinate is invalid or repeated"
+            )
+        ids.add(plugin_id)
+        paths.add(path)
 
 
 def require_schema_dependencies(role: str, contents: bytes, records: Mapping[str, object]) -> None:

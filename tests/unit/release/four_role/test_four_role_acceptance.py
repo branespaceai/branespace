@@ -232,9 +232,9 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             value["source_pins"]["public_text_link_filter"]["commit"],
         )
         self.assertEqual(lock.source_embedding_model.model_id, "qwen3-embedding:4b")
-        self.assertEqual(lock.source_embedding_model.dimensions, 2048)
+        self.assertEqual(lock.source_embedding_model.dimensions, 2560)
         self.assertEqual(lock.target_embedding_model.dimensions, 1024)
-        self.assertEqual(lock.ollama_client_version, "0.32.6")
+        self.assertEqual(lock.ollama_client_version, "0.40.16")
         self.assertEqual(
             lock.dev_dependency_lock_path,
             "locks/pylock.dev-macos-arm64-py314.toml",
@@ -656,9 +656,9 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             lock_path.write_bytes(canonical_json_bytes(lock_value))
             lock = load_four_role_lock(lock_path)
             core = root / "core"
-            (core / "docs/release/locks").mkdir(parents=True)
-            (core / "docs/release" / lock.server_dependency_lock_path).write_bytes(server_bytes)
-            (core / "docs/release" / lock.dev_dependency_lock_path).write_bytes(dev_bytes)
+            (core / "docs/release/locks/0.1.0").mkdir(parents=True)
+            (core / server_lock.relative_to(PROJECT_ROOT)).write_bytes(server_bytes)
+            (core / dev_lock.relative_to(PROJECT_ROOT)).write_bytes(dev_bytes)
             workspace = root / "workspace"
             workspace.mkdir()
             config = _minimal_config(core=core, workspace=workspace)
@@ -666,7 +666,7 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 [name, version]
                 for name, version in live_environment._server_lock_packages(server_bytes).items()
             ]
-            packages.extend((["branespace", "0.1.0rc1"], ["pip", "26.1.1"]))
+            packages.extend((["branespace", "0.1.0"], ["pip", "26.1.1"]))
             inspection = {"packages": packages}
             site_packages = root / "site-packages"
             site_packages.mkdir()
@@ -700,8 +700,8 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 _wheels=tuple(sorted(wheelhouse.items())),
             )
             core_wheel = LockedWheel(
-                filename="branespace-0.1.0rc1-py3-none-any.whl",
-                version="0.1.0rc1",
+                filename="branespace-0.1.0-py3-none-any.whl",
+                version="0.1.0",
                 sha256="a" * 64,
                 contents=b"core-wheel",
                 source_url=(root / "core.whl").as_uri(),
@@ -802,14 +802,14 @@ class FourRoleAcceptanceTests(unittest.TestCase):
     def test_installed_core_must_resolve_to_the_exact_hash_locked_local_wheel(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            wheel = root / "branespace-0.1.0rc1-py3-none-any.whl"
+            wheel = root / "branespace-0.1.0-py3-none-any.whl"
             with zipfile.ZipFile(wheel, "w") as archive:
                 archive.writestr("branespace/__init__.py", b"")
                 archive.writestr(
-                    "branespace-0.1.0rc1.dist-info/METADATA",
-                    b"Name: branespace\nVersion: 0.1.0rc1\n",
+                    "branespace-0.1.0.dist-info/METADATA",
+                    b"Name: branespace\nVersion: 0.1.0\n",
                 )
-                archive.writestr("branespace-0.1.0rc1.dist-info/RECORD", b"")
+                archive.writestr("branespace-0.1.0.dist-info/RECORD", b"")
             lock_value = _lock_fixture()
             lock_value["artifacts"]["core_wheel"]["sha256"] = _digest(wheel.read_bytes())
             lock_path = root / "compatibility-lock.json"
@@ -819,9 +819,9 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             module = distribution / "branespace/__init__.py"
             module.parent.mkdir(parents=True)
             module.write_text("", encoding="utf-8")
-            metadata = distribution / "branespace-0.1.0rc1.dist-info/METADATA"
+            metadata = distribution / "branespace-0.1.0.dist-info/METADATA"
             metadata.parent.mkdir(parents=True)
-            metadata.write_bytes(b"Name: branespace\nVersion: 0.1.0rc1\n")
+            metadata.write_bytes(b"Name: branespace\nVersion: 0.1.0\n")
             source = root / "core-source"
             source.mkdir()
             workspace = root / "workspace"

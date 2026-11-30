@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://branespace.ai/schemas/release/0.1.0/compatibility-lock-v1.schema.json",
   "title": "Branespace release compatibility lock v1",
-  "description": "Closed immutable coordinates for one internal Branespace release candidate. This schema is not a populated release lock.",
+  "description": "Immutable source, runtime, package and trust coordinates for Branespace 0.1.0.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -88,7 +88,8 @@
         "agentic_engine",
         "memory",
         "macos_computer_resource",
-        "spatial_local_lexical"
+        "spatial_local_lexical",
+        "context_compaction"
       ],
       "properties": {
         "ollama": {
@@ -191,6 +192,21 @@
               "properties": {
                 "plugin_id": {
                   "const": "ai.branespace.spatial.local_lexical"
+                }
+              }
+            }
+          ]
+        },
+        "context_compaction": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/plugin"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "plugin_id": {
+                  "const": "ai.branespace.context.compaction"
                 }
               }
             }

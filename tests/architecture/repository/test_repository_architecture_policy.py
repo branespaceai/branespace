@@ -326,6 +326,13 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                         "from branespace.plugin_api.contracts.spatial."
                         "semantic_record_neighborhood_rank_v2 import "
                         "SpatialSemanticRecordNeighborhoodRankV2Request",
+                        "from branespace.plugin_api.contracts.models.infer_contextual_tools_v2 "
+                        "import MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID",
+                        "from branespace.plugin_api.contracts.models.infer_contextual_tools_v4 "
+                        "import MODEL_INFER_CONTEXTUAL_TOOLS_V4_CONTRACT_ID",
+                        "from branespace.plugin_api.contracts.models.infer_structured_v1 "
+                        "import MODEL_INFER_STRUCTURED_V1_CONTRACT_ID",
+                        "from branespace.plugin_api.model_context import PreparedNativeModelRequest",
                         "from branespace.plugin_api.contracts.relevance.query_v1 "
                         "import RelevanceQueryRequest",
                     )
@@ -351,20 +358,18 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 (
                     "plugin/runtime.py",
                     "imports an unapproved Core module branespace.app on line 3; "
-                    "production plugins may import only the sixteen exact versioned "
-                    "plugin_api leaves",
+                    "production plugins may import only the listed public plugin_api modules",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports non-leaf plugin-author API module "
                     "branespace.plugin_api on line 2; production plugins may import "
-                    "only the sixteen exact versioned plugin_api leaves",
+                    "only the listed public plugin_api modules",
                 ),
                 (
                     "plugin/runtime.py",
                     "imports private Core module branespace.kernel.domain on line 1; "
-                    "production plugins may import only the sixteen exact versioned "
-                    "plugin_api leaves",
+                    "production plugins may import only the listed public plugin_api modules",
                 ),
             ),
         )

@@ -17,7 +17,7 @@ from tools.compatibility.compatibility_lock import (
     canonical_json_bytes,
     load_compatibility_lock,
 )
-from tools.compatibility.operator_documents import BUNDLE_DOCUMENTS
+from tools.compatibility.operator_documents import BUNDLE_DOCUMENTS, validate_official_inventory
 from tools.compatibility.provider_snapshot_provenance import verify_provider_snapshot_provenance
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
@@ -200,7 +200,10 @@ def _capture_lock_snapshot(
     )
     core = repositories["core"]
     dependency_locks = _capture_dependency_locks(core)
-    operator_documents = _capture_operator_documents(core)
+    source_pins = {
+        role: repository.source_pin.as_dict() for role, repository in repositories.items()
+    }
+    operator_documents = _capture_operator_documents(core, source_pins)
     host = _capture_qualified_host()
     ollama = capture_ollama(
         base_url=ollama_base_url,
@@ -218,9 +221,7 @@ def _capture_lock_snapshot(
             "execution_profile": "agent.run.sequential.trusted_host.v1",
             "support_envelope": "macos_arm64_single_node_loopback.v1",
         },
-        "source_pins": {
-            role: repository.source_pin.as_dict() for role, repository in repositories.items()
-        },
+        "source_pins": source_pins,
         "catalogs": catalogs.catalogs,
         "plugins": catalogs.plugins,
         "provider_sidecars": catalogs.sidecars,
@@ -334,12 +335,14 @@ def _capture_dependency_locks(core: ExactRepository) -> dict[str, object]:
     return result
 
 
-def _capture_operator_documents(core: ExactRepository) -> dict[str, object]:
+def _capture_operator_documents(core: ExactRepository, source_pins: dict) -> dict[str, object]:
     result: dict[str, object] = {}
     for source, (role, destination) in BUNDLE_DOCUMENTS.items():
         pinned = read_pinned_file(core, PurePosixPath(source))
         if pinned.executable or role in result:
             raise ReleaseValidationError("the operator document inventory is invalid")
+        if role == "official_plugin_inventory":
+            validate_official_inventory(pinned.contents, source_pins)
         result[role] = {"bundle_path": destination, "sha256": _digest(pinned.contents)}
     return result
 

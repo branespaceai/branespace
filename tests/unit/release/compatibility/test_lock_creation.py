@@ -13,7 +13,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.unit.release.compatibility import test_compatibility_lock as compatibility_fixtures
+from tests.unit.release.four_role.four_role_lock_fixture import lock_fixture
 from tools.core_release import release
 from tools.four_role_acceptance_support.base import (
     INFERENCE_MODEL_DIGEST,
@@ -190,7 +190,7 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             artifacts.mkdir()
             output = root / "compatibility-lock.json"
             snapshot = lock_creation.LockSnapshot(
-                lock=compatibility_fixtures._lock_fixture(),
+                lock=lock_fixture(),
                 currentness_sha256="sha256:" + "1" * 64,
                 source_roots=(source,),
                 artifact_root=artifacts,

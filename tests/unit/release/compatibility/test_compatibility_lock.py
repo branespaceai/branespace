@@ -47,13 +47,44 @@ from tools.compatibility.compatibility_lock import (
     validate_acceptance_evidence,
     verify_bundle,
 )
-from tools.compatibility.operator_documents import BUNDLE_DOCUMENTS
+from tools.compatibility.operator_documents import BUNDLE_DOCUMENTS, validate_official_inventory
+from tools.release_foundation.source_coordinates import PROJECT_BY_ROLE
 from tools.release_support.bundle import CLOSEOUT_DOCUMENT
 
 
 class CompatibilityLockTests(unittest.TestCase):
+    def test_stable_inventory_rejects_a_different_source_pin_a_duplicate_and_the_held_plugin(
+        self,
+    ) -> None:
+        contents = (
+            compatibility_tool.REPOSITORY_ROOT
+            / "docs/release/locks/0.1.0/official-plugin-archives.json"
+        ).read_bytes()
+        original = json.loads(contents)
+        pins = {
+            role: {
+                "repository_id": "branespace_plugins",
+                "source_subpath": project,
+                "commit": original["pluginCommit"],
+            }
+            for role, project in PROJECT_BY_ROLE.items()
+            if role != "core"
+        }
+        validate_official_inventory(contents, pins)
+        with self.assertRaisesRegex(CompatibilityLockError, "locked plugin source"):
+            validate_official_inventory(
+                contents, {**pins, "memory": {**pins["memory"], "commit": "f" * 40}}
+            )
+        for replacement in (original["packages"][1]["id"], original["held"][0]):
+            mutated = copy.deepcopy(original)
+            mutated["packages"][0]["id"] = replacement
+            with self.subTest(id=replacement), self.assertRaises(CompatibilityLockError):
+                validate_official_inventory(canonical_json_bytes(mutated), pins)
+
     def test_bundle_document_paths_preserve_the_v1_operator_roles(self) -> None:
-        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        schema = json.loads(
+            (SCHEMA_PATH.parent / "0.1.0" / SCHEMA_PATH.name).read_text(encoding="utf-8")
+        )
         required_roles = set(schema["properties"]["operator_documents"]["required"])
         paths_by_role = {
             role: (source, destination) for source, (role, destination) in BUNDLE_DOCUMENTS.items()
@@ -66,8 +97,8 @@ class CompatibilityLockTests(unittest.TestCase):
         self.assertEqual(
             paths_by_role["changelog"],
             (
-                "docs/release/runbooks/0.1.0rc1-release-notes.md",
-                "docs/release/0.1.0rc1-release-notes.md",
+                "docs/release/runbooks/0.1.0-release-notes.md",
+                "docs/release/0.1.0-release-notes.md",
             ),
         )
         self.assertEqual(
@@ -77,23 +108,23 @@ class CompatibilityLockTests(unittest.TestCase):
         self.assertEqual(
             paths_by_role["support_policy"],
             (
-                "docs/release/runbooks/0.1.0rc1-support-envelope.md",
-                "docs/release/0.1.0rc1-support-envelope.md",
+                "docs/release/runbooks/0.1.0-support-envelope.md",
+                "docs/release/0.1.0-support-envelope.md",
             ),
         )
         self.assertEqual(
             paths_by_role["subgoal4_release_plan"],
             (
-                "docs/release/qualification/0.1.0rc1-production-release-convergence.md",
-                "docs/release/0.1.0rc1-production-release-convergence.md",
+                "docs/release/qualification/0.1.0-production-release-convergence.md",
+                "docs/release/0.1.0-production-release-convergence.md",
             ),
         )
 
         self.assertEqual(
             CLOSEOUT_DOCUMENT,
             (
-                "docs/release/qualification/0.1.0rc1-acceptance-audit.json",
-                "docs/release/0.1.0rc1-acceptance-audit.json",
+                "docs/release/qualification/0.1.0-acceptance-audit.json",
+                "docs/release/0.1.0-acceptance-audit.json",
             ),
         )
         repository = compatibility_tool.REPOSITORY_ROOT

@@ -1,0 +1,689 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/0.1.0/web-shell-compatibility-v2.schema.json",
+  "title": "Branespace Web Shell compatibility record v2",
+  "description": "Closed v2 coordinates separate exact observations from an artifact-committed support profile. Range ordering, OS/service correlation and evidence membership also require the executable validator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "schema_version",
+    "core",
+    "shell",
+    "integration_contract",
+    "envelope"
+  ],
+  "properties": {
+    "schema_id": {
+      "const": "branespace.web_shell_compatibility.v2"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "core": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "compatibility_lock_sha256",
+        "source_repository_id",
+        "source_commit"
+      ],
+      "properties": {
+        "compatibility_lock_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_repository_id": {
+          "const": "branespace"
+        },
+        "source_commit": {
+          "$ref": "#/$defs/git_commit"
+        }
+      }
+    },
+    "shell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "source_repository_id",
+        "source_revision",
+        "artifact"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "source_repository_id": {
+          "const": "branespace"
+        },
+        "source_revision": {
+          "$ref": "#/$defs/git_commit"
+        },
+        "artifact": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "archive_sha256",
+            "manifest_schema_id",
+            "manifest_sha256",
+            "asset_tree_sha256"
+          ],
+          "properties": {
+            "archive_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "manifest_schema_id": {
+              "const": "branespace.web_shell_artifact_manifest.v2"
+            },
+            "manifest_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "asset_tree_sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        }
+      }
+    },
+    "integration_contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "bundle_path",
+        "sha256"
+      ],
+      "properties": {
+        "id": {
+          "const": "branespace.web_shell.integration.v2"
+        },
+        "version": {
+          "const": 2
+        },
+        "bundle_path": {
+          "const": "docs/release/0.1.0-web-shell-integration-v2.md"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build",
+        "runtime",
+        "browser",
+        "operating_system",
+        "support_profile"
+      ],
+      "properties": {
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "package_lock_sha256",
+            "command_sha256",
+            "node",
+            "npm"
+          ],
+          "properties": {
+            "package_lock_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "command_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "node": {
+              "$ref": "#/$defs/node_coordinate"
+            },
+            "npm": {
+              "$ref": "#/$defs/npm_coordinate"
+            }
+          }
+        },
+        "runtime": {
+          "$ref": "#/$defs/runtime_coordinate"
+        },
+        "browser": {
+          "$ref": "#/$defs/browser_coordinate"
+        },
+        "operating_system": {
+          "$ref": "#/$defs/operating_system_coordinate"
+        },
+        "support_profile": {
+          "$ref": "#/$defs/support_profile"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "git_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+      "maxLength": 160
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9][0-9A-Za-z.+-]*$",
+      "maxLength": 128
+    },
+    "coordinate_value": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]*$",
+      "maxLength": 128
+    },
+    "node_coordinate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "implementation",
+        "version",
+        "platform",
+        "architecture"
+      ],
+      "properties": {
+        "implementation": {
+          "const": "node"
+        },
+        "version": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "platform": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "architecture": {
+          "$ref": "#/$defs/coordinate_value"
+        }
+      }
+    },
+    "npm_coordinate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "implementation",
+        "version"
+      ],
+      "properties": {
+        "implementation": {
+          "const": "npm"
+        },
+        "version": {
+          "$ref": "#/$defs/coordinate_value"
+        }
+      }
+    },
+    "runtime_coordinate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "implementation",
+        "version",
+        "platform",
+        "architecture",
+        "server_tree_sha256"
+      ],
+      "properties": {
+        "implementation": {
+          "const": "cpython"
+        },
+        "version": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "platform": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "architecture": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "server_tree_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "browser_coordinate": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/safari_browser"
+        },
+        {
+          "$ref": "#/$defs/firefox_browser"
+        },
+        {
+          "$ref": "#/$defs/edge_browser"
+        }
+      ]
+    },
+    "operating_system_coordinate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "architecture"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "version": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "architecture": {
+          "$ref": "#/$defs/coordinate_value"
+        }
+      }
+    },
+    "support_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "architecture",
+        "python",
+        "operating_system",
+        "service",
+        "browser"
+      ],
+      "properties": {
+        "architecture": {
+          "type": "string",
+          "pattern": "^(arm64|x86_64)$"
+        },
+        "python": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "implementation",
+            "version"
+          ],
+          "properties": {
+            "implementation": {
+              "const": "cpython"
+            },
+            "version": {
+              "type": "string",
+              "pattern": "^3\\.14\\.(?:0|[1-9][0-9]{0,5})$"
+            }
+          }
+        },
+        "operating_system": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "versions"
+              ],
+              "properties": {
+                "name": {
+                  "const": "macos"
+                },
+                "versions": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "minimum",
+                    "maximum_exclusive"
+                  ],
+                  "properties": {
+                    "minimum": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                    },
+                    "maximum_exclusive": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "versions",
+                "libc"
+              ],
+              "properties": {
+                "name": {
+                  "const": "linux"
+                },
+                "versions": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "minimum",
+                    "maximum_exclusive"
+                  ],
+                  "properties": {
+                    "minimum": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                    },
+                    "maximum_exclusive": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                    }
+                  }
+                },
+                "libc": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "family",
+                    "minimum"
+                  ],
+                  "properties": {
+                    "family": {
+                      "enum": [
+                        "glibc",
+                        "musl"
+                      ]
+                    },
+                    "minimum": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "versions",
+                "kind"
+              ],
+              "properties": {
+                "name": {
+                  "const": "windows"
+                },
+                "versions": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "minimum",
+                    "maximum_exclusive"
+                  ],
+                  "properties": {
+                    "minimum": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                    },
+                    "maximum_exclusive": {
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                    }
+                  }
+                },
+                "kind": {
+                  "enum": [
+                    "client",
+                    "server"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "service": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "manager",
+                "scope"
+              ],
+              "properties": {
+                "manager": {
+                  "enum": [
+                    "launchd",
+                    "task-scheduler"
+                  ]
+                },
+                "scope": {
+                  "const": "user-login"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "manager",
+                "scope",
+                "minimum"
+              ],
+              "properties": {
+                "manager": {
+                  "const": "systemd"
+                },
+                "scope": {
+                  "const": "user-login"
+                },
+                "minimum": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9999
+                }
+              }
+            }
+          ]
+        },
+        "browser": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "versions",
+            "required_features"
+          ],
+          "properties": {
+            "name": {
+              "enum": [
+                "safari",
+                "chrome",
+                "edge",
+                "firefox"
+              ]
+            },
+            "versions": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "minimum",
+                "maximum_exclusive"
+              ],
+              "properties": {
+                "minimum": {
+                  "type": "string",
+                  "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                },
+                "maximum_exclusive": {
+                  "type": "string",
+                  "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){1,3}$"
+                }
+              }
+            },
+            "required_features": {
+              "const": [
+                "eventsource",
+                "indexeddb",
+                "same-origin-fetch",
+                "webcrypto-ecdsa-p256"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "safari_browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "build",
+        "bundle_identifier",
+        "safari_executable_sha256",
+        "safaridriver_version",
+        "safaridriver_binary_sha256",
+        "safaridriver_version_output_sha256",
+        "safari_info_plist_sha256"
+      ],
+      "properties": {
+        "name": {
+          "const": "safari"
+        },
+        "version": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "build": {
+          "$ref": "#/$defs/coordinate_value"
+        },
+        "bundle_identifier": {
+          "const": "com.apple.Safari"
+        },
+        "safari_executable_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "safaridriver_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "safaridriver_binary_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "safaridriver_version_output_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "safari_info_plist_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "firefox_browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "build",
+        "platform",
+        "architecture",
+        "geckodriver_version",
+        "firefox_binary_sha256",
+        "firefox_application_ini_sha256",
+        "firefox_version_output_sha256",
+        "geckodriver_binary_sha256",
+        "geckodriver_version_output_sha256"
+      ],
+      "properties": {
+        "name": {
+          "const": "firefox"
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[0-9]+(?:\\.[0-9]+){1,3}$"
+        },
+        "build": {
+          "type": "string",
+          "pattern": "^[0-9]{14}$"
+        },
+        "platform": {
+          "const": "linux"
+        },
+        "architecture": {
+          "oneOf": [
+            {
+              "const": "arm64"
+            },
+            {
+              "const": "x86_64"
+            }
+          ]
+        },
+        "geckodriver_version": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "firefox_binary_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "firefox_application_ini_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "firefox_version_output_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "geckodriver_binary_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "geckodriver_version_output_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "edge_browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "platform",
+        "architecture",
+        "edge_binary_sha256",
+        "msedgedriver_version",
+        "msedgedriver_binary_sha256",
+        "msedgedriver_version_output_sha256"
+      ],
+      "properties": {
+        "name": {
+          "const": "edge"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){3}$"
+        },
+        "platform": {
+          "const": "win32"
+        },
+        "architecture": {
+          "const": "x86_64"
+        },
+        "edge_binary_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "msedgedriver_version": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){3}$"
+        },
+        "msedgedriver_binary_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "msedgedriver_version_output_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    }
+  }
+}

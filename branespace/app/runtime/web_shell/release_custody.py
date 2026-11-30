@@ -435,7 +435,12 @@ def _validate_release_correlations(
     if (
         integration.get("id") != WEB_SHELL_INTEGRATION_CONTRACT_ID
         or integration.get("version") != 2
-        or integration.get("bundle_path") != WEB_SHELL_INTEGRATION_CONTRACT_PATH
+        or integration.get("bundle_path")
+        != (
+            "docs/release/0.1.0-web-shell-integration-v2.md"
+            if shell.get("version") == "0.1.0"
+            else WEB_SHELL_INTEGRATION_CONTRACT_PATH
+        )
         or integration.get("sha256") != integration_contract.sha256
         or dict(integration) != dict(manifest_integration)
     ):

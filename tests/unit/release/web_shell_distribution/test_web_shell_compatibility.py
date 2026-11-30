@@ -15,9 +15,7 @@ from branespace.app.runtime.web_shell.installed_core import (
     validate_desktop_runtime_binding,
 )
 from branespace.app.runtime.web_shell.runtime_support import RuntimeHost
-from tests.unit.release.four_role.four_role_lock_fixture import (
-    lock_fixture,
-)
+from tests.support.release.compatibility_lock_fixtures import _lock_fixture as lock_fixture
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
     edge_identity,

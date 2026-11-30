@@ -51,6 +51,7 @@ from tools.four_role_acceptance_support.resource_selection import (
     has_complete_cli_resource_frame,
     safe_resource_reference_from_cli_transcript,
 )
+from tools.release_foundation.source_coordinates import COMPACTION_PLUGIN_ID
 
 _PTY_INTERRUPT_GRACE_SECONDS = 45.0
 _PTY_HARD_REAP_SECONDS = 10.0
@@ -86,15 +87,19 @@ def initialize_live_home(
     config.computer_cwd.mkdir(mode=0o700)
     run_cli(config, "home initialization", ["init", "--home", str(config.home)])
     expected = {item.plugin_id: item for item in locked_plugins}
-    if len(expected) != 5:
-        raise FourRoleAcceptanceError("Compatibility lock plugin cardinality is invalid.")
-    for plugin_id in (
+    activation_order = (
         OLLAMA_PLUGIN_ID,
         PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
         config.memory_plugin_id,
         COMPUTER_PLUGIN_ID,
+        COMPACTION_PLUGIN_ID,
         AGENTIC_PLUGIN_ID,
-    ):
+    )
+    if set(activation_order) != set(expected) or len(locked_plugins) != len(activation_order):
+        raise FourRoleAcceptanceError(
+            "Compatibility lock plugin cardinality or identity is invalid."
+        )
+    for plugin_id in activation_order:
         run_cli(
             config,
             f"install {plugin_id}",

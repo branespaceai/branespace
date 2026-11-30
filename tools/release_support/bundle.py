@@ -8,7 +8,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 from tools.compatibility.compatibility_lock import (
@@ -78,9 +78,12 @@ from tools.release_foundation.repository import (
     verify_exact_pinned_worktree,
 )
 from tools.release_foundation.source_coordinates import (
+    COMPACTION_PLUGIN_ID,
+    COMPACTION_PROJECT,
     CORE_STEWARD_LAYOUT,
     PROJECT_BY_ROLE,
     SourcePin,
+    compaction_source_subpath,
 )
 from tools.release_support.archives import (
     release_source_payloads_from_git,
@@ -600,16 +603,19 @@ def _stage_catalogs(
             locked_plugin=plugins[plugin_role],
             seen_ids=seen_ids,
         )
-    for role in (
-        "core",
-        "ollama_provider",
-        "openai_provider",
-        "public_text_link_filter",
-        "agentic_engine",
-        "memory",
-        "macos_computer_resource",
-        "spatial_local_lexical",
-    ):
+    if "context_compaction" in plugins:
+        agentic = repositories["agentic_engine"]
+        _stage_manifest_plugin(
+            repository=replace(
+                agentic, source_subpath=compaction_source_subpath(agentic.source_subpath)
+            ),
+            source_root=PurePosixPath("."),
+            destination=_catalog_root(stage, catalogs, "agentic_engine") / COMPACTION_PROJECT,
+            expected_plugin_id=COMPACTION_PLUGIN_ID,
+            locked_plugin=plugins["context_compaction"],
+            seen_ids=seen_ids,
+        )
+    for role in sorted(catalogs.keys() - {"digest_protocol"}):
         record = _mapping(catalogs[role], label=f"catalogs.{role}")
         root = _resolve_under(stage, _safe_relative(record["bundle_path"]))
         if catalog_tree_sha256(root) != record["tree_sha256"]:

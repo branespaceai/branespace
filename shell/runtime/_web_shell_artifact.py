@@ -20,6 +20,7 @@ SCHEMA_ID = "branespace.web_shell_artifact_manifest.v1"
 SCHEMA_VERSION = 1
 ARCHIVE_ROOT = "branespace-web-shell"
 INTEGRATION_CONTRACT_BUNDLE_PATH = "docs/release/0.1.0rc1-web-shell-integration-v2.md"
+STABLE_INTEGRATION_CONTRACT_BUNDLE_PATH = "docs/release/0.1.0-web-shell-integration-v2.md"
 INTEGRATION_CONTRACT_ID = "branespace.web_shell.integration.v2"
 LEGACY_SERVER_SOURCE_PATHS = (
     "_web_shell_artifact.py",
@@ -352,7 +353,12 @@ def _validate_manifest(manifest: dict[str, object]) -> None:
     )
     if integration["id"] != INTEGRATION_CONTRACT_ID:
         raise ArtifactError("Web Shell integration-contract id is invalid")
-    if integration["bundle_path"] != INTEGRATION_CONTRACT_BUNDLE_PATH:
+    expected_contract = (
+        STABLE_INTEGRATION_CONTRACT_BUNDLE_PATH
+        if artifact["version"] == "0.1.0"
+        else INTEGRATION_CONTRACT_BUNDLE_PATH
+    )
+    if integration["bundle_path"] != expected_contract:
         raise ArtifactError("Web Shell integration-contract bundle path is invalid")
     _digest(integration["sha256"], label="integration-contract digest")
     if _integer(integration["version"], label="integration contract version") != 2:

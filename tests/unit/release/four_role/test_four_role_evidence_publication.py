@@ -52,7 +52,7 @@ PRIVATE_SENTINEL = "BRANESPACE_RC_PRIVATE_CONTENT_MUST_NOT_ESCAPE"
 
 
 class FourRoleAcceptanceTests(unittest.TestCase):
-    def test_live_home_activates_all_five_locked_plugins_including_response_transform(
+    def test_live_home_activates_all_dependencies_before_agentic_engine(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -92,7 +92,11 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 revision = initialize_live_home(config, locked_plugins=lock.plugins)
 
             self.assertEqual(revision, "revision")
-            self.assertEqual(len(activated), 5)
+            self.assertEqual(len(activated), 6)
+            self.assertLess(
+                activated.index("ai.branespace.context.compaction"),
+                activated.index("ai.branespace.core.agentic_engine"),
+            )
             self.assertEqual(set(activated), set(expected))
             self.assertIn("ai.branespace.provider.public_text_link_filter", activated)
 
@@ -580,7 +584,7 @@ def _release_inputs(root: Path) -> tuple[Path, object, AcceptanceOutcome]:
         post_revectorization=RunIdentity(_uuid(7), _uuid(8), WORKFLOW_MOVE_TYPES),
         revectorization_job_id=_uuid(9),
         source_vector_space_digest=_digest(b"source-vector-space"),
-        source_dimensions=2048,
+        source_dimensions=lock.source_embedding_model.dimensions,
         target_vector_space_digest=_digest(b"target-vector-space"),
         target_dimensions=1024,
         sqlite_database_count=3,

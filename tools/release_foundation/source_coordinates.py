@@ -11,6 +11,19 @@ from types import MappingProxyType
 from tools.release_foundation.errors import ReleaseValidationError
 
 MONOREPO_ID = "branespace_plugins"
+COMPACTION_PLUGIN_ID = "ai.branespace.context.compaction"
+COMPACTION_PROJECT = "context.compaction"
+
+
+def compaction_source_subpath(agentic_subpath: str) -> str:
+    """The stable Agentic catalog includes both declared projects from one immutable checkout."""
+    if agentic_subpath != "agentic_engine":
+        raise ReleaseValidationError(
+            "the stable Agentic catalog requires the official plugin monorepo"
+        )
+    return COMPACTION_PROJECT
+
+
 # These source-pinned contract stewards form the installed 0.1.0 Core catalog.
 CORE_STEWARD_DIRECTORIES = (
     "core.agent_runtime",

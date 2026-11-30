@@ -133,12 +133,19 @@ def build_artifact(
             raise WebShellArtifactError(
                 "public Web Shell artifact source identity changed during capture"
             )
+    stable = spec.artifact_version == "0.1.0"
+    contract_path = (
+        INTEGRATION_CONTRACT_SOURCE_PATH.with_name("0.1.0-web-shell-integration-v2.md")
+        if stable
+        else INTEGRATION_CONTRACT_SOURCE_PATH
+    )
+    contract_version = "0.1.0" if stable else "0.1.0rc1"
     integration_contract = read_regular_file(
-        INTEGRATION_CONTRACT_SOURCE_PATH,
+        contract_path,
         maximum=runtime.MAX_ASSET_FILE_BYTES,
     )
     if not integration_contract.startswith(
-        b"# Branespace 0.1.0rc1 Web Shell Integration Contract v2\n"
+        f"# Branespace {contract_version} Web Shell Integration Contract v2\n".encode("ascii")
     ):
         raise WebShellArtifactError("Web Shell integration-contract source is invalid")
     server_payloads = {
@@ -376,7 +383,11 @@ def build_artifact(
             "qualified_build_receipt": qualified_receipt_value,
         },
         "integration_contract": {
-            "bundle_path": runtime.INTEGRATION_CONTRACT_BUNDLE_PATH,
+            "bundle_path": (
+                runtime.STABLE_INTEGRATION_CONTRACT_BUNDLE_PATH
+                if spec.artifact_version == "0.1.0"
+                else runtime.INTEGRATION_CONTRACT_BUNDLE_PATH
+            ),
             "id": runtime.INTEGRATION_CONTRACT_ID,
             "sha256": sha256(integration_contract),
             "version": 2,

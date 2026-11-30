@@ -37,7 +37,7 @@ from tools.four_role_acceptance_support.base import (
     require_loopback_root,
     required_mapping,
 )
-from tools.release_foundation.source_coordinates import SourcePin
+from tools.release_foundation.source_coordinates import COMPACTION_PLUGIN_ID, SourcePin
 from tools.release_support.identity import QUALIFIED_MACOS_BUILD, QUALIFIED_MACOS_VERSION
 
 SOURCE_ROLES = (
@@ -49,6 +49,7 @@ SOURCE_ROLES = (
     "macos_computer_resource",
 )
 PLUGIN_ROLES = (
+    "context_compaction",
     "ollama",
     "public_text_link_filter",
     "agentic_engine",
@@ -316,6 +317,7 @@ def _validate_four_role_coordinates(lock: FourRoleLock) -> None:
     if lock.ollama_client_executable_path != ("/Applications/Ollama.app/Contents/Resources/ollama"):
         raise FourRoleAcceptanceError("Compatibility lock Ollama executable path is invalid.")
     expected_plugins = {
+        "context_compaction": COMPACTION_PLUGIN_ID,
         "ollama": OLLAMA_PLUGIN_ID,
         "public_text_link_filter": PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
         "agentic_engine": AGENTIC_PLUGIN_ID,
