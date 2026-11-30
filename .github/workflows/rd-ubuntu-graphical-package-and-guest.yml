@@ -33,8 +33,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: "46468000694"
-          artifact-ids: "15401723617"
+          run-id: "46493938532"
+          artifact-ids: "15414595725"
           digest-mismatch: error
           path: ${{ runner.temp }}/graphical-native-payload
       - name: Install signed native Ubuntu packaging dependencies
@@ -53,7 +53,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           compat=$(awk '$2=="shell-compatibility.json"{print $1}' "$cfg/selected-release.sha256")
           test "${#compat}" = 64
-          bash "$cfg/phase-b.sh" "$cfg" packaging-source .github/diagnostics/ubuntu-installed-package/branespace-0.1.0-py3-none-any.whl "$payload" bd07984cd45e28e683637d3cd1d199201c5a611ddd04b87c8d50373a8c367189 "$cfg/release" "$compat" "$RUNNER_TEMP/graphical-package"
+          bash "$cfg/phase-b.sh" "$cfg" packaging-source .github/diagnostics/ubuntu-graphical-paired-open/branespace-0.1.0-py3-none-any.whl "$payload" d49753d3d7a3e8a6ec87118dfb447fd25ad046d5b1b3c7afa46a9d6f0e548c12 "$cfg/release" "$compat" "$RUNNER_TEMP/graphical-package"
           cd "$RUNNER_TEMP/graphical-package"
           sha256sum --strict -c ubuntu-noble-graphical-feed.sha256
           read -r feedhash _ < ubuntu-noble-graphical-feed.sha256

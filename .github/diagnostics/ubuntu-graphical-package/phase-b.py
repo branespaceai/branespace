@@ -28,11 +28,11 @@ def build(args):
     release=Path(args.release).resolve(strict=True); cap=Path(args.native_payload).resolve(strict=True)
     wheel=Path(args.core_wheel).resolve(strict=True)
     if args.native_sha!=digest(regular(cap)) or args.compatibility_sha!=digest(regular(release/"shell-compatibility.json")):raise ValueError("Transient artifact differs from the selected digest")
-    if digest(wheel)!="950e3986cd459ab728e5fcb7834b0b9171ba39cdee923d9ace315698b69cbbbd":raise ValueError("Selected Core changed")
+    if digest(wheel)!="47c00ad780c2d22403167e594d919a8d7c6fa313141d91ef4c6d3047b40dfdd7":raise ValueError("Selected Core changed")
     head=subprocess.check_output(["git","-C",source,"rev-parse","--verify","HEAD^{commit}"],text=True).strip()
     tree=subprocess.check_output(["git","-C",source,"rev-parse","--verify","HEAD^{tree}"],text=True).strip()
-    application_source="cf9abb874fb288fc67392c3faecb8ce76a40463b"
-    if (head,tree)!=("cf9abb874fb288fc67392c3faecb8ce76a40463b","9f386301e92885b7808f461184952029df978359"):raise ValueError("Package builder changed")
+    application_source="fee92b7a870c68870858ac190409b8cf9936a2e7"
+    if (head,tree)!=("fee92b7a870c68870858ac190409b8cf9936a2e7","8e098332f6e534cf36f9e2cf08e931c1e7961609"):raise ValueError("Package builder changed")
     if not args.under_bundled:
         root.mkdir(mode=0o700)
         with tarfile.open(cap,"r:gz") as arc:
@@ -76,11 +76,11 @@ def build(args):
     print("ACTUAL_NOBLE_SIGNER_HOST",host.operating_system,host.os_version,host.architecture,host.python_version,host.libc_family,host.libc_version,host.systemd_version,flush=True)
     require_supported_host(record["envelope"]["support_profile"],host)
     if apt_build.host_distribution()!="ubuntu/24.04":raise ValueError("Wrong package selection")
-    identity=linux_package.PackageCoordinates("branespace","0.1.0",2)
+    identity=linux_package.PackageCoordinates("branespace","0.1.0",3)
     write_distribution(app,{"origin":"https://graphical-rd.invalid","channel":"staging","track":"preview"},identity=identity,package_format="deb")
     app_digest=inventory_digest(inventory(app))
-    result=linux_package.prepare(app=app,workspace=root/"package",expected_sha256=app_digest,package_format="deb",package_name="branespace",package_revision=2)
-    if result["apt_distribution"]!="ubuntu/24.04" or (result["architecture"],result["package_coordinates"]["deb_version"])!=("x86_64","0.1.0-2"): raise ValueError("Built native package targets a different ABI")
+    result=linux_package.prepare(app=app,workspace=root/"package",expected_sha256=app_digest,package_format="deb",package_name="branespace",package_revision=3)
+    if result["apt_distribution"]!="ubuntu/24.04" or (result["architecture"],result["package_coordinates"]["deb_version"])!=("x86_64","0.1.0-3"): raise ValueError("Built native package targets a different ABI")
     print("REAL_INSTALLED_APP_BUILT",result["package_sha256"],result["apt_hook_sha256"],flush=True)
     key_home=root/"disposable-signer";key_home.mkdir(mode=0o700)
     gpg=["/usr/bin/gpg","--batch","--homedir",str(key_home)]
@@ -91,14 +91,14 @@ def build(args):
         # The normal signer independently validates the archive, verifies the real application and rechecks its complete inventory.
         signed=linux_repository.prepare_repository(app=app,artifact=Path(result["package"]),workspace=root/"repository",package_format="deb",
             signing_home=key_home,fingerprint=fpr,valid_until=int((datetime.now(UTC)+timedelta(hours=3)).timestamp()),
-            expected_application_sha256=app_digest,expected_package_sha256=result["package_sha256"],expected_apt_hook_sha256=result["apt_hook_sha256"],package_name="branespace",package_revision=2)
+            expected_application_sha256=app_digest,expected_package_sha256=result["package_sha256"],expected_apt_hook_sha256=result["apt_hook_sha256"],package_name="branespace",package_revision=3)
     finally:
         subprocess.run(["/usr/bin/gpgconf","--homedir",str(key_home),"--kill","gpg-agent"],check=False,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
     assert signed["release_qualified"] is False and signed["publication_eligible"] is False and signed["uploaded"] is False
     transfer=root/"transfer";transfer.mkdir(mode=0o700);shutil.copytree(root/"repository/public/staging",transfer/"staging")
     pkg,=(transfer/"staging/apt/x86_64/pool").glob("*.deb")
     if digest(pkg)!=result["package_sha256"]:raise ValueError("Signed package differs")
-    own={"release_qualified":False,"source_core":application_source,"source_packager":head,"source_plugins":"7447c721106e23ad435c2ff8e8e9dd8314a2b21b","version":"0.1.0-2",
+    own={"release_qualified":False,"source_core":application_source,"source_packager":head,"source_plugins":"c73677b736b98bcb35c188d082a51eeaca6b25bc","version":"0.1.0-3",
          "package_sha256":digest(pkg),"apt_hook_sha256":result["apt_hook_sha256"],"compatibility_sha256":args.compatibility_sha,
          "native_archive_sha256":args.native_sha,"application_sha256":app_digest,"signed_apt_distribution":result["apt_distribution"],
          "core_wheel_sha256":digest(wheel),"signed_repo_fingerprint":fpr,"admission":json.loads((root/"repository/release-admission.log").read_bytes()),

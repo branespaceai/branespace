@@ -6,13 +6,13 @@ test "$(id -u)" != 0
 test "$(uname -m)" = x86_64
 test ! -e "$out"
 test "$(git -C "$base" rev-parse HEAD)" = 1ddc06b564d0084e125ce5fd79ed05c829bce2fc
-printf '%s  %s\n' 9094fa56f7d78ef24b7d934fc109d89e9b34132e1a0133021a658dd94d243179 "$cfg/core-bounds.bundle" | sha256sum -c -
+printf '%s  %s\n' ff81dc0a38313dae6058703375b2b12f1eba237f3d60fc4f1f2eeadff02409dc "$cfg/core-bounds.bundle" | sha256sum -c -
 printf '%s  %s\n' "$digest" "$native" "$compatibility" "$release/shell-compatibility.json" | sha256sum -c -
 umask 022
 mkdir -m 700 "$out"
 git clone --no-local --quiet --no-checkout "$base" "$out/core"
-git -C "$out/core" fetch --quiet "$cfg/core-bounds.bundle" refs/heads/codex/ubuntu-desktop-browser-registry
-git -C "$out/core" checkout --quiet --detach cf9abb874fb288fc67392c3faecb8ce76a40463b
+git -C "$out/core" fetch --quiet "$cfg/core-bounds.bundle" refs/heads/codex/ubuntu-desktop-paired-reopen-input
+git -C "$out/core" checkout --quiet --detach fee92b7a870c68870858ac190409b8cf9936a2e7
 umask 077
 set +e
 python -I -S -B "$cfg/phase-b.py" --core "$out/core" --native-payload "$native" --native-sha "$digest" --release "$release" --compatibility-sha "$compatibility" --core-wheel "$wheel" --out "$out/rd" > "$out/packaging.log" 2>&1
