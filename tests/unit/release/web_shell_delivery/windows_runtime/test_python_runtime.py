@@ -6,10 +6,11 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.bootstrap.windows.custody import create_private_directory
+from branespace.bootstrap.windows.custody import create_private_directory, private_directory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.preparation import python_input, python_runtime
 
@@ -56,6 +57,72 @@ class NativeExtractionTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             python_runtime.extract_runtime(self.captured, runtime)
         self.assertEqual(list(runtime.iterdir()), [])
+
+    def test_released_native_lock_relocates_without_replaying_either_python_probe(self):
+        output = self.output / "attempt"
+        held = self.enterContext(ExitStack())
+        labels = []
+
+        def probe(args, *, workspace, label, timeout):
+            labels.append(label)
+            if label == "python-before-relocation":
+                held.enter_context(private_directory(Path(args[-1])))
+            return json.dumps({"prefix": args[-1]})
+
+        with (
+            patch.object(python_input, "inspect_python_input", return_value=self.captured),
+            patch.object(python_runtime.commands, "run_step", side_effect=probe),
+            patch.object(python_runtime.time, "sleep", side_effect=lambda _: held.close()) as wait,
+        ):
+            moved = python_runtime.prepare_runtime(archive=self.root / "fixture.zip", output=output)
+        self.assertEqual(labels, ["python-before-relocation", "python-after-relocation"])
+        wait.assert_called_once_with(0.05)
+        self.assertTrue((moved / "python.exe").is_file())
+        self.assertFalse((output / "extracted").exists())
+
+    def test_persistent_native_lock_preserves_source_and_bounds_attempts(self):
+        source, destination = self.output / "source", self.output / "destination"
+        python_runtime.extract_runtime(self.captured, source)
+        before = python_runtime.runtime_inventory(source)
+        with (
+            private_directory(source),
+            patch.object(python_runtime.time, "sleep") as wait,
+            self.assertRaises(RuntimeError) as failure,
+        ):
+            python_runtime.relocate_runtime(source, destination)
+        self.assertIn(failure.exception.__cause__.errno, {5, 32, 33})
+        self.assertEqual(wait.call_count, 10)
+        self.assertFalse(destination.exists())
+        self.assertEqual(python_runtime.runtime_inventory(source), before)
+
+    def test_replaced_source_and_occupied_destination_are_preserved(self):
+        source, destination = self.output / "source", self.output / "destination"
+        python_runtime.extract_runtime(self.captured, source)
+        before = python_runtime.runtime_inventory(source)
+        saved = self.output / "original"
+        held = self.enterContext(ExitStack())
+        held.enter_context(private_directory(source))
+
+        def replace_source(_):
+            held.close()
+            source.rename(saved)
+            create_private_directory(source)
+
+        with (
+            patch.object(python_runtime.time, "sleep", side_effect=replace_source),
+            self.assertRaisesRegex(ReleaseValidationError, "changed before relocation"),
+        ):
+            python_runtime.relocate_runtime(source, destination)
+        self.assertFalse(destination.exists())
+        self.assertEqual(list(source.iterdir()), [])
+        with (
+            patch.object(python_runtime.time, "sleep") as wait,
+            self.assertRaisesRegex(ReleaseValidationError, "destination exists"),
+        ):
+            python_runtime.relocate_runtime(source, saved)
+        wait.assert_not_called()
+        self.assertEqual(list(source.iterdir()), [])
+        self.assertEqual(python_runtime.runtime_inventory(saved), before)
 
     def test_failed_probe_retains_materialized_files_and_rejects_replay(self):
         output = self.output / "attempt"
