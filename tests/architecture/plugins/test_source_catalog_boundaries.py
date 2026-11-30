@@ -205,10 +205,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.models")
         self.assertEqual(manifest["entrypoints"], {})
-        self.assertEqual(manifest["version"], "0.1.6")
+        self.assertEqual(manifest["version"], "0.1.7")
         self.assertEqual(manifest["capabilities"]["provides"], [])
         self.assertEqual(manifest["capabilities"]["requires"], [])
-        self.assertEqual(len(manifest["capabilities"]["contracts"]), 9)
+        self.assertEqual(len(manifest["capabilities"]["contracts"]), 10)
         contracts = {
             contract["contract_id"]: contract for contract in manifest["capabilities"]["contracts"]
         }
@@ -224,6 +224,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model.infer.structured.v1",
                 "model.infer.contextual_tools.v2",
                 "model.infer.contextual_tools.v3",
+                "model.infer.contextual_tools.v4",
             },
         )
         model_contract = contracts["model.infer.v1"]
@@ -313,6 +314,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model.infer.semantics.contextual_tools.v3",
                 "model.infer.request.contextual_tools.v3",
                 "model.infer.response.tools.v1",
+            ),
+            (
+                "model.infer.contextual_tools.v4",
+                "model.infer.semantics.contextual_tools.v4",
+                "model.infer.request.contextual_tools.v4",
+                "model.infer.response.tools.v2",
             ),
         ):
             with self.subTest(contract_id=contract_id):
@@ -452,7 +459,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(manifest["id"], "ai.branespace.core.conversations")
         self.assertEqual(manifest["name"], "Core Conversations")
-        self.assertEqual(manifest["version"], "0.2.5")
+        self.assertEqual(manifest["version"], "0.2.6")
         self.assertEqual(manifest["type"], "feature")
         self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(set(manifest["capabilities"]), {"provides", "requires", "contracts"})
@@ -471,6 +478,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             manifest["brane_types"],
             [
+                "core.conversation.routing_attempt.v1",
                 "core.conversation",
                 "core.message",
                 "core.conversation.turn",
@@ -484,6 +492,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             manifest["relation_types"],
             [
+                "core.conversation.routing_attempt.conversation",
+                "core.conversation.routing_attempt.turn",
                 "core.conversation.has_message",
                 "core.message.has_content_object",
                 "core.message.used_as_model_invocation_input",
@@ -510,6 +520,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             manifest["event_types"],
             [
+                "kernel.profile_routing.attempt.updated",
                 "kernel.conversation.session.renamed",
                 "kernel.conversation.session.archived",
                 "kernel.conversation.session.restored",
@@ -532,6 +543,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             manifest["projections"],
             [
+                "conversation_routing_attempts",
                 "conversation_agent_turns",
                 "conversation_agent_sessions",
                 "conversation_agent_turn_attachments",
@@ -606,16 +618,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(manifest["id"], "ai.branespace.core.context_assembly")
         self.assertEqual(manifest["name"], "Core Context Assembly")
-        self.assertEqual(manifest["version"], "0.1.0")
+        self.assertEqual(manifest["version"], "0.2.0")
         self.assertEqual(manifest["type"], "feature")
         self.assertEqual(manifest["entrypoints"], {})
-        self.assertEqual(
-            manifest["capabilities"],
-            {
-                "provides": [],
-                "requires": [],
-            },
-        )
+        capabilities = manifest["capabilities"]
+        self.assertEqual(set(capabilities), {"contracts", "provides", "requires"})
+        self.assertEqual(capabilities["provides"], [])
+        self.assertEqual(capabilities["requires"], [])
+        [contract] = capabilities["contracts"]
+        self.assertEqual(contract["capability_name"], "context.compact")
+        self.assertEqual(contract["contract_id"], "context.compact.v1")
+        self.assertEqual(contract["semantic_profile"]["profile_id"], "context.compact.semantics.v1")
+        self.assertEqual(contract["request_schema"]["schema_id"], "context.compact.request.v1")
+        self.assertEqual(contract["response_schema"]["schema_id"], "context.compact.response.v1")
         self.assertEqual(manifest["brane_types"], [])
         self.assertEqual(manifest["relation_types"], [])
         self.assertEqual(manifest["event_types"], [])
