@@ -211,7 +211,10 @@ def setup_profile(home, profile_id, provider_id):
     if provider_id == BUNDLED_SQLITE_PROVIDER:
         if profile_id != FULL_CORE_PROFILE:
             raise CoreStorageUnavailable("Bundled SQLite does not provide this managed profile.")
-        return PersonalSetupProfile(home, admitted_provider(), "Personal Core · local SQLite", ())
+        # Match the selected binding's cache key. Admission reads the entire Core package.
+        return PersonalSetupProfile(
+            home, admitted_provider(engine="sqlite"), "Personal Core · local SQLite", ()
+        )
     if provider_id == BUNDLED_POSTGRESQL_PROVIDER:
         if profile_id == MANAGED_MODEL_PROFILE:
             return ManagedSetupProfile(

@@ -470,20 +470,36 @@ assert not any(name.startswith(('branespace.app', 'branespace.bootstrap', 'brane
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_cli_default_is_private_offline_and_restart_stable(self):
+        from branespace.app.runtime.storage import selection
+        from branespace.app.runtime.storage_setup.profiles import binding_profile
+
         with patch("socket.socket.connect", side_effect=AssertionError("unexpected network")):
             code, output, error = self.run_cli(["init", "--home", str(self.home)])
             self.assertEqual(code, 0, output + error)
-            selected = select_core_storage(self.home)
             identity = read_local_identity(self.home)
             staged, current = read_bindings(self.home)
             self.assertEqual(staged, current)
-            self.assertEqual(current, selected.binding)
-            self.assertEqual(current.provider_id, admitted_provider().provider_id)
+            admitted_provider.cache_clear()
+            self.addCleanup(admitted_provider.cache_clear)
+            with patch.object(selection, "_artifact_digest", wraps=_artifact_digest) as checked:
+                with select_core_storage(self.home) as selected:
+                    self.assertEqual(current, selected.binding)
+                descriptor = binding_profile(self.home, current).provider
+                self.assertEqual(current.provider_id, descriptor.provider_id)
+                self.assertEqual(current.artifact_digest, descriptor.artifact_digest)
+                checked.assert_called_once()
             for filename in (STAGED_FILENAME, CURRENT_FILENAME):
                 self.assertEqual((self.home / "config" / filename).stat().st_mode & 0o777, 0o600)
             self.assertEqual(initialize_selected_core(self.home).applied_count, 0)
             self.assertEqual(read_local_identity(self.home), identity)
             self.assertEqual(select_core_storage(self.home).binding, current)
+            with patch.object(selection, "_artifact_digest", return_value="0" * 64) as changed:
+                with self.assertRaisesRegex(CoreStorageUnavailable, "storage artifact changed"):
+                    selection._selected_provider(current, self.home, fresh=True)
+                admitted_provider.cache_clear()
+                with self.assertRaisesRegex(CoreStorageUnavailable, "storage artifact changed"):
+                    select_core_storage(self.home)
+                self.assertEqual(changed.call_count, 2)
 
     def test_unknown_engines_fail_before_creating_home(self):
         for engine in ("", "mssql", "unknown"):
