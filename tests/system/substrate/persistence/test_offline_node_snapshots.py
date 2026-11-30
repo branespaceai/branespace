@@ -188,42 +188,47 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
 
     def test_cli_create_verify_and_restore_use_the_public_command_spelling(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             home = self._initialize_home(root / "home")
             snapshot = root / "snapshot"
-            restored = root / "restored"
 
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "backup",
-                    "create",
-                    "--home",
-                    str(home),
-                    "--destination",
-                    str(snapshot),
-                    "--confirm-stopped",
-                ]
-            )
-            verify_code, verify_stdout, verify_stderr = self.run_cli(
-                ["backup", "verify", "--snapshot", str(snapshot)]
-            )
-            restore_code, restore_stdout, restore_stderr = self.run_cli(
-                [
-                    "backup",
-                    "restore",
-                    "--snapshot",
-                    str(snapshot),
-                    "--home",
-                    str(restored),
-                ]
-            )
+            def backup(*args):
+                code, output, error = self.run_cli(["backup", *map(str, args)])
+                self.assertEqual(code, 0, error or output)
+                return json.loads(output)
 
-            self.assertEqual((create_code, verify_code, restore_code), (0, 0, 0))
-            self.assertEqual(create_stderr + verify_stderr + restore_stderr, "")
-            self.assertIn("Stopped-node snapshot created", create_stdout)
-            self.assertIn("Stopped-node snapshot verified", verify_stdout)
-            self.assertIn("Stopped-node snapshot restored", restore_stdout)
-            self.assertTrue(database_path(restored).is_file())
+            captured = backup(
+                "create",
+                "--home",
+                home,
+                "--destination",
+                snapshot,
+                "--admission-directory",
+                root / "admission",
+            )
+            self.assertEqual(captured["status"], "retained")
+            verified = backup("verify", "--home", home, "--snapshot", snapshot)
+            self.assertEqual(verified["status"], "verified")
+            self.assertEqual(verified["backup_id"], captured["backup_id"])
+            prepared = backup(
+                "restore",
+                "prepare",
+                "--home",
+                home,
+                "--snapshot",
+                snapshot,
+                "--safety-directory",
+                root / "safety",
+            )
+            intent = ("--home", home, "--intent", prepared["restore_id"])
+            review = backup("restore", "inspect", *intent)
+            self.assertTrue(review["admission_matches"])
+            settled = backup(
+                "restore", "apply", *intent, "--review-digest", review["review_digest"]
+            )
+            self.assertEqual(settled["phase"], "settled")
+            self.assertNotEqual(settled["new_history_id"], captured["history_id"])
+            self.assertTrue(database_path(home).is_file())
 
     def test_rollback_restores_a_pre_upgrade_snapshot_without_down_migrations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

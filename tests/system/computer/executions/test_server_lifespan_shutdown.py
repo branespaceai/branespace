@@ -749,6 +749,9 @@ def _serve_stalled_provider_fixture(
     app_home: str,
     event_path: str,
 ) -> None:
+    from branespace.app.runtime.storage.selection import initialize_selected_core
+
+    initialize_selected_core(Path(app_home))
     lanes = SequentialHttpServerExecutionLanes(
         start_max_workers=1,
         control_max_workers=1,

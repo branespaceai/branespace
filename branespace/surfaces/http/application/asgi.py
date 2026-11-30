@@ -239,33 +239,11 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
                 request.method in {"GET", "HEAD"} and task is not None and task.cancelling()
             ):
                 raise
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "detail": _sensitive_surface_unavailable_detail(
-                        request.url.path,
-                        policy_mutation_dispatched=getattr(
-                            request.state, "capability_policy_mutation_dispatched", False
-                        ),
-                    )
-                },
-                headers={"Cache-Control": "no-store"},
-            )
+            return _unavailable_response(request.scope)
         except Exception:
             if not requires_no_store:
                 raise
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "detail": _sensitive_surface_unavailable_detail(
-                        request.url.path,
-                        policy_mutation_dispatched=getattr(
-                            request.state, "capability_policy_mutation_dispatched", False
-                        ),
-                    )
-                },
-                headers={"Cache-Control": "no-store"},
-            )
+            return _unavailable_response(request.scope)
         if requires_no_store:
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -361,13 +339,34 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
         ),
     )
     # Retain the finalizer with its admitted request after caller cancellation.
-    bind_http_update_admission(app, update_admission)
+    bind_http_update_admission(app, update_admission, cancelled_response=_cancelled_write_response)
     # Diagnostics observe caller cancellation without owning effects or cleanup.
     app.add_middleware(
         HttpShutdownDiagnosticsMiddleware,
         request_drain_signal=services.request_drain_signal,
     )
     return app
+
+
+def _unavailable_response(scope):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": _sensitive_surface_unavailable_detail(
+                scope["path"],
+                policy_mutation_dispatched=scope.get("state", {}).get(
+                    "capability_policy_mutation_dispatched", False
+                ),
+            )
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _cancelled_write_response(scope):
+    if scope["method"] in {"GET", "HEAD", "OPTIONS"} or not _requires_no_store(scope["path"]):
+        return None
+    return _unavailable_response(scope)
 
 
 def _requires_no_store(path: str) -> bool:

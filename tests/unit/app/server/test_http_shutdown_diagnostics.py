@@ -459,6 +459,62 @@ class HttpUpdateAdmissionTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(request, 1)
         self.assertTrue(self.gate.seal_for_update(hold))
 
+    async def test_cancelled_caller_replies_once_while_its_admitted_handler_finishes(self):
+        from branespace.surfaces.http.application.asgi import _cancelled_write_response
+        from branespace.surfaces.http.application.update_admission import _UpdateRoute
+
+        async def exercise(method, started, expected):
+            entered, release = asyncio.Event(), asyncio.Event()
+            messages, calls = [], []
+            scope = {
+                "type": "http",
+                "method": method,
+                "path": "/api/v1/agent-runs/sequential/start",
+            }
+
+            async def send(message):
+                messages.append(message)
+
+            async def handler(scope, receive, send):
+                calls.append(scope["method"])
+                header = {"type": "http.response.start", "status": 200, "headers": []}
+                if started:
+                    await send(header)
+                entered.set()
+                await release.wait()
+                if not started:
+                    await send(header)
+                await send({"type": "http.response.body", "body": b"late handler response"})
+
+            route = _UpdateRoute(handler, self.gate, "new_work", _cancelled_write_response)
+            caller = asyncio.create_task(route(scope, None, send))
+            await asyncio.wait_for(entered.wait(), 1)
+            owner = next(iter(self.gate._tasks.values()))
+            caller.cancel()
+            try:
+                if expected == [503]:
+                    await caller
+                else:
+                    with self.assertRaises(asyncio.CancelledError):
+                        await caller
+                self.assertFalse(owner.done())
+            finally:
+                release.set()
+                await asyncio.wait_for(owner, 1)
+            self.assertEqual(calls, [method])
+            self.assertEqual([m["status"] for m in messages if "status" in m], expected)
+            self.assertFalse(any(m.get("body") == b"late handler response" for m in messages))
+            if expected == [503]:
+                self.assertIn((b"cache-control", b"no-store"), messages[0]["headers"])
+
+        for method, started, expected in (
+            ("POST", False, [503]),
+            ("POST", True, [200]),
+            ("GET", False, []),
+        ):
+            with self.subTest(method=method, response_started=started):
+                await exercise(method, started, expected)
+
     async def test_caller_cancellation_retains_actual_mutation_through_completion(self):
         errors = []
         loop = asyncio.get_running_loop()

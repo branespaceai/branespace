@@ -124,8 +124,9 @@ class HttpUpdateAdmission:
 
 
 class _UpdateRoute:
-    def __init__(self, app, admission, role):
+    def __init__(self, app, admission, role, cancelled_response=None):
         self._app, self._admission, self._role = app, admission, role
+        self._cancelled_response = cancelled_response
 
     async def __call__(self, scope, receive, send):
         role = self._role or (
@@ -147,26 +148,46 @@ class _UpdateRoute:
         if token is None:
             await self._app(scope, receive, send)
             return
+        attached = True
+        started = False
+
+        async def send_to_caller(message):
+            nonlocal started
+            if attached:
+                if message["type"] == "http.response.start":
+                    started = True
+                await send(message)
+
         context = _CURRENT_REQUEST.set((self._admission, token))
         try:
-            task = asyncio.create_task(self._app(scope, receive, send))
+            task = asyncio.create_task(self._app(scope, receive, send_to_caller))
         except BaseException:
             self._admission._completed(token)
             raise
         finally:
             _CURRENT_REQUEST.reset(context)
         self._admission._retain(token, task)
-        # wait() leaves the owned task running when the caller is cancelled.
-        # Unlike shield(), it does not log a detached handler's private exception.
-        await asyncio.wait((task,))
+        # Handler and finalizer keep their original custody after the HTTP caller leaves.
+        try:
+            await asyncio.wait((task,))
+        except asyncio.CancelledError:
+            attached = False
+            if started or self._cancelled_response is None:
+                raise
+            response = self._cancelled_response(scope)
+            if response is None:
+                raise
+            await response(scope, receive, send)
+            return
         task.result()
 
 
 class HttpUpdateAdmissionMiddleware:
     """Retain response middleware and finalizers inside the owned HTTP task."""
 
-    def __init__(self, app, *, admission, routes):
+    def __init__(self, app, *, admission, routes, cancelled_response=None):
         self._app, self._admission, self._routes = app, admission, routes
+        self._cancelled_response = cancelled_response
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -180,10 +201,12 @@ class HttpUpdateAdmissionMiddleware:
                     getattr(route.endpoint, _ROLE, None) if isinstance(route, Route) else "new_work"
                 )
                 break
-        await _UpdateRoute(self._app, self._admission, role)(scope, receive, send)
+        await _UpdateRoute(self._app, self._admission, role, self._cancelled_response)(
+            scope, receive, send
+        )
 
 
-def bind_http_update_admission(app, admission):
+def bind_http_update_admission(app, admission, *, cancelled_response=None):
     """Classify host routes and own their response stack; no client-selected role."""
     for route in app.routes:
         if not isinstance(route, Route):
@@ -193,5 +216,10 @@ def bind_http_update_admission(app, admission):
             raise ValueError("HTTP update route role is invalid.")
         if role == "observation" and not route.methods <= {"GET", "HEAD"}:
             raise ValueError("An update observation must be a read-only route.")
-    app.add_middleware(HttpUpdateAdmissionMiddleware, admission=admission, routes=app.routes)
+    app.add_middleware(
+        HttpUpdateAdmissionMiddleware,
+        admission=admission,
+        routes=app.routes,
+        cancelled_response=cancelled_response,
+    )
     app.state.http_update_admission = admission
