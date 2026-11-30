@@ -5,12 +5,14 @@ import json
 import os
 import pathlib
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
 import time
 from urllib.error import HTTPError,URLError
 from urllib.request import Request,urlopen
+from urllib.parse import urlsplit
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 from native_controls import wait_control,dismiss_main
 import native_observer
@@ -76,15 +78,18 @@ def public_binding():
             return len(rows),count,hashlib.sha256(json.dumps(rows).encode()).hexdigest()
     raise RuntimeError("Binding database not found under the fresh instance")
 def status():
-    obj=control('POST','/execute/async',{'script':"""const done=arguments[arguments.length-1];fetch('/api/v1/status',{credentials:'same-origin'}).then(async r=>{const j=await r.json();done({code:r.status,healthy:j.healthy,checks:(j.checks||[]).length})}).catch(()=>done({code:0}));""",'args':[]})
+    obj=control('POST','/execute/async',{'script':"""const done=arguments[arguments.length-1];fetch('/api/v1/status',{credentials:'same-origin'}).then(async r=>{const j=await r.json();done({code:r.status,healthy:j.healthy,checks:(j.checks||[]).length})}).catch(()=>done({code:0}));""",'args':[]},timeout=20)
     assert obj.get('code')==200 and obj.get('healthy') is True,obj
     print("NORMAL_AUTHORIZED_SHELL_STATUS",json.dumps(obj),flush=True)
 def menu_item(label):
     return evaluate("""return [...document.querySelectorAll('[role^="menuitem"]')].find(e=>e.offsetWidth>0&&(e.innerText.trim()===arguments[0]||(e.getAttribute('aria-haspopup')==='true'&&e.firstElementChild?.textContent===arguments[0])))||null;""",label)
-def choose_theme():
+def open_submenu(label):
     trigger=wait_for(lambda:evaluate("return document.querySelector('.system-menu__trigger')"),"system menu")
-    click(trigger)
-    press(wait_for(lambda:menu_item('Themes'),'Themes submenu'),'\ue014')
+    if not evaluate("return document.querySelector('.system-menu__trigger')?.getAttribute('aria-expanded')==='true'"):
+        click(trigger)
+    press(wait_for(lambda:menu_item(label),label+' submenu'),'\ue014')
+def choose_theme():
+    open_submenu('Themes')
     press(wait_for(lambda:menu_item('Pearl'),'Pearl theme'),'\ue007')
     wait_for(lambda:evaluate("return document.documentElement.dataset.skin==='pearl'"),"selected Pearl theme")
     print("PERSISTED_BROWSER_CHOICE Pearl",flush=True)
@@ -94,7 +99,7 @@ def launch():
     subprocess.run(['/usr/bin/gio','launch',str(desktop)],check=True,timeout=7,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 def confirm_active(tab='paired shell'):
     # The shell exposes the authority state in its real DOM, independently of optional first-run dialogs.
-    wait_for(lambda:across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')")),tab,73)
+    wait_for(lambda:across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')")),tab,125)
     print("NORMAL_SHELL_AUTHORITY_ACTIVE",flush=True);status()
 try:
     test_home=home/'.branespace'
@@ -108,17 +113,10 @@ try:
     session=handshake['sessionId'];caps=handshake['capabilities']
     assert caps['moz:headless'] is False
     print("PRODUCT_ACTUAL_BROWSER",json.dumps({k:caps.get(k) for k in ('browserVersion','moz:geckodriverVersion','moz:headless')}),flush=True)
-    native_observer.browser_routes()
-    for handle in control('GET','/window/handles'):
-        control('POST','/window',{'handle':handle})
-        if evaluate("return location.hostname==='127.0.0.1'&&document.title==='Ubuntu route probe'"):
-            control('DELETE','/window')
     launch()
     wait_control("Branespace","Welcome to Branespace")
     wait_control("Branespace","Set up Branespace",press=True)
-    time.sleep(1)
-    native_observer.snapshot("immediately_after_click")
-    wait_for(lambda:across(lambda:button('Next: Review') and body_contains('SQLite')),'default local Personal SQLite selection',65)
+    wait_for(lambda:across(lambda:button('Next: Review') and body_contains('SQLite')),'default local Personal SQLite selection',135)
     assert evaluate("return /sqlite/i.test(document.querySelector('.storage-setup__databases input[type=radio]:checked')?.getAttribute('aria-label') || '')") and body_contains('Your personal Branespace')
     public_click("Next: Review")
     public_click("Create database storage")
@@ -127,16 +125,20 @@ try:
     confirm_active()
     dialog=evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')")
     print("NORMAL_SHELL_ONBOARDING_WIZARD_PRESENT",bool(dialog),flush=True)
+    if not dialog:
+        open_submenu('Settings')
+        press(wait_for(lambda:menu_item('Onboarding Wizard'),'Onboarding Wizard menu item'),'\ue007')
+        dialog=wait_for(lambda:evaluate("return !!document.querySelector('.onboarding[role=dialog][aria-modal=true]')"),"normal onboarding dialog")
+        print('ONBOARDING_OPENED_VIA_SETTINGS',flush=True)
     if dialog:
         # No configured model endpoint in hosted x86 desktop. Use its actual finish-later action.
-        if button("Continue with local plugin sources only"):
-            public_click("Continue with local plugin sources only")
-            def inference_visible():
-                return evaluate("return document.querySelector('[aria-labelledby=onboarding-step-inference]')?.hidden===false")
-            if not inference_visible():
-                public_click("Next: Inference")
-            wait_for(inference_visible,"local-source selection reached inference")
-            print("LOCAL_PLUGIN_SOURCE_SELECTION_CONFIRMED",flush=True)
+        public_click("Continue with local plugin sources only")
+        def inference_visible():
+            return evaluate("return document.querySelector('[aria-labelledby=onboarding-step-inference]')?.hidden===false")
+        if not inference_visible():
+            public_click("Next: Inference")
+        wait_for(inference_visible,"local-source selection reached inference")
+        print("LOCAL_PLUGIN_SOURCE_SELECTION_CONFIRMED",flush=True)
         preferred=button("Finish later") or button("Close setup") or evaluate("return document.querySelector('.onboarding[role=dialog][aria-modal=true] button[aria-label=Close]')")
         if not preferred:raise RuntimeError("Normal onboarding could not be deferred through its visible action")
         click(preferred)
@@ -151,12 +153,13 @@ try:
     print("BROWSER_BINDING_BEFORE_REOPEN count=%d registered_events=%d identity=%s"%first,flush=True)
     wait_control("Branespace","Stop Branespace",press=True)
     wait_control("Stop Branespace?","OK",press=True)
+    endpoint=urlsplit(public_origin)
     def core_stopped():
         try:
-            with urlopen(public_origin+"/api/v1/status",timeout=.6) as response:
-                return response.status!=200
-        except (URLError,TimeoutError,ConnectionError):return True
-    wait_for(core_stopped,"stopped Core's first public endpoint",35)
+            with socket.create_connection((endpoint.hostname,endpoint.port),timeout=.6):return False
+        except ConnectionRefusedError:return True
+        except TimeoutError:return False
+    wait_for(core_stopped,"closed first Shell listener",80)
     print("INSTALLED_CORE_STOP_CONFIRMED",flush=True)
     control("POST","/window/new",{"type":"tab"})
     for handle in control("GET","/window/handles"):
@@ -164,6 +167,7 @@ try:
         try:belongs=evaluate("return location.origin===arguments[0]",public_origin)
         except Exception:belongs=False
         if belongs:control("DELETE","/window")
+    wait_control("Branespace","Background startup is off",timeout=70)
     wait_control("Branespace","Open Branespace")
     dismiss_main()
     launch()

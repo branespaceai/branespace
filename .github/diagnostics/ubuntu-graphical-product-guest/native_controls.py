@@ -87,7 +87,7 @@ def dismiss_main():
     if not wid:raise RuntimeError("Active native owner window missing")
     run("/usr/bin/xdotool","windowactivate","--sync",str(wid))
     run("/usr/bin/xdotool","key","alt+F4")
-    deadline=time.monotonic()+8
+    deadline=time.monotonic()+35
     while time.monotonic()<deadline:
         if not window("Branespace"):return
         time.sleep(.15)

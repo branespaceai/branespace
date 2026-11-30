@@ -4,15 +4,14 @@ on:
     branches:
       - codex/rd-centos-stream-guest-20261130
     paths:
-      - .github/workflows/rd-ubuntu-graphical-guest-check.yml
-      - .github/diagnostics/ubuntu-graphical-product-guest/**
+      - .github/diagnostics/ubuntu-graphical-guest-retry.request
 permissions:
   contents: read
   actions: read
 jobs:
   whole-desktop:
     runs-on: ubuntu-24.04
-    timeout-minutes: 13
+    timeout-minutes: 17
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:

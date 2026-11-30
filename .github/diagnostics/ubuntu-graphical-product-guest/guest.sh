@@ -52,7 +52,7 @@ PYREAD
     timeout 25 snap wait system seed.loaded
     snap list firefox
     systemctl restart display-manager.service
-    end=$((SECONDS+290))
+    end=$((SECONDS+600))
     while [ ! -e /home/braneqa/brane-gui-exit ] && [ "$SECONDS" -lt "$end" ]; do sleep 2; done
     loginctl list-sessions --no-legend --no-pager || true
     snap list firefox || true

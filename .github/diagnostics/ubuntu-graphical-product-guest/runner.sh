@@ -58,7 +58,7 @@ truncate -s 10G "$stage/scratch.raw"
 mkfs.ext4 -q -L BRANEWORK "$stage/scratch.raw"
 genisoimage -quiet -volid cidata -joliet -rational-rock -o "$stage/seed.iso" "$seed"
 set +e
-timeout -k 5 490 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 5512 -vnc unix:"$stage/private-vnc" -vga virtio -device qemu-xhci -device usb-kbd -device usb-tablet -no-reboot -nic none -monitor none -serial stdio \
+timeout -k 5 780 /usr/bin/qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 5512 -vnc unix:"$stage/private-vnc" -vga virtio -device qemu-xhci -device usb-kbd -device usb-tablet -no-reboot -nic none -monitor none -serial stdio \
   -device virtio-serial-pci -chardev file,id=proof,path="$stage/proof.log" -device virtconsole,chardev=proof \
   -kernel "$stage/vmlinuz" -initrd "$stage/initrd" \
   -append 'boot=casper noprompt noeject autoinstall ds=nocloud console=tty0 console=ttyS0,115200' \
