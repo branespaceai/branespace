@@ -33,6 +33,13 @@ selects an already acquired directory containing `payload.json`, `payload.cat`,
 inputs through the same path used for downloads. This is the integration point
 for offline preparation and the Chocolatey recipe.
 
+On a first installation, both PowerShell and Chocolatey check the Windows system
+directory for `MSVCP140.dll`, which the packaged vector index uses. If it is
+missing, install or repair the [Microsoft Visual C++ v14 Redistributable for
+x64](https://aka.ms/vc14/vc_redist.x64.exe), then rerun the original command.
+The check runs locally before Branespace acquires its payload. For an offline PC,
+transfer Microsoft's installer separately.
+
 HTTPS acquisition streams bounded chunks into a fresh protected Program Files
 workspace. Redirects, incomplete or oversized inputs fail before installer
 execution. The bootstrap sends no application credentials or cookies. It verifies

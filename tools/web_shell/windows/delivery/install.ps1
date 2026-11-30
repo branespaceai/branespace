@@ -37,6 +37,17 @@ if ($ApplicationDirectory -cne [IO.Path]::GetFullPath($ApplicationDirectory) -or
     $ApplicationDirectory -match '["\r\n]' -or $ApplicationDirectory.EndsWith('\')) {
     throw 'Choose an absolute application directory without a trailing separator.'
 }
+if ($Action -eq 'Install' -and -not [IO.Directory]::Exists($ApplicationDirectory)) {
+    # The packaged vector index imports this system DLL. Check the host without
+    # loading code into the administrator's PowerShell process.
+    $cppRuntime=[IO.Path]::Combine([Environment]::SystemDirectory,'msvcp140.dll')
+    if (-not [IO.File]::Exists($cppRuntime)) {
+        throw ('Branespace needs the Microsoft Visual C++ v14 Redistributable (x64). ' +
+            'Windows is missing MSVCP140.dll. Download https://aka.ms/vc14/vc_redist.x64.exe ' +
+            'from Microsoft, run it, and choose Install or Repair. Then rerun this Branespace installation. ' +
+            'For an offline PC, transfer the Microsoft installer from another computer.')
+    }
+}
 if ($PayloadDirectory) {$PayloadDirectory=[IO.Path]::GetFullPath($PayloadDirectory)}
 $staging=$null;$verified=$null;$process=$null;$client=$null;$handler=$null
 $nativeCompleted=$false;$workspace=''

@@ -102,6 +102,67 @@ function Get-BranespaceVerifiedPayload {
         self.assertNotIn("# RELEASE_PINS", script)
         self.assertNotIn("$PSScriptRoot", script)
 
+    def test_first_install_guides_missing_cpp_runtime_before_creating_a_workspace(self):
+        script = render_installer(**self.selection)
+        start = script.index("if ($Action -eq 'Install' -and")
+        end = script.index("if ($PayloadDirectory)", start)
+        check = script[start:end]
+        system_directory = "[Environment]::SystemDirectory"
+        self.assertIn(f"[IO.Path]::Combine({system_directory},'msvcp140.dll')", check)
+        self.assertLess(end, script.index("$staging=[Branespace.BootstrapStaging]::new()"))
+        self.assertNotIn("$env:", check)
+
+        powershell = (
+            os.environ.get("BRANESPACE_TEST_POWERSHELL")
+            or shutil.which("powershell.exe")
+            or shutil.which("pwsh")
+        )
+        if not powershell:
+            self.skipTest("PowerShell required to execute the installer prerequisite")
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "system").mkdir()
+        (root / "installed").mkdir()
+        # A loose DLL in the working directory cannot satisfy a system prerequisite.
+        (root / "msvcp140.dll").touch()
+        probe = root / "prerequisite.ps1"
+        probe.write_text(
+            "Set-StrictMode -Version Latest\n$ErrorActionPreference='Stop'\n"
+            "$systemDirectory=Join-Path $PSScriptRoot 'system'\n"
+            "function Check([string]$Action,[string]$ApplicationDirectory) {\n"
+            + check.replace(system_directory, "$systemDirectory")
+            + """}
+$fresh=Join-Path $PSScriptRoot 'new'
+try {Check 'Install' $fresh; throw 'Missing prerequisite incorrectly accepted.'} catch {
+    if ($_.Exception.Message -notlike '*MSVCP140.dll*' -or
+        -not $_.Exception.Message.Contains('https://aka.ms/vc14/vc_redist.x64.exe')) {throw}
+}
+Check 'Repair' $fresh
+Check 'Uninstall' $fresh
+Check 'Install' (Join-Path $PSScriptRoot 'installed')
+[IO.File]::WriteAllBytes((Join-Path $systemDirectory 'msvcp140.dll'),[byte[]]::new(0))
+Check 'Install' $fresh
+'PREREQUISITE_CHECKED'
+"""
+        )
+        result = subprocess.run(
+            [
+                powershell,
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(probe),
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(result.stdout.strip(), "PREREQUISITE_CHECKED")
+
     def test_untrusted_url_components_cannot_become_powershell_or_another_protocol(self):
         for url in (
             "http://downloads.example.test/release",

@@ -47,7 +47,7 @@ curl -fsSLo install.sh https://branespace.ai/install.sh
 sudo bash install.sh --version 0.1.0
 ```
 
-On Windows, open an administrator PowerShell window.
+On Windows, open an administrator PowerShell window. If the installer reports a missing `MSVCP140.dll`, install the [Microsoft Visual C++ v14 Redistributable for x64](https://aka.ms/vc14/vc_redist.x64.exe), then rerun the same PowerShell or Chocolatey command. For an offline PC, download the Microsoft installer on another computer and transfer it first.
 
 ```powershell
 Invoke-WebRequest https://branespace.ai/install.ps1 -OutFile install.ps1
