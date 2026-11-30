@@ -1,7 +1,7 @@
 """Read a proposal rejection ledger and its owning Run in one bounded statement."""
 
 from functools import lru_cache
-from importlib import import_module
+from sys import modules
 
 from branespace.data_layer.common.agent_custody.currentness.parents import _FIELDS, _read
 from branespace.data_layer.common.agent_custody.graph_sets.rowsets import event_decoder
@@ -102,7 +102,7 @@ def read_rejection_ledger(store, run_id, *, dialect, readers):
     def fields(row, owner, names):
         return {key: row[f"{owner}_{key}"] for key in names}
 
-    runtime = import_module(type(store._runtime).__module__)
+    runtime = modules[readers[1][0].__module__]
     run = getattr(runtime, "run_from_row" if dialect == "sqlite" else "_run")(
         fields(rows[0], "run", _FIELDS["run"])
     )

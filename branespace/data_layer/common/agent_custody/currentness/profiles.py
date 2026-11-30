@@ -6,6 +6,7 @@ unrequested later records cannot change a page's validation behavior.
 """
 
 from importlib import import_module
+from sys import modules
 
 from branespace.data_layer.common.transactions.query_parts import statement
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -203,8 +204,8 @@ def model_preset_visit(store, preset_id, dialect):
         preset_id = validate_preset_id(preset_id)
     except AgentRunCompositionPresetValidationError:
         return None
-    module = import_module(type(store).__module__)
-    readers = getattr(module, "_MODEL_PRESET_READERS", None)
+    module = modules.get(type(store).__module__)
+    readers = vars(module).get("_MODEL_PRESET_READERS") if module is not None else None
     if (
         readers is None
         or getattr(store.get, "__func__", None) is not readers[0]

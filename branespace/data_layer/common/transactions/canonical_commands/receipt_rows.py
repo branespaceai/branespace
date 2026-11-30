@@ -51,7 +51,7 @@ _FIELDS = (
 
 def native_registry(session, store, dialect):
     path, name = _NATIVE[dialect]
-    module = import_module("branespace.data_layer." + path)
+    module = import_module(f"branespace.data_layer.{path}")
     if (
         type(store) is getattr(module, name)
         and session.idempotency is store

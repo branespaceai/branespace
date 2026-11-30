@@ -24,12 +24,11 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 class RoutingContextReads:
     def __init__(self, dialect):
-        root = f"branespace.data_layer.{dialect}.agents."
         profile_path = {"sqlite": "routing_presets.store", "postgresql": "profiles.presets"}.get(
             dialect, "profiles.routing"
         )
-        attempts = import_module(root + "routing.attempts")
-        profile = import_module(root + profile_path)
+        attempts = import_module(f"branespace.data_layer.{dialect}.agents.routing.attempts")
+        profile = import_module(f"branespace.data_layer.{dialect}.agents.{profile_path}")
         prefix = {
             "sqlite": "SQLite",
             "postgresql": "PostgreSQL",

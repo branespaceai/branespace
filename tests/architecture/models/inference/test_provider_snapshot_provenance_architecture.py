@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import stat
 import tomllib
@@ -114,8 +115,17 @@ class ProviderSnapshotProvenanceArchitectureTests(unittest.TestCase):
             fixture = json.loads(record.read_bytes())["fixture"]
             declared.update(f"{fixture['root']}/{item['path']}" for item in fixture["files"])
         ignores = ruff["lint"]["per-file-ignores"]
-        self.assertTrue(set(ignores) | set(ruff["format"]["exclude"]) <= declared)
+        self.assertLessEqual(set(ignores), declared)
         self.assertTrue(all(set(rules) <= {"I001", "E501"} for rules in ignores.values()))
+        # The independent MCP interoperability fixture also preserves exact upstream bytes.
+        mcp = Path("tests/fixtures/plugin_catalog/connections/provider.mcp/branespace_mcp_http.py")
+        receipt = json.loads((PROJECT_ROOT / mcp.parent / "SOURCE.json").read_bytes())
+        self.assertEqual(receipt["repository"], "provider.mcp")
+        self.assertEqual(
+            [entry["sha256"] for entry in receipt["files"] if entry["path"] == mcp.name],
+            [hashlib.sha256((PROJECT_ROOT / mcp).read_bytes()).hexdigest()],
+        )
+        self.assertLessEqual(set(ruff["format"]["exclude"]), declared | {mcp.as_posix()})
 
     def test_receipt_directory_can_contain_only_the_two_closed_sidecars(self) -> None:
         root = PROJECT_ROOT / provenance.PROVENANCE_RELATIVE_ROOT

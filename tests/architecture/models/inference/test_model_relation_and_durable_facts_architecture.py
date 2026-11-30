@@ -343,6 +343,17 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         # Keep unrelated methods in those repositories outside this exception.
         readers = {
             Path("data_layer/common/agent_custody/currentness/receipt_parts.py"): None,
+            # ADR-079/095/123/175 place model intent, terminal and Context-use
+            # facts in their existing canonical command. No direct model DML.
+            Path("data_layer/common/agent_custody/model_start/events.py"): "start_events",
+            Path(
+                "data_layer/common/agent_custody/context_journal/generation_use.py"
+            ): "append_context_model_use",
+            Path("data_layer/common/agent_custody/terminal/model_settlement.py"): (
+                "_model_participants",
+                "_write",
+                "append_single_model_start",
+            ),
             # The fixed command writes canonical events through RuntimeService;
             # it must not introduce model tables or direct mutating model SQL.
             Path("data_layer/common/agent_custody/model_start/command.py"): None,
@@ -365,18 +376,20 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         if relative_path not in readers:
             return [str(relative_path)]
         tree = ast.parse(source) if tree is None else tree
-        reader_name = readers[relative_path]
-        reader = tree
-        if reader_name is not None:
+        reader_names = readers[relative_path]
+        selected = [tree]
+        if reader_names is not None:
+            if isinstance(reader_names, str):
+                reader_names = (reader_names,)
             matches = [
                 node
                 for node in ast.walk(tree)
-                if isinstance(node, ast.FunctionDef) and node.name == reader_name
+                if isinstance(node, ast.FunctionDef) and node.name in reader_names
             ]
-            if len(matches) != 1:
-                return [f"{relative_path}: expected one bounded statistics reader"]
-            reader = matches[0]
-        reader_nodes = {id(node) for node in ast.walk(reader)}
+            if sorted(node.name for node in matches) != sorted(reader_names):
+                return [f"{relative_path}: expected the named model fact owners"]
+            selected = matches
+        reader_nodes = {id(node) for owner in selected for node in ast.walk(owner)}
         findings = []
         for node in ast.walk(tree):
             if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
@@ -408,6 +421,20 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
 
     def test_model_fact_guard_rejects_new_tables_and_mutating_readers(self) -> None:
         cases = (
+            (
+                "data_layer/common/agent_custody/model_start/events.py",
+                "def start_events():\n    return 'INSERT INTO model_invocations VALUES (1)'",
+            ),
+            (
+                "data_layer/common/agent_custody/context_journal/generation_use.py",
+                "def append_context_model_use():\n    return 'kernel.model.invocation.started'\n"
+                "def extra():\n    return 'SELECT * FROM model_invocations'",
+            ),
+            (
+                "data_layer/common/agent_custody/terminal/model_settlement.py",
+                "def _model_participants(): pass\ndef _write(): pass\n"
+                "def append_single_model_start():\n    return 'DELETE FROM model_invocations'",
+            ),
             (
                 "data_layer/common/agent_custody/model_start/command.py",
                 "sql = 'INSERT INTO model_invocations VALUES (1)'",

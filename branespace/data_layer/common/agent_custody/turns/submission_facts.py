@@ -94,15 +94,7 @@ class SubmissionAdapter:
         if dialect in ("mysql", "oracle", "sqlserver"):
             # Relation projection resolves this fixed native module dynamically.
             dependencies.add(import_module(f"branespace.data_layer.{dialect}.database.statements"))
-        dependencies.update(
-            import_module(path)
-            for path in (
-                "branespace.data_layer.common.agent_custody.turns.submission",
-                "branespace.data_layer.common.agent_custody.turns.submission",
-                "branespace.data_layer.common.transactions.canonical_commands",
-                "branespace.data_layer.common.agent_custody.turns.personal_reads",
-            )
-        )
+        dependencies.update((submission, canonical_commands, personal_read_module))
         object.__setattr__(
             self,
             "functions",

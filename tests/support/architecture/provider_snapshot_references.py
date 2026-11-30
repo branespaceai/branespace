@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -49,6 +50,42 @@ _FORBIDDEN_SOURCE_TOKENS = (
 )
 
 
+def _reviewed_layout_filename(path: Path, source: str, token: str) -> bool:
+    """Only the fixed filename in the approved fixture layout is inert metadata."""
+    if (
+        token != "branespace_openai_http_transport.py"
+        or path != (PROJECT_ROOT / "tools/repository/layout_conventions.py").resolve()
+        or source.count(token) != 1
+    ):
+        return False
+    for node in ast.parse(source).body:
+        match node:
+            case ast.AnnAssign(
+                target=ast.Name(id="DIRECTORY_CONVENTIONS"),
+                value=ast.Dict(keys=keys, values=entries),
+            ):
+                for key, entry in zip(keys, entries, strict=True):
+                    match key, entry:
+                        case ast.Constant(
+                            value="tests/fixtures/plugin_catalog/provider.openai"
+                        ), ast.Call(func=ast.Name(id="DirectoryConvention"), keywords=fields):
+                            for field in fields:
+                                match field:
+                                    case ast.keyword(
+                                        arg="allowed_files",
+                                        value=ast.Call(
+                                            func=ast.Name(id="frozenset"),
+                                            args=[ast.Set(elts=names)],
+                                            keywords=[],
+                                        ),
+                                    ):
+                                        return any(
+                                            isinstance(n, ast.Constant) and n.value == token
+                                            for n in names
+                                        )
+    return False
+
+
 def provider_private_reference_offenders(
     paths: Iterable[Path] | None = None,
 ) -> tuple[str, ...]:
@@ -70,7 +107,7 @@ def provider_private_reference_offenders(
                     f"{reference.module_name} on line {reference.lineno}"
                 )
         for token in _FORBIDDEN_SOURCE_TOKENS:
-            if token in source:
+            if token in source and not _reviewed_layout_filename(path, source, token):
                 offenders.append(f"{display} references private provider token {token}")
     return tuple(sorted(set(offenders)))
 

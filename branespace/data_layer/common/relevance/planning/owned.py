@@ -18,7 +18,7 @@ def planning_reader_implementations(dialect):
         "postgresql": ("PostgreSQL", "postgresql.agents.composition.session"),
         "oracle": ("Oracle", "oracle.agents.composition.session"),
     }[dialect]
-    namespace = vars(import_module("branespace.data_layer." + module))
+    namespace = vars(import_module(f"branespace.data_layer.{module}"))
     classes = tuple(
         namespace[prefix + suffix]
         for suffix in (
