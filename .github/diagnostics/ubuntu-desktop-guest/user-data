@@ -1,0 +1,7 @@
+#cloud-config
+autoinstall:
+  version: 1
+  early-commands:
+    - [sh, -c, "mkdir -p /mnt/braneq; mountpoint -q /mnt/braneq || mount -o ro LABEL=cidata /mnt/braneq; bash /mnt/braneq/guest.sh"]
+runcmd:
+  - [sh, -c, "mkdir -p /mnt/braneq; mountpoint -q /mnt/braneq || mount -o ro LABEL=cidata /mnt/braneq; bash /mnt/braneq/guest.sh"]
