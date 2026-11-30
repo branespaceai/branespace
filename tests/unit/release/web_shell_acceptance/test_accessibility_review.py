@@ -105,19 +105,32 @@ class SignedAccessibilityReviewTests(unittest.TestCase):
         self.assertEqual(validated.reviewer_key_fingerprint, self._anchor.fingerprint)
         self.assertNotIn("session-ordinary", raw.decode("utf-8"))
 
-    def test_repository_trust_anchor_remains_deliberately_unassigned(self) -> None:
-        with self.assertRaisesRegex(WebShellAcceptanceError, "unassigned"):
-            repository_accessibility_reviewer_trust_anchor()
-
+    def test_repository_pin_accepts_only_the_selected_release_reviewer(self) -> None:
+        anchor = repository_accessibility_reviewer_trust_anchor()
+        self.assertEqual(anchor.principal, "ivansivak86")
+        self.assertEqual(
+            anchor.fingerprint,
+            "sha256:866eba2e68f9032c8b061768cfeb48ff9fd81efb391eb1c7499a082181337732",
+        )
         coordinates = _coordinates()
         raw, signature = self._signed(_review(coordinates, anchor=self._anchor))
-        with self.assertRaisesRegex(WebShellAcceptanceError, "unassigned"):
+        with self.assertRaisesRegex(WebShellAcceptanceError, "signature binding is invalid"):
             validate_signed_accessibility_owner_review_bytes(
                 raw,
                 signature,
                 expected_coordinates=coordinates,
                 now=_NOW,
             )
+        for field in ("REPOSITORY_REVIEWER_PRINCIPAL", "REPOSITORY_REVIEWER_ED25519_PUBLIC_KEY"):
+            with (
+                self.subTest(field=field),
+                patch(
+                    f"tools.web_shell.accessibility.web_shell_accessibility_review.{field}",
+                    "UNASSIGNED",
+                ),
+                self.assertRaisesRegex(WebShellAcceptanceError, "unassigned"),
+            ):
+                repository_accessibility_reviewer_trust_anchor()
 
     def test_repository_review_and_signature_templates_are_canonical_non_evidence(self) -> None:
         templates = _REPOSITORY_ROOT / "docs/release/web-shell"

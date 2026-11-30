@@ -61,10 +61,11 @@ ACCESSIBILITY_COORDINATE_FIELDS = (
     "safari_info_plist_sha256",
 )
 
-# The release owner must replace both values with the independently selected
-# reviewer's exact trust anchor. A placeholder can never satisfy validation.
-REPOSITORY_REVIEWER_PRINCIPAL = "UNASSIGNED"
-REPOSITORY_REVIEWER_ED25519_PUBLIC_KEY = "UNASSIGNED"
+# The release owner selected this reviewer and one-purpose public key for 0.1.0.
+REPOSITORY_REVIEWER_PRINCIPAL = "ivansivak86"
+REPOSITORY_REVIEWER_ED25519_PUBLIC_KEY = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMM9H+53gnE6UnL+gCITBS2prrRGKKdrBmU3/H6q9vuK"
+)
 
 CHECK_IDS = (
     "keyboard_primary_transcript",
