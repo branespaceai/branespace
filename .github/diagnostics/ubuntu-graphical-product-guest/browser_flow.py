@@ -15,7 +15,7 @@ from urllib.request import Request,urlopen
 from urllib.parse import urlsplit
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
 from native_controls import wait_control,dismiss_main,window
-import native_observer
+import native_observer,native_controls,installed_cli_probe
 import process_observer
 home=pathlib.Path.home()
 assert os.getuid()>0 and os.environ.get("XDG_SESSION_TYPE")=="x11"
@@ -76,6 +76,7 @@ def public_binding():
             rows=con.execute("SELECT installation_id,binding_id,registered_event_id,lifecycle_state FROM local_shell_browser_bindings ORDER BY binding_id").fetchall()
             count=con.execute("SELECT count(*) FROM events WHERE event_type=?",("kernel.local_shell_browser_binding.registered.v1",)).fetchone()[0]
             assert len(rows)==1 and count==1 and rows[0][-1]=='active',(len(rows),count)
+            assert con.execute('SELECT COUNT(*) FROM events WHERE id=? AND event_type=?',(rows[0][2], 'kernel.local_shell_browser_binding.registered.v1')).fetchone()[0]==1
             return len(rows),count,hashlib.sha256(json.dumps(rows).encode()).hexdigest()
     raise RuntimeError("Binding database not found under the fresh instance")
 def status():
@@ -99,10 +100,10 @@ def launch():
     assert desktop.is_file() and desktop.stat().st_uid==0
     launched=subprocess.run(['/usr/bin/gio','launch',str(desktop)],check=True,timeout=7,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     print('GIO_DESKTOP_LAUNCH_EXIT',launched.returncode,flush=True)
-def confirm_active(tab='paired shell'):
+def confirm_active(tab='paired shell',observe_error=True):
     # The shell exposes the authority state in its real DOM, independently of optional first-run dialogs.
     def paired():
-        if window('Branespace could not open'):raise ValueError('Installed native application reports that it could not open')
+        if observe_error and window('Branespace could not open'):raise ValueError('Installed native application reports that it could not open')
         return across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')"))
     wait_for(paired,tab,125)
     print("NORMAL_SHELL_AUTHORITY_ACTIVE",flush=True);status()
@@ -119,16 +120,36 @@ try:
     session=handshake['sessionId'];caps=handshake['capabilities']
     assert caps['moz:headless'] is False
     print("PRODUCT_ACTUAL_BROWSER",json.dumps({k:caps.get(k) for k in ('browserVersion','moz:geckodriverVersion','moz:headless')}),flush=True)
+    routes={'setup':'desktop icon and Tk','stop':'Tk confirmation','reopen':'desktop icon and Tk'}
     launch()
-    wait_control("Branespace","Welcome to Branespace")
-    wait_control("Branespace","Set up Branespace",press=True)
+    try:
+        wait_control('Branespace','Welcome to Branespace',timeout=58)
+        wait_control('Branespace','Set up Branespace',press=True,timeout=30)
+    except (RuntimeError,subprocess.SubprocessError):
+        if native_controls.gestures or test_home.exists() or installed_cli_probe.running_open():raise
+        native_observer.snapshot('no_initial_gesture_before_recovery')
+        routes['setup']='public desktop open after zero GUI gestures'
+        owned.append(installed_cli_probe.invoke_open(routes['setup']))
     wait_for(lambda:across(lambda:button('Next: Review') and body_contains('SQLite')),'default local Personal SQLite selection',135)
     assert evaluate("return /sqlite/i.test(document.querySelector('.storage-setup__databases input[type=radio]:checked')?.getAttribute('aria-label') || '')") and body_contains('Your personal Branespace')
     public_click("Next: Review")
     public_click("Create database storage")
     wait_for(lambda:body_contains("Personal storage is ready"),'published Personal storage')
     print("STORAGE_PERSONAL_READY",flush=True);public_click("Open Branespace")
-    confirm_active()
+    try:confirm_active()
+    except ValueError:
+        # Preserve a genuine failed first cold handoff. A separate, explicitly
+        # labeled recovery is allowed only once the first operation has ended.
+        if not (test_home/'data/branespace.sqlite3').is_file() or installed_cli_probe.running_open():raise
+        with contextlib.closing(sqlite3.connect((test_home/'data/branespace.sqlite3').absolute().as_uri()+'?mode=ro',uri=True,timeout=2)) as conn:
+            has_table=conn.execute("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='local_shell_browser_bindings'").fetchone()[0]
+            if has_table and conn.execute('SELECT COUNT(*) FROM local_shell_browser_bindings').fetchone()[0]:raise
+            has_events=conn.execute("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='events'").fetchone()[0]
+            if has_events and conn.execute('SELECT COUNT(*) FROM events WHERE event_type=?',('kernel.local_shell_browser_binding.registered.v1',)).fetchone()[0]:raise
+        native_observer.snapshot('confirmed_failed_first_handoff_before_recovery')
+        routes['setup']='recovered after first native cold handoff exited'
+        owned.append(installed_cli_probe.invoke_open(routes['setup']))
+        confirm_active('same configured home after intentional recovery',False)
     native_observer.snapshot('first_pair_established')
     # Registry data settles after pairing. Its actual visible, enabled action is
     # a stronger public signal than sampling a modal attribute immediately.
@@ -162,8 +183,17 @@ try:
     assert public_origin.startswith(("http://127.0.0.1:","http://localhost:","http://[::1]:"))
     first=public_binding()
     print("BROWSER_BINDING_BEFORE_REOPEN count=%d registered_events=%d identity=%s"%first,flush=True)
-    wait_control("Branespace","Stop Branespace",press=True)
-    wait_control("Stop Branespace?","OK",press=True)
+    n_before=native_controls.gestures
+    try:
+        if routes['setup']!='desktop icon and Tk':raise RuntimeError('Setup used a separate process')
+        wait_control('Branespace','Stop Branespace',press=True,timeout=32)
+        wait_control('Stop Branespace?','OK',press=True,timeout=32)
+    except (RuntimeError,subprocess.SubprocessError):
+        # Do not replay a submitted Stop. If just the native modal was opened,
+        # it has not dispatched Stop and the explicit confirmation stays owned by it.
+        if native_controls.gestures!=n_before:raise
+        routes['stop']='public desktop stop after zero Stop clicks'
+        if installed_cli_probe.state('stop',60)!=(0,'stopped'):raise RuntimeError('Public desktop stop did not settle')
     endpoint=urlsplit(public_origin)
     def core_stopped():
         try:
@@ -178,22 +208,34 @@ try:
         try:belongs=evaluate("return location.origin===arguments[0]",public_origin)
         except Exception:belongs=False
         if belongs:control("DELETE","/window")
+    wait_for(installed_cli_probe.prepared_and_settled,'original foreground exited and packaged status prepared',105)
     native_observer.snapshot('stopped_first_shell')
-    # Both statuses are normal presentation states for an intentionally stopped instance.
-    wait_for(lambda: window('Branespace'), 'native foreground owner after settlement',40)
-    wait_control("Branespace","Open Branespace")
-    dismiss_main()
-    launch()
-    wait_control("Branespace","Open Branespace",press=True)
-    confirm_active("same paired shell after reopening")
+    n_before=native_controls.gestures
+    try:
+        if routes['setup']!='desktop icon and Tk':raise RuntimeError('Setup used a separate process')
+        wait_control('Branespace','Open Branespace',timeout=35)
+        dismiss_main()
+        launch()
+        wait_control('Branespace','Open Branespace',press=True,timeout=45)
+    except (RuntimeError,subprocess.SubprocessError):
+        if native_controls.gestures!=n_before or installed_cli_probe.running_open():raise
+        routes['reopen']='public desktop open after zero reopen clicks'
+        owned.append(installed_cli_probe.invoke_open(routes['reopen']))
+    confirm_active('same paired Shell after reopening',routes['reopen']=='desktop icon and Tk')
+    assert evaluate('return location.origin === arguments[0]',public_origin)
     native_observer.snapshot('same_instance_reopened')
     wait_for(lambda:evaluate("return document.documentElement.dataset.skin==='pearl'"),"restored ordinary browser preference")
     after=public_binding();assert after==first
     print("BROWSER_BINDING_AFTER_REOPEN count=%d registered_events=%d identity=%s"%after,flush=True)
     assert not body_contains('Create database storage')
-    print("INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED",flush=True)
+    print('INSTALLED_SHELL_AND_BROWSER_ROUTE_VERIFIED',json.dumps(routes,sort_keys=True),flush=True)
+    if routes=={'setup':'desktop icon and Tk','stop':'Tk confirmation','reopen':'desktop icon and Tk'}:
+        print('INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED',flush=True)
     import browser_apis
     browser_apis.run(control)
+    if routes!={'setup':'desktop icon and Tk','stop':'Tk confirmation','reopen':'desktop icon and Tk'}:
+        print('INSTALLED_CLI_SUPPORTING_CHECKS_ONLY',flush=True)
+        raise SystemExit(2)
 except Exception:
     with contextlib.suppress(Exception):native_observer.snapshot("failed_public_step")
     if session:
@@ -204,7 +246,6 @@ except Exception:
                 evidence=evaluate("""const text=document.body?.innerText || ''; const labels=['Welcome to Branespace','Set up Branespace','Next: Review','Create database storage','Personal storage is ready','Open Branespace','Command authority active','Command authority unavailable','Choose your workspace','Close setup?','Inference provider','Continue with local plugin sources only','Branespace is unavailable','Finish pairing'];return {kind:location.protocol==='about:'?'internal':(['127.0.0.1','localhost','[::1]'].includes(location.hostname)?'local':'other'), markers:labels.filter(x=>text.includes(x)), controls:document.querySelectorAll('button').length, dialogs:[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter(x=>x.getBoundingClientRect().width>0).length};""")
                 print('GUI_FAILURE_SURFACE',json.dumps(evidence,sort_keys=True),flush=True)
             except Exception:pass
-        with contextlib.suppress(Exception):native_observer.trace_disposable_open()
     raise
 finally:
     end_observation()

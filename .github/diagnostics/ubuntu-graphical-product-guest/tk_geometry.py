@@ -1,0 +1,43 @@
+"""Read literal public Tk control labels and on-screen geometry on the isolated X11 display."""
+import os,pathlib,tkinter
+from tkinter import TclError
+
+class InstalledGeometry:
+    def __init__(self,owner=None):
+        self.owner=owner or self.packaged_owner
+        self.root=None
+
+    @staticmethod
+    def packaged_owner(pid):
+        proc=pathlib.Path('/proc')/str(pid)
+        try:
+            return proc.stat().st_uid==os.getuid() and pathlib.Path(os.readlink(proc/'exe'))==pathlib.Path('/opt/branespace/runtime/bin/python3.14') and b'/opt/branespace/desktop/desktop_ui.py' in (proc/'cmdline').read_bytes().split(b'\0')
+        except OSError:return False
+
+    def controls(self,title,label,button):
+        if self.root is None:
+            self.root=tkinter.Tk(className='BraneObserver');self.root.withdraw()
+        root=self.root;root.update_idletasks();out=[]
+        # PID, brand/WM identity, native label, visibility, enabled state and
+        # geometry are the only information read. Gestures use normal X input.
+        for interp in root.tk.splitlist(root.tk.call('winfo','interps')):
+            if str(interp)==str(root.tk.call('tk','appname')):continue
+            def read(*query):return root.tk.call('send',interp,root.tk.call('list',*query))
+            try:
+                if not self.owner(int(read('pid'))) or str(read('winfo','class','.')).casefold()!='branespace':continue
+                family=['.'];visited=set()
+                while family and len(visited)<256:
+                    path=family.pop(0)
+                    if path in visited:continue
+                    visited.add(path);family.extend(str(x) for x in root.tk.splitlist(read('winfo','children',path)))
+                    cls=str(read('winfo','class',path));classes=('Button','TButton') if button else ('Label','TLabel','Button','TButton')
+                    if cls not in classes or not int(read('winfo','viewable',path)):continue
+                    if str(read(path,'cget','-text')).strip().rstrip('…')!=label:continue
+                    top=str(read('winfo','toplevel',path))
+                    if str(read('wm','title',top))!=title:continue
+                    if button and ((cls=='TButton' and int(read(path,'instate','disabled'))) or (cls=='Button' and str(read(path,'cget','-state'))=='disabled')):continue
+                    wx,wy,ww,wh=[int(read('winfo',x,path)) for x in ('rootx','rooty','width','height')]
+                    if ww<3 or wh<3:continue
+                    out.append((int(str(read('winfo','id',top)),0),wx+ww//2,wy+wh//2))
+            except (TclError,ValueError,OSError):continue
+        return sorted(set(out))

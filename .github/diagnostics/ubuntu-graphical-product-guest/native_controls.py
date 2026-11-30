@@ -4,6 +4,9 @@ import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
 from gi.repository import Gdk, GdkX11
+from tk_geometry import InstalledGeometry
+_geometry=InstalledGeometry()
+gestures=0
 
 def run(*argv, timeout=7):
     return subprocess.run(argv, check=True, text=True, capture_output=True, timeout=timeout).stdout
@@ -39,7 +42,6 @@ def window(title):
     return matches[0] if len(matches)==1 else None
 
 def words(wid):
-    run("/usr/bin/xdotool","windowactivate","--sync",str(wid))
     display=Gdk.Display.get_default()
     win=GdkX11.X11Window.foreign_new_for_display(display,wid)
     width,height=win.get_width(),win.get_height()
@@ -70,24 +72,64 @@ def target(tokens,label):
                 return ((tokens[i][1]+token[1]+token[3])//2,int((top+bottom)//2))
     return None
 
-def wait_control(title,label,*,press=False,timeout=45):
+def try_focus(wid):
+    try:
+        if int(run('/usr/bin/xdotool','getactivewindow').strip())==wid:return True
+        run('/usr/bin/xdotool','windowactivate',str(wid),timeout=1)
+        until=time.monotonic()+.55
+        while time.monotonic()<until:
+            if int(run('/usr/bin/xdotool','getactivewindow',timeout=.6).strip())==wid:return True
+            time.sleep(.06)
+    except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ValueError):pass
+    return False
+
+def client_ancestor(xid,clients):
+    for _ in range(8):
+        if xid in clients:return xid
+        try:description=run('/usr/bin/xwininfo','-children','-id',str(xid),timeout=1)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):return None
+        match=re.search(r'Parent window id:\s*(0x[0-9a-f]+)',description,re.I)
+        if not match:return None
+        xid=int(match[1],16)
+    return None
+
+def controls_for(title,label,press,clients):
+    return [(owner,x,y) for xid,x,y in _geometry.controls(title,label,press)
+            if (owner:=client_ancestor(xid,clients)) is not None]
+
+def wait_control(title,label,*,press=False,timeout=65):
+    global gestures
     deadline=time.monotonic()+timeout
     previous=None;wid=None
     while time.monotonic()<deadline:
-        observed=[]
-        for candidate in windows(title):
-            try:pos=target(words(candidate),label)
-            except (subprocess.CalledProcessError, AttributeError):continue
-            if pos:observed.append((candidate,pos))
+        clients=windows(title);observed=[]
+        # Use the actual native toolkit's read-only control geometry if the
+        # ordinary isolated X server admits it. Otherwise read window pixels.
+        measured=controls_for(title,label,press,clients)
+        for xid,x,y in measured:
+            if xid in clients:observed.append((xid,x,y,'Tk geometry'))
+        if not observed:
+            for candidate in clients:
+                try:pos=target(words(candidate),label)
+                except (subprocess.CalledProcessError,subprocess.TimeoutExpired,AttributeError):continue
+                if pos:observed.append((candidate,*pos,'X11 pixels'))
         if len(observed)==1:
-            wid,pos=observed[0]
-            if previous==wid and wid in windows(title):
+            wid,x,y,method=observed[0]
+            if previous==(wid,method) and wid in windows(title):
                 if press:
-                    run('/usr/bin/xdotool','windowactivate','--sync',str(wid))
-                    run('/usr/bin/xdotool','mousemove','--window',str(wid),str(pos[0]),str(pos[1]),'click','1')
-                print('NATIVE_VISIBLE_CONTROL',repr(title),repr(label),'clicked' if press else 'observed',flush=True)
+                    if not try_focus(wid):time.sleep(.15);continue
+                    if method=='Tk geometry':
+                        if (wid,x,y) not in controls_for(title,label,True,windows(title)):continue
+                        gestures+=1
+                        run('/usr/bin/xdotool','mousemove',str(x),str(y),'click','1')
+                    else:
+                        pos=target(words(wid),label)
+                        if not pos:continue
+                        gestures+=1
+                        run('/usr/bin/xdotool','mousemove','--window',str(wid),str(pos[0]),str(pos[1]),'click','1')
+                print('NATIVE_VISIBLE_CONTROL',repr(title),repr(label),'clicked' if press else 'observed',method,flush=True)
                 return
-            previous=wid
+            previous=wid,method
         else:previous=None;wid=None
         time.sleep(.2)
     if wid:
@@ -101,8 +143,8 @@ def wait_control(title,label,*,press=False,timeout=45):
 def dismiss_main():
     wid=window("Branespace")
     if not wid:raise RuntimeError("Active native owner window missing")
-    run("/usr/bin/xdotool","windowactivate","--sync",str(wid))
-    run("/usr/bin/xdotool","key","alt+F4")
+    if not try_focus(wid):raise RuntimeError('Could not focus the settled package window to close it')
+    run('/usr/bin/xdotool','key','alt+F4')
     deadline=time.monotonic()+35
     while time.monotonic()<deadline:
         if not windows("Branespace"):return
