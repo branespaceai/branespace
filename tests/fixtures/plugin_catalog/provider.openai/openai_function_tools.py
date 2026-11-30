@@ -280,7 +280,8 @@ def decode_response(
         if calls and messages:
             return malformed("proposal_mixed_output")
         reasoning = [
-            item for item in output
+            item
+            for item in output
             if accepts_reasoning and _private_reasoning(item, response["status"])
         ]
         if len(calls) + len(messages) + len(reasoning) != len(output):

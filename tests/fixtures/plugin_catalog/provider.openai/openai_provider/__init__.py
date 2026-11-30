@@ -136,19 +136,27 @@ def _handle_model_infer(request, context):
     model_request = _model_inference_request(request.payload)
     connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
     body = _openai_request_payload(model_request)
-    body.update(reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings)))
+    body.update(
+        reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings))
+    )
     provider_payload = model_native_payload(context, request.payload, body)
     from .context import send_inference
 
-    streaming = (provider_payload.get("stream") is True if getattr(context, "model_request_prepared", False) is True
-                 else getattr(context, "activity_available", False) is True)
+    streaming = (
+        provider_payload.get("stream") is True
+        if getattr(context, "model_request_prepared", False) is True
+        else getattr(context, "activity_available", False) is True
+    )
     if streaming:
         provider_payload["stream"] = True
 
     def send(native, timeout, current):
         options = dict(
-            url=OPENAI_RESPONSES_URL, payload=native, api_key=current.require_secret("api_key").reveal(),
-            organization_id=_openai_organization_id(current.settings), timeout=timeout,
+            url=OPENAI_RESPONSES_URL,
+            payload=native,
+            api_key=current.require_secret("api_key").reveal(),
+            organization_id=_openai_organization_id(current.settings),
+            timeout=timeout,
         )
         if streaming:
             return _post_openai_streaming_response(**options, context=context)
@@ -180,7 +188,9 @@ def _handle_model_infer_structured(request, context):
     except StructuredTranslationError:
         return _provider_failure(CapabilityProviderFailureCode.REQUEST_REJECTED)
     connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-    body.update(reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings)))
+    body.update(
+        reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings))
+    )
     provider_payload = model_native_payload(context, request.payload, body)
     organization_id = _openai_organization_id(connection.settings)
     api_key = connection.require_secret("api_key").reveal()
@@ -222,7 +232,9 @@ def _handle_model_infer_tools(request, context):
     except AgentToolContractValidationError:
         return _provider_failure(CapabilityProviderFailureCode.REQUEST_REJECTED)
     connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-    body.update(reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings)))
+    body.update(
+        reasoning_options(body["model"], requested_reasoning_effort(context, connection.settings))
+    )
     native = responses_payload(tools_request, body, validated=validated)
     provider_payload = model_native_payload(context, request.payload, native)
     _require_openai_endpoint_url(OPENAI_RESPONSES_URL)
@@ -241,9 +253,13 @@ def _handle_model_infer_tools(request, context):
             method="POST",
         )
         transport_options = (
-            {"max_input_bytes": OPENAI_UNIFIED_MAX_INPUT_BYTES} if tools_request["schema_version"] == 4 else {}
+            {"max_input_bytes": OPENAI_UNIFIED_MAX_INPUT_BYTES}
+            if tools_request["schema_version"] == 4
+            else {}
         )
-        return _run_openai_http_transport_process(http_request, timeout=timeout, **transport_options)
+        return _run_openai_http_transport_process(
+            http_request, timeout=timeout, **transport_options
+        )
 
     raw = send_inference(request, context, provider_payload, connection, send)
     report_token_usage(context, raw)

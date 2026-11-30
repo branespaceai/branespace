@@ -64,12 +64,17 @@ def without_images(native):
     changed = False
     for item in inputs:
         content = item.get("content")
-        if (item.get("role") == "user" and isinstance(content, list)
-                and any(p["type"] == "input_image" for p in content)):
+        if (
+            item.get("role") == "user"
+            and isinstance(content, list)
+            and any(p["type"] == "input_image" for p in content)
+        ):
             if not any(p["type"] == "input_text" and p["text"].strip() for p in content):
                 return None
             parts = [p for p in content if p["type"] != "input_image"]
-            parts.append({"type": "input_text", "text": "[Image input unavailable for this model.]"})
+            parts.append(
+                {"type": "input_text", "text": "[Image input unavailable for this model.]"}
+            )
             reduced.append({**item, "content": parts})
             changed = True
         else:
@@ -116,17 +121,23 @@ def send_inference(request, context, native, connection, send):
         nonlocal current
         candidate = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
         if candidate is not connection and (
-            candidate.connection_id != connection.connection_id or candidate.settings != connection.settings
+            candidate.connection_id != connection.connection_id
+            or candidate.settings != connection.settings
         ):
             raise OpenAIHttpTransportError("access_denied")
         current = candidate
 
     alternative = without_images(native)
     return send_with_image_fallback(
-        context, request.payload, native, alternative=alternative,
+        context,
+        request.payload,
+        native,
+        alternative=alternative,
         image_supported=supports_image_input(native["model"]) if alternative is not None else None,
-        rejection=OpenAIImageInputUnsupported, send=lambda body, left: send(body, left, current),
-        revalidate=revalidate, measure=lambda body, left: count_input(body, current, min(30, left)),
+        rejection=OpenAIImageInputUnsupported,
+        send=lambda body, left: send(body, left, current),
+        revalidate=revalidate,
+        measure=lambda body, left: count_input(body, current, min(30, left)),
         timeout=OPENAI_INFERENCE_TIMEOUT_SECONDS,
     )
 
@@ -138,7 +149,9 @@ def prepare_model_request(request, context):
     from .model_evidence import supports_image_input
 
     connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-    native = native_request(request.payload, effort=requested_reasoning_effort(context, connection.settings))
+    native = native_request(
+        request.payload, effort=requested_reasoning_effort(context, connection.settings)
+    )
     if (
         getattr(context, "model_response_streaming", False) is True
         and "tool_definitions" not in request.payload
@@ -157,8 +170,11 @@ def prepare_model_request(request, context):
         native, alternative = alternative, None
         tokens = count_input(native, connection, remaining)
     return prepared_native_model_request(
-        core_request=request.payload, native_request=native, image_fallback=alternative,
+        core_request=request.payload,
+        native_request=native,
+        image_fallback=alternative,
         facts=CONTEXT_FACTS,
-        input_tokens=tokens, kind=TokenCountKind.MEASURED if tokens is not None else TokenCountKind.UNSUPPORTED,
+        input_tokens=tokens,
+        kind=TokenCountKind.MEASURED if tokens is not None else TokenCountKind.UNSUPPORTED,
         method=ACCOUNTING_METHOD,
     )

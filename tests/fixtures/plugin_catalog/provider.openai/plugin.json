@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.provider.openai",
   "name": "OpenAI Provider",
-  "version": "0.1.51",
+  "version": "0.1.52",
   "type": "provider",
   "entrypoints": {
     "python": "openai_provider:register"

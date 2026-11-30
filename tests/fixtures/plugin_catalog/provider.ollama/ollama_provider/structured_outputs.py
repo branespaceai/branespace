@@ -140,8 +140,6 @@ def decode_response(raw: bytes, *, request: ModelInferenceStructuredRequest):
         # Only an explicit terminal stop can authorize a complete value. Even a
         # parseable prefix at the token limit is incomplete, never retained data.
         outcome = _ollama_stop_reason(response)
-        if response["done_reason"] == "length":
-            outcome = "max_output_tokens"
         value = None
         if outcome == "complete":
             value = canonicalize_model_result_json(

@@ -64,7 +64,9 @@ def register(context) -> None:
     declare_context = getattr(context, "declare_static_model_context", None)
     if declare_context is not None:
         declare_context(
-            provider_id=OPENAI_PROVIDER_ID, facts=CONTEXT_FACTS, accounting_method=ACCOUNTING_METHOD,
+            provider_id=OPENAI_PROVIDER_ID,
+            facts=CONTEXT_FACTS,
+            accounting_method=ACCOUNTING_METHOD,
         )
     context.declare_provider_contract(
         provider_id=OPENAI_PROVIDER_ID,

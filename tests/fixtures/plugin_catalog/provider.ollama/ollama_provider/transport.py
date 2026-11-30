@@ -30,6 +30,7 @@ _HTTP_TRANSPORT_SUCCESS = b"S"
 _HTTP_TRANSPORT_CHUNK = b"C"
 _HTTP_TRANSPORT_TIMEOUT = b"T"
 _HTTP_TRANSPORT_HTTP_FAILURE = b"H"
+_HTTP_TRANSPORT_ERROR_RESPONSE = b"E"
 _HTTP_TRANSPORT_NETWORK_FAILURE = b"N"
 _HTTP_TRANSPORT_BODY_INVALID = b"B"
 _HTTP_TRANSPORT_BODY_OVERSIZED = b"L"
@@ -41,6 +42,10 @@ _ALLOWED_PATHS = frozenset(
 
 class OllamaHttpTransportError(RuntimeError):
     """A fixed, content-safe provider transport failure."""
+
+
+class OllamaHttpErrorResponse(OllamaHttpTransportError):
+    """The selected endpoint returned an HTTP error before any response data."""
 
 
 class OllamaImageInputUnsupported(OllamaHttpTransportError):
@@ -388,6 +393,8 @@ def _read_streaming_output(
             if status != _HTTP_TRANSPORT_SUCCESS:
                 if status == b"I" and not collected:
                     raise OllamaImageInputUnsupported("provider model does not support image input")
+                if status == _HTTP_TRANSPORT_ERROR_RESPONSE and not collected:
+                    raise OllamaHttpErrorResponse("provider HTTP failure")
                 try:
                     message = _TRANSPORT_ERRORS[status]
                 except KeyError:
@@ -466,6 +473,8 @@ def _parse_output(output: object) -> bytes:
         raise OllamaHttpTransportError("provider network failure")
     if status == b"I":
         raise OllamaImageInputUnsupported("provider model does not support image input")
+    if status == _HTTP_TRANSPORT_ERROR_RESPONSE:
+        raise OllamaHttpErrorResponse("provider HTTP failure")
     try:
         message = _TRANSPORT_ERRORS[status]
     except KeyError:
@@ -515,6 +524,7 @@ SUCCESS = b"S"
 CHUNK = b"C"
 TIMEOUT = b"T"
 HTTP_FAILURE = b"H"
+ERROR_RESPONSE = b"E"
 NETWORK_FAILURE = b"N"
 BODY_INVALID = b"B"
 BODY_OVERSIZED = b"L"
@@ -687,6 +697,8 @@ def perform(payload):
         try:
             if rejects_model_image_input(error, request, body):
                 return b"I", b""
+            if 400 <= error.code < 600:
+                return ERROR_RESPONSE, b""
             return HTTP_FAILURE, b""
         finally:
             error.close()

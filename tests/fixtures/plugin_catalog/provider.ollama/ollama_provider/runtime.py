@@ -21,6 +21,7 @@ from ollama_provider.transport import (
     HTTP_UNIFIED_MAX_INPUT_BYTES as OLLAMA_UNIFIED_MAX_INPUT_BYTES,
 )
 from ollama_provider.transport import (
+    OllamaHttpErrorResponse,
     OllamaHttpTransportError,
     OllamaImageInputUnsupported,
 )
@@ -118,6 +119,10 @@ OLLAMA_METADATA_TIMEOUT_SECONDS = 10
 OLLAMA_OPTIONS_DISCOVERY_TIMEOUT_SECONDS = 30
 _OLLAMA_MAX_STREAM_LINE_BYTES = 1024 * 1024
 _ACTIVITY_TEXT_DELTA_BYTES = 8 * 1024
+
+
+class _OllamaHttpFailure(OllamaProviderRuntimeError):
+    """A complete HTTP error response from the selected endpoint."""
 
 
 class _OllamaModelDetailsCache:
@@ -280,7 +285,11 @@ def handle_model_infer(request, context):
         return _post_ollama_json(**options)
 
     try:
-        provider_response = _send_inference(request, context, provider_payload, details, digest, connection, send)
+        provider_response = _send_inference(
+            request, context, provider_payload, details, digest, connection, send
+        )
+    except _OllamaHttpFailure:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.PROVIDER_FAILED)
     except TimeoutError:
         return CapabilityProviderFailure(CapabilityProviderFailureCode.TIMEOUT)
     except _OllamaResourceUnavailable:
@@ -337,6 +346,8 @@ def _handle_model_infer_structured(request, context):
         raw = _run_ollama_http_transport_process(
             http_request, timeout=OLLAMA_GENERATE_TIMEOUT_SECONDS
         )
+    except OllamaHttpErrorResponse:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.PROVIDER_FAILED)
     except OllamaHttpTransportError:
         raise OllamaProviderRuntimeError(
             "provider structured inference transport failure"
@@ -399,12 +410,18 @@ def _handle_model_infer_tools(request, context):
             method="POST",
         )
         transport_options = (
-            {"max_input_bytes": OLLAMA_UNIFIED_MAX_INPUT_BYTES} if tool_request["schema_version"] == 4 else {}
+            {"max_input_bytes": OLLAMA_UNIFIED_MAX_INPUT_BYTES}
+            if tool_request["schema_version"] == 4
+            else {}
         )
-        return _run_ollama_http_transport_process(http_request, timeout=timeout, **transport_options)
+        return _run_ollama_http_transport_process(
+            http_request, timeout=timeout, **transport_options
+        )
 
     try:
         raw = _send_inference(request, context, provider_payload, details, digest, connection, send)
+    except OllamaHttpErrorResponse:
+        return CapabilityProviderFailure(CapabilityProviderFailureCode.PROVIDER_FAILED)
     except TimeoutError:
         return CapabilityProviderFailure(CapabilityProviderFailureCode.TIMEOUT)
     except _OllamaResourceUnavailable:
@@ -424,7 +441,9 @@ def _send_inference(request, context, native, details, digest, connection, send)
     from ollama_provider.image_accounting import estimate_input_tokens, without_images
 
     alternative = without_images(native)
-    if not native.get("images") and not any(message.get("images") for message in native.get("messages", ())):
+    if not native.get("images") and not any(
+        message.get("images") for message in native.get("messages", ())
+    ):
         return send(native, OLLAMA_GENERATE_TIMEOUT_SECONDS)
     supported = "vision" in _ollama_model_capabilities(details)
     if alternative is None and not supported:
@@ -433,20 +452,33 @@ def _send_inference(request, context, native, details, digest, connection, send)
     def revalidate(remaining):
         current = context.require_default_connection(OLLAMA_CONNECTION_TYPE_ID)
         if current is not connection and (
-            current.connection_id != connection.connection_id or current.settings != connection.settings
+            current.connection_id != connection.connection_id
+            or current.settings != connection.settings
         ):
             raise _OllamaResourceUnavailable("provider connection changed")
         _require_current_ollama_local_model(
-            base_url=_ollama_base_url(current.settings), model_id=native["model"],
+            base_url=_ollama_base_url(current.settings),
+            model_id=native["model"],
             required_capability="tools" if "messages" in native else "completion",
-            expected_revision=f"sha256:{digest}", deadline=monotonic() + remaining,
+            expected_revision=f"sha256:{digest}",
+            deadline=monotonic() + remaining,
         )
 
     return send_with_image_fallback(
-        context, request.payload, native, alternative=alternative, image_supported=supported,
-        rejection=OllamaImageInputUnsupported, send=send, revalidate=revalidate,
-        measure=lambda body, _left: estimate_input_tokens(body, connection.settings) + len(details.get("template", "").encode()),
-        timeout=OLLAMA_GENERATE_TIMEOUT_SECONDS, model_revision=digest,
+        context,
+        request.payload,
+        native,
+        alternative=alternative,
+        image_supported=supported,
+        rejection=OllamaImageInputUnsupported,
+        send=send,
+        revalidate=revalidate,
+        measure=lambda body, _left: (
+            estimate_input_tokens(body, connection.settings)
+            + len(details.get("template", "").encode())
+        ),
+        timeout=OLLAMA_GENERATE_TIMEOUT_SECONDS,
+        model_revision=digest,
     )
 
 
@@ -847,6 +879,8 @@ def _post_ollama_streaming_json(
         )
     except OllamaImageInputUnsupported:
         raise
+    except OllamaHttpErrorResponse:
+        raise _OllamaHttpFailure("provider HTTP failure") from None
     except OllamaHttpTransportError as exc:
         raise OllamaProviderRuntimeError(str(exc)) from None
     return parser.finish()
@@ -949,6 +983,8 @@ def _send_ollama_json_request(
         raw_body = _run_ollama_http_transport_process(request, timeout=timeout)
     except OllamaImageInputUnsupported:
         raise
+    except OllamaHttpErrorResponse:
+        raise _OllamaHttpFailure("provider HTTP failure") from None
     except OllamaHttpTransportError as exc:
         raise OllamaProviderRuntimeError(str(exc)) from None
 
