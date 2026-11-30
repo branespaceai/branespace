@@ -5,6 +5,7 @@ import time
 import unittest
 from collections.abc import Sequence
 from dataclasses import replace
+from hashlib import sha256
 from types import MappingProxyType
 from unittest.mock import patch
 from uuid import uuid4
@@ -27,12 +28,20 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
     _send_operation_result,
     _send_semantic_start,
 )
+from branespace.app.services.agents.runs.core.context import (
+    AgentRunConversationHistorySource,
+    AgentRunConversationHistorySourceMessage,
+)
 from branespace.app.services.agents.runs.sequential.execution.coordinator.preparation import (
     _worker_strategy_request,
 )
+from branespace.app.services.agents.sessions.context.turn_context import conversation_context
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunProviderResult,
     AgentRunRequest,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    AgentRunSequentialContractValidationError,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
@@ -53,6 +62,8 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
 from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
 from tests.contract.tools.agent.test_binding_authority import typed_binding_payload
 from tests.support.computer.resources.descriptors import _descriptor
+
+_EARLIER_REQUEST = "Earlier request"
 
 
 class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
@@ -171,12 +182,35 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
             metadata["branespace.conversation_turn.v1"]["turn_id"],  # type: ignore[index]
             request["metadata"]["branespace.conversation_turn.v1"]["turn_id"],  # type: ignore[index]
         )
-        self.assertEqual(
-            metadata["branespace.conversation_context.v1"]["messages"][0]["content"][0][  # type: ignore[index]
-                "text"
-            ],
-            "Earlier request",
-        )
+        coverage = metadata["branespace.conversation_context.v2"]
+        self.assertEqual(set(coverage), {"schema_version", "message_count", "coverage_digest"})
+        self.assertEqual((coverage["schema_version"], coverage["message_count"]), (2, 1))
+        self.assertRegex(coverage["coverage_digest"], r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(coverage, request["metadata"]["branespace.conversation_context.v2"])
+        self.assertNotIn(_EARLIER_REQUEST, repr(semantic_input.request))
+
+    def test_private_semantic_input_rejects_raw_history_and_caller_supplied_handles(self) -> None:
+        metadata = _conversation_metadata()
+        coverage = metadata.pop("branespace.conversation_context.v2")
+        messages = [{"role": "user", "content": [{"type": "text", "text": _EARLIER_REQUEST}]}]
+        for key, context in (
+            (
+                "branespace.conversation_context.v1",
+                {"schema_version": 1, "truncated": False, "messages": messages},
+            ),
+            ("branespace.conversation_context.v2", {**coverage, "messages": messages}),
+            ("branespace.conversation_context.v2", {**coverage, "source_handle": "unissued"}),
+        ):
+            with (
+                self.subTest(key=key, fields=tuple(context)),
+                self.assertRaises(AgentRunSequentialContractValidationError),
+            ):
+                AgentRunSequentialWorkerSemanticInput(
+                    request={**_request(), "metadata": {**metadata, key: context}},
+                    provider_context=_provider_context(),
+                    run_id=str(uuid4()),
+                    session_id=str(uuid4()),
+                )
 
     def test_semantic_input_uses_the_canonical_computer_plan_validator(self) -> None:
         context = _provider_context()
@@ -569,16 +603,19 @@ def _conversation_metadata() -> dict[str, object]:
             "accepted_event_id": str(uuid4()),
             "claimed_generation_id": str(uuid4()),
         },
-        "branespace.conversation_context.v1": {
-            "schema_version": 1,
-            "truncated": False,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": "Earlier request"}],
-                }
-            ],
-        },
+        "branespace.conversation_context.v2": conversation_context(
+            AgentRunConversationHistorySource(
+                messages=(
+                    AgentRunConversationHistorySourceMessage(
+                        message_id=str(uuid4()),
+                        role="user",
+                        text_blocks=(_EARLIER_REQUEST,),
+                        content_object_id=sha256(_EARLIER_REQUEST.encode()).hexdigest(),
+                    ),
+                ),
+                truncated=False,
+            )
+        ),
         "branespace.operation_workspace.v1": {
             "schema_version": 1,
             "working_directory": "/tmp/conversation/work",
