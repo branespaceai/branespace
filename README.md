@@ -50,9 +50,33 @@ sudo bash install.sh --version 0.1.0
 On Windows, open an administrator PowerShell window. If the installer reports a missing `MSVCP140.dll`, install the [Microsoft Visual C++ v14 Redistributable for x64](https://aka.ms/vc14/vc_redist.x64.exe), then rerun the same PowerShell or Chocolatey command. For an offline PC, download the Microsoft installer on another computer and transfer it first.
 
 ```powershell
-Invoke-WebRequest https://branespace.ai/install.ps1 -OutFile install.ps1
-.\install.ps1 -Action Install
+& {
+    $ErrorActionPreference = 'Stop'
+    $url = 'https://branespace.ai/install.ps1'
+    $file = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ('Branespace-install-' + [guid]::NewGuid() + '.ps1')
+    $web = @{Uri=$url; UseBasicParsing=$true; MaximumRedirection=0}
+    $etag = (Invoke-WebRequest @web -Method Head).Headers['ETag']
+    Invoke-WebRequest @web -OutFile $file
+    if (-not (Get-Item -LiteralPath $file -Stream * | Where-Object Stream -eq 'Zone.Identifier')) {
+        Set-Content -LiteralPath $file -Stream Zone.Identifier -Encoding Ascii -Value '[ZoneTransfer]','ZoneId=3'
+    }
+    $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($etag -cne ('"sha256:' + $digest + '"')) { throw 'The installer download did not match the release.' }
+    $signature = Get-AuthenticodeSignature -LiteralPath $file
+    if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or !$signature.TimeStamperCertificate) { throw 'Windows could not verify the signed installer.' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $cert = [BitConverter]::ToString($sha.ComputeHash($signature.SignerCertificate.RawData)).Replace('-','') } finally { $sha.Dispose() }
+    if ($cert -cne 'C64F3415A57F2D893B92976F8313C69C5D481D44F11EFB7DC0C5891106C225AF') { throw 'The installer publisher did not match Branespace.' }
+    $policy = @(Get-ExecutionPolicy -List)
+    if ($policy.Count -ne 5) { throw 'Could not read Windows PowerShell policy.' }
+    $options = @()
+    if (-not ($policy | Where-Object ExecutionPolicy -ne 'Undefined')) { $options = @('-ExecutionPolicy','AllSigned') }
+    $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    & $powershell -NoProfile @options -File $file -Action Install
+}
 ```
+
+The command checks the release download and its timestamped publisher signature. On a new unmanaged PC it starts one PowerShell process with `AllSigned`. If Windows asks about the verified publisher, choose **Run once**. If an administrator has configured a policy that blocks the script, use your organization’s approved installation route.
 
 After installation, sign in with a standard Windows account outside the Administrators group and open Branespace. First-run Agentic setup uses the local computer provider, which requires that account type even when PowerShell is running without elevation.
 

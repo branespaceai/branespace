@@ -18,8 +18,18 @@ The output path must be new. The renderer does not build, sign, publish or execu
 a payload. These coordinates and signing pins come from the release owner;
 a downloaded manifest or update index cannot select them.
 
-Once the generated script and its release source have been authenticated, run it
-from an administrator, 64-bit Windows PowerShell window:
+For a public release, sign the exact direct script with the selected publisher
+and a trusted timestamp. Retain the independent original, the signed file, and
+the native observation from `../signing/verify_bootstrap.ps1`. It checks both
+independently selected SHA-256 digests, the complete original bytes, the appended
+signature block, Windows Authenticode, the timestamp and the publisher pin.
+The website serves these signed bytes on the versioned route and `/install.ps1`.
+The generated Chocolatey script is verified within its separately signed package.
+
+Use the [public Windows instructions](../../../../README.md#install) to download
+and check the signed script from an administrator, 64-bit Windows PowerShell
+window. After authenticating the local release script, run it under the host's
+applicable policy:
 
 ```powershell
 & .\install.ps1

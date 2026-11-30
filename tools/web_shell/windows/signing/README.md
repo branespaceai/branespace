@@ -1,5 +1,20 @@
 # Windows signing connectivity rehearsal
 
+## Production PowerShell bootstrap
+
+Render the direct install script from the frozen Core source and retain the exact
+original bytes. Sign only that file with the selected Windows application publisher
+and a trusted timestamp. On Windows, compare the two protected files using the
+SHA-256 digests from the approved signing input and returned artifact.
+
+```powershell
+.\tools\web_shell\windows\signing\verify_bootstrap.ps1 -UnsignedPath $Original -SignedPath $Signed -UnsignedSha256 $OriginalSha256 -SignedSha256 $SignedSha256 -SignerSha256 $PublisherSha256
+```
+
+Pass the resulting JSON, both files and the independently selected certificate pin
+to production download preparation. The direct bootstrap and the signed Chocolatey
+package have separate publication inputs.
+
 ## Production Chocolatey recipe preparation
 
 Use the frozen Core renderer, the Chocolatey-owned production Windows application archive and its exact payload manifest. Obtain the manifest SHA-256, package revision and production signer fingerprint from the independent release selection. The following commands run on the private Windows packaging host before the credential-bearing signing step.
