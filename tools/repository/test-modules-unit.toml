@@ -382,6 +382,7 @@
 "tests.unit.release.web_shell_delivery.windows_signing.test_credential_access" = "unit"
 "tests.unit.release.web_shell_delivery.windows_signing.test_payload" = "unit"
 "tests.unit.release.web_shell_delivery.windows_signing.test_probe" = "unit"
+"tests.unit.release.web_shell_delivery.windows_signing.test_production_recipe" = "unit"
 "tests.unit.release.web_shell_delivery.windows_signing.test_recipe" = "unit"
 "tests.unit.release.web_shell_delivery.windows_signing.test_recipe_native" = "unit"
 "tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer" = "unit"
