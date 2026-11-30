@@ -43,6 +43,8 @@ jobs:
           sudo apt-get -qq -y --no-install-recommends install g++ gcc libapt-pkg-dev libarchive-dev dpkg-dev gnupg gpgv
       - name: Verify the selected app and sign its disposable public repository
         id: native
+        env:
+          BRANE_RD_UBUNTU_PACKAGER_BUNDLE: ${{ github.workspace }}/.github/diagnostics/ubuntu-package-tool-guard/packaging-tool.bundle
         run: |
           set -euo pipefail
           cfg=.github/diagnostics/ubuntu-graphical-package

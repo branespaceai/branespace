@@ -111,7 +111,7 @@ try:
     wait_control("Branespace","Welcome to Branespace")
     wait_control("Branespace","Set up Branespace",press=True)
     wait_for(lambda:across(lambda:button('Next: Review') and body_contains('SQLite')),'default local Personal SQLite selection',65)
-    assert evaluate("return !!document.querySelector('input[type=radio]:checked')") and body_contains('SQLite')
+    assert evaluate("return /sqlite/i.test(document.querySelector('.storage-setup__databases input[type=radio]:checked')?.getAttribute('aria-label') || '')") and body_contains('Your personal Branespace')
     public_click("Next: Review")
     public_click("Create database storage")
     wait_for(lambda:body_contains("Personal storage is ready"),'published Personal storage')

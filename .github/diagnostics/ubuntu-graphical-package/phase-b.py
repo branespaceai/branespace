@@ -31,7 +31,10 @@ def build(args):
     if digest(wheel)!="950e3986cd459ab728e5fcb7834b0b9171ba39cdee923d9ace315698b69cbbbd":raise ValueError("Selected Core changed")
     head=subprocess.check_output(["git","-C",source,"rev-parse","--verify","HEAD^{commit}"],text=True).strip()
     tree=subprocess.check_output(["git","-C",source,"rev-parse","--verify","HEAD^{tree}"],text=True).strip()
-    if (head,tree)!=("c718edce8c8967681dd67a98bfe4236189185079","602ae417d2a0ed9a08a5040f99f385ff3cf5abd9"):raise ValueError("Package builder changed")
+    application_source="c718edce8c8967681dd67a98bfe4236189185079"
+    if (head,tree)!=("24289794364f27537a5e5f3eb77c686d75b86c56","c829843a0f6ac86a79a869c5f0a7dd480177eae4"):raise ValueError("Package builder changed")
+    changes=subprocess.check_output(["git","-C",source,"diff","--name-only",application_source,head],text=True).splitlines()
+    if set(changes)!={"tools/web_shell/delivery/linux_package.py","tests/unit/release/web_shell_delivery/linux/test_package.py"}:raise ValueError("Expected package metadata fix only")
     if not args.under_bundled:
         root.mkdir(mode=0o700)
         with tarfile.open(cap,"r:gz") as arc:
@@ -69,7 +72,7 @@ def build(args):
     from tools.web_shell.package_apt import build as apt_build
     release_inputs=json.loads((app/"release/compatibility-lock.json").read_bytes())
     record=json.loads((app/"release/shell-compatibility.json").read_bytes())
-    if release_inputs["source_pins"]["core"]["commit"]!=head or release_inputs["release"]["version"]!="0.1.0":raise ValueError("Crossed release inputs")
+    if release_inputs["source_pins"]["core"]["commit"]!=application_source or release_inputs["release"]["version"]!="0.1.0":raise ValueError("Crossed release inputs")
     validate_desktop_runtime_binding(release_inputs,preparation_bytes=(app/"runtime/desktop-runtime.json").read_bytes(),starter_bytes=(app/"starter-plugins.json").read_bytes())
     host=current_host()
     print("ACTUAL_NOBLE_SIGNER_HOST",host.operating_system,host.os_version,host.architecture,host.python_version,host.libc_family,host.libc_version,host.systemd_version,flush=True)
@@ -97,7 +100,7 @@ def build(args):
     transfer=root/"transfer";transfer.mkdir(mode=0o700);shutil.copytree(root/"repository/public/staging",transfer/"staging")
     pkg,=(transfer/"staging/apt/x86_64/pool").glob("*.deb")
     if digest(pkg)!=result["package_sha256"]:raise ValueError("Signed package differs")
-    own={"release_qualified":False,"source_core":head,"source_plugins":"7447c721106e23ad435c2ff8e8e9dd8314a2b21b","version":"0.1.0-1",
+    own={"release_qualified":False,"source_core":application_source,"source_packager":head,"source_plugins":"7447c721106e23ad435c2ff8e8e9dd8314a2b21b","version":"0.1.0-1",
          "package_sha256":digest(pkg),"apt_hook_sha256":result["apt_hook_sha256"],"compatibility_sha256":args.compatibility_sha,
          "native_archive_sha256":args.native_sha,"application_sha256":app_digest,"signed_apt_distribution":result["apt_distribution"],
          "core_wheel_sha256":digest(wheel),"signed_repo_fingerprint":fpr,"admission":json.loads((root/"repository/release-admission.log").read_bytes()),
