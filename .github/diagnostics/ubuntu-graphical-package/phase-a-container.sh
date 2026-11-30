@@ -10,9 +10,9 @@ export HOME=/work/home
 export GIT_CONFIG_NOSYSTEM=1
 mkdir -m 700 "$HOME"
 git clone --quiet --no-local --no-checkout /src-base core
-git -C core fetch --quiet /in/core-bounds.bundle refs/heads/codex/ubuntu-lts-apt-compatibility
-git -C core checkout --quiet --detach c718edce8c8967681dd67a98bfe4236189185079
-test "$(git -C core rev-parse 'HEAD^{tree}')" = 602ae417d2a0ed9a08a5040f99f385ff3cf5abd9
+git -C core fetch --quiet /in/core-bounds.bundle refs/heads/codex/ubuntu-desktop-browser-registry
+git -C core checkout --quiet --detach cf9abb874fb288fc67392c3faecb8ce76a40463b
+test "$(git -C core rev-parse 'HEAD^{tree}')" = 9f386301e92885b7808f461184952029df978359
 git init --quiet plugins
 git -C plugins index-pack --stdin < /in/plugins-source.pack
 printf '%s\n' 7447c721106e23ad435c2ff8e8e9dd8314a2b21b > plugins/.git/shallow

@@ -53,7 +53,7 @@ def main():
             source_url="urn:branespace:rnd:derived-wheel:sha256:"+native.sha256
         else:
             shutil.copyfile(source,packaged)
-            source_url=row.get("url","urn:branespace:rnd:core-c718edce:sha256:"+row["sha256"])
+            source_url=row.get("url","urn:branespace:rnd:core-cf9abb87:sha256:"+row["sha256"])
         packaged.chmod(0o600)
         if name=="pip": continue
         lock+="\n[[packages]]\nname = "+json.dumps(name)+"\nversion = "+json.dumps(row["version"])+"\n[[packages.wheels]]\nname = "+json.dumps(filename)+"\nurl = "+json.dumps(source_url)+"\n[packages.wheels.hashes]\nsha256 = "+json.dumps(digest(packaged))+"\n"
@@ -63,7 +63,7 @@ def main():
     print("DESKTOP_WHEELS_AUTHENTICATED",len(inventory),flush=True)
     providers="7447c721106e23ad435c2ff8e8e9dd8314a2b21b"
     sources=(
-        PluginSource(core,"c718edce8c8967681dd67a98bfe4236189185079","plugins"),
+        PluginSource(core,"cf9abb874fb288fc67392c3faecb8ce76a40463b","plugins"),
         PluginSource(plugins,providers,"."),
         PluginSource(plugins,providers,"agentic_computer_resource_local/plugins"),
     )
