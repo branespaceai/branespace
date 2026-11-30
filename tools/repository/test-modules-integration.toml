@@ -513,6 +513,7 @@
 "tests.integration.models.inference.test_model_inference_revalidation" = "integration"
 "tests.integration.models.inference.test_model_inference_scoped_authority" = "integration"
 "tests.integration.models.inference.test_model_invocations_domain" = "integration"
+"tests.integration.models.provider_options.test_function_model_checks" = "integration"
 "tests.integration.models.provider_options.test_http_model_provider_account_catalog" = "integration"
 "tests.integration.models.provider_options.test_http_model_provider_options" = "integration"
 "tests.integration.models.provider_options.test_model_provider_options_context" = "integration"

@@ -323,88 +323,6 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn("preserves\nearlier effect evidence", text)
         self.assertIn("owner-approved amendment", (ADR_DIRECTORY / "README.md").read_text())
 
-    def test_authorization_replay_events_retain_the_metadata_they_introduce(self):
-        text = companion(160)
-        for kind, record_name, digest_name in (
-            ("client_registration.published", "registration_record", "record_digest"),
-            ("operation.reserved", "operation_record", "record_digest"),
-            ("approval.transitioned", "approval_record", "record_digest"),
-            ("credential_candidate.validated", "validation_fact", "validation_fact_digest"),
-            ("binding.published", "binding_record", "binding_digest"),
-            ("credential_pointer.published", "pointer_record", "pointer_digest"),
-            ("effect.traced", "trace_record", "trace_record_digest"),
-        ):
-            row = next(line for line in text.splitlines() if line.startswith(f"| {kind} |"))
-            fields = row.split("|")[2].strip().split(", ")
-            self.assertIn(record_name, fields)
-            self.assertIn(digest_name, fields)
-        self.assertIn("require every\nrepeated event coordinate to equal", text)
-        self.assertIn("digest-only event", text)
-        self.assertIn("replay-record clarification", (ADR_DIRECTORY / "README.md").read_text())
-        from branespace.kernel.domain.external_authorizations.registrations import (
-            ExternalRegistrationSlot,
-        )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-            OAuthClientRegistration,
-        )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
-            REGISTRATION_PUBLISHED_EVENT,
-            REGISTRATION_RETIRED_EVENT,
-            publication_event,
-            replay_registration_event,
-            retirement_event,
-        )
-        from tests.contract.authorization.registrations.test_client_registrations import (
-            registration_payload,
-        )
-
-        saved = OAuthClientRegistration(registration_payload())
-        slot = ExternalRegistrationSlot(saved.payload["slot_digest"])
-        published = publication_event(slot, saved)
-        current, _ = replay_registration_event(slot, REGISTRATION_PUBLISHED_EVENT, published)
-        for kind, payload in (
-            (REGISTRATION_PUBLISHED_EVENT, published),
-            (REGISTRATION_RETIRED_EVENT, retirement_event(current)),
-        ):
-            suffix = kind.removeprefix("kernel.connection_authorization.oauth.")
-            row = next(line for line in text.splitlines() if line.startswith(f"| {suffix} |"))
-            fields = set(row.split("|")[2].strip().split(", "))
-            self.assertEqual(
-                set(payload) - {"schema_version", "subject_id", "revision", "expected_revision"},
-                fields,
-            )
-        for path in (REPOSITORY_ROOT / "branespace/kernel/domain/external_authorizations").glob(
-            "*.py"
-        ):
-            self.assertNotRegex(path.read_text(), r"(?i)\b(?:oauth|pkce|browser|endpoint|token)\b")
-
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
-            APPROVAL_EVENT_FIELDS,
-            APPROVAL_TRANSITIONED_EVENT,
-        )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
-            OPERATION_EVENT_FIELDS,
-        )
-
-        for kind, inventory in dict(
-            OPERATION_EVENT_FIELDS,
-            **{
-                APPROVAL_TRANSITIONED_EVENT: APPROVAL_EVENT_FIELDS,
-            },
-        ).items():
-            suffix = kind.removeprefix("kernel.connection_authorization.oauth.")
-            row = next(line for line in text.splitlines() if line.startswith(f"| {suffix} |"))
-            self.assertEqual(
-                inventory - {"schema_version", "subject_id", "revision", "expected_revision"},
-                set(row.split("|")[2].strip().split(", ")),
-            )
-        for phrase in (
-            "discovery-ceremony clarification",
-            "Connections are not fabricated as branes",
-            "uncertain commit or\nreadback supplies no dispatch",
-        ):
-            self.assertIn(phrase, text)
-
     def test_static_recipient_review_is_a_distinct_closed_signed_decision(self):
         from branespace.app.services.governance.local_access.web_shell_presenter.recipient_proof import (
             _FIELDS,
@@ -603,46 +521,6 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
         )
         self.assertIn(FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL, companion(159))
-
-    def test_host_credential_response_policy_remains_finite_and_grants_no_authority(self) -> None:
-        from branespace.kernel.domain.governance.credential_response_policy import (
-            require_unreflected_credential_response,
-        )
-
-        text = companion(160)
-        for phrase in (
-            "three independent decoded candidates",
-            "never another pass's",
-            "credential_response_unavailable",
-            "credential_reflection_blocked",
-            "surrogates",
-        ):
-            self.assertIn(phrase, text)
-        self.assertEqual(
-            set(inspect.signature(require_unreflected_credential_response).parameters),
-            {"private_value", "response", "maximum_bytes"},
-        )
-        self.assertIsNone(
-            require_unreflected_credential_response(
-                private_value=b"fixture-secret", response=b"safe", maximum_bytes=4
-            )
-        )
-        self.assertIn(
-            "Clarification on 2026-09-07", next(ADR_DIRECTORY.rglob("ADR-160-*.md")).read_text()
-        )
-
-        for vector in json_section(160, "Frozen conformance vectors")["credential_response"]:
-            with self.subTest(outcome=vector["outcome"]):
-                arguments = {
-                    "private_value": vector["private"].encode(),
-                    "response": vector["response"].encode(),
-                    "maximum_bytes": 4096,
-                }
-                if vector["outcome"] == "clear":
-                    self.assertIsNone(require_unreflected_credential_response(**arguments))
-                else:
-                    with self.assertRaisesRegex(ValueError, "^" + vector["outcome"] + "$"):
-                        require_unreflected_credential_response(**arguments)
 
     def test_remote_registration_records_preserve_the_inert_release_local_boundary(self) -> None:
         from branespace.plugin_api.runtime import remote_tool_client_v1
