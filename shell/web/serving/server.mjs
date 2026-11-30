@@ -2,7 +2,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { access, realpath } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
-import { dirname, extname, join, normalize, relative, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validPreparationHeader } from "./preparationHeader.mjs";
 
@@ -80,8 +80,8 @@ async function staticCandidate(pathname) {
   let decoded;
   try { decoded = decodeURIComponent(pathname); } catch { return undefined; }
   if (decoded.includes("\0") || decoded.includes("\\")) return undefined;
-  const relativePath = normalize(decoded).replace(/^[/]+/, "");
-  let candidate = resolve(DIST_DIRECTORY, relativePath || "index.html");
+  const relativePath = posix.normalize(decoded).replace(/^\/+/, "");
+  let candidate = join(DIST_DIRECTORY, relativePath || "index.html");
   if (!insideDist(candidate, DIST_DIRECTORY) || !existsSync(candidate) || !statSync(candidate).isFile()) {
     if (extname(relativePath)) return undefined;
     candidate = INDEX;
@@ -150,7 +150,7 @@ function validHost(value) {
   const normalizedHost = HOST.includes(":") ? `[${HOST}]` : HOST;
   return value.toLowerCase() === `${normalizedHost.toLowerCase()}:${PORT}`;
 }
-function insideDist(candidate, root = DIST_REAL) { const path = relative(root, candidate); return path === "" || (!path.startsWith("..") && !path.startsWith("/")); }
+function insideDist(candidate, root = DIST_REAL) { const path = relative(root, candidate); return !path.startsWith("..") && !isAbsolute(path); }
 function isLoopback(host) { return host === "127.0.0.1" || host === "::1" || host === "localhost"; }
 function exactPort(value, name) { if (!/^[0-9]+$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Error(`${name} is invalid.`); return Number(value); }
 function exactCoreOrigin(value) { const url = new URL(value); if (url.protocol !== "http:" || !isLoopback(url.hostname) || !url.port || url.pathname !== "/" || url.search || url.hash || url.username || url.password) throw new Error("BRANESPACE_CORE_ORIGIN must be an exact loopback HTTP origin with an explicit port."); return url; }

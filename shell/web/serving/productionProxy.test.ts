@@ -4,13 +4,19 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 test("production proxy supplies its validated Host, rejects spoofing and serves actual assets", async () => {
   const dist = await mkdtemp(join(tmpdir(), "branespace-proxy-"));
+  const outside = await mkdtemp(join(tmpdir(), "branespace-other-"));
+  const asset = "globalThis.shellLoaded = true;\n";
+  await mkdir(join(dist, "assets"));
+  await writeFile(join(dist, "assets", "entry.js"), asset);
+  await writeFile(join(outside, "entry.js"), asset);
+  await symlink(outside, join(dist, "linked-assets"), "junction");
   await writeFile(join(dist, "index.html"), "<!doctype html><title>Production test</title>");
   await writeFile(join(dist, "plugin-view-host.html"), "<!doctype html>");
   const bootstrap = "globalThis.fixtureHost = true;\n";
@@ -84,6 +90,14 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     const document = await send(`127.0.0.1:${port}`, "/");
     expect(document.status).toBe(200);
     expect(document.body).toContain("Production test");
+    const assetHost = `127.0.0.1:${port}`;
+    const entry = await send(assetHost, "/assets/entry.js");
+    expect(entry.status).toBe(200);
+    expect(entry.body).toBe(asset);
+    expect(entry.headers["content-type"]).toBe("text/javascript; charset=utf-8");
+    expect((await send(assetHost, "/assets/missing.js")).status).toBe(404);
+    expect((await send(assetHost, "/linked-assets/entry.js")).status).toBe(404);
+    expect((await send(assetHost, "/sessions/example")).body).toBe(document.body);
     const parentPolicy = document.headers["content-security-policy"]!;
     expect(parentPolicy).toContain("script-src 'self'");
     expect(parentPolicy).not.toContain("unsafe-eval");
@@ -117,5 +131,6 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     child.kill(); await once(child, "exit");
     await new Promise<void>((resolve) => backend.close(() => resolve()));
     await rm(dist, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
   }
 });
