@@ -298,20 +298,19 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             sequential_function_tool_context_egress_scope(_binding())
 
     def test_pre_public_cutover_binding_and_scope_bytes_match_current_packages(self):
-        # ADR-159 / 2026-10-25: fresh Profiles bind the revised model packages
-        # and context-selection contract; no old grants or stored facts migrate.
+        # Fresh profiles commit to the exact Agent and model contract packages.
         vectors = (
             (
                 FUNCTION_TOOLS_PROFILE,
-                "226cef5c35d09a97813314e46722023aa0939651780a77d8882a515c408831fd",
-                "c35ae6f0fec2f282ead4a218a977648ad7b5267ee39417b50ad48935ce9c4c5b",
-                "2f27ba97743694b8f6cc000195b25ad1b0b9aaebe90225543c1154a01605ae7f",
+                "5663852dcb32b6c9dbbd1df2693fdec69dcf4291453c679a01e3567483573f41",
+                "53b5d9a39e5a8b8e8bc87a50087600ee5ecd8d44847ccf817abc31edb9aeb974",
+                "e1cb98f9469df145cd41fd4b702a3e59d695badb72d79d24f49aac1623083388",
             ),
             (
                 CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-                "7eccd702b82beff16e4a724b47709f09a4bf76e23ec1465331b5bf19dd1b06df",
-                "a1db905e670d9f845ec0ba3928b2bb3d50d44490c5ca6006ffb30de84c6d4f64",
-                "628e10cde6563e177ddfd31841d0a7d5e86f2301425ec76dde570cb5f69027d4",
+                "c81df69622263935929ca08effc886f9bfeff57fe1778e6207198b59802555bf",
+                "b2c0d32eb8f1cd3d7bc89f2c93036c38efbc601b7ef82501a00d0afb6915af0b",
+                "c4ecad8d123fd8ca16ed98bd4c44039b52b6bab4f53269bc818fbfca52a5b67c",
             ),
         )
         for profile, binding_digest, scope_digest, payload_digest in vectors:

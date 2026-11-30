@@ -30,6 +30,9 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunChallengeValidationError,
     validate_sequential_agent_run_request_payload,
 )
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    agent_run_sequential_contract_digest,
+)
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractInstanceValidationBudget,
 )
@@ -832,7 +835,9 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             )
         )
 
-    def test_published_conversation_contracts_admit_descriptors_and_reject_inline_history(self):
+    def test_published_conversation_contracts_admit_descriptors_and_reject_inline_history(
+        self,
+    ) -> None:
         context_key = "branespace.conversation_context.v2"
         metadata = _conversation_metadata()
         descriptor = metadata.pop(context_key)
@@ -869,10 +874,13 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         )
         request = {"schema_version": 1, "goal": [{"type": "text", "text": "reply to this turn"}]}
         for contract_id in CONVERSATION_TOOL_CONTRACT_IDS:
-            schema = self.tool_packages[contract_id].request_schema
+            package = self.tool_packages[contract_id]
             with self.subTest(contract_id=contract_id):
+                self.assertEqual(
+                    agent_run_sequential_contract_digest(contract_id), package.contract_digest
+                )
                 self._assert_schema_matches_runtime_validator(
-                    schema=schema,
+                    schema=package.request_schema,
                     validator=validate_sequential_agent_run_request_payload,
                     cases=tuple(
                         ({**request, "metadata": {**metadata, key: context}}, expected)
@@ -888,7 +896,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
                             context_key: {**descriptor, "coverage_digest": digest},
                         },
                     }
-                    self.assertTrue(_schema_accepts(schema, packet))
+                    self.assertTrue(_schema_accepts(package.request_schema, packet))
                     self.assertFalse(
                         _runtime_accepts(validate_sequential_agent_run_request_payload, packet)
                     )

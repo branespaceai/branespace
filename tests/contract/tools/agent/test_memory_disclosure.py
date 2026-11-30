@@ -363,17 +363,26 @@ class MemoryDisclosureTests(unittest.TestCase):
     def test_disclosure_derives_one_validated_binding_and_preserves_existing_grant_digests(self):
         binding, evidence = _pair(active=True)
         validate = sequential_session_metadata._validated_run_binding_object
-        for derive, digest in (
+        for derive, digest, binding_field, prerelease_binding, prerelease_digest in (
             (
                 lambda: sequential_function_tool_context_egress_scope(binding),
+                "sha256:e2cfa9a313170971de94b46b9c8df3b5947350f1553dac36e8dad7120d6c3688",
+                "agent_run_binding_v2_digest",
+                "sha256:b04282d6dc83d7e49884404fcf3f589d6e0f682d47f98062463fcaba61067c85",
                 "sha256:891bfe3e2928f1f805d787d3df81a29250c7c02f26fe4df079c7923a65ec80ad",
             ),
             (
                 lambda: sequential_function_tool_context_egress_scope_v4(binding),
+                "sha256:ef432d2c2ba9dc183495eec4e30310075788a443d40d9c572498685d99cc1b97",
+                "agent_run_disclosure_binding_v1_digest",
+                "sha256:a298ce90eed949394c6f4ef59d172315d47387f14815b3d5ab9e6d24885ed884",
                 "sha256:0c6b2b0c955f2526f1ac36e5fe356d2ea7e90e124fe19ee4f5432f3d81a072eb",
             ),
             (
                 lambda: _scope((binding, evidence)),
+                "sha256:034ecfa14ba503a9d75a83251f2537d7175d83e102793d430ad0182e16995c78",
+                "agent_run_disclosure_binding_v2_digest",
+                "sha256:f49b31cb5d7513671016e80b3ed38af46a759d361e4ed30f6b85ec58c484ef7b",
                 "sha256:b321fa960955e40ca37f7fc78575001cd1337f9ff0d6fd8fe443f788b2df2a04",
             ),
         ):
@@ -385,8 +394,14 @@ class MemoryDisclosureTests(unittest.TestCase):
                     wraps=validate,
                 ) as checked,
             ):
-                self.assertEqual(derive().digest, digest)
+                scope = derive()
                 checked.assert_called_once_with(binding.payload)
+                self.assertEqual(scope.digest, digest)
+                prerelease = FunctionToolContextEgressAuthorityScope(
+                    dict(scope.payload) | {binding_field: prerelease_binding}
+                )
+                self.assertEqual(prerelease.digest, prerelease_digest)
+                self.assertNotEqual(prerelease.digest, scope.digest)
 
     def test_generated_scopes_require_the_current_history_contract(self):
         pair = _pair()
