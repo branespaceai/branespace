@@ -190,6 +190,7 @@ def _fixture():
         authority_scope=scope,
         binding_context=context,
         model_compatibility_digest=digest,
+        reviewed_scope=None,
         handler=handler,
         model_options_observation_digest=digest,
         generation=generation,
