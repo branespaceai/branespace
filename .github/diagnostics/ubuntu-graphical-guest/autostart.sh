@@ -13,6 +13,10 @@ run_gui(){
     timeout 24 snap wait system seed.loaded
     snap list firefox
     for f in /snap/bin/geckodriver /snap/bin/firefox.geckodriver /snap/bin/firefox /usr/bin/firefox; do test ! -e "$f" || ls -ld "$f"; done
+    cd "$(mktemp -d)"
+    tar xzf /mnt/braneq/runtime.tgz
+    tar xzf /mnt/braneq/coordinate-source.tgz
+    runtime/bin/python3.14 -I -S -B /mnt/braneq/coordinates.py || echo "Ubuntu stock browser coordinate capture returned $?"
     exec /usr/bin/python3 -IB /mnt/braneq/browser.py
 }
 set +e
