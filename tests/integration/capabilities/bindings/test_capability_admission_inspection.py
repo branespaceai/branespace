@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,7 +17,6 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
 from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
     database_path,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
@@ -61,6 +59,7 @@ from tests.support.capabilities.admission import (
     grant_keys,
     lifecycle_states,
     many_provider_plugin_id,
+    remove_canonical_grant_projection,
     write_broken_runtime_fixture,
     write_caller_fixture,
     write_many_provider_fixtures,
@@ -626,8 +625,12 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute("DROP TABLE permission_grants")
+            remove_canonical_grant_projection(
+                app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                risk_class="low",
+            )
 
             result = inspect_capability_admission(
                 home=app_home,

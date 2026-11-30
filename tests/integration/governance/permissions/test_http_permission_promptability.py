@@ -32,6 +32,7 @@ from tests.support.capabilities.admission import (
     grant_and_revoke_permission_gate,
     permission_grant_rows,
     plugin_lifecycle_rows,
+    remove_canonical_grant_projection,
 )
 from tests.support.capabilities.local_http import assert_no_permission_prompt_events
 from tests.support.capabilities.local_http_surface import (
@@ -248,9 +249,7 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute("DROP TABLE permission_grants")
-                connection.commit()
+            remove_canonical_grant_projection(app_home)
             before_event_types = event_types(app_home)
 
             response = TestClient(
