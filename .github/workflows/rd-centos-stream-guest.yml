@@ -1,0 +1,27 @@
+name: CentOS Stream 10 full OS on native x86-64 (R&D)
+on:
+  push:
+    branches:
+      - codex/rd-centos-stream-guest-20261130
+    paths:
+      - .github/workflows/rd-centos-stream-guest.yml
+      - .github/diagnostics/distro-guest/**
+permissions:
+  contents: read
+jobs:
+  native-kvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.8"
+      - name: Install Ubuntu-signed guest utilities on this runner
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 qemu-utils ovmf genisoimage acl
+      - name: Boot the verified CentOS image and inspect the ordinary guest principal
+        run: bash .github/diagnostics/distro-guest/ci-guest.sh

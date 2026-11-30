@@ -1,0 +1,3 @@
+instance-id: branespace-centos-rd-001
+local-hostname: brane-qa
+dsmode: local

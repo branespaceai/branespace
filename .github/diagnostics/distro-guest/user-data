@@ -1,0 +1,21 @@
+#cloud-config
+manage_etc_hosts: false
+ssh_pwauth: false
+disable_root: true
+ssh_deletekeys: false
+ssh_genkeytypes: []
+users:
+  - name: braneqa
+    lock_passwd: true
+    shell: /bin/bash
+runcmd:
+  - |
+    mkdir -p /mnt/braneq
+    seed="$(blkid -L cidata || blkid -L CIDATA)"
+    mount -o ro "$seed" /mnt/braneq
+    if [ -e /dev/hvc0 ]; then console=/dev/hvc0; else console=/dev/ttyS0; fi
+    rc=0
+    runuser -u braneqa -- /bin/bash /mnt/braneq/guest.sh >"$console" 2>&1 || rc=$?
+    echo "BRANE_GUEST_DONE $rc" >"$console"
+    sync
+    systemctl poweroff --no-block
