@@ -338,6 +338,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                                 message_id="60000000-0000-4000-8000-000000000001",
                                 role="user",
                                 text_blocks=("Earlier message. ",),
+                                content_object_id=hashlib.sha256(b"Earlier message. ").hexdigest(),
                             ),
                         ),
                         truncated=False,
@@ -364,10 +365,17 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             "I wonder what would John Von Neumann say on C++ or superstring theory. ",
         )
         self.assertEqual(
-            custody.request.payload["request"]["metadata"]["branespace.conversation_context.v1"][
-                "messages"
-            ][0]["content"][0]["text"],
-            "Earlier message. ",
+            custody.request.payload["request"]["metadata"]["branespace.conversation_context.v2"],
+            {
+                "schema_version": 2,
+                "message_count": 1,
+                "coverage_digest": (
+                    "sha256:68bfae50d0d73514b3f8dcbfe36fc285df8d733bfe4fabf59ebdfac6efe061ea"
+                ),
+            },
+        )
+        self.assertNotIn(
+            b"Earlier message.", canonical_json_bytes(custody.request.payload["request"])
         )
         self.assertEqual(
             custody.request.payload["presenter_session_id"],

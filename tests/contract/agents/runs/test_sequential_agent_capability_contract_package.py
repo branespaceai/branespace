@@ -6,6 +6,11 @@ from copy import deepcopy
 from typing import Any
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.agents.runs.core.context import (
+    AgentRunConversationHistorySource,
+    AgentRunConversationHistorySourceMessage,
+)
+from branespace.app.services.agents.sessions.context.turn_context import conversation_context
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_DIGEST,
@@ -64,6 +69,15 @@ CONVERSATION_CONTEXTUAL_TOOLS_CONTRACT_ID = (
 UNIFIED_FUNCTION_TOOLS_CONTRACT_ID = (
     "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v4"
 )
+CONVERSATION_TOOL_CONTRACT_IDS = (
+    CONVERSATION_TOOLS_CONTRACT_ID,
+    CONVERSATION_CONTEXTUAL_TOOLS_CONTRACT_ID,
+    "agent.run.sequential.conversation_function_tools_trusted_host.v1",
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2",
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3",
+    UNIFIED_FUNCTION_TOOLS_CONTRACT_ID,
+)
 
 ARTIFACT_SEMANTIC_PROFILE_DIGEST = (
     "sha256:5269e41c565e2f579ce12addafd9f6cd12d1b66a37fdf69a579f5358f3eb67ef"
@@ -117,19 +131,19 @@ TOOLS_CONTRACT_DIGEST_V3 = "sha256:bf11d6b8a127ea292282b397fa13f9d5aaf1cd723a038
 CONTEXTUAL_TOOLS_CONTRACT_DIGEST_V3 = (
     "sha256:0c26e10f178613d8fa2fb0f187b3d33ae3246ea614e0ec6887cced530f3d2782"
 )
-TOOLS_PROFILE_DIGEST = "sha256:88ff85560fe4c95f986d9a39e87c7698119434f444ac9bafaa6cec32a5321a1d"
+TOOLS_PROFILE_DIGEST = "sha256:dd9adf6c034bf10e5358693740760bdb8e2fa9e434d7226cc976014bc732b873"
 CONTEXTUAL_TOOLS_PROFILE_DIGEST = (
-    "sha256:11d08d4b541d96cc5dc32781ce00919b40cb541864d6bcc9c7f86988b542c53d"
+    "sha256:10d8e54cb39407796d54ec361d7d9184582cb6c56cd3c2d1bfcdcb491d43a945"
 )
 TOOLS_REQUEST_SCHEMA_DIGEST = (
-    "sha256:e0d50d71fd4e5573bc597105585cd6cb0cacc1812f29604486373a4a5487a84a"
+    "sha256:f1b5e05b7ba09fa2b20433857a8e249a4cd65dc4a49615473019beb00b956911"
 )
 CONTEXTUAL_TOOLS_REQUEST_SCHEMA_DIGEST = (
-    "sha256:0da774a0fd7a1fc5f3e3fd1bd833c4384f881d63ffb37e33370be161c0651121"
+    "sha256:0acedef25074e00286fb00317e8332f5bcbddda74c86a008535b83ab9f0731f4"
 )
-TOOLS_CONTRACT_DIGEST = "sha256:6678deddf8650658e2be8030a6a8eaae9812f374874b96f5930a3d6e084d02eb"
+TOOLS_CONTRACT_DIGEST = "sha256:d96b15136d82933a62cfe00199e876d365210e0ddbef7ceb85844f5a5b483454"
 CONTEXTUAL_TOOLS_CONTRACT_DIGEST = (
-    "sha256:f2fbd06e444113f12bc998137a10a1236f95dcd9112c4ab84bf3826f32afc0d0"
+    "sha256:129bdadad499982b74261eb470129c54bba1efc1dc6b3951ea5f8aab32492443"
 )
 
 TRANSFORM_DECLARED_SCHEMA = {
@@ -203,17 +217,13 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             package.contract_id: package
             for package in catalog.packages()
             if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
-            and package.contract_id
-            in {
-                CONVERSATION_TOOLS_CONTRACT_ID,
-                CONVERSATION_CONTEXTUAL_TOOLS_CONTRACT_ID,
-            }
+            and package.contract_id in CONVERSATION_TOOL_CONTRACT_IDS
         }
 
     def test_steward_manifest_publishes_exact_inert_packages(self) -> None:
         self.assertEqual(self.discovery.errors, ())
         self.assertEqual(self.discovery.conflicts, ())
-        self.assertEqual(self.manifest.version, "0.1.14")
+        self.assertEqual(self.manifest.version, "0.1.15")
         self.assertEqual(self.manifest.entrypoints, {})
         self.assertEqual(self.manifest.capabilities.provides, ())
         self.assertEqual(self.manifest.capabilities.requires, ())
@@ -224,13 +234,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
                 CONTRACT_ID,
                 CONTEXTUAL_CONTRACT_ID,
                 TRANSFORM_CONTRACT_ID,
-                CONVERSATION_TOOLS_CONTRACT_ID,
-                CONVERSATION_CONTEXTUAL_TOOLS_CONTRACT_ID,
-                "agent.run.sequential.conversation_function_tools_trusted_host.v1",
-                "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
-                "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2",
-                "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3",
-                UNIFIED_FUNCTION_TOOLS_CONTRACT_ID,
+                *CONVERSATION_TOOL_CONTRACT_IDS,
             ),
         )
         unified = next(
@@ -241,10 +245,10 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(
             _independent_digest_vector(steward_plugin_id=STEWARD_PLUGIN_ID, package=unified),
             {
-                "semantic_profile": "sha256:88fabb73b8c17616f97726975b846649071b522b5f8a82c2f7c42a5ad0c45e6d",
-                "request_schema": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+                "semantic_profile": "sha256:602d6e03a80dfae4379c4b927cead6bd460dd9759b6fbdd610cc9627b6c9c86e",
+                "request_schema": "sha256:4dbf67eef293c2a8f15786c7aa67b82412feef343fdf4477519662c4beac7333",
                 "response_schema": RESPONSE_SCHEMA_DIGEST,
-                "package": "sha256:a5d4528908c959b79323e39997bff8018e1eb19c5865e413a8855025d33fc7aa",
+                "package": "sha256:fd56dd67b141da6ef5db2d3e92a3de10f1e157f7b029d7cdaca355fc46b100d7",
             },
         )
         self.assertEqual(self.artifact_package.capability_name, "agent.run")
@@ -320,21 +324,21 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(
             _independent_digest_vector(steward_plugin_id=STEWARD_PLUGIN_ID, package=new),
             {
-                "semantic_profile": "sha256:545b01b4e93b69bbc25ab6046c48f3c756099e09e637d75caa2554ad61338100",
-                "request_schema": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+                "semantic_profile": "sha256:d642348675717c88d67b75c747256a06abe373e724c42762c599a86dc94feed4",
+                "request_schema": "sha256:4dbf67eef293c2a8f15786c7aa67b82412feef343fdf4477519662c4beac7333",
                 "response_schema": RESPONSE_SCHEMA_DIGEST,
-                "package": "sha256:b0674ce7bc57e2819e693d73493199dd8db38030076a64c677e78e826975c7fc",
+                "package": "sha256:7eac9a53e3374088857ca1dd4617cc1828268f74a060af6020e529ce4fc47961",
             },
         )
         # The other package families have literal digest tests below. Freeze every
         # legacy function-tool package too: new instructions cannot rewrite one.
         text_profile = "agent.run.sequential.conversation_function_tools_trusted_host.v1"
         legacy = {
-            text_profile: "sha256:42d82807e8dec6946f7c96a89fde15ffd1a3251f959eb8d4b746cda820d896e5",
+            text_profile: "sha256:81b0c6e90edbe69a63e44b3d820a97cf18eae6e99182112fdba76c4d940e0808",
             prefix
-            + "v1": "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6",
+            + "v1": "sha256:487aa5124ea0788e7cdfddb28004660504105dd9e279ec2a08ccc3e4c1726ee5",
             prefix
-            + "v2": "sha256:5998b02048cdac48d59957704f2f88b09f06fdd60e41e234fa397da8e0bc7ea2",
+            + "v2": "sha256:395fd434d5c424215d0e9daaae357e3b0ac41998ae9e9d3f6d34084b93c9ad73",
         }
         for identity, digest in legacy.items():
             self.assertEqual(
@@ -828,37 +832,66 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             )
         )
 
-    def test_conversation_history_free_form_text_matches_schema_and_runtime(self) -> None:
-        contract_packages = (
-            self.tool_packages[CONVERSATION_TOOLS_CONTRACT_ID],
-            self.tool_packages[CONVERSATION_CONTEXTUAL_TOOLS_CONTRACT_ID],
+    def test_published_conversation_contracts_admit_descriptors_and_reject_inline_history(self):
+        context_key = "branespace.conversation_context.v2"
+        metadata = _conversation_metadata()
+        descriptor = metadata.pop(context_key)
+        self.assertEqual(
+            descriptor,
+            {
+                "schema_version": 2,
+                "message_count": 1,
+                "coverage_digest": (
+                    "sha256:a5d35cec61d210c5b0d01e6e1a8392aeeeb1c4be9a02ddd9f24bd23efeab24dd"
+                ),
+            },
         )
-
-        for package in contract_packages:
-            for history_text in (
-                "Earlier response ",
-                " Earlier response",
-                " \n\t ",
-            ):
-                with self.subTest(
-                    contract_id=package.contract_id,
-                    history_text=repr(history_text),
-                ):
-                    metadata = _conversation_metadata()
-                    metadata["branespace.conversation_context.v1"]["messages"][0]["content"][0][
-                        "text"
-                    ] = history_text
-                    request = {
-                        "schema_version": 1,
-                        "goal": [{"type": "text", "text": "reply to this turn"}],
-                        "metadata": metadata,
+        messages = [
+            {"role": "assistant", "content": [{"type": "text", "text": "Earlier response "}]}
+        ]
+        cases = (
+            (context_key, descriptor, True),
+            (context_key, {**descriptor, "message_count": 0}, True),
+            (context_key, {**descriptor, "message_count": 2**63 - 1}, True),
+            (
+                "branespace.conversation_context.v1",
+                {"schema_version": 1, "truncated": False, "messages": messages},
+                False,
+            ),
+            (context_key, {**descriptor, "messages": messages}, False),
+            (context_key, {**descriptor, "source_handle": "unissued"}, False),
+            (context_key, {"schema_version": 2, "message_count": 1}, False),
+            (context_key, {**descriptor, "schema_version": 1}, False),
+            (context_key, {**descriptor, "message_count": True}, False),
+            (context_key, {**descriptor, "message_count": -1}, False),
+            (context_key, {**descriptor, "message_count": 2**63}, False),
+            (context_key, {**descriptor, "coverage_digest": "short"}, False),
+        )
+        request = {"schema_version": 1, "goal": [{"type": "text", "text": "reply to this turn"}]}
+        for contract_id in CONVERSATION_TOOL_CONTRACT_IDS:
+            schema = self.tool_packages[contract_id].request_schema
+            with self.subTest(contract_id=contract_id):
+                self._assert_schema_matches_runtime_validator(
+                    schema=schema,
+                    validator=validate_sequential_agent_run_request_payload,
+                    cases=tuple(
+                        ({**request, "metadata": {**metadata, key: context}}, expected)
+                        for key, context, expected in cases
+                    ),
+                )
+                # The public schema bounds string length. The runtime checks the digest encoding.
+                for digest in ("sha256:" + "A" * 64, "sha512:" + "a" * 64):
+                    packet = {
+                        **request,
+                        "metadata": {
+                            **metadata,
+                            context_key: {**descriptor, "coverage_digest": digest},
+                        },
                     }
-                    self.assertTrue(_schema_accepts(package.request_schema, request))
-                    normalized = validate_sequential_agent_run_request_payload(request)
-                    normalized_history_text = normalized["metadata"][
-                        "branespace.conversation_context.v1"
-                    ]["messages"][0]["content"][0]["text"]
-                    self.assertEqual(normalized_history_text, history_text)
+                    self.assertTrue(_schema_accepts(schema, packet))
+                    self.assertFalse(
+                        _runtime_accepts(validate_sequential_agent_run_request_payload, packet)
+                    )
 
     def _assert_schema_matches_runtime_validator(
         self,
@@ -885,6 +918,18 @@ def _runtime_accepts(validator: Any, payload: Any) -> bool:
 
 
 def _conversation_metadata() -> dict[str, Any]:
+    history = AgentRunConversationHistorySource(
+        messages=(
+            AgentRunConversationHistorySourceMessage(
+                message_id="00000000-0000-4000-8000-000000000015",
+                role="assistant",
+                text_blocks=("Earlier response ",),
+                content_object_id="cdbdf9cc28366d20c1d233d013006687a962d9bb31fefd44de65f1365c79d605",
+            ),
+        ),
+        truncated=False,
+    )
+    workspace = REPOSITORY_ROOT / "conversation"
     return {
         "branespace.conversation_turn.v1": {
             "schema_version": 1,
@@ -897,21 +942,12 @@ def _conversation_metadata() -> dict[str, Any]:
             "accepted_event_id": "00000000-0000-4000-8000-000000000013",
             "claimed_generation_id": "00000000-0000-4000-8000-000000000014",
         },
-        "branespace.conversation_context.v1": {
-            "schema_version": 1,
-            "truncated": False,
-            "messages": [
-                {
-                    "role": "assistant",
-                    "content": [{"type": "text", "text": "Earlier response"}],
-                }
-            ],
-        },
+        "branespace.conversation_context.v2": conversation_context(history),
         "branespace.operation_workspace.v1": {
             "schema_version": 1,
-            "working_directory": "/tmp/conversation/work",
-            "input_directory": "/tmp/conversation/inputs",
-            "output_directory": "/tmp/conversation/outputs",
+            "working_directory": str(workspace / "work"),
+            "input_directory": str(workspace / "inputs"),
+            "output_directory": str(workspace / "outputs"),
             "input_files": ["01-input.txt"],
             "output_limits": {
                 "max_files": 4,

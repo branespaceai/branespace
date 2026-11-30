@@ -136,7 +136,7 @@ _RECORDED_PROFILE_TEST_VECTORS = (
     ),
     (
         "agent.run.sequential.conversation_tools_trusted_host.v4",
-        "sha256:6678deddf8650658e2be8030a6a8eaae9812f374874b96f5930a3d6e084d02eb",
+        "sha256:d96b15136d82933a62cfe00199e876d365210e0ddbef7ceb85844f5a5b483454",
         "model.infer.v1",
         "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
         "sha256:847846539a54e38963f7c25f6dc45f3e82e0b4c7370136674aad5dc963471d15",
@@ -152,7 +152,7 @@ _RECORDED_PROFILE_TEST_VECTORS = (
     ),
     (
         "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
-        "sha256:f2fbd06e444113f12bc998137a10a1236f95dcd9112c4ab84bf3826f32afc0d0",
+        "sha256:129bdadad499982b74261eb470129c54bba1efc1dc6b3951ea5f8aab32492443",
         "model.infer.contextual.v1",
         "sha256:40b02e8518d103cf3fd3a879f8c52c6f96093ef61f065347c6bcd4f871df1147",
         "sha256:b3ec70382c84a2360d77af20220de299f9030c61d14b17a7c2bf68735224c317",

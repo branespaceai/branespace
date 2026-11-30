@@ -588,7 +588,7 @@ class SavedToolBindingAuthorityTests(unittest.TestCase):
         )
         self.assertEqual(
             _independent_digest_vector(steward_plugin_id=manifest["id"], package=legacy)["package"],
-            "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6",
+            "sha256:487aa5124ea0788e7cdfddb28004660504105dd9e279ec2a08ccc3e4c1726ee5",
         )
 
     def test_model_scopes_preserve_existing_grant_hash_encoding_and_do_not_substitute(self):
