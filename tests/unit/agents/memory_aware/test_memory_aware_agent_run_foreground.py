@@ -63,6 +63,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
         ):
             result = invoke_memory_aware_agent_run_in_foreground_from_local_operator(
                 storage_provider=sentinel.storage,
+                memory_native_vector_layouts=sentinel.layouts,
                 home=APP_HOME,
                 request_payload=object(),
                 profile_plan=MemoryAwareAgentRunProfilePlan(),
@@ -93,6 +94,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
         ):
             result = invoke_memory_aware_agent_run_in_foreground_from_local_operator(
                 storage_provider=sentinel.storage,
+                memory_native_vector_layouts=sentinel.layouts,
                 native_stats_repository=sentinel.statistics,
                 home=APP_HOME,
                 request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "x"}]},
@@ -107,6 +109,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
         self.assertEqual((runtime.start_count, runtime.stop_count), (1, 1))
         loader.assert_called_once_with(
             storage_provider=sentinel.storage,
+            memory_native_vector_layouts=sentinel.layouts,
             home=APP_HOME,
             plugin_source_roots=(SOURCE_ROOT,),
         )
@@ -121,7 +124,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
                 foreground_module,
                 "load_and_mount_plugin_runtime",
                 return_value=runtime,
-            ),
+            ) as loader,
             patch.object(
                 foreground_module,
                 "invoke_memory_aware_agent_run_from_local_operator",
@@ -140,6 +143,12 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
                 plugin_source_roots=(SOURCE_ROOT,),
             )
 
+        loader.assert_called_once_with(
+            storage_provider=sentinel.storage,
+            memory_native_vector_layouts=None,
+            home=APP_HOME,
+            plugin_source_roots=(SOURCE_ROOT,),
+        )
         self.assertEqual((runtime.start_count, runtime.stop_count), (1, 1))
 
     def test_denied_authority_never_loads_or_starts_plugin_runtime(self) -> None:
