@@ -10,8 +10,6 @@ run_gui(){
     gsettings set org.gnome.desktop.session idle-delay 0
     gsettings set org.gnome.desktop.screensaver lock-enabled false
     echo "DEFAULT_BROWSER $(xdg-settings get default-web-browser)"
-    timeout 24 snap wait system seed.loaded
-    snap list firefox
     for f in /snap/bin/geckodriver /snap/bin/firefox.geckodriver /snap/bin/firefox /usr/bin/firefox; do test ! -e "$f" || ls -ld "$f"; done
     cd "$(mktemp -d)"
     tar xzf /mnt/braneq/runtime.tgz

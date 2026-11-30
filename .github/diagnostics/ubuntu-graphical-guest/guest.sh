@@ -29,6 +29,8 @@ c.read(p);c['daemon']['AutomaticLoginEnable']='true';c['daemon']['AutomaticLogin
 with p.open('w') as f:c.write(f,space_around_delimiters=False)
 PY
     # Close only the disposable optical live session and log in the ordinary test account.
+    timeout 25 snap wait system seed.loaded
+    snap list firefox
     systemctl restart display-manager.service
     end=$((SECONDS+112))
     while [ ! -e /home/braneqa/brane-gui-exit ] && [ "$SECONDS" -lt "$end" ]; do sleep 2; done
