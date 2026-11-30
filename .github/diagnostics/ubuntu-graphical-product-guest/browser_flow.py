@@ -14,7 +14,7 @@ from urllib.error import HTTPError,URLError
 from urllib.request import Request,urlopen
 from urllib.parse import urlsplit
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
-from native_controls import wait_control,dismiss_main
+from native_controls import wait_control,dismiss_main,window
 import native_observer
 home=pathlib.Path.home()
 assert os.getuid()>0 and os.environ.get("XDG_SESSION_TYPE")=="x11"
@@ -99,7 +99,10 @@ def launch():
     subprocess.run(['/usr/bin/gio','launch',str(desktop)],check=True,timeout=7,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 def confirm_active(tab='paired shell'):
     # The shell exposes the authority state in its real DOM, independently of optional first-run dialogs.
-    wait_for(lambda:across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')")),tab,125)
+    def paired():
+        if window('Branespace could not open'):raise ValueError('Installed native application reports that it could not open')
+        return across(lambda:evaluate("return [...document.querySelectorAll('.workspace-runtime span')].some(x=>x.textContent==='Command authority active')"))
+    wait_for(paired,tab,125)
     print("NORMAL_SHELL_AUTHORITY_ACTIVE",flush=True);status()
 try:
     test_home=home/'.branespace'

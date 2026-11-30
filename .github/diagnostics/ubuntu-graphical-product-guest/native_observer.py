@@ -70,34 +70,74 @@ def snapshot(stage):
     facts['installed_process_types']=sorted(signals);print('NATIVE_FIRST_RUN_FACTS',stage,json.dumps(facts,sort_keys=True),flush=True)
 
 def trace_disposable_open():
-    # A separate new instance for a code-path diagnosis, never used to mark the real GUI passing.
+    # The untouched graphical launch already supplied its result. For a failed
+    # post-create handoff observe only a fresh opening of the created instance.
+    # Never repeat a database create and never attach to a surviving open child.
     import tempfile
+    home=HOME_DIR/'.branespace'
+    if not (home/'data/branespace.sqlite3').is_file():return
+    for p in pathlib.Path('/proc').glob('[0-9]*'):
+        try:
+            if p.stat().st_uid==os.getuid() and pathlib.Path(os.readlink(p/'exe'))==PYTHON:
+                args=(p/'cmdline').read_bytes().split(b'\0')
+                if any(args[i:i+3]==[b'shell',b'desktop',b'open'] for i in range(len(args)-2)):
+                    print('CONFIGURED_HOME_TRACE_SKIPPED active_native_open',flush=True);return
+        except OSError:pass
     with tempfile.TemporaryDirectory(prefix='.brane-qa-trace-',dir=HOME_DIR) as root:
-        log=pathlib.Path(root)/'frames';fresh=pathlib.Path(root)/'instance'
-        conf=native_env(); cmd=[str(PYTHON),'-I','-B','/mnt/braneq/native_observer.py','trace',str(log),str(fresh)]
-        p=subprocess.Popen(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=conf,start_new_session=True)
-        try:p.wait(24)
+        log=pathlib.Path(root)/'frames';conf=native_env()
+        # The previous bug has a bounded vendor registry. Reuse only measured,
+        # immutable, root-owned registry roots from the genuine corrected app.
+        conf['XDG_DATA_DIRS']='/usr/local/share:/usr/share:/var/lib/snapd/desktop'
+        cmd=[str(PYTHON),'-I','-B','/mnt/braneq/native_observer.py','trace',str(log),str(home)]
+        proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=conf,start_new_session=True)
+        try:proc.wait(115)
         except subprocess.TimeoutExpired:
-            os.killpg(p.pid,signal.SIGTERM)
-            with contextlib.suppress(subprocess.TimeoutExpired):p.wait(4)
-        print('INDEPENDENT_OPEN_SOURCE_FACTS',p.poll(),log.read_text().splitlines()[-30:] if log.is_file() else [],flush=True)
+            os.killpg(proc.pid,signal.SIGTERM)
+            with contextlib.suppress(subprocess.TimeoutExpired):proc.wait(8)
+        info={}
+        if proc.poll() is not None:
+            try:
+                reply=json.loads(proc.stdout.read(4096));info={k:v for k,v in reply.items() if k in ('state','reason') and isinstance(v,str) and re.fullmatch('[a-z_]*',v)}
+            except (ValueError,OSError):pass
+        print('CONFIGURED_HOME_OBSERVER_RESULT',proc.poll(),info,flush=True)
+        if log.is_file():
+            for line in log.read_text().splitlines()[-90:]:print('CONFIGURED_HOME_SOURCE_FACT',line,flush=True)
 
 def traced_main():
     import runpy
-    result=pathlib.Path(sys.argv[2]);home=sys.argv[3];seen=set()
+    result=pathlib.Path(sys.argv[2]);home=sys.argv[3];seen=set();started=time.monotonic()
+    def record(item):
+        if item in seen or len(seen)>=160:return
+        seen.add(item)
+        with result.open('a') as f:f.write(json.dumps([round(time.monotonic()-started,2),*item])+'\n')
+    actions={'start_web_shell','launch_web_shell','_spawn_core','_spawn_shell','_start_shell_proxy','_probe_shell','_open_browser_url','receive_core_ready_v2_frame','_receive_frame_and_close','_shutdown_children','_open_trusted_launch','_core_child_main','open_running','run_storage_setup_server'}
     def trace(frame,event,arg):
-        name=frame.f_globals.get('__name__','');filename=frame.f_code.co_filename
-        if not (name.startswith('branespace.app.runtime.') or name.startswith('branespace.app.cli.commands.') or name in ('webbrowser','__main__')):return None
-        record=None
+        name=frame.f_globals.get('__name__','');fn=frame.f_code.co_name
+        allowed=(name.startswith(('branespace.app.runtime.web_shell','branespace.app.runtime.desktop.application','branespace.app.cli.commands.desktop.application','branespace.bootstrap.home','branespace.app.runtime.storage_setup','branespace.app.server.application.storage_setup')) or name=='webbrowser')
+        if not allowed:return None
+        frame.f_trace_lines=False
+        desc='.'.join(name.split('.')[-4:]); item=None
         if event=='exception':
-            typ,typeval,_=arg
-            if typ.__name__ in {'DesktopServiceError','WebShellLaunchError','WebShellReleaseVerificationError','ReleaseValidationError','StorageSetupError','OSError','PermissionError','TimeoutError','WebShellRuntimeAlreadyActiveError','RuntimeError'}:
-                record=('.'.join(name.split('.')[-4:]),frame.f_code.co_name,frame.f_lineno,typ.__name__,getattr(typeval,'errno',None))
-        elif event=='call' and frame.f_code.co_name in {'_open_browser_url','start_web_shell','launch_web_shell','_open_trusted_launch','open_running','_launch_storage_setup','get','open'}:
-            record=('.'.join(name.split('.')[-4:]),frame.f_code.co_name,'call')
-        if record is not None and record not in seen and len(seen)<120:
-            seen.add(record)
-            with result.open('a') as f:f.write(json.dumps(record)+'\n')
+            kind,exc,_=arg; typ=kind.__name__
+            if typ not in {'StopIteration','GeneratorExit','FileNotFoundError','BlockingIOError','KeyError','AttributeError','ImportError'}:
+                text=exc.args[0] if exc.args and type(exc.args[0]) is str else ''
+                # Only literal repository text from the exact throwing code is eligible.
+                stable=text if text in frame.f_code.co_consts and re.fullmatch('[A-Za-z][A-Za-z0-9 ._/-]{0,120}',text) else ''
+                item=(desc,fn,frame.f_lineno,typ,stable,getattr(exc,'errno',None))
+        elif event in ('call','return') and (fn in actions or (name=='webbrowser' and fn in ('get','open'))):item=(desc,fn,event)
+        if item is not None:record(item)
+        if event=='call' and fn=='_shutdown_children':
+            for child in frame.f_locals.get('children',[]):
+                if child.role not in ('Core','Shell'):continue
+                for stream in ('output','errors'):
+                    blob=getattr(child,stream).private_tail()
+                    # Extract only source filenames/line numbers/function names and
+                    # exception *classes*. Never externalize child stream bytes.
+                    sql=[]
+                    for f,line,func in re.findall(rb'/branespace/([A-Za-z0-9_/]+\.py)\", line (\d+), in ([a-zA-Z_][a-zA-Z0-9_]+)',blob):sql.append((f.decode(),int(line),func.decode()))
+                    classes=tuple(sorted({v.decode() for v in re.findall(rb'(?m)^(?:[a-zA-Z0-9_.]+\.)?([A-Z][A-Za-z0-9]*(?:Error|Exception)):',blob)}))
+                    record(('child',child.role,stream,'exit',child.process.poll(),'bytes',len(blob),'frames',tuple(sql[-8:]),'classes',classes))
         return trace
-    sys.argv=['branespace','shell','desktop','open','--resources',str(RESOURCES),'--home',home];sys.settrace(trace);runpy.run_module('branespace',run_name='__main__')
+    sys.argv=['branespace','shell','desktop','open','--resources',str(RESOURCES),'--home',home]
+    sys.settrace(trace);runpy.run_module('branespace',run_name='__main__')
 if __name__=='__main__' and len(sys.argv)==4 and sys.argv[1]=='trace':traced_main()
