@@ -3,7 +3,7 @@
  * isolation. Package owners must retain exclusive custody during replacement. */
 #define _GNU_SOURCE
 #include "fingerprint.h"
-#include "dnf4_selection.h"
+#include "../../../shell/package_managers/dnf4/selection.h"
 #include "sha256.h"
 #include "../native/application_lease.h"
 #include "../native/update_holder.h"
@@ -201,6 +201,7 @@ static int reviewed_package_update(int argc, char **argv, const char *applicatio
         if (dnf4) {
             update_protected_path("/usr/bin/dnf-3", 0);
             update_protected_path("/usr/libexec/branespace-dnf4-transaction.so", 0);
+            update_protected_path("/usr/lib/python3.12/site-packages/dnf-plugins/branespace_transaction.py", 0);
             char *install[] = {"/usr/bin/dnf-3", "--refresh", "--assumeyes", "--setopt=*.skip_if_unavailable=False",
                 "--setopt=plugins=1", "--enableplugin=branespace_transaction", "upgrade", package, NULL};
             if (update_manager(install, environment)) return 75;

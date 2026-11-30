@@ -102,6 +102,49 @@ def select_repo(revision):
         )
 
 
+def competing_transaction(variant, operation):
+    # A separate ordinary plugin runs first in DNF's documented pluginpath.
+    # It changes only a signed vendor fixture package. The shipped Branespace
+    # hook and the OS's own history, RPM database and locks remain untouched.
+    plugins = ROOT / "observers"
+    plugins.mkdir()
+    if variant in ("history-race", "partial-update"):
+        dnf("mark", "install", "xml-common")
+        command = [
+            "/usr/bin/dnf-3",
+            "-y",
+            f"--setopt=reposdir={ROOT}/repos",
+            f"--setopt=cachedir={ROOT}/cache",
+            "reinstall",
+            "xml-common",
+        ]
+        expected = "another native transaction intervened"
+    else:
+        vendor = list((ROOT / "vendor").glob("xml-common-*.rpm"))
+        assert len(vendor) == 1
+        run(("/usr/bin/rpmkeys", "--checksig", str(vendor[0])))
+        command = ["/usr/bin/rpm", "-U", "--replacepkgs", str(vendor[0])]
+        expected = "RPM database changed after DNF committed"
+    (plugins / "brane_test_competing.py").write_text(
+        "import dnf\nimport dnf.exceptions\nimport subprocess\nfrom pathlib import Path\n"
+        "class Witness(dnf.Plugin):\n"
+        "    name='brane-test-competing'\n"
+        "    def transaction(self):\n"
+        "        if not any(i.pkg.name=='branespace' for i in self.base.transaction): return\n"
+        f"        r=subprocess.run({command!r},capture_output=True,text=True,timeout=40)\n"
+        "        if r.returncode: raise dnf.exceptions.Error('independent native control failed: '+r.stderr)\n"
+        f"        Path({str(ROOT / 'competing-committed')!r}).touch()\n"
+    )
+    standard = "/usr/lib/python3.12/site-packages/dnf-plugins"
+    refused = dnf(f"--setopt=pluginpath={plugins},{standard}", operation, "branespace", ok=False)
+    assert (ROOT / "competing-committed").exists() and expected in refused, refused
+    print(
+        "Independent signed vendor transaction committed; Branespace refused completion: "
+        + expected,
+        flush=True,
+    )
+
+
 def rehearse(variant):
     if (
         os.getuid()
@@ -145,7 +188,32 @@ def rehearse(variant):
     print(
         "Disabling repository signature checks refused update before owner settlement", flush=True
     )
-    if variant == "reviewed":
+    if variant == "partial-update":
+        selection = APP / "distribution.json"
+        old_selection = selection.read_bytes()
+        selection.unlink()
+        denied = dnf("upgrade", "branespace", ok=False)
+        assert "missing without a protected pending transaction" in denied
+        assert version("branespace") == "0.1.0-1" and receipts() == before and not PENDING.exists()
+        selection.write_bytes(old_selection)
+        competing_transaction(variant, "upgrade")
+        assert version("branespace") == version(HELPER) == "0.1.0-2"
+        assert PENDING.is_file() and receipts() == before
+        previous = PENDING.read_bytes()
+        selection.write_bytes(selection.read_bytes().replace(b"centos/10", b"rhel/10"))
+        denied = dnf("reinstall", "branespace", ok=False)
+        assert "invalid installed channel selection" in denied
+        assert PENDING.read_bytes() == previous and receipts() == before
+        selection.unlink()
+        dnf("history", "list")
+        assert PENDING.read_bytes() == previous and receipts() == before
+        dnf("reinstall", "branespace")
+        assert (APP / "distribution.json").is_file()
+        print(
+            "Explicit reinstall recovered the exact retained candidate with missing installed selection",
+            flush=True,
+        )
+    elif variant == "reviewed":
         target = next((ROOT / "r2").glob("branespace-0.1.0-2.*.rpm"))
         offered = ROOT / "r2-compatibility.json"
         selection = APP / "distribution.json"
@@ -182,7 +250,24 @@ def rehearse(variant):
                 assert "Unsupported Branespace package distribution" in reviewed(False)
                 assert version("branespace") == "0.1.0-1" and receipts() == before
             selection.write_bytes(original_selection)
-            output = reviewed(True)
+            hook = Path("/usr/lib/python3.12/site-packages/dnf-plugins/branespace_transaction.py")
+            displaced = ROOT / "held-test-hook.py"
+            hook.rename(displaced)
+            try:
+                assert "requires its installed native application" in reviewed(False)
+                assert version("branespace") == "0.1.0-1" and receipts() == before
+            finally:
+                displaced.rename(hook)
+            # Stock DNF matches both the source filename and plugin class name
+            # when overriding an administrator's default for this exact action.
+            conf = Path("/etc/dnf/plugins/branespace_transaction.conf")
+            assert not conf.exists()
+            conf.parent.mkdir(exist_ok=True)
+            conf.write_text("[main]\nenabled=False\n")
+            try:
+                output = reviewed(True)
+            finally:
+                conf.unlink()
         finally:
             config.write_bytes(original)
             if version("branespace") == "0.1.0-1":
@@ -208,20 +293,25 @@ def rehearse(variant):
         "Healthy reinstall obtained one new receipt; ordinary DNF preserved all five helper files",
         flush=True,
     )
-    if variant == "remaining-file":
-        retained = APP / "test-owned-leftover"
-        retained.write_text("owned by this disposable test\n")
+    if variant in ("remaining-file", "history-race", "rpm-race"):
         before_remove = receipts()
-        dnf("remove", "branespace", ok=False)
-        assert PENDING.is_file() and retained.exists()
+        retained = APP / "test-owned-leftover"
+        if variant == "remaining-file":
+            retained.write_text("owned by this disposable test\n")
+            dnf("remove", "branespace", ok=False)
+        else:
+            competing_transaction(variant, "remove")
+        assert PENDING.is_file()
         assert version(HELPER) == "0.1.0-2"
         run(("/usr/bin/rpm", "-q", "branespace"), ok=False)
         old = PENDING.read_bytes()
         dnf("remove", HELPER, ok=False)
         dnf("history", "list")
-        assert PENDING.read_bytes() == old and receipts() == before_remove and retained.exists()
-        retained.unlink()
-        APP.rmdir()
+        assert PENDING.read_bytes() == old and receipts() == before_remove
+        if variant == "remaining-file":
+            assert retained.read_text() == "owned by this disposable test\n"
+            retained.unlink()
+            APP.rmdir()
         repair = "/var/lib/branespace/package-removal-recovery/BranespacePackageGuard"
         run((repair, "--branespace-finish-package-removal"))
         assert len(receipts()) == len(before_remove) + 1 and not PENDING.exists()
@@ -243,5 +333,15 @@ def rehearse(variant):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("variant", choices=("normal", "remaining-file", "reviewed"))
+    parser.add_argument(
+        "variant",
+        choices=(
+            "normal",
+            "remaining-file",
+            "reviewed",
+            "history-race",
+            "rpm-race",
+            "partial-update",
+        ),
+    )
     rehearse(parser.parse_args().variant)

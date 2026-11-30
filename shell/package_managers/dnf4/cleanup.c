@@ -1,9 +1,9 @@
 /* The DNF plugin itself is unloaded during helper removal. Keep the public
  * inventory frozen through that RPM operation. This never opens a home. */
 #define _GNU_SOURCE
-#include "../package_linux/consumer_registry.h"
-#include "../package_retirement/guard.h"
-#include "../package_retirement/recovery_files.h"
+#include "../../../tools/web_shell/package_linux/consumer_registry.h"
+#include "../../../tools/web_shell/package_retirement/guard.h"
+#include "../../../tools/web_shell/package_retirement/recovery_files.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdlib.h>
