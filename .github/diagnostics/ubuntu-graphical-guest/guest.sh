@@ -4,7 +4,12 @@ if ! mkdir /run/brane-gui-probe-started 2>/dev/null;then exit 0;fi
 systemctl mask --runtime --now serial-getty@hvc0.service >/dev/null 2>&1 || true
 run_check() {
     set -euo pipefail
+    echo
     echo "SIGNED_DESKTOP $(cat /cdrom/.disk/info) $(uname -r -m)"
+    cat /usr/lib/os-release | grep -E '^(ID|VERSION_ID|VERSION_CODENAME)='
+    uname -srvm
+    getconf GNU_LIBC_VERSION
+    systemctl --version | head -n 1
     systemctl is-active display-manager.service || true
     loginctl list-sessions --no-legend --no-pager || true
     cat /etc/gdm3/custom.conf | grep -E '^[^#;].*(Login|daemon|Wayland)' || true
@@ -53,6 +58,7 @@ PY
 set +e
 (run_check) >/run/brane-gui-root-result 2>&1
 rc=$?
+printf '\n\n' >/dev/hvc0
 cat /run/brane-gui-root-result >/dev/hvc0
 echo "BRANE_DESKTOP_GUEST_DONE $rc" >/dev/hvc0
 sync

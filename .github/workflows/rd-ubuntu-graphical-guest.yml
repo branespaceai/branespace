@@ -1,14 +1,31 @@
-name: Ubuntu Desktop native graphical session and stock Firefox (R&D)
+name: Ubuntu 26.04 Desktop and ARM virtualization observation (R&D)
 on:
   push:
     branches:
-      - codex/rd-centos-stream-guest-20261130
+      - codex/rd-ubuntu-native-matrix-20261201
     paths:
       - .github/workflows/rd-ubuntu-graphical-guest.yml
       - .github/diagnostics/ubuntu-graphical-guest/**
 permissions:
   contents: read
 jobs:
+  arm-virtualization:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - name: Observe the native host and nested hardware availability
+        run: |
+          uname -smr
+          python3 -I -S -B - <<'PY'
+          import fcntl, os
+          try:
+              descriptor = os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC)
+          except OSError as error:
+              print("ARM_NESTED_KVM_UNAVAILABLE", error.errno)
+          else:
+              print("ARM_NESTED_KVM_API_VERSION", fcntl.ioctl(descriptor, 0xAE00))
+              os.close(descriptor)
+          PY
   desktop-kvm:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

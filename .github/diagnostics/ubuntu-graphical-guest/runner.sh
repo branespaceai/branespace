@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
-name=ubuntu-24.04.5.1-desktop-amd64.iso
-base=https://releases.ubuntu.com/24.04.5/
-digest=4da4a0c9035da8e68a59a838674f403f0a54472c78a83b4fb7f78d03588f85a7
+name=ubuntu-26.04.1-desktop-amd64.iso
+base=https://releases.ubuntu.com/26.04
+digest=601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f
 fingerprint=843938DF228D22F7B3742BC0D94AA3F0EFE21092
 test "$(uname -m)" = x86_64 && test -c /dev/kvm
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
