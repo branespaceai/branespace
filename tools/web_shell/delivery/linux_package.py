@@ -445,9 +445,10 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     _write(control / "md5sums", checksums, public=True)
     _write(control / "postinst", deb_postinst(identity), public=True)
     (control / "postinst").chmod(0o755)
-    # Ancestor directories belong to the OS; no private-mode /opt or /usr in the archive.
+    # The DEB metadata and OS-owned directories require public traversal regardless of umask.
     for name in (
         ".",
+        "DEBIAN",
         "opt",
         "usr",
         "usr/bin",

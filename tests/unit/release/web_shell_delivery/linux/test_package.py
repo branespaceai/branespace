@@ -480,6 +480,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         "explicit disposable unprivileged native DEB build only",
     )
     def test_native_deb_includes_exact_hook_and_dependencies(self):
+        self.addCleanup(os.umask, os.umask(0o077))
         selected = apt_build.APT_DISTRIBUTIONS[apt_build.host_distribution()]
         profile = self.record["envelope"]["support_profile"]
         profile["operating_system"]["libc"]["minimum"] = selected.glibc
@@ -505,6 +506,8 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             package_name=package_name,
             package_revision=revision,
         )
+        self.assertEqual((retained / "package").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((retained / "package/payload/DEBIAN").stat().st_mode & 0o777, 0o755)
         identity = package.package_identity(result)
         arguments = dict(
             app=self.app,
