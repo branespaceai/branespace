@@ -2,6 +2,7 @@
 set -euo pipefail
 test "$(uname -m)" = x86_64
 test "$(id -u)" -ne 0
+test -x /bin/ps
 umask 077
 mkdir -m700 /tmp/build /tmp/build/out /tmp/build/libs
 tar -xzf /inputs/runtime.tgz -C /tmp/build

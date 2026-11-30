@@ -40,7 +40,8 @@ docker run --rm --platform=linux/amd64 --pids-limit=128 --cpus=2 --memory=1g -v 
       *) rpmkeys --checksig "$p" >/dev/null ;;
     esac
   done
-  test "$(find /out/vendor -type f -name "*.rpm" | wc -l)" -ge 5
+  set -- /out/vendor/*.rpm
+  test "$#" -ge 5
   chmod -R a+rX /out/vendor
   chown -R --reference=/out /out/vendor'
 docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges --user "$(id -u):$(id -g)" -v "$fixture:/out" "$toolbox" /usr/bin/createrepo_c --checksum sha256 /out/vendor
