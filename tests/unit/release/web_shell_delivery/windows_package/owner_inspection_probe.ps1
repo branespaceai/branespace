@@ -89,14 +89,14 @@ public static class BranespaceFixtureListener {
     public static extern bool WaitNamedPipeW(string name, uint timeout);
 }
 '@
-function AwaitOwnerListener($server, [string]$identity) {
+function AwaitOwnerListener($server, [string]$identity, [long]$timeout = 10000) {
     $name = '\\.\pipe\Branespace.PackageOwner.'+$account.Sid.Value+'.'+$identity
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $missing = 0
     while (-not [BranespaceFixtureListener]::WaitNamedPipeW($name,50)) {
         $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
         if ($code -eq 2) { ++$missing }
-        if ($code -notin @(2,121,231) -or $server.Process.HasExited -or $clock.ElapsedMilliseconds -ge 10000) {
+        if ($code -notin @(2,121,231) -or $server.Process.HasExited -or $clock.ElapsedMilliseconds -ge $timeout) {
             throw ('Fixture listener unavailable: role={0}; native={1}; elapsed_ms={2}' -f $server.Role,$code,$clock.ElapsedMilliseconds)
         }
         Start-Sleep -Milliseconds 10

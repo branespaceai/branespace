@@ -2,15 +2,14 @@
 
 ## Supported versions
 
-Branespace has not yet published a generally supported release. Security
-reports are accepted for the current default-branch source and the latest
-private release candidate under active maintenance, but there is no public
-security-response SLA.
+Report security issues affecting the current default branch or the latest stable
+release. Check the [published releases](https://github.com/branespaceai/branespace/releases)
+for versioned builds and the platforms covered by each release.
 
-Older commits, mixed or unpinned Core/plugin coordinates, modified release
-bundles, and environments outside an explicitly documented release envelope
-are not supported. This section will identify supported public versions once
-they exist.
+Support covers the Core and plugin revisions and environments identified in
+the corresponding release. Older commits, mixed revisions and modified
+bundles fall outside that scope. The project has no contractual security
+response time.
 
 ## Reporting a vulnerability
 

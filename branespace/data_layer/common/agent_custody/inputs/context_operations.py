@@ -35,7 +35,7 @@ def context_operation_parameters(
         "context_revision": model_target.revision,
         "context_compactor": require_non_empty("compaction_provider_id", compaction_provider_id),
         "context_compaction_revision": compaction_revision,
-        "context_profile": require_non_empty("profile_revision", profile_revision),
+        "selected_profile_revision": require_non_empty("profile_revision", profile_revision),
         "context_before": before_sequence,
         "context_limit": limit,
         "context_summaries": prefer_summary_candidates,

@@ -144,7 +144,7 @@ class PostgreSQLConversationMetadataStore:
             ("model_target.revision", "context_revision"),
             ("compaction_provider_id", "context_compactor"),
             ("compaction_revision", "context_compaction_revision"),
-            ("profile_revision", "context_profile"),
+            ("profile_revision", "selected_profile_revision"),
         )
         predicates = ["event_type='kernel.context.operation.started'"]
         for path, name in fields:

@@ -376,6 +376,9 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                     "COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID",
                     "COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID",
                     "COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST",
+                    "COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID",
+                    "COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST",
+                    "render_windows_msvcrt_command_line",
                     "COMPUTER_EXECUTE_REQUIRED_RISK_CLASS",
                     "COMPUTER_EXECUTE_MAX_STREAM_BYTES",
                     "COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION",
@@ -399,8 +402,11 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                             "COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION",
                             "COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST",
                             "COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID",
+                            "COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST",
+                            "COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID",
                             "ComputerExecutionRequest",
                             "ComputerExecutionResponse",
+                            "render_windows_msvcrt_command_line",
                         ),
                     ),
                     (
@@ -887,7 +893,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                         )
                         identity_count += 1
 
-        self.assertEqual(identity_count, 288)
+        self.assertEqual(identity_count, 291)
 
         intermediate_packages = (
             "branespace.plugin_api",
@@ -957,7 +963,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(files, ("plugin.json",))
+        self.assertEqual(files, ("catalog.json", "plugin.json"))
 
     def test_core_memory_steward_contains_no_runtime_source(self) -> None:
         plugin_dir = PROJECT_ROOT / "plugins" / "core.memory"
@@ -969,7 +975,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(files, ("plugin.json",))
+        self.assertEqual(files, ("catalog.json", "plugin.json"))
 
     def test_core_computer_resources_steward_contains_no_runtime_source(self) -> None:
         plugin_dir = PROJECT_ROOT / "plugins" / "core.computer_resources"
@@ -981,7 +987,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(files, ("plugin.json",))
+        self.assertEqual(files, ("catalog.json", "plugin.json"))
 
 
 if __name__ == "__main__":

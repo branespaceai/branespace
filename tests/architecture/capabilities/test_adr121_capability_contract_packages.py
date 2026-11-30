@@ -539,7 +539,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
         core_models = self.records_by_id[CORE_MODELS_PLUGIN_ID].manifest
 
         self.assertEqual(core_memory.version, "0.1.2")
-        self.assertEqual(core_models.version, "0.1.5")
+        self.assertEqual(core_models.version, "0.1.7")
         self.assertEqual(
             tuple(package.contract_id for package in core_memory.capabilities.contracts),
             (
@@ -746,7 +746,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
             (RiskClass.HIGH,) * 6,
         )
 
-    def test_contract_steward_directories_contain_plugin_json_only(self) -> None:
+    def test_contract_steward_directories_contain_only_inert_metadata(self) -> None:
         for directory_name in ("core.memory", "core.models"):
             with self.subTest(directory_name=directory_name):
                 plugin_directory = PLUGIN_ROOT / directory_name
@@ -757,7 +757,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
                         if path.is_file()
                     )
                 )
-                self.assertEqual(files, ("plugin.json",))
+                self.assertEqual(files, ("catalog.json", "plugin.json"))
 
     def test_contract_stewards_remain_non_activatable_source_data(self) -> None:
         candidates = {

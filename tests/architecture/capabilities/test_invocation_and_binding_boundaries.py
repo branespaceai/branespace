@@ -503,8 +503,28 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = []
 
+        handoff_owner = "branespace.app.services.extensions.runtime.loading.lifetime"
+        preparation_path = (
+            PACKAGE_ROOT / "app/services/governance/capabilities/invocation_envelopes/queries.py"
+        )
         for path in envelope_paths:
+            # Preparing an envelope takes custody of a preflight's owned runtime on success.
+            # Only the exception cleanup import is permitted from the runtime-loading package.
+            handoff_lines = {
+                node.lineno
+                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                if path == preparation_path
+                and isinstance(node, ast.ImportFrom)
+                and node.module == handoff_owner
+                and [(name.name, name.asname) for name in node.names]
+                == [("runtime_result_handoff", None)]
+            }
             for reference in import_references(path):
+                if reference.lineno in handoff_lines and reference.module_name in {
+                    handoff_owner,
+                    handoff_owner + ".runtime_result_handoff",
+                }:
+                    continue
                 if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
                     offenders.append(
                         f"{path.relative_to(PACKAGE_ROOT)} imports "

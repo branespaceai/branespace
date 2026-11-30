@@ -73,7 +73,7 @@ class MySQLConversationMetadataStore:
             ("model_target.revision", "context_revision"),
             ("compaction_provider_id", "context_compactor"),
             ("compaction_revision", "context_compaction_revision"),
-            ("profile_revision", "context_profile"),
+            ("profile_revision", "selected_profile_revision"),
         )
         framed = [
             f"CASE WHEN %({name})s IS NULL THEN 'N' "

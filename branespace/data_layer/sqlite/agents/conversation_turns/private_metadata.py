@@ -83,7 +83,7 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
             "AND json_extract(payload_json,'$.model_target.revision')=:context_revision "
             "AND json_extract(payload_json,'$.compaction_provider_id')=:context_compactor "
             "AND json_extract(payload_json,'$.compaction_revision') IS :context_compaction_revision "
-            "AND json_extract(payload_json,'$.profile_revision')=:context_profile"
+            "AND json_extract(payload_json,'$.profile_revision')=:selected_profile_revision"
             + (" AND " + summary_candidate_predicate("sqlite") if summaries else "")
             + cursor
             + " ORDER BY sequence DESC LIMIT :context_limit",

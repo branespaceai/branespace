@@ -81,9 +81,12 @@ foreach ($scenario in @('cancel','busy','files')) {
     $id=[guid]::NewGuid().ToString()
     $server=StartChild $probe ('remove-group "{0}" {1} {2}' -f $shared,$id,$scenario) $false ('native-removal-group-'+$scenario)
     Line $server 'ready'
+    # Native removal opens the owners in order under one two-minute deadline.
+    # The next listener cannot exist until the preceding owner finishes inspection.
+    $groupClock = [Diagnostics.Stopwatch]::StartNew()
     for ($number=0; $number -lt $participants.Count; ++$number) {
         $entry=$participants[$number]; $account=$entry.Account
-        AwaitOwnerListener $server $id
+        AwaitOwnerListener $server $id ([Math]::Max([long]0, 120000 - $groupClock.ElapsedMilliseconds))
         $mode=if ($scenario -ceq 'busy' -and $number -eq 0) {'group-busy-prepared'} else {'group-'+$scenario}
         Send $entry.Client @{operation='native-removal';id=$id;scenario=$mode}
     }
