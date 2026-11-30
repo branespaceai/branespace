@@ -46,6 +46,7 @@ def render_installer(
     package: str = "branespace",
     apt_distributions: tuple[str, ...] = (),
     dnf_distributions: tuple[str, ...] = (),
+    generic_feeds: tuple[str, ...] | None = None,
 ) -> str:
     """Pin one release/architecture and one channel, without executing inputs."""
     if channel not in {"staging", "production"}:
@@ -71,6 +72,17 @@ def render_installer(
         raise ValueError(
             "Select the supported enterprise DNF distribution for the production feed."
         )
+    if generic_feeds is None:
+        # The original unscoped installer selects both portable feeds.
+        generic_feeds = () if apt_distributions or dnf_distributions else ("apt", "dnf5")
+    elif (
+        channel != "production"
+        or any(feed not in ("apt", "dnf5") for feed in generic_feeds)
+        or len(set(generic_feeds)) != len(generic_feeds)
+        or ("apt" in generic_feeds and apt_distributions)
+        or not (generic_feeds or apt_distributions or dnf_distributions)
+    ):
+        raise ValueError("Select distinct published native feeds for this production installer.")
     if not re.fullmatch(r"(?:[A-F0-9]{40}|[A-F0-9]{64})", fingerprint):
         raise ValueError("A complete uppercase OpenPGP fingerprint is required.")
     parts = urlsplit(base_url)
@@ -103,6 +115,7 @@ def render_installer(
         "ARCHITECTURE": architecture,
         "APT_DISTRIBUTIONS": " ".join(sorted(apt_distributions)),
         "DNF_DISTRIBUTIONS": " ".join(dnf_distributions),
+        "GENERIC_FEEDS": " ".join(sorted(generic_feeds)),
         "RELEASE_VERSION": release_version,
         "DEB_VERSION": deb_version,
         "RPM_VERSION": rpm_version,
@@ -135,6 +148,9 @@ def main() -> int:
     parser.add_argument("--package", default="branespace")
     parser.add_argument("--apt-distribution", dest="apt_distributions", action="append", default=[])
     parser.add_argument("--dnf-distribution", dest="dnf_distributions", action="append", default=[])
+    parser.add_argument(
+        "--generic-feed", dest="generic_feeds", choices=("apt", "dnf5"), action="append"
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = vars(parser.parse_args())
     output = args.pop("output")

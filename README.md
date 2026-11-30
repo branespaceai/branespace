@@ -29,8 +29,8 @@ Choose the installation method for your platform. Each tagged release identifies
 | Platform | Installation |
 | --- | --- |
 | macOS | Download [install.sh](https://branespace.ai/install.sh) and run it with Bash. When the release lists Homebrew, use `brew install --cask branespaceai/tap/branespace` with Homebrew 7.0.10 or later. |
-| Debian-family Linux | Use [install.sh](https://branespace.ai/install.sh) for initial setup of the signed APT repository. Once configured, use `sudo apt install branespace`. |
-| Fedora-family Linux | Use [install.sh](https://branespace.ai/install.sh) for initial setup of the signed DNF repository. Once configured, use `sudo dnf install branespace`. |
+| Linux with APT | Match your distribution, release and CPU to the published download, then run [install.sh](https://branespace.ai/install.sh). It configures the signed APT repository and installs Branespace. |
+| Linux with DNF | Match your distribution, release and CPU to the published download, then run [install.sh](https://branespace.ai/install.sh). A listed CentOS Stream 10 build uses DNF 4 and its matching transaction helper. |
 | Windows | Run [install.ps1](https://branespace.ai/install.ps1) in administrator PowerShell. For Chocolatey, save the release’s signed `.nupkg` in an empty folder, then run `choco install branespace --source .` from that folder. |
 
 Download the script to a file so you can inspect it before running it. For the 0.1.0 release on macOS, use your ordinary account.

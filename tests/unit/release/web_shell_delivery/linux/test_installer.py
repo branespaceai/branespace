@@ -105,6 +105,67 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.render(channel="staging", apt_distributions=targets)
 
+    def test_actual_shell_selects_only_published_native_or_portable_feeds(self):
+        for pins, manager, distro, expected in (
+            ({"dnf_distributions": ("centos/10",)}, "apt", "ubuntu/24.04", None),
+            ({"apt_distributions": ("ubuntu/24.04",)}, "dnf", "fedora/44", None),
+            ({"dnf_distributions": ("centos/10",)}, "dnf", "centos/10", "dnf/centos/10/arm64"),
+            (
+                {"apt_distributions": ("ubuntu/24.04",)},
+                "apt",
+                "ubuntu/24.04",
+                "apt/ubuntu/24.04/arm64",
+            ),
+            ({"apt_distributions": ("ubuntu/24.04",)}, "apt", "ubuntu/26.04", None),
+            ({"generic_feeds": ("apt",)}, "apt", "debian/13", "apt/arm64"),
+            ({"generic_feeds": ("apt",)}, "dnf", "fedora/44", None),
+            ({"generic_feeds": ("dnf5",)}, "dnf", "fedora/44", "dnf/arm64"),
+            ({"generic_feeds": ("dnf5",)}, "dnf", "rhel/10", None),
+            (
+                {"dnf_distributions": ("centos/10",), "generic_feeds": ("dnf5",)},
+                "dnf",
+                "fedora/44",
+                "dnf/arm64",
+            ),
+        ):
+            with self.subTest(pins=pins, manager=manager, distro=distro):
+                installer = self.render(channel="production", **pins)
+                lines = [
+                    line
+                    for line in installer.splitlines()
+                    if line.strip().startswith(("readonly ", "fail()"))
+                ]
+                selector = installer[
+                    installer.index("    select_feed() {") : installer.index(
+                        "    if command -v apt-get"
+                    )
+                ]
+                label = "apt" if manager == "apt" else "dnf5"
+                selected = f'select_feed {manager} "${manager.upper()}_DISTRIBUTIONS" {label}'
+                script = "\n".join([*lines, selector, f'distro="{distro}"', selected])
+                result = self.run_script(script=script)
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("no published", result.stderr)
+                    self.assertIn(distro, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+
+    def test_generic_feeds_preserve_unscoped_defaults_and_reject_ambiguous_selection(self):
+        self.assertIn("readonly GENERIC_FEEDS='apt dnf5'", self.render())
+        self.assertIn("readonly GENERIC_FEEDS='apt dnf5'", self.render(channel="production"))
+        for pins in (
+            {"generic_feeds": ()},
+            {"generic_feeds": ("unknown",)},
+            {"generic_feeds": ("dnf5", "dnf5")},
+            {"apt_distributions": ("ubuntu/24.04",), "generic_feeds": ("apt",)},
+        ):
+            with self.subTest(pins=pins), self.assertRaises(ValueError):
+                self.render(channel="production", **pins)
+        with self.assertRaises(ValueError):
+            self.render(generic_feeds=("dnf5",))
+
     def test_rejects_transport_and_configuration_injection(self):
         for scopes in (("rhel/10",), ("debian/13",), ("centos/10", "centos/10")):
             with self.subTest(scopes=scopes), self.assertRaises(ValueError):

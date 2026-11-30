@@ -24,26 +24,36 @@ branespace_install() (
         *) fail 'This CPU architecture is unsupported.' ;;
     esac
     [[ $arch == "$ARCHITECTURE" ]] || fail 'Use the installer for this CPU architecture.'
-    for tool in curl gpg gpgv awk install mktemp flock cmp; do need "$tool"; done
     distro=
-    if [[ -n $APT_DISTRIBUTIONS || -n $DNF_DISTRIBUTIONS ]]; then
+    if [[ $CHANNEL == production ]]; then
+        need awk
         os_release=/etc/os-release
         [[ -r $os_release ]] || os_release=/usr/lib/os-release
         distro=$(awk APT_OS_RELEASE_PARSER "$os_release") || \
             fail 'Could not read the Linux distribution ID and version.'
     fi
+    select_feed() {
+        local owner=$1 scoped=$2 generic=$3
+        if [[ -n $distro && " $scoped " == *" $distro "* ]]; then
+            printf '%s/%s/%s\n' "$owner" "$distro" "$ARCHITECTURE"
+        elif [[ $owner == dnf && ( $distro == centos/* || $distro == rhel/* ) ]]; then
+            fail "This release has no published enterprise RPM feed for $distro on $ARCHITECTURE."
+        elif [[ " $GENERIC_FEEDS " == *" $generic "* ]]; then
+            printf '%s/%s\n' "$owner" "$ARCHITECTURE"
+        elif [[ $owner == apt ]]; then
+            fail "This release has no published APT feed for $distro on $ARCHITECTURE."
+        else
+            fail "This release has no published DNF feed for $distro on $ARCHITECTURE."
+        fi
+    }
     if command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
         manager=apt
+        apt_feed=$(select_feed apt "$APT_DISTRIBUTIONS" apt)
         [[ $(dpkg --print-architecture) == "$deb_arch" ]] || fail 'Native APT architecture differs.'
-        apt_feed="apt/$ARCHITECTURE"
         apt_distribution=
-        if [[ -n $APT_DISTRIBUTIONS ]]; then
+        if [[ $apt_feed != "apt/$ARCHITECTURE" ]]; then
             need apt-cache
             apt_distribution=$distro
-            case " $APT_DISTRIBUTIONS " in
-                *" $apt_distribution "*) apt_feed="apt/$apt_distribution/$ARCHITECTURE" ;;
-                *) fail 'This installer has no package for this Linux distribution and version.' ;;
-            esac
         fi
         if existing=$(dpkg-query -W -f='${db:Status-Status}' "$PACKAGE" 2> /dev/null); then
             :
@@ -53,18 +63,15 @@ branespace_install() (
         [[ -z $existing || $existing == not-installed || $existing == config-files ]] || \
             fail 'Branespace is already installed; use its coordinated update workflow.'
     elif command -v rpm >/dev/null; then
-        dnf_feed=dnf/$ARCHITECTURE
+        dnf_feed=$(select_feed dnf "$DNF_DISTRIBUTIONS" dnf5)
         allowed_names=$PACKAGE
-        if [[ -n $distro && " $DNF_DISTRIBUTIONS " == *" $distro "* ]]; then
+        if [[ $dnf_feed != "dnf/$ARCHITECTURE" ]]; then
             manager=dnf4
             helper=branespace-dnf4-transaction
             [[ -x /usr/bin/dnf-3 ]] || fail 'Install the native DNF 4 package manager.'
             for tool in sha256sum rpmkeys; do need "$tool"; done
-            dnf_feed="dnf/$distro/$ARCHITECTURE"
             allowed_names="$PACKAGE,$helper"
         else
-            [[ $distro != centos/* && $distro != rhel/* ]] || \
-                fail 'This installer has no enterprise RPM for this Linux distribution and version.'
             need dnf5
             manager=dnf5
         fi
@@ -78,6 +85,7 @@ branespace_install() (
     else
         fail 'This bootstrap requires a supported native APT or DNF installation.'
     fi
+    for tool in curl gpg gpgv awk install mktemp flock cmp; do need "$tool"; done
 
     # Serialize bootstrap configuration only; native package managers retain their locks.
     exec 9>/run/lock/branespace-bootstrap.lock
