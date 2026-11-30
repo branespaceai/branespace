@@ -8,11 +8,12 @@ import sys
 import tempfile
 import unittest
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, call, patch
 
 from tools.core_release import release
 from tools.release_dependency_install import environment as install_environment
+from tools.release_lock_creation.git_capture import ExactRepository
 from tools.release_support import (
     archives,
     build,
@@ -41,6 +42,43 @@ class ReleaseInterpreterAuthorityTests(unittest.TestCase):
 
 
 class QualifiedReleaseCommandTests(unittest.TestCase):
+    def test_external_suite_requires_a_standalone_checkout_or_its_exact_monorepo_project(self):
+        canonical = external_tests._canonical_external_repository
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            (root / ".git").mkdir()
+            (root / "tests").mkdir()
+            project = root / "agentic_engine"
+            (project / "tests").mkdir(parents=True)
+            self.assertEqual(canonical(root, role="agentic_engine"), root)
+            self.assertEqual(canonical(project, role="agentic_engine"), project)
+            with self.assertRaises(ReleaseValidationError):
+                canonical(project, role="memory")
+            with (
+                patch.object(external_tests, "REPOSITORY_ROOT", root),
+                self.assertRaises(ReleaseValidationError),
+            ):
+                canonical(project, role="agentic_engine")
+            alias = root / "alias"
+            alias.symlink_to(project, target_is_directory=True)
+            with self.assertRaises(ReleaseValidationError):
+                canonical(alias, role="agentic_engine")
+
+    def test_external_suite_refuses_symlinked_git_and_test_directories(self):
+        for name in (".git", "agentic_engine/.git", "agentic_engine/tests"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                project = root / "agentic_engine"
+                (project / "tests").mkdir(parents=True)
+                (root / ".git").mkdir()
+                (root / "foreign").mkdir()
+                target = root / name
+                if target.exists():
+                    target.rmdir()
+                target.symlink_to(root / "foreign", target_is_directory=True)
+                with self.assertRaises(ReleaseValidationError):
+                    external_tests._canonical_external_repository(project, role="agentic_engine")
+
     def test_repository_owned_external_verifier_commands_and_environments(self) -> None:
         runtime_pin = "a" * 40
         repository = Path("/private/tmp/external-repository")
@@ -68,8 +106,8 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
         installed = Mock(python=Path("/installed/python"))
         catalog = Mock(root=Path("/private/tmp/exact-core-contract-catalog"))
 
-        def canonical(path: Path, *, label: str) -> Path:
-            if label == "Agentic Engine":
+        def canonical(path: Path, *, role: str) -> Path:
+            if role == "agentic_engine":
                 return repository
             return Path(path)
 
@@ -126,10 +164,12 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             commands,
             [
                 (
-                    "/qualified/python",
+                    "/installed/python",
                     "-I",
                     "-B",
                     "scripts/verify.py",
+                    "--core-commit",
+                    runtime_pin,
                     "--openai-provider-repository",
                     str(openai_repository),
                     "--ollama-provider-repository",
@@ -288,7 +328,9 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             for specification in specifications
         }
 
-        def pinned(_repository: object, relative: object) -> Mock:
+        def pinned(repository: ExactRepository, relative: PurePosixPath) -> Mock:
+            self.assertEqual(repository.commit, "a" * 40)
+            self.assertEqual(repository.root, REPOSITORY_ROOT.resolve(strict=True))
             return Mock(contents=source_by_path[relative], executable=False)
 
         with (
@@ -347,6 +389,8 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     "core.agent_runtime/plugin.json",
                     "core.tools",
                     "core.tools/plugin.json",
+                    "core.context_assembly",
+                    "core.context_assembly/plugin.json",
                 },
             )
             self.assertEqual(root.stat().st_mode & 0o777, 0o700)

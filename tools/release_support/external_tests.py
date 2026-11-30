@@ -21,6 +21,7 @@ from tools.release_dependency_install import (
     QualifiedExternalTestEnvironment,
     qualified_external_test_environment,
 )
+from tools.release_foundation.source_coordinates import PROJECT_BY_ROLE
 from tools.release_lock_creation.git_capture import ExactRepository, read_pinned_file
 from tools.release_support.build import run_command
 from tools.release_support.environment import (
@@ -108,6 +109,7 @@ _AGENTIC_CORE_CONTRACTS = (
     _CoreContractSpec("core.models", "ai.branespace.core.models"),
     _CoreContractSpec("core.agent_runtime", "ai.branespace.core.agent_runtime"),
     _CoreContractSpec("core.tools", "ai.branespace.core.tools"),
+    _CoreContractSpec("core.context_assembly", "ai.branespace.core.context_assembly"),
 )
 _MACOS_CORE_CONTRACTS = (
     _CoreContractSpec(
@@ -214,7 +216,7 @@ def run_agentic_engine_test_suite(
 
     validate_release_inputs(runtime_pin=runtime_pin)
     try:
-        repository = _canonical_external_repository(Path.cwd(), label="Agentic Engine")
+        repository = _canonical_external_repository(Path.cwd(), role="agentic_engine")
         _require_repository_verifier(repository, label="Agentic Engine")
         provider_environment = _canonical_provider_repository_environment(
             repository=repository,
@@ -257,10 +259,14 @@ def run_agentic_engine_test_suite(
                         (
                             "source_verifier",
                             (
-                                str(qualified.python),
+                                # The verifier imports the pinned source tree. Isolated worker
+                                # subprocesses load Core from the matching verified wheel.
+                                str(installed.python),
                                 "-I",
                                 "-B",
                                 "scripts/verify.py",
+                                "--core-commit",
+                                runtime_pin,
                                 "--openai-provider-repository",
                                 str(openai),
                                 "--ollama-provider-repository",
@@ -317,7 +323,7 @@ def run_macos_computer_test_suite(
 
     validate_release_inputs(runtime_pin=runtime_pin)
     try:
-        repository = _canonical_external_repository(Path.cwd(), label="macOS computer")
+        repository = _canonical_external_repository(Path.cwd(), role="macos_computer_resource")
         _require_repository_verifier(repository, label="macOS computer")
         with qualified_dev_environment(dependency_wheelhouse) as qualified:
             qualified.require_current()
@@ -378,11 +384,11 @@ def run_plugin_boundary_tests(
     try:
         public_text = _canonical_external_repository(
             public_text_link_filter_repository,
-            label="public-text link-filter",
+            role="public_text_link_filter",
         )
         spatial = _canonical_external_repository(
             spatial_local_lexical_repository,
-            label="spatial local-lexical",
+            role="spatial_local_lexical",
         )
         if public_text == spatial:
             raise ReleaseValidationError("plugin-boundary verifier repositories must be distinct")
@@ -395,12 +401,12 @@ def run_plugin_boundary_tests(
             if (
                 _canonical_external_repository(
                     public_text,
-                    label="public-text link-filter",
+                    role="public_text_link_filter",
                 )
                 != public_text
                 or _canonical_external_repository(
                     spatial,
-                    label="spatial local-lexical",
+                    role="spatial_local_lexical",
                 )
                 != spatial
             ):
@@ -631,11 +637,11 @@ def _canonical_provider_repository_environment(
         )
     openai = _canonical_external_repository(
         openai_provider_repository,
-        label="OpenAI provider",
+        role="openai_provider",
     )
     ollama = _canonical_external_repository(
         ollama_provider_repository,
-        label="Ollama provider",
+        role="ollama_provider",
     )
     if len({repository, openai, ollama}) != 3:
         raise ReleaseValidationError("Agentic Engine and provider repositories must be distinct")
@@ -645,23 +651,32 @@ def _canonical_provider_repository_environment(
     }
 
 
-def _canonical_external_repository(path: Path, *, label: str) -> Path:
+def _canonical_external_repository(path: Path, *, role: str) -> Path:
+    """Accept a real checkout or its exact role subtree; the outer gate owns Git pin checks."""
+    label = PROJECT_BY_ROLE.get(role)
+    if label is None:
+        raise ReleaseValidationError("external suite source role is unsupported")
     try:
-        status = path.lstat()
         resolved = path.resolve(strict=True)
-        git_status = (resolved / ".git").lstat()
+        if path != resolved:
+            raise ReleaseValidationError(f"{label} suite repository is not canonical")
+        git_root = resolved
+        try:
+            git_status = (git_root / ".git").lstat()
+        except FileNotFoundError:
+            if resolved.name != label:
+                raise ReleaseValidationError(
+                    f"{label} suite project differs from its role"
+                ) from None
+            git_root = resolved.parent
+            git_status = (git_root / ".git").lstat()
         tests_status = (resolved / "tests").lstat()
     except OSError as exc:
         raise ReleaseValidationError(f"{label} suite repository is unavailable") from exc
     if (
-        stat.S_ISLNK(status.st_mode)
-        or not stat.S_ISDIR(status.st_mode)
-        or path != resolved
-        or stat.S_ISLNK(git_status.st_mode)
-        or not stat.S_ISDIR(git_status.st_mode)
-        or stat.S_ISLNK(tests_status.st_mode)
+        not stat.S_ISDIR(git_status.st_mode)
         or not stat.S_ISDIR(tests_status.st_mode)
-        or resolved == REPOSITORY_ROOT.resolve(strict=True)
+        or git_root == REPOSITORY_ROOT.resolve(strict=True)
     ):
         raise ReleaseValidationError(f"{label} suite repository is not canonical")
     return resolved

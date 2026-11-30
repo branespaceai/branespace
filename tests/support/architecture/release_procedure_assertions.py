@@ -210,27 +210,30 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
             expected_template,
         )
     agentic_assertion = procedures["agentic_engine_test_suite"]["required_assertion"]
-    test.assertIn("frozen 133-test Core-source profile", agentic_assertion)
-    test.assertIn("frozen 27-test profile", agentic_assertion)
-    test.assertIn("exact two-manifest Core contract catalog", agentic_assertion)
+    test.assertIn("frozen 251-test Core-source profile", agentic_assertion)
+    test.assertIn("frozen 28-test profile", agentic_assertion)
+    test.assertIn("exact four-manifest Core contract catalog", agentic_assertion)
     test.assertIn("private exact materializations", agentic_assertion)
-    test.assertIn("all three materialized execution checkouts", agentic_assertion)
+    test.assertIn("Context Compaction, OpenAI and Ollama", agentic_assertion)
+    test.assertIn("exact release runtime commit", agentic_assertion)
+    test.assertIn("isolated workers using the matching installed Core artifact", agentic_assertion)
     macos_assertion = procedures["macos_computer_test_suite"]["required_assertion"]
     test.assertIn("repository-owned verifier", macos_assertion)
-    test.assertIn("frozen 94-test source profile", macos_assertion)
+    test.assertIn("frozen 111-test source profile", macos_assertion)
     test.assertIn("exactly seven historical Debian skips", macos_assertion)
     test.assertIn("24 native tests", macos_assertion)
     test.assertIn("two installed-Core integration tests with zero skips", macos_assertion)
     test.assertIn("exact one-manifest computer-resource contract catalog", macos_assertion)
     memory_assertion = procedures["memory_test_suite"]["required_assertion"]
-    test.assertIn("frozen 42-test profile", memory_assertion)
+    test.assertIn("frozen 68-test profile", memory_assertion)
     test.assertIn("Core source discovery suppressed", memory_assertion)
     plugin_assertion = procedures["plugin_boundaries"]["required_assertion"]
-    test.assertIn("public-text link-filter", plugin_assertion)
-    test.assertIn("spatial local-lexical", plugin_assertion)
-    test.assertIn("15-test installed-Core verifiers", plugin_assertion)
-    test.assertIn("private exact materialized locked checkouts", plugin_assertion)
-    test.assertIn("all three private materialized execution checkouts", plugin_assertion)
+    test.assertIn("public-text link-filter's 15-test installed-Core verifier", plugin_assertion)
+    test.assertIn(
+        "spatial local-lexical provider's 27-test installed-Core verifier", plugin_assertion
+    )
+    test.assertIn("original Core and both external project pins", plugin_assertion)
+    test.assertIn("each private materialized execution checkout", plugin_assertion)
     test.assertIn("90 + 225 + 225 + 60", plugin_assertion)
     test.assertIn("no synthetic catalog", plugin_assertion)
     test.assertNotIn(
