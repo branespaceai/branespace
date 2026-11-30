@@ -20,11 +20,11 @@ from branespace.app.runtime.storage.selection import initialize_selected_core, s
 from branespace.bootstrap.home.paths import ensure_home
 
 OFFICIAL="https://github.com/branespaceai/branespace_plugins"
-BUNDLE_SHA="31f8cc58e964ea55b764ae813f90b064ff454cca738581e35d58404b2c94fb65"
+BUNDLE_SHA="b1c31c3261c56d265e1648b320aafde76d25ce961915bc044d66149103610bac"
 WHEEL_SHA="6fd855a84836b23b76fb0b281a6f84452bdbf239bd1dda38ff81ab893af4543c"
-ROOT_SHA="965a7fa344ae78030e6dff2db334601722f896cbf11ff9fa56e48173195bd6c7"
-PROFILE_SHA="2db12ad999068943f20a00a2dc3f643650cd47be56a5374ec6b7e1b18466f46a"
-PLUGINS="7447c721106e23ad435c2ff8e8e9dd8314a2b21b"
+ROOT_SHA="df285f01bf09fc4265da7934fa811ac96017cea57d7ba1160834e26d90a4ace5"
+PROFILE_SHA="332d9bd1035464261517ba2c88b3906b074dec1b22b0f141e53cdeeb022403c3"
+PLUGINS="c73677b736b98bcb35c188d082a51eeaca6b25bc"
 CORE="98228132fb50baa2061b337fc3a110c341c577d6"
 
 
