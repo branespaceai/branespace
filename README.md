@@ -1,40 +1,62 @@
 # [branespace.ai](https://branespace.ai/)
 
-<img src="shell/web/public/branespace-logo.png" alt="branespace.ai" width="280" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="shell/web/public/branespace-unified-gradient-on-dark.svg">
+  <img src="shell/web/public/branespace-unified-gradient-on-light.svg" alt="branespace.ai" width="280">
+</picture>
 
-[![Status: source preview](https://img.shields.io/badge/status-source_preview-7155b0)](docs/release/README.md)
+[![Core and Web Shell CI](https://github.com/branespaceai/branespace/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/branespaceai/branespace/actions/workflows/ci.yml)
+[![Windows application build](https://github.com/branespaceai/branespace/actions/workflows/windows-application.yml/badge.svg?branch=main)](https://github.com/branespaceai/branespace/actions/workflows/windows-application.yml)
 [![Python 3.14](https://img.shields.io/badge/Python-3.14-3776ab)](pyproject.toml)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-346147)](LICENSE)
 
-Branespace is a local-first workspace for conversations, AI agents and the things they work on.
-Ask how many contacts are in your CRM, then ask to see the 3D scene you made for one of
-them. With the Simple CRM and Shumbark plugins installed, you can explore the chart and rotate
-the scene right beside the conversation. Later, you can reopen the conversation and see which
-tools ran and what they produced.
+Today’s software is fragmented. On one side, you have non-AI software, SaaS, business apps, and databases scattered across orgs and users. On the other side, you have the modern AI paradigm and assistants like OpenClaw, Claude, Codex, Hermes, n8n, etc. Attempts to adopt and unify these two worlds are often messy or painfully slow.
 
-Core keeps the conversation, its files and their relationships in your own workspace.
-You choose the models, tools and memory available to each agent. A personal instance
-starts with SQLite and a local identity. You can work with a local model or connect a
-cloud provider and review what the agent may send to it. The Web Shell lets you follow
-the same work in a conversation or explore its connections in a spatial view.
+That’s what Branespace wants to solve. A single, unified experience. Think of it as a universal, highly customizable AI-native assistant that gives you the modern agentic stack and can replace or work alongside the legacy software you use.
+
+Branespace is an open-source, personal AI operating space built around modular intelligence.
+
+“Modular” means truly modular, literally, down to the last component. With scoped permissions, explicit approvals and an auditable history of actions, Branespace works as both a personal AI assistant and a managed system for an enterprise.
+
+From agents and harnesses to memory architectures, open or closed model providers, compute resources, tools, MCPs, channels, third-party integrations, real-time mini-apps, AI model routers, and full-blown applications, the pieces connect through plugins. A plugin can support agentic collaboration or something as simple as a Gmail connector. Branespace itself supplies the abstract kernel behind them.
+
+[Official website](https://branespace.ai/)
+
+## Install
+
+Choose the installation method for your platform. Each tagged release identifies its supported operating systems, architectures and package sources. [Installation guide](https://docs.branespace.ai/source-installation) · [Releases](https://github.com/branespaceai/branespace/releases)
+
+| Platform | Installation |
+| --- | --- |
+| macOS | Download [install.sh](https://branespace.ai/install.sh) and run it with Bash, or install the Homebrew cask with `brew install --cask branespace` from the release’s tap. |
+| Debian-family Linux | Use [install.sh](https://branespace.ai/install.sh) for initial setup of the signed APT repository. Once configured, use `sudo apt install branespace`. |
+| Fedora-family Linux | Use [install.sh](https://branespace.ai/install.sh) for initial setup of the signed DNF repository. Once configured, use `sudo dnf install branespace`. |
+| Windows | Download [install.ps1](https://branespace.ai/install.ps1) and run it in PowerShell, or use `choco install branespace` from the release’s Chocolatey source. |
+
+Download the script to a file so you can inspect it before running it. For the 0.1.0 release on macOS, use your ordinary account.
+
+```sh
+curl -fsSLo install.sh https://branespace.ai/install.sh
+bash install.sh --version 0.1.0
+```
+
+On Linux, the installer configures the system package manager and requires administrator privileges.
+
+```sh
+curl -fsSLo install.sh https://branespace.ai/install.sh
+sudo bash install.sh --version 0.1.0
+```
+
+On Windows, open an administrator PowerShell window.
+
+```powershell
+Invoke-WebRequest https://branespace.ai/install.ps1 -OutFile install.ps1
+.\install.ps1 -Action Install
+```
 
 ## Install from source
 
-**Branespace is a source preview.** There is no generally supported production release or
-public installer yet. The desktop packaging work covers the following routes.
-
-| Platform | Packaging in development |
-| --- | --- |
-| macOS | Shell installer for the desktop app and an experimental Homebrew cask. |
-| Linux | Install script and signed APT (`.deb`) and DNF (`.rpm`) packages. |
-| Windows | PowerShell installer and Chocolatey package. |
-
-[Platform and installation guide](https://branespace-docs-staging.ivansivak.workers.dev/source-installation) · [Release status](docs/release/README.md)
-
-To try Core, start from a checkout of this repository with **CPython 3.14**. The
-commands below create a personal SQLite instance and run its health checks. Use a
-fresh home for this preview. Both examples keep your data in a dedicated folder under your
-user account.
+Start from a checkout of this repository with **CPython 3.14**. These commands create a personal SQLite instance in a dedicated directory under your user account and run its health checks.
 
 **macOS or Linux**
 
@@ -43,7 +65,7 @@ python3.14 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e ".[server]"
 
-export BRANESPACE_DEMO_HOME="$HOME/.branespace-preview"
+export BRANESPACE_DEMO_HOME="$HOME/.branespace-source"
 branespace init --home "$BRANESPACE_DEMO_HOME"
 branespace doctor --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins
 ```
@@ -54,7 +76,7 @@ branespace doctor --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins
 py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[server]"
 
-$env:BRANESPACE_DEMO_HOME = Join-Path $HOME ".branespace-preview"
+$env:BRANESPACE_DEMO_HOME = Join-Path $HOME ".branespace-source"
 .\.venv\Scripts\branespace.exe init --home $env:BRANESPACE_DEMO_HOME
 .\.venv\Scripts\branespace.exe doctor --home $env:BRANESPACE_DEMO_HOME --plugin-source-root plugins
 ```
@@ -72,9 +94,9 @@ Wizard** to choose your model provider and profile. [Web Shell setup](shell/web/
 - **Source updates.** Stop Core, its Shell supervisor and any other processes using the
   home. Run `branespace storage-maintain --home "$BRANESPACE_DEMO_HOME"` against the
   same personal home, then run `doctor` and restart. If maintenance is interrupted,
-  keep the exact Core version and rerun maintenance. [Update guide](https://branespace-docs-staging.ivansivak.workers.dev/source-installation#source-updates-and-selected-storage)
+  keep the exact Core version and rerun maintenance. [Update guide](https://docs.branespace.ai/source-installation#source-updates-and-selected-storage)
 - **Access.** Personal Core listens on loopback. For shared access the managed service
-  has a separate setup with TLS, sign-in and a narrower feature set. [Managed hosts](https://branespace-docs-staging.ivansivak.workers.dev/managed-hosts)
+  has a separate setup with TLS, sign-in and a narrower feature set. [Managed hosts](https://docs.branespace.ai/managed-hosts)
 - **Trust.** Model and embedding connections are separate choices. A cloud provider
   receives the data sent for its operation. Backend plugins and computer tools can act
   with your operating-system account's privileges. Install trusted code and review
@@ -120,7 +142,19 @@ have a separate [operator restore procedure](docs/design/platforms/managed-core-
 A plugin can add a model provider, tool, skill, or a whole workspace app with interactive
 cards. Start with a `plugin.json` manifest declaring what it offers. For Python providers,
 use the documented, versioned contracts in `branespace.plugin_api`. Workspace apps get
-their browser API from the host. [Plugin SDK guide](https://branespace-docs-staging.ivansivak.workers.dev/sdk-today) · [Example manifest](https://branespace-docs-staging.ivansivak.workers.dev/plugin-anatomy) · [Python plugin API](branespace/plugin_api) · [Workspace app types](shell/web/public/plugin-app-api.d.ts)
+their browser API from the host. [Plugin SDK guide](https://docs.branespace.ai/sdk-today) · [Example manifest](https://docs.branespace.ai/plugin-anatomy) · [Python plugin API](branespace/plugin_api) · [Workspace app types](shell/web/public/plugin-app-api.d.ts)
+
+## Notes
+
+Even Branespace’s database backend is replaceable. Start privately with SQLite, or use an existing PostgreSQL, Oracle, MySQL or Microsoft SQL Server installation to keep storage under your control. Managed deployments add sign-in, scoped permissions and auditing. You can use public and private plugin registries together.
+
+Think of it as composing software like LEGO. A module can offer its capabilities to an agent, a human-facing interface, or both. Saved profiles let you switch models, tools and memory together with one selection. Your conversations and artifacts stay in your workspace when you switch profiles.
+
+“Operating space” means your conversations, data, applications and artifacts stay connected through shared objects called *branes*. A relevance provider can use a latent space to find connections beyond those explicitly recorded. A full application can work on its own and contribute capabilities or interactive mini-apps to other workflows. You can ask an agent to compose dashboard components in natural language.
+
+Spatial 3D mode offers another way to explore your operating space, with future AR and VR interaction in mind.
+
+You can run local models and services on a private LAN, connect remote providers, or combine both in the same workspace. I’m looking forward to seeing how the brane ecosystem develops.
 
 ## Project and license
 

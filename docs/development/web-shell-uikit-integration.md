@@ -812,8 +812,7 @@ The supplied 256×256 icon is the shared UIKit `BraneMark` and the browser
 favicon. `createBraneMarkElement()` supplies the same image to imperative
 conversation views. Product and developer headers use the shared component;
 the developer console's old color-inversion filter and the conversation
-placeholder marks are removed. The original 1502×848 full logo appears in
-System → About and the repository README. Asset locations and update guidance
+placeholder marks are removed. System → About and the repository README use the horizontal logo for the current light or dark theme. Asset locations and update guidance
 are documented in [the Web Shell README](../../shell/web/README.md#brand-assets).
 
 Focused R&D checks:

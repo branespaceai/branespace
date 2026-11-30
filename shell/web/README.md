@@ -107,10 +107,9 @@ first letter is the gradient "b", supplied once for dark surfaces
 ([`public/branespace-unified-gradient-on-dark.svg`](public/branespace-unified-gradient-on-dark.svg))
 and once for light ones
 ([`public/branespace-unified-gradient-on-light.svg`](public/branespace-unified-gradient-on-light.svg));
-CSS shows the one that matches the skin's color scheme. The earlier 1502×848
-logo in [`public/branespace-logo.png`](public/branespace-logo.png) remains for
-the repository README only. All of these are exact copies of the supplied
-artwork.
+CSS selects the variant for the current skin. The repository README uses the
+same pair. A [PNG wordmark](public/branespace-logo.png) is also available for
+tools that require a raster image.
 
 System → About opens a compact modal with the full logo, release version,
 license, source links, and the website, documentation, and plugin
