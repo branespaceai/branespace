@@ -13,6 +13,11 @@ from branespace.kernel.domain.capabilities.contract_instances import (
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractInstanceValidationError,
 )
+from branespace.kernel.domain.computer.resources.artifact_acquisition import (
+    COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME,
+    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
+    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
+)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
@@ -103,10 +108,15 @@ class ComputerResourceCapabilityContractPackageTests(unittest.TestCase):
         cls.windows = cls.packages[COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID]
 
     def test_steward_declares_exactly_two_literal_package_identities(self) -> None:
+        """The two published computer.execute identities remain distinct from acquisition."""
         self.assertEqual(self.discovery.errors, ())
         self.assertEqual(self.discovery.conflicts, ())
         self.assertEqual(
-            frozenset(self.packages),
+            frozenset(
+                package.contract_id
+                for package in self.packages.values()
+                if package.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME
+            ),
             frozenset(
                 (
                     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
@@ -169,7 +179,18 @@ class ComputerResourceCapabilityContractPackageTests(unittest.TestCase):
         )
         capability_catalog = CapabilityCatalog.from_manifests([manifest])
 
-        self.assertEqual(manifest.version, "0.1.0")
+        self.assertEqual(manifest.version, "0.1.1")
+        self.assertEqual(
+            set(self.packages),
+            {
+                COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+                COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
+                COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
+            },
+        )
+        acquisition = self.packages[COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID]
+        self.assertEqual(acquisition.capability_name, COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME)
+        self.assertEqual(acquisition.contract_digest, COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST)
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
         self.assertEqual(manifest.capabilities.requires, ())
@@ -186,6 +207,9 @@ class ComputerResourceCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(manifest.metadata_facet_schemas, ())
         self.assertEqual(manifest.connection_types, ())
         self.assertEqual(capability_catalog.providers_for(COMPUTER_EXECUTE_CAPABILITY_NAME), ())
+        self.assertEqual(
+            capability_catalog.providers_for(COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME), ()
+        )
 
     def test_request_schema_is_closed_and_matches_the_shared_bounded_shape(self) -> None:
         schema = self.posix.request_schema
