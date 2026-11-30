@@ -20,7 +20,7 @@ fixture="$stage/fixture"
 seed="$stage/seed"
 image='quay.io/centos/centos@sha256:6f44e96a48cd7387c2e8c2f26c41347a8d6ea9056b339c5c53c73303424b2327'
 toolbox="brane-rd-dnf4-x86:$GITHUB_RUN_ID"
-echo '92d65a2e1a85a2840b8daa370c7e6d3e7bd1d01946f274f2ceb55e6901176d90  '"$diag/source.tgz" | sha256sum -c -
+echo '6992eef4f4168f0c42d023fd9f1115dcae99fa2a235c9ef286f80e88aa0766a6  '"$diag/source.tgz" | sha256sum -c -
 tar xzf "$diag/source.tgz" -C "$in" --no-same-owner
 python -I -S -B "$diag/prepare-runtime.py" "$stage/prep" "$in/runtime.tgz" "$in/source"
 python -I -S -B "$diag/fetch_x86_wheels.py" "$diag/x86-wheelhouse.json" "$in/wheels"

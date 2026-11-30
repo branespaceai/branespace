@@ -1,5 +1,5 @@
 {
   "commit": "98228132fb50baa2061b337fc3a110c341c577d6",
-  "source_sha256": "92d65a2e1a85a2840b8daa370c7e6d3e7bd1d01946f274f2ceb55e6901176d90",
+  "source_sha256": "6992eef4f4168f0c42d023fd9f1115dcae99fa2a235c9ef286f80e88aa0766a6",
   "purpose": "Private R&D native RPM lifecycle. Production-shaped packages with genuine executable code and a synthetic desktop-release envelope."
 }
