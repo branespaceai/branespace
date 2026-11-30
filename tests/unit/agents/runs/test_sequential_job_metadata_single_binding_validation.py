@@ -52,8 +52,8 @@ class SequentialJobMetadataSingleBindingValidationTests(unittest.TestCase):
                 self.subTest(profile=value["execution_profile"]),
                 patch.object(
                     metadata_module,
-                    "validate_sequential_agent_run_binding",
-                    wraps=metadata_module.validate_sequential_agent_run_binding,
+                    "_validated_run_binding_object",
+                    wraps=metadata_module._validated_run_binding_object,
                 ) as validate_binding,
             ):
                 first = metadata_module.validate_sequential_agent_run_job_metadata(value)
@@ -112,8 +112,8 @@ class SequentialJobMetadataSingleBindingValidationTests(unittest.TestCase):
         with (
             patch.object(
                 metadata_module,
-                "validate_sequential_agent_run_binding",
-                wraps=metadata_module.validate_sequential_agent_run_binding,
+                "_validated_run_binding_object",
+                wraps=metadata_module._validated_run_binding_object,
             ) as validate_binding,
             self.assertRaisesRegex(
                 metadata_module.SequentialAgentSessionMetadataValidationError,
