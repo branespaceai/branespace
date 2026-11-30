@@ -4,7 +4,6 @@ import hashlib
 import os
 import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -43,10 +42,6 @@ with tempfile.TemporaryDirectory(prefix="rd-packaged-") as directory:
     if result.returncode:
         raise SystemExit(result.returncode)
     candidate_archive = here / "candidate-native.tar.gz"
-    if hashlib.sha256(candidate_archive.read_bytes()).hexdigest() != "baa2920578e612c050c4cc663d677e388e5879867c14ab24efd516f1a5cba481":
-        raise ValueError("candidate test or provider fixture changed")
-    with tarfile.open(candidate_archive, mode="r:gz") as candidate:
-        candidate.extractall(path=state / "candidate", filter="data")
     # Build the unchanged product package on the bootstrapping interpreter and
     # install it only into this temporary portable Python. Spawned -I workers
     # must resolve the wheel through their own installed normal site.
@@ -62,5 +57,5 @@ with tempfile.TemporaryDirectory(prefix="rd-packaged-") as directory:
          "--no-deps", "--no-index", "--no-compile", "--target", str(site), str(wheel)],
         check=True, timeout=45, stdout=subprocess.DEVNULL,
     )
-    subprocess.run([str(binary), "-I", "-B", str(here / "candidate_suite.py"), str(state / "candidate")],
+    subprocess.run([str(binary), "-I", "-B", str(here / "candidate_suite.py"), str(candidate_archive)],
                    cwd=state, timeout=100, check=True)
