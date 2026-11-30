@@ -1,0 +1,81 @@
+name: Private Windows signing identity inspection
+run-name: Windows certificate inspection / ${{ inputs.focused_check }}
+on:
+  workflow_dispatch:
+    inputs:
+      focused_check:
+        description: Check Environment eligibility or inspect the enrolled identity
+        type: choice
+        options:
+          - policy-check
+          - windows-signing-credential
+        required: true
+        default: policy-check
+permissions: {}
+jobs:
+  verify-immutable-marker:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'branespaceai/branespace' &&
+      github.repository_id == '1416971183' && github.event.repository.private == true &&
+      github.ref_type == 'tag' && github.ref == 'refs/tags/internal-windows-signer-info-20261130-8227eab72a90' && github.run_attempt == 1 &&
+      github.actor_id == '288442531' && github.triggering_actor == 'ivansivak86' &&
+      (inputs.focused_check == 'policy-check' || inputs.focused_check == 'windows-signing-credential')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Match the private prerelease, immutable tag and workflow commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo='repos/branespaceai/branespace'
+          tag='internal-windows-signer-info-20261130-8227eab72a90'
+          gh api "$repo" | jq -e '.private == true and .id == 1416971183' >/dev/null
+          gh api "$repo/releases/tags/$tag" | jq -e --arg tag "$tag" '.tag_name == $tag and .immutable == true and .prerelease == true and .draft == false and (.assets|length) == 0' >/dev/null
+          gh api "$repo/git/ref/tags/$tag" | jq -e --arg ref "refs/tags/$tag" --arg sha "$GITHUB_SHA" '.ref == $ref and .object.type == "commit" and .object.sha == $sha' >/dev/null
+          printf 'Immutable private marker verified at %s\n' "$GITHUB_SHA"
+
+  probe-policy:
+    needs: verify-immutable-marker
+    if: inputs.focused_check == 'policy-check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: windows-signing
+    steps:
+      - name: Observe deployment policy without requesting any credential
+        run: echo 'Exact frozen ref admitted by environment policy.'
+
+  inspect:
+    needs: verify-immutable-marker
+    if: inputs.focused_check == 'windows-signing-credential'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    environment: windows-signing
+    permissions:
+      contents: read
+    steps:
+      - name: Read only the verified immutable commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Inspect the explicitly enrolled signing credential
+        shell: pwsh
+        env:
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+        run: |
+          python -I -B credential_access.py --output (Join-Path $env:RUNNER_TEMP 'branespace-credential-info')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Load the independently pinned leaf and unload the adapter
+        shell: pwsh
+        env:
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+        run: ./inspect_pin.ps1
