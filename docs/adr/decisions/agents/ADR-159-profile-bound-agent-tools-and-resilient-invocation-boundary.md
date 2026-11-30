@@ -4,12 +4,12 @@ Date: 2026-09-06
 
 ## Status
 Accepted
+Amended in place on 2026-11-30 with ADR-117/123/147. The five function-tool conversation packages adopt the host-issued history descriptor before 0.1.0. Their existing profile names bind to the new exact package, source reference and runtime sidecar. Prior grants confer no new authority.
 Owner-approved amendment, 2026-11-30, with ADR-131/148: one explicitly reviewed synthetic check may establish exact connection-bound model/package compatibility. Profile preparation and each model admission revalidate its receipt as specified in the companion.
 Amended 2026-11-27 for unified file acquisition. Showing a file ends at the approved local capture. Model inspection requires separate disclosure under ADR-136. ADR-153 governs presenting the captured version.
 
 Clarified 2026-11-22 with ADR-071. A stateless model provider may present the already authorized, correlated tool exchange as quoted history on a fresh model
-request. Only a newly returned native tool proposal can reach Core admission.
-Private reasoning items stay inside the provider adapter.
+request. Only a newly returned native tool proposal can reach Core admission. Private reasoning items stay inside the provider adapter.
 
 Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-175/160: the former 2026-11-12 ten-second, host-only and model-request-claim limits are replaced by ADR-175's prompt-owned change proof.
 Profile, roles, consent, saved-binding, catalog and resource-input derivations may be reused only with complete local dependency and current database change evidence. Irreversible exits read direct grant, consent, binding, turn-state and cancellation rows fresh; writers check their changed rows.

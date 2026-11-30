@@ -6,6 +6,10 @@ Date: 2026-08-27
 
 Accepted
 
+Amended in place on 2026-11-30 with ADR-117/123/159. The first stable text
+and contextual Agent contracts describe the host-issued history descriptor.
+Inline history in development declarations carries no upgrade obligation.
+
 Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
 host-owned, route-bound single-use approval presenter. Existing grants remain
 conjunctive; remote access and outbound disclosure require separate local
@@ -203,14 +207,12 @@ current profile from the accepted attachment shape:
 | none | `agent.run.sequential.conversation_tools_trusted_host.v4` | `agent.run.semantics.sequential.conversation_tools_trusted_host.v4` | `agent.run.request.sequential_conversation.v2` |
 | one or more | `agent.run.sequential.conversation_contextual_tools_trusted_host.v5` | `agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v5` | `agent.run.request.sequential_conversation_contextual.v3` |
 
-Request-schema v2 differs from the frozen corresponding v1 request schema only
-by admitting any non-empty prior-message text, including leading or trailing
-whitespace and whitespace-only text. It changes no current-turn goal,
-metadata, workspace, byte-limit, authority, or lifecycle rule. Contextual
-request-schema v3 preserves the contextual v2 goal, metadata, workspace,
-authority, and lifecycle rules, but carries no `attachments` field or artifact
-bytes. The accepted artifact identities remain sealed in turn metadata and the
-exact validated artifact blocks remain solely in Core's private transient
+The two current request schemas carry `branespace.conversation_context.v2`
+with the selected message count and coverage digest. Core keeps message
+content, including significant whitespace, in its authorized source selection.
+The contextual request carries no `attachments` field or artifact bytes.
+Accepted artifact identities remain sealed in turn metadata. The exact
+validated artifact blocks remain solely in Core's private transient
 custody. Conversation v1, tool-capable v2/v3, contextual v4, and preset
 families v2/v3 are immutable
 historical coordinates: no live source registration, new preset, default,
@@ -439,10 +441,10 @@ drafts beside the unchanged pure one-Move provider result. Both converge only
 at Core's bounded publication service. Generated artifacts then follow
 ADR-145's default next-turn context and exact **Don't use** exclusion rules.
 
-The durable context-selection event remains canonical for which prior messages
-were admitted. Role labels and truncation are preserved in the generic Engine
-request; Memory recall is supplemental and cannot replace the selected
-conversation transcript.
+The durable context-selection event identifies the admitted prior messages.
+Core retains the ordered sources and their roles. The Engine receives the
+descriptor and positions host-issued handles for authorized disclosure.
+Memory recall supplements the selected conversation sources.
 
 ### Failure And Observation
 

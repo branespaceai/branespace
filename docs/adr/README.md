@@ -145,6 +145,12 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+On 2026-11-30 the owner set 0.1.0 as the first supported public contract
+baseline. ADR-117, ADR-123, ADR-147 and ADR-159 align seven development
+conversation Agent packages with Core's host-owned history descriptor. The
+steward and implementing plugins publish matching exact digests. Compatibility
+within a supported major version applies from the first public release.
+
 On 2026-11-27 the owner amended ADR-159 for local file previews. In a unified
 Run, a request to show a file uses the approved read and conversation attachment.
 Inspecting file contents with a model requires a separate disclosure review.

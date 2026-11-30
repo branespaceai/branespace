@@ -6,6 +6,11 @@ Date: 2026-07-26
 
 Accepted
 
+Amended in place on 2026-11-30 with ADR-117/147/159. Before the first public
+release, the seven live conversation packages retain their labels and take
+fresh commitments to the host-owned history descriptor. The companion fixes
+their exact bytes. Admission checks current digests and grants independently.
+
 Clarified in place on 2026-11-27 with ADR-153 for local presentation of
 committed file acquisitions in their conversation.
 
@@ -974,14 +979,14 @@ semantic requires a new versioned profile or contract.
 
 That rule also applies to request validation. The byte-exact generic
 `agent.run.sequential.trusted_host.v1` and generic contextual v1 packages remain
-live for their already-admitted CLI/HTTP callers. The live conversation set is
-only the additive text-v4/contextual-v5 pair. Frozen conversation v1,
+live for their already-admitted CLI/HTTP callers. Ordinary conversations use
+the text-v4/contextual-v5 pair. ADR-159 adds five function-tool profiles. Frozen conversation v1,
 tool-capable v2/v3, and contextual v4 are historical. Their validation is a distinct, non-authorizing parser selected
 only by an already-recorded immutable package coordinate. It cannot participate
 in source discovery, provider compatibility, preset availability, preparation,
-dispatch, or retry. New free-form conversation-history text uses only the
-current text-v4/contextual-v5 coordinates fixed by ADR-148; it never changes
-a v1 component under the same identity.
+dispatch, or retry. For the seven live conversation profiles, Core commits to
+the selected history's count and digest and retains the underlying content.
+An Engine positions opaque handles for an independently authorized model call.
 
 Kernel domain/services own closed values, generic policy and grants, lifecycle
 validation, facts, and relations. The exact agent-run application coordinator

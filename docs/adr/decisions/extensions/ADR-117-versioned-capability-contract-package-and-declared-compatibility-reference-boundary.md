@@ -6,6 +6,11 @@ Date: 2026-07-11
 
 Accepted
 
+Amended in place on 2026-11-30 with ADR-123/147/159. The first public release
+establishes the supported contract baseline. Seven pre-public conversation
+Agent declarations take their actual history descriptor and new exact digests
+under their existing labels. Source references and runtime sidecars must match.
+
 Amended by ADR-159 on 2026-10-02 solely to permit closed string declaration
 lengths up to 3145728 for additive unified-callable result representation.
 Every existing package field limit, digest, instance budget and authority stays
@@ -182,6 +187,10 @@ conflicts; Core applies no hidden precedence.
 
 Stewardship means responsibility for contract meaning, compatibility fixtures,
 deprecation guidance, and version evolution. It is not exclusive provision.
+
+Starting with 0.1.0, releases within a supported major version preserve the
+meaning and availability of its published contracts. Incompatible changes use
+new versioned identities alongside the supported contracts.
 
 ## Compatibility Is A Claim, Not Conformance
 
