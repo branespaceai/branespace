@@ -20,7 +20,8 @@ status=$?
 set -e
 tail -30 "$out/packaging.log"
 if test "$status" != 0; then
-   for name in "$out/rd/repository/release-admission.log" "$out/rd/package/progress.json" "$out/rd/repository/progress.json"; do
+   if test -d "$out/rd/package/payload/DEBIAN"; then stat -c 'CHECKED_DEBIAN_CONTROL_MODE=%a uid=%u' "$out/rd/package/payload/DEBIAN"; fi
+   for name in "$out/rd/package/deb-build.log" "$out/rd/repository/release-admission.log" "$out/rd/package/progress.json" "$out/rd/repository/progress.json"; do
       if test -f "$name"; then tail -12 "$name"; fi
    done
    exit "$status"

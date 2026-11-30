@@ -62,8 +62,8 @@ def public_click(label):
     print("SHELL_USER_BUTTON_CLICKED",label,flush=True)
 def public_binding():
     data_home=home/'.branespace'
-    suffixes={'.db','.sqlite','.sqlite3'}
-    candidates=[f for f in data_home.rglob('*') if f.is_file() and not f.is_symlink() and f.suffix in suffixes]
+    canonical_db=data_home/'data/branespace.sqlite3'
+    candidates=[canonical_db] if canonical_db.is_file() and not canonical_db.is_symlink() else []
     for f in candidates:
         with contextlib.closing(sqlite3.connect(f.absolute().as_uri()+'?mode=ro',uri=True,timeout=2)) as con:
             exists=con.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_shell_browser_bindings'").fetchone()
@@ -121,9 +121,17 @@ try:
     print("NORMAL_SHELL_ONBOARDING_WIZARD_PRESENT",bool(dialog),flush=True)
     if dialog:
         # No configured model endpoint in hosted x86 desktop. Use its actual finish-later action.
-        preferred=button("Finish later") or button("Close setup") or button("Close")
-        if not preferred:raise RuntimeError("Normal onboarding could not be deferred through a visible action")
+        if button("Continue with local plugin sources only"):
+            public_click("Continue with local plugin sources only")
+            public_click("Next: Inference")
+            wait_for(lambda:evaluate("return !!document.querySelector('input[name=provider]')"),"local-source selection reached inference")
+            print("LOCAL_PLUGIN_SOURCE_SELECTION_CONFIRMED",flush=True)
+        preferred=button("Finish later") or button("Close setup") or evaluate("return document.querySelector('dialog.onboarding[open] button[aria-label=Close]')")
+        if not preferred:raise RuntimeError("Normal onboarding could not be deferred through its visible action")
         click(preferred)
+        confirm=wait_for(lambda:button("Close setup") or not evaluate("return !!document.querySelector('dialog.onboarding[open]')"),"explicit close confirmation")
+        if isinstance(confirm,dict):
+            click(confirm)
         wait_for(lambda:not evaluate("return !!document.querySelector('dialog.onboarding[open]')"),"closed optional onboarding")
     choose_theme()
     public_origin=evaluate("return location.origin")
@@ -155,6 +163,8 @@ try:
     print("BROWSER_BINDING_AFTER_REOPEN count=%d registered_events=%d identity=%s"%after,flush=True)
     assert not body_contains('Create database storage')
     print("INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED",flush=True)
+    import browser_apis
+    browser_apis.run(control)
 finally:
     if session:
         with contextlib.suppress(Exception):control('DELETE','',timeout=4)
