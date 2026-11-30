@@ -121,8 +121,11 @@ def _apt_catalog(
         f"Origin: Branespace {channel}\nLabel: Branespace {channel}\nSuite: {channel}\n"
         f"Codename: {channel}\nArchitectures: {arch}\nComponents: main\nAcquire-By-Hash: yes\n"
         f"Date: {format_datetime(issued, usegmt=True)}\n"
-        f"Valid-Until: {format_datetime(expires, usegmt=True)}\nSHA256:\n"
+        f"Valid-Until: {format_datetime(expires, usegmt=True)}\n"
     )
+    if channel == "production":
+        release += f"X-Branespace-APT-Distribution: {facts['apt_distribution']}\n"
+    release += "SHA256:\n"
     for name, contents in (("Packages", index), ("Packages.gz", gzip.compress(index, mtime=0))):
         path = dist / f"main/binary-{arch}" / name
         _write(path, contents)
@@ -263,6 +266,13 @@ def prepare_repository(
         )
         identity = package_identity(facts)
         manager = "apt" if package_format == "deb" else "dnf"
+        apt_distribution = None
+        if channel == "production" and manager == "apt":
+            from tools.web_shell.package_apt.build import APT_DISTRIBUTIONS
+
+            apt_distribution = facts.get("apt_distribution")
+            if type(apt_distribution) is not str or apt_distribution not in APT_DISTRIBUTIONS:
+                raise ReleaseValidationError("Inspected DEB must name a supported APT distribution")
         if approved_origin is not None:
             selected = read_distribution(app)
             if (
@@ -308,7 +318,10 @@ def prepare_repository(
                 "export-armor",
             ),
         )
-        root = public / channel / manager / facts["architecture"]
+        base = public / channel / manager
+        if apt_distribution is not None:
+            base /= apt_distribution
+        root = base / facts["architecture"]
         root.mkdir(parents=True, mode=0o700)
         captured = workspace / "inspection" / ("application." + package_format)
         if _digest(captured) != expected_package_sha256:
@@ -384,6 +397,7 @@ def prepare_repository(
         result = {
             "mode": "production-signing" if channel == "production" else "R&D",
             "channel": channel,
+            **({"apt_distribution": apt_distribution} if apt_distribution is not None else {}),
             **({"channel_pins_sha256": expected_channel_pins_sha256} if approved_origin else {}),
             "package": identity.name,
             "package_coordinates": identity.record(),

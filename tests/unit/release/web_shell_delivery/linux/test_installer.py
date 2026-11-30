@@ -1,6 +1,8 @@
 import subprocess
 import unittest
+from pathlib import Path
 
+from tools.web_shell.delivery import linux_installer
 from tools.web_shell.delivery.linux_installer import render_installer
 
 
@@ -50,6 +52,29 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Specify --version 0.1.0rc1", result.stderr)
 
+    def test_os_release_selects_only_literal_unambiguous_distribution_identifiers(self):
+        parser = Path(linux_installer.__file__).with_name("linux_apt_distribution.awk")
+        for source, expected in (
+            ('NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n', "ubuntu/24.04"),
+            ("VERSION_ID='26.04'\nID=ubuntu\n", "ubuntu/26.04"),
+            ("ID=debian\nVERSION_ID=13\n", "debian/13"),
+            ("ID_LIKE=debian\nVERSION_ID=13\n", None),
+            ('ID=ubuntu\nVERSION_ID="24.04\n', None),
+            ("ID=ubuntu\nID=debian\nVERSION_ID=13\n", None),
+            ("ID=ubuntu\nVERSION_ID=../another\n", None),
+            ("ID=ubuntu\nVERSION_ID=$(uname)\n", None),
+        ):
+            with self.subTest(source=source):
+                proc = subprocess.run(
+                    ["awk", "-f", str(parser)],
+                    input=source,
+                    text=True,
+                    capture_output=True,
+                    timeout=5,
+                )
+                self.assertEqual(proc.returncode, 0 if expected else 1)
+                self.assertEqual(proc.stdout.strip(), expected or "")
+
     def test_incomplete_piped_download_cannot_execute_a_partial_installer(self):
         script = self.render().split("    work=$(mktemp", 1)[0]
         result = self.run_script("--version", "0.1.0rc1", script=script)
@@ -70,6 +95,18 @@ class LinuxInstallerPreparationTests(unittest.TestCase):
         for value in invalid:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.render(**value)
+
+    def test_scoped_release_pins_only_the_selected_distro_feeds(self):
+        targets = ("ubuntu/26.04", "ubuntu/24.04")
+        script = self.render(channel="production", apt_distributions=targets)
+        self.assertIn("readonly APT_DISTRIBUTIONS='ubuntu/24.04 ubuntu/26.04'", script)
+        self.assertNotIn("APT_OS_RELEASE_PARSER", script)
+        self.assertEqual(self.run_script("--help", script=script).returncode, 0)
+        for value in (("ubuntu/99.04",), ("ubuntu/24.04", "ubuntu/24.04"), ("../private",)):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.render(channel="production", apt_distributions=value)
+        with self.assertRaises(ValueError):
+            self.render(channel="staging", apt_distributions=targets)
 
     def test_rejects_transport_and_configuration_injection(self):
         for url in (

@@ -28,6 +28,19 @@ branespace_install() (
     if command -v apt-get >/dev/null && command -v dpkg-query >/dev/null; then
         manager=apt
         [[ $(dpkg --print-architecture) == "$deb_arch" ]] || fail 'Native APT architecture differs.'
+        apt_feed="apt/$ARCHITECTURE"
+        apt_distribution=
+        if [[ -n $APT_DISTRIBUTIONS ]]; then
+            need apt-cache
+            os_release=/etc/os-release
+            [[ -r $os_release ]] || os_release=/usr/lib/os-release
+            apt_distribution=$(awk APT_OS_RELEASE_PARSER "$os_release") || \
+                fail 'Could not read the Linux distribution ID and version.'
+            case " $APT_DISTRIBUTIONS " in
+                *" $apt_distribution "*) apt_feed="apt/$apt_distribution/$ARCHITECTURE" ;;
+                *) fail 'This installer has no package for this Linux distribution and version.' ;;
+            esac
+        fi
         if existing=$(dpkg-query -W -f='${db:Status-Status}' "$PACKAGE" 2> /dev/null); then
             :
         else
@@ -88,7 +101,7 @@ branespace_install() (
         apt_source() {
             cat <<EOF
 Types: deb
-URIs: $BASE_URL/apt/$ARCHITECTURE
+URIs: $BASE_URL/$apt_feed
 Suites: $CHANNEL
 Components: main
 Architectures: $deb_arch
@@ -131,6 +144,18 @@ EOF
             --output "$work/release" "${releases[0]}"
         awk '/^Valid-Until: .+/ {count++} END {exit count!=1}' "$work/release" || \
             fail 'The signed repository must declare an expiry time.'
+        if [[ -n $apt_distribution ]]; then
+            matches_apt_distribution() {
+                awk -v target="$apt_distribution" '/^X-Branespace-APT-Distribution:/ {
+                    count++; if ($0 != "X-Branespace-APT-Distribution: " target) bad=1
+                } END {exit bad || count!=1}' "$1"
+            }
+            matches_apt_distribution "$work/release" || \
+                fail 'The signed repository belongs to a different Linux distribution.'
+            apt-cache "${apt_options[@]}" show "$PACKAGE:$deb_arch=$DEB_VERSION" >"$work/package-entry"
+            matches_apt_distribution "$work/package-entry" || \
+                fail 'The signed package index belongs to a different Linux distribution.'
+        fi
         (cd "$work/packages"; apt-get "${apt_options[@]}" download "$PACKAGE:$deb_arch=$DEB_VERSION")
         packages=("$work/packages/"*.deb)
         [[ ${#packages[@]} == 1 ]] || fail 'Expected exactly one authenticated package.'
@@ -138,6 +163,10 @@ EOF
            $(dpkg-deb -f "${packages[0]}" Version) == "$DEB_VERSION" && \
            $(dpkg-deb -f "${packages[0]}" Architecture) == "$deb_arch" ]] || \
             fail 'The acquired package coordinates differ.'
+        if [[ -n $apt_distribution ]]; then
+            [[ $(dpkg-deb -f "${packages[0]}" X-Branespace-APT-Distribution) == "$apt_distribution" ]] || \
+                fail 'The authenticated package belongs to a different Linux distribution.'
+        fi
         install -d -m 755 /etc/apt/keyrings /etc/apt/sources.list.d /etc/apt/preferences.d
         put_file "$work/key.gpg" "$key_path"
         put_file "$work/preferences" "$prefs_path"

@@ -25,6 +25,7 @@ def render_installer(
     rpm_version: str,
     rpm_release: str,
     package: str = "branespace",
+    apt_distributions: tuple[str, ...] = (),
 ) -> str:
     """Pin one release/architecture and one channel, without executing inputs."""
     if channel not in {"staging", "production"}:
@@ -35,6 +36,15 @@ def render_installer(
         raise ValueError("Only Branespace application packages are eligible.")
     if channel == "production" and package == "branespace-rd":
         raise ValueError("R&D packages cannot use the production channel.")
+    if apt_distributions:
+        from tools.web_shell.package_apt.build import APT_DISTRIBUTIONS
+
+        if (
+            channel != "production"
+            or any(distro not in APT_DISTRIBUTIONS for distro in apt_distributions)
+            or len(set(apt_distributions)) != len(apt_distributions)
+        ):
+            raise ValueError("Select distinct supported APT distributions for the production feed.")
     if not re.fullmatch(r"(?:[A-F0-9]{40}|[A-F0-9]{64})", fingerprint):
         raise ValueError("A complete uppercase OpenPGP fingerprint is required.")
     parts = urlsplit(base_url)
@@ -65,6 +75,7 @@ def render_installer(
         "REPOSITORY_HOST": parts.hostname,
         "KEY_FINGERPRINT": fingerprint,
         "ARCHITECTURE": architecture,
+        "APT_DISTRIBUTIONS": " ".join(sorted(apt_distributions)),
         "RELEASE_VERSION": release_version,
         "DEB_VERSION": deb_version,
         "RPM_VERSION": rpm_version,
@@ -72,11 +83,14 @@ def render_installer(
         "PACKAGE": package,
     }
     block = "\n".join(f"    readonly {key}={shlex.quote(value)}" for key, value in pins.items())
+    here = Path(__file__).parent
     return (
-        Path(__file__)
-        .with_name("install_linux.sh")
+        (here / "install_linux.sh")
         .read_text()
         .replace("    # RELEASE_PINS", block)
+        .replace(
+            "APT_OS_RELEASE_PARSER", shlex.quote((here / "linux_apt_distribution.awk").read_text())
+        )
     )
 
 
@@ -94,6 +108,7 @@ def main() -> int:
     ):
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--package", default="branespace")
+    parser.add_argument("--apt-distribution", dest="apt_distributions", action="append", default=[])
     parser.add_argument("--output", type=Path, required=True)
     args = vars(parser.parse_args())
     output = args.pop("output")

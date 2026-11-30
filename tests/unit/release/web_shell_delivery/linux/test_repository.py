@@ -269,13 +269,14 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             self.assertEqual(
                 hashlib.sha256((public / row["path"]).read_bytes()).hexdigest(), row["sha256"]
             )
-        stable = public / "production/apt/arm64"
+        stable = public / "production/apt/debian/13/arm64"
         stable.mkdir(parents=True)
         catalog = repository._apt_catalog(
             stable, artifact, self.facts, issued, issued + timedelta(hours=2), channel="production"
         )
         self.assertEqual(catalog.relative_to(stable).as_posix(), "dists/production/Release")
         self.assertIn("Suite: production\nCodename: production\n", catalog.read_text())
+        self.assertIn("X-Branespace-APT-Distribution: debian/13\n", catalog.read_text())
         (public / "indirect").symlink_to(artifact)
         with self.assertRaises(ReleaseValidationError):
             repository._publication_plan(public)
