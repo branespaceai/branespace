@@ -179,6 +179,16 @@ def _popen(
         process = None
         try:
             with windows_application_child(environment) as (child_environment, leases), _SPAWN_LOCK:
+                if (
+                    sys.prefix != sys.base_prefix
+                    and os.path.normcase(command[0]) == os.path.normcase(sys.executable)
+                    and os.path.normcase(sys.executable) != os.path.normcase(sys._base_executable)
+                ):
+                    # A Windows venv redirector retains the ready-pipe writer while
+                    # its child serves. Use CPython's multiprocessing convention
+                    # to start the real interpreter in the same virtual environment.
+                    command = [sys._base_executable, *command[1:]]
+                    child_environment["__PYVENV_LAUNCHER__"] = sys.executable
                 marked: list[int] = []
                 try:
                     for handle in handles:

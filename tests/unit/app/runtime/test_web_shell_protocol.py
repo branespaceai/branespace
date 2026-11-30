@@ -5,6 +5,7 @@ import json
 import os
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -356,7 +357,8 @@ watcher=start_parent_death_watcher(args.parent_death_fd,request_shutdown=stopped
 assert stopped.wait(3),'parent EOF not observed'
 watcher.join(1);assert not watcher.is_alive()
 listener.close();channel.close()
-print(json.dumps({'parent_eof':True,'unrelated_handle':inherited}),flush=True)
+print(json.dumps({'parent_eof':True,'unrelated_handle':inherited,'pid':os.getpid(),
+                  'executable':sys.executable,'prefix':sys.prefix}),flush=True)
 """
 
 
@@ -451,6 +453,34 @@ class InheritedChildHandoffTests(unittest.TestCase):
                     os.close(descriptor)
 
     def test_two_child_generations_retain_listener_and_exclude_unrelated_handles(self):
+        self.exchange_two_generations()
+        if os.name == "nt" and sys.prefix == sys.base_prefix:
+            import venv
+
+            # A base-interpreter run also exercises the Windows venv redirector.
+            with tempfile.TemporaryDirectory() as temporary:
+                venv.EnvBuilder().create(temporary)
+                program = (
+                    "import sys; assert sys.prefix != sys.base_prefix; "
+                    "sys.path.insert(0, sys.argv[1]); "
+                    "from tests.unit.app.runtime.test_web_shell_protocol "
+                    "import InheritedChildHandoffTests; "
+                    "InheritedChildHandoffTests().exchange_two_generations()"
+                )
+                subprocess.run(
+                    [
+                        Path(temporary) / "Scripts" / "python.exe",
+                        "-I",
+                        "-B",
+                        "-c",
+                        program,
+                        str(Path(__file__).resolve().parents[4]),
+                    ],
+                    check=True,
+                    timeout=30,
+                )
+
+    def exchange_two_generations(self):
         with socket.socket() as listener:
             if os.name == "nt":
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -528,7 +558,14 @@ class InheritedChildHandoffTests(unittest.TestCase):
                 stdout, stderr = process.communicate(timeout=4)
                 self.assertEqual(process.returncode, 0, stderr.decode())
                 self.assertEqual(
-                    json.loads(stdout), {"parent_eof": True, "unrelated_handle": include_extra}
+                    json.loads(stdout),
+                    {
+                        "parent_eof": True,
+                        "unrelated_handle": include_extra,
+                        "pid": process.pid,
+                        "executable": sys.executable,
+                        "prefix": sys.prefix,
+                    },
                 )
             except BaseException as error:
                 failure = error
