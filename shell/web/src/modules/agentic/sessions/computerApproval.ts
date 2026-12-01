@@ -64,12 +64,14 @@ export class ComputerApprovalController {
       this.clearComputerOperationApproval();
       return;
     }
-    // Acceptance and context preparation cannot produce a computer operation.
-    // The existing session stream/poll starts discovery when its Run is bound.
-    // Once started, retain independent pending/unknown reviews even if a later
-    // snapshot is incomplete. Missing turn rows keep the conservative path.
     const turn = view.turns.find(item => item.turnId === activeTurnId);
-    if (!this.#discoveryStarted && turn?.runId === null) return;
+    // Standard sequential turns can reach an operation review before their
+    // terminal publication links the Run. Core resolves that exact active turn.
+    const standardTurnReview = turn?.state === "running" && (
+      turn.executionProfile === "agent.run.sequential.conversation_tools_trusted_host.v4" ||
+      turn.executionProfile === "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
+    );
+    if (!this.#discoveryStarted && turn?.runId === null && !standardTurnReview) return;
     this.#discoveryStarted = true;
     // A session snapshot is not proof that approval-read availability changed.
     // Keep the existing request or delay instead of amplifying stream updates.

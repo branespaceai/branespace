@@ -1,13 +1,69 @@
 import { describe, expect, test, vi } from "vitest";
-import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
-import { queryButton, waitFor, waitForElement } from "../interactionFixtures/browser.test.fixture";
+import type { AgenticViewOperations, AgentSessionTurn } from "../../../contracts/agents/agentic";
+import { flushMicrotasks, queryButton, waitFor, waitForElement } from "../interactionFixtures/browser.test.fixture";
 import {
   completedSessionTurn, completedSubmission, emptySession, pendingComputerOperationApproval, sessionWithTurn,
 } from "../interactionFixtures/sessions.test.fixture";
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 
 describe("Request-scoped computer approval", () => {
-  const { renderAgentic } = createWorkspaceFixture();
+  const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
+
+  const standard = "agent.run.sequential.conversation_tools_trusted_host.v4";
+  const contextual = "agent.run.sequential.conversation_contextual_tools_trusted_host.v5";
+
+  test.each([standard, contextual] as const)("reads a running %s review by its active turn before Run linkage", async executionProfile => {
+    vi.useFakeTimers();
+    try {
+      const turn: AgentSessionTurn = { ...completedSessionTurn(["Review working directory."], completedSubmission()),
+        executionProfile, state: "running", agentRunInvocationId: null, runId: null, jobId: null,
+        moveId: null, terminalAt: null, outputMessageId: null, outputTextBlocks: [] };
+      const get = vi.fn<NonNullable<AgenticViewOperations["getAgentSessionComputerOperationApproval"]>>()
+        .mockRejectedValueOnce(new TypeError("transient read")).mockResolvedValue(pendingComputerOperationApproval());
+      const decide = vi.fn();
+      const options = { awaitReady: false, durableSession: sessionWithTurn(emptySession(), turn),
+        getAgentSessionComputerOperationApproval: get, decideAgentSessionComputerOperation: decide };
+      const { host } = await renderAgentic(options);
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden).toBe(false);
+
+      await disposeRenderedAgenticViews();
+      const reopened = await renderAgentic(options);
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(get).toHaveBeenCalledTimes(3);
+      for (const [request] of get.mock.calls) {
+        expect(request).toMatchObject({ sessionId: turn.sessionId, turnId: turn.turnId });
+      }
+      expect(reopened.host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden).toBe(false);
+      expect(decide).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test("idle, queued and unbound function-tool turns do not start approval polling", async () => {
+    vi.useFakeTimers();
+    try {
+      const turn = completedSessionTurn(["Review."], completedSubmission());
+      const pending: AgentSessionTurn = { ...turn, state: "queued", executionProfile: standard,
+        agentRunInvocationId: null, jobId: null, runId: null, moveId: null, terminalAt: null, outputMessageId: null, outputTextBlocks: [] };
+      const functionTool: AgentSessionTurn = { ...pending, state: "running",
+        executionProfile: "agent.run.sequential.conversation_function_tools_trusted_host.v1" };
+      const get = vi.fn();
+      for (const view of [emptySession(), sessionWithTurn(emptySession(), pending), sessionWithTurn(emptySession(), functionTool)]) {
+        const { host } = await renderAgentic({ awaitReady: false, durableSession: view, getAgentSessionComputerOperationApproval: get });
+        await flushMicrotasks();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(get).not.toHaveBeenCalled();
+        expect(host.querySelector<HTMLElement>(".agentic-operation-approval")?.hidden).toBe(true);
+        await disposeRenderedAgenticViews();
+      }
+    } finally { vi.useRealTimers(); }
+  });
 
   test.each([
     { folder: undefined, label: "Allow for this request", explanation: "same arguments and working directory" },
