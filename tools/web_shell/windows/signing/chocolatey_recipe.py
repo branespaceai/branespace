@@ -13,7 +13,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from tools.release_foundation.bundle_io import read_regular_input
-from tools.web_shell.windows.chocolatey.render import render_package
+from tools.web_shell.windows.chocolatey.render import VC_RUNTIME_MINIMUM, render_package
 from tools.web_shell.windows.signing.production_recipe import ORIGIN, verify_production_archive
 
 HERE = Path(__file__).resolve().parent
@@ -28,6 +28,7 @@ def render_recipe(
     output: Path,
     production_archive: Path | None = None,
     signer_sha256: list[str] | None = None,
+    community: bool = False,
 ) -> str:
     raw = read_regular_input(manifest, label="selected Windows payload manifest")
     if not 1 <= len(raw) <= 4096 or hashlib.sha256(raw).hexdigest() != sha256:
@@ -71,6 +72,7 @@ def render_recipe(
         channel=channel,
         base_url=base,
         signer_sha256=pins,
+        community=community,
         **selection,
     )
     if (output / "tools/payload.json").read_bytes() != raw:
@@ -78,20 +80,20 @@ def render_recipe(
     return version
 
 
-def _metadata(raw: bytes, *, packed: bool = False) -> dict[str, str]:
+def _metadata(raw: bytes, *, packed: bool = False, community: bool = False) -> dict[str, str]:
     if len(raw) > 16384 or b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
         raise ValueError("Unsupported package metadata")
     document = ET.fromstring(raw)
     namespace = document.tag.removesuffix("package")
-    if (
-        namespace
-        not in {
-            "{http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd}",
-            "{http://schemas.microsoft.com/packaging/2011/10/nuspec.xsd}",
-            "{http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd}",
-        }
-        or document.tag != namespace + "package"
-    ):
+    namespaces = {
+        "{http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd}",
+        "{http://schemas.microsoft.com/packaging/2011/10/nuspec.xsd}",
+        "{http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd}",
+    }
+    if packed and community:
+        # Chocolatey 2.7.4 emits this schema for the Community package with its dependency.
+        namespaces.add("{http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd}")
+    if namespace not in namespaces or document.tag != namespace + "package":
         raise ValueError("Unsupported package metadata namespace")
     nodes = document.findall(namespace + "metadata")
     if len(nodes) != 1 or nodes[0].attrib or document.attrib or (packed and len(document) != 1):
@@ -99,7 +101,22 @@ def _metadata(raw: bytes, *, packed: bool = False) -> dict[str, str]:
     fields = {}
     for node in nodes[0]:
         name = node.tag.removeprefix(namespace)
-        if node.tag != namespace + name or name in fields or node.attrib or len(node):
+        if node.tag != namespace + name or name in fields or node.attrib:
+            raise ValueError("Unsupported package metadata field")
+        if name == "dependencies":
+            if (
+                len(node) != 1
+                or (node.text or "").strip()
+                or node[0].tag != namespace + "dependency"
+                or len(node[0])
+                or (node[0].text or "").strip()
+                or (node[0].tail or "").strip()
+                or node[0].attrib != {"id": "vcredist140", "version": VC_RUNTIME_MINIMUM}
+            ):
+                raise ValueError("Unsupported Chocolatey dependency")
+            fields[name] = VC_RUNTIME_MINIMUM
+            continue
+        if len(node):
             raise ValueError("Unsupported package metadata field")
         value = node.text or ""
         # Chocolatey's native packer supplies a trailing slash for bare-host URLs.
@@ -134,7 +151,10 @@ def capture_recipe(*, recipe: Path, package: Path) -> str:
             or any(not 1 <= entry.file_size <= 1024**2 for entry in entries)
         ):
             raise ValueError("The unsigned recipe inventory differs")
-        if _metadata(archive.read("branespace.nuspec"), packed=True) != expected:
+        observed = _metadata(
+            archive.read("branespace.nuspec"), packed=True, community="dependencies" in expected
+        )
+        if observed != expected:
             raise ValueError("The packed recipe metadata differs")
         for name in TOOLS:
             if archive.read("tools/" + name) != (recipe / "tools" / name).read_bytes():
@@ -151,6 +171,7 @@ def admit_production_recipe(
     signer_sha256: list[str],
     package: Path,
     package_sha256: str,
+    community: bool = False,
 ) -> str:
     """Match the independently approved package to the frozen archive and trusted renderer."""
     if not re.fullmatch("[0-9a-f]{64}", package_sha256):
@@ -164,6 +185,7 @@ def admit_production_recipe(
             output=recipe,
             production_archive=production_archive,
             signer_sha256=signer_sha256,
+            community=community,
         )
         observed = capture_recipe(recipe=recipe, package=package)
     if observed != package_sha256:
@@ -183,6 +205,9 @@ def main() -> int:
     admit.add_argument("--package", type=Path, required=True)
     admit.add_argument("--package-sha256", required=True)
     for command in (render, admit):
+        command.add_argument(
+            "--community", action="store_true", help="Select the Community recipe."
+        )
         command.add_argument("--manifest", type=Path, required=True)
         command.add_argument("--sha256", required=True)
         command.add_argument("--revision", type=int, required=True)

@@ -11,9 +11,16 @@ from tools.web_shell.windows.delivery.render import render_installer
 
 from .manifest import capture_manifest
 
+VC_RUNTIME_MINIMUM = "14.44.35228"
+
 
 def render_package(
-    *, output: Path, revision: int, payload_manifest: Path, **selection: object
+    *,
+    output: Path,
+    revision: int,
+    payload_manifest: Path,
+    community: bool = False,
+    **selection: object,
 ) -> str:
     """Use the same authenticated bootstrap as direct PowerShell installation."""
     version = package_version(selection["version"], revision)
@@ -43,6 +50,18 @@ def render_package(
         ),
     }.items():
         ET.SubElement(metadata, name).text = value
+    if community:
+        ET.SubElement(metadata, "iconUrl").text = "https://branespace.ai/favicon.png"
+        ET.SubElement(metadata, "releaseNotes").text = (
+            "The Community package installs the Microsoft Visual C++ v14 runtime "
+            "required by the Windows x64 application."
+        )
+        ET.SubElement(
+            ET.SubElement(metadata, "dependencies"),
+            "dependency",
+            id="vcredist140",
+            version=VC_RUNTIME_MINIMUM,
+        )
     ET.SubElement(ET.SubElement(package, "files"), "file", src=r"tools\**", target="tools")
     ET.indent(package, space="  ")
     # Validate all release inputs before creating the fresh output. Existing recipes
@@ -73,6 +92,9 @@ def main() -> int:
     ):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--payload-manifest", type=Path, required=True)
+    parser.add_argument(
+        "--community", action="store_true", help="Render the Community feed recipe."
+    )
     parser.add_argument("--revision", type=int, required=True)
     parser.add_argument("--archive-bytes", type=int, required=True)
     parser.add_argument("--signer-sha256", action="append", required=True)

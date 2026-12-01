@@ -44,13 +44,15 @@ class RecipeSigningInputsTests(unittest.TestCase):
             )
         )
 
-    def packed(self, changes=None, *, extra=None):
-        version = self.render()
+    def packed(self, changes=None, *, extra=None, community=False):
+        version = self.render(community=community)
         document = ET.fromstring((self.recipe / "branespace.nuspec").read_bytes())
         document.remove(document[-1])  # Native packing consumes the <files> directive.
         nuspec = ET.tostring(document).replace(
             b"https://branespace.ai<", b"https://branespace.ai/<"
         )
+        if community:
+            nuspec = nuspec.replace(b"/2015/06/nuspec.xsd", b"/2013/05/nuspec.xsd")
         entries = {
             "branespace.nuspec": nuspec,
             "_rels/.rels": b"metadata",
@@ -106,9 +108,35 @@ class RecipeSigningInputsTests(unittest.TestCase):
             capture_recipe(recipe=self.recipe, package=package),
             hashlib.sha256(package.read_bytes()).hexdigest(),
         )
+        project = self.recipe
+        self.recipe = self.root / "community"
+        community = self.packed(community=True)
+        metadata = ET.parse(self.recipe / "branespace.nuspec").find("{*}metadata")
+        self.assertEqual(metadata.find("{*}iconUrl").text, "https://branespace.ai/favicon.png")
+        self.assertIn("Visual C++", metadata.find("{*}releaseNotes").text)
+        self.assertEqual(
+            metadata.find("{*}dependencies/{*}dependency").attrib,
+            {"id": "vcredist140", "version": "14.44.35228"},
+        )
+        for name in TOOLS:
+            self.assertEqual(
+                (self.recipe / "tools" / name).read_bytes(), (project / "tools" / name).read_bytes()
+            )
+        self.assertEqual(
+            capture_recipe(recipe=self.recipe, package=community),
+            hashlib.sha256(community.read_bytes()).hexdigest(),
+        )
+        with self.assertRaisesRegex(ValueError, "Unsupported package metadata namespace"):
+            capture_recipe(recipe=project, package=community)
 
     def test_changed_script_is_refused_before_signing(self):
         package = self.packed(lambda entries: {"tools/branespace.ps1": b"changed script"})
+        with self.assertRaises(ValueError):
+            capture_recipe(recipe=self.recipe, package=package)
+        self.recipe = self.root / "community"
+        package = self.packed(
+            lambda entries: {"tools/chocolateyInstall.ps1": b"changed script"}, community=True
+        )
         with self.assertRaises(ValueError):
             capture_recipe(recipe=self.recipe, package=package)
 
@@ -150,6 +178,28 @@ class RecipeSigningInputsTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             capture_recipe(recipe=self.recipe, package=package)
+        declared = b'<ns0:dependency id="vcredist140" version="14.44.35228" />'
+        for index, replacement in enumerate(
+            (
+                b"",
+                declared.replace(b"vcredist140", b"unreviewed"),
+                declared.replace(b"14.44.35228", b"14.0"),
+                declared + declared,
+                declared.replace(b" />", b' extra="1" />'),
+                b"<ns0:group>" + declared + b"</ns0:group>",
+            )
+        ):
+            with self.subTest(replacement=replacement):
+                self.recipe = self.root / f"community-{index}"
+
+                def change_dependency(entries, replacement=replacement):
+                    body = entries["branespace.nuspec"]
+                    self.assertIn(declared, body)
+                    return {"branespace.nuspec": body.replace(declared, replacement)}
+
+                package = self.packed(change_dependency, community=True)
+                with self.assertRaises(ValueError):
+                    capture_recipe(recipe=self.recipe, package=package)
 
     def test_extra_package_section_is_refused_before_signing(self):
         package = self.packed(
