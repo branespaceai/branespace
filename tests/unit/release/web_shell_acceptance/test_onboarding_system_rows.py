@@ -21,6 +21,9 @@ from tools.web_shell.acceptance.onboarding_system_ui import (
     LifecycleMetrics,
     OnboardingSelection,
     ProductUi,
+    close_system,
+    open_onboarding,
+    open_system,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases import onboarding, system
@@ -136,6 +139,48 @@ class ControlledRegistryTests(unittest.TestCase):
 
 
 class ProductUiParsingTests(unittest.TestCase):
+    def test_settings_sections_and_wizard_use_their_own_open_menu_and_dialog(self) -> None:
+        driver = Mock()
+        ui = ProductUi(SimpleNamespace(driver=driver))  # type: ignore[arg-type]
+        trigger, submenu, plugins, wizard, heading, close = (
+            WebDriverElement(name, 1)
+            for name in ("system", "settings", "plugins", "wizard", "title", "close")
+        )
+        initial = ".system-menu__content[role='menu'][aria-label='System options'][data-expanded]"
+        submenu_root = ".system-menu__content[role='menu'][aria-label='Settings'][data-expanded]"
+        settings_dialog = ".system-modal[role='dialog'][data-expanded]"
+        controls = {
+            "button[aria-label='Open System menu']": (trigger,),
+            f"{initial} [role='menuitem']": (submenu,),
+            f"{submenu_root} [role='menuitem']": (plugins, wizard),
+            f"{settings_dialog} .br-dialog-window__title": (heading,),
+            f"{settings_dialog} button[aria-label='Close system settings']": (close,),
+        }
+        driver.find_css_all.side_effect = controls.__getitem__
+        driver.element_text.side_effect = {
+            submenu: "Settings",
+            plugins: "Plugins Manager",
+            wizard: "Onboarding Wizard",
+            heading: "Branespace Settings",
+        }.__getitem__
+        driver.element_attribute.return_value = None
+        driver.element_property.return_value = None
+        with patch.object(ui, "wait_element") as opened, patch.object(ui, "wait_hidden") as closed:
+            open_system(ui, menu_item="Plugins Manager")
+            opened.assert_called_once_with(f"{settings_dialog} .system-surface")
+            close_system(ui)
+            closed.assert_called_once_with(settings_dialog)
+            open_onboarding(ui)
+            opened.assert_called_with(".onboarding[role='dialog'][data-expanded]")
+        self.assertEqual(
+            [call.args[0] for call in driver.click.call_args_list],
+            [trigger, submenu, plugins, close, trigger, submenu, wizard],
+        )
+        controls[f"{submenu_root} [role='menuitem']"] = (wizard, wizard)
+        with self.assertRaisesRegex(WebShellAcceptanceError, "ambiguous"):
+            open_onboarding(ui)
+        self.assertEqual(driver.click.call_args_list[-1].args, (submenu,))
+
     def test_lifecycle_metrics_accept_exact_distinct_closed_projection(self) -> None:
         driver = _MetricsDriver(
             (

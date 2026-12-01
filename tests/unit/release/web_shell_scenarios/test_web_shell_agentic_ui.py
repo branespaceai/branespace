@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.web_shell.acceptance.agentic_ui import AgenticUi
+from tools.web_shell.acceptance.onboarding_system_ui import ProductUi
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_browser_support.web_shell_browser import WebDriverProtocolError
 
@@ -277,7 +278,7 @@ class AgenticUiTests(unittest.TestCase):
             )
 
         with (
-            patch.object(AgenticUi, "_open_settings_menu"),
+            patch.object(ProductUi, "open_settings_menu"),
             patch.object(AgenticUi, "active_title", return_value=title),
             patch.object(AgenticUi, "wait_session") as selected,
         ):

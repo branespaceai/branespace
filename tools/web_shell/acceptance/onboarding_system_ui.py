@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from tools.web_shell.acceptance.onboarding_system_fixture import ControlledRegistry
@@ -25,6 +25,9 @@ _POLL_SECONDS = 0.05
 _PLUGIN_ID = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
 _REVISION = re.compile(r"(?:rev_[0-9a-f]{32}|[A-Za-z0-9._:-]{1,255})")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+SYSTEM_SETTINGS_MENU = ".system-menu__content[role='menu'][aria-label='Settings'][data-expanded]"
+_SYSTEM_OPTIONS = ".system-menu__content[role='menu'][aria-label='System options'][data-expanded]"
+_SYSTEM_DIALOG = ".system-modal[role='dialog'][data-expanded]"
 _VISIBLE_PANEL = ".onboarding__panel:not([hidden])"
 
 _VISIBLE_ELEMENT_SCRIPT = "".join(
@@ -207,6 +210,41 @@ class ProductUi:
             label="installed product control",
         )
         self.driver.click(element)
+
+    def wait_control(
+        self,
+        selector: str,
+        *,
+        text: str | None = None,
+        matches: Callable[[WebDriverElement], bool] | None = None,
+    ) -> WebDriverElement:
+        def enabled() -> WebDriverElement | None:
+            items = [
+                item
+                for item in self.driver.find_css_all(selector)
+                if (text is None or self.driver.element_text(item).strip() == text)
+                and (matches is None or matches(item))
+            ]
+            if len(items) > 1:
+                raise WebShellAcceptanceError("Shell UI control was ambiguous")
+            if not items:
+                return None
+            item = items[0]
+            if (
+                self.driver.element_property(item, "hidden") is True
+                or self.driver.element_property(item, "disabled") is True
+                or self.driver.element_attribute(item, "aria-disabled") == "true"
+            ):
+                return None
+            return item
+
+        return self._wait(enabled, label="Shell UI control")
+
+    def open_settings_menu(self) -> None:
+        self.driver.click(self.wait_control("button[aria-label='Open System menu']"))
+        self.driver.click(
+            self.wait_control(f"{_SYSTEM_OPTIONS} [role='menuitem']", text="Settings")
+        )
 
     def click_text(self, label: str, *, root: str = "body") -> None:
         button = self._wait(
@@ -540,17 +578,23 @@ class ProductUi:
 
 
 def open_system(ui: ProductUi, *, menu_item: str = "All settings") -> None:
-    ui.click('summary[aria-label="Open System menu"]')
-    ui.click(".system-menu__settings > summary")
-    ui.click_text(menu_item, root=".system-menu__popover")
-    ui.wait_element("dialog.system-modal[open]")
-    ui.wait_text(".system-surface", "Branespace Settings")
+    ui.open_settings_menu()
+    ui.driver.click(ui.wait_control(f"{SYSTEM_SETTINGS_MENU} [role='menuitem']", text=menu_item))
+    ui.wait_control(f"{_SYSTEM_DIALOG} .br-dialog-window__title", text="Branespace Settings")
+    ui.wait_element(f"{_SYSTEM_DIALOG} .system-surface")
+
+
+def close_system(ui: ProductUi) -> None:
+    ui.driver.click(ui.wait_control(f"{_SYSTEM_DIALOG} button[aria-label='Close system settings']"))
+    ui.wait_hidden(_SYSTEM_DIALOG)
 
 
 def open_onboarding(ui: ProductUi) -> None:
-    ui.click('summary[aria-label="Open System menu"]')
-    ui.click_text("Onboarding Wizard", root=".system-menu__popover")
-    ui.wait_element("dialog.onboarding[open]")
+    ui.open_settings_menu()
+    ui.driver.click(
+        ui.wait_control(f"{SYSTEM_SETTINGS_MENU} [role='menuitem']", text="Onboarding Wizard")
+    )
+    ui.wait_element(".onboarding[role='dialog'][data-expanded]")
 
 
 def exercise_registry_probe(ui: ProductUi, registry: ControlledRegistry) -> None:
@@ -668,6 +712,7 @@ __all__ = (
     "LifecycleMetrics",
     "OnboardingSelection",
     "ProductUi",
+    "close_system",
     "configure_local_onboarding",
     "exercise_registry_probe",
     "open_onboarding",

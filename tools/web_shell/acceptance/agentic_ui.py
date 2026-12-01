@@ -9,6 +9,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from tools.web_shell.acceptance.onboarding_system_ui import (
+    SYSTEM_SETTINGS_MENU,
+    ProductUi,
+    close_system,
+    open_system,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.runtime_harness.browser import BrowserPhase
 from tools.web_shell_browser_support.web_shell_browser import (
@@ -28,7 +34,6 @@ _AUTHORITY_DIALOG = ".agentic-authority-dialog[role='dialog']"
 _TAB = ".workspace-tab-list [role='tab']"
 _SELECTED_TAB = f"{_TAB}[aria-selected='true']"
 _SESSION_DIALOG = ".workspace-session-action-dialog[data-expanded]"
-_SETTINGS_MENU = ".system-menu__content[role='menu'][aria-label='Settings'][data-expanded]"
 _STATE = f"{_ACTIVE} .agentic-session-message--assistant .agentic-session-turn-state"
 _USER_CONTENT = f"{_ACTIVE} .agentic-session-message--user .agentic-session-message__content"
 _ASSISTANT_CONTENT = (
@@ -443,15 +448,11 @@ class AgenticUi:
 
     def navigate_away_and_back(self) -> None:
         session_id = self.session_id()
-        self._open_settings_menu()
-        self.driver.click(self._control(f"{_SETTINGS_MENU} [role='menuitem']", text="All settings"))
-        settings = ".system-modal[role='dialog'][data-expanded]"
-        self.driver.click(self._control(f"{settings} button[aria-label='Close system settings']"))
+        product = ProductUi(self.browser)
+        open_system(product)
+        close_system(product)
         self._wait(
-            lambda: (
-                self._optional(settings) is None
-                and self._optional(f"{_ACTIVE} .agentic-field--goal textarea") is not None
-            ),
+            lambda: self._optional(f"{_ACTIVE} .agentic-field--goal textarea") is not None,
             label="Agentic return from Settings",
         )
         self.wait_session(session_id)
@@ -500,9 +501,9 @@ class AgenticUi:
     def restore_archived(self, title: str, *, session_id: str) -> None:
         if not _canonical_session_id(session_id):
             raise WebShellAcceptanceError("Agentic archived session identity was invalid")
-        self._open_settings_menu()
+        ProductUi(self.browser).open_settings_menu()
         inventory = self._control(
-            f"{_SETTINGS_MENU} [role='menuitem'][aria-haspopup='dialog']",
+            f"{SYSTEM_SETTINGS_MENU} [role='menuitem'][aria-haspopup='dialog']",
             matches=lambda item: (
                 re.fullmatch(
                     r"Archived conversations \([0-9]+\)", self.driver.element_text(item).strip()
@@ -572,16 +573,6 @@ class AgenticUi:
             raise WebShellAcceptanceError("Agentic mutation count was invalid")
         return value
 
-    def _open_settings_menu(self) -> None:
-        self.driver.click(self._control("button[aria-label='Open System menu']"))
-        self.driver.click(
-            self._control(
-                ".system-menu__content[role='menu'][aria-label='System options'][data-expanded] "
-                "[role='menuitem']",
-                text="Settings",
-            )
-        )
-
     def _open_tab_action(self, action: str, title: str) -> str:
         tab = self._control(_SELECTED_TAB)
         tab_id = self.driver.element_attribute(tab, "id")
@@ -628,30 +619,7 @@ class AgenticUi:
         text: str | None = None,
         matches: Callable[[WebDriverElement], bool] | None = None,
     ) -> WebDriverElement:
-        found = None
-
-        def ready() -> bool:
-            nonlocal found
-            items = [
-                item
-                for item in self.driver.find_css_all(selector)
-                if (text is None or self.driver.element_text(item).strip() == text)
-                and (matches is None or matches(item))
-            ]
-            if len(items) > 1:
-                raise WebShellAcceptanceError("Agentic UI control was ambiguous")
-            if not items:
-                return False
-            found = items[0]
-            return (
-                self.driver.element_property(found, "hidden") is not True
-                and self.driver.element_property(found, "disabled") is not True
-                and self.driver.element_attribute(found, "aria-disabled") != "true"
-            )
-
-        self._wait(ready, label="Agentic UI control")
-        assert found is not None
-        return found
+        return ProductUi(self.browser).wait_control(selector, text=text, matches=matches)
 
     def _button(self, text: str, *, selector: str) -> WebDriverElement:
         for element in self.driver.find_css_all(selector):

@@ -15,6 +15,7 @@ from tools.web_shell.acceptance.onboarding_system_fixture import (
 from tools.web_shell.acceptance.onboarding_system_ui import (
     LifecycleMetrics,
     ProductUi,
+    close_system,
     configure_local_onboarding,
     open_system,
 )
@@ -142,7 +143,7 @@ def exercise_initial_system(
         ui,
         registry,
     )
-    _close_system(ui)
+    close_system(ui)
     return InitialSystemObservation(
         health_check_count=health_checks,
         lifecycle_metrics=metrics,
@@ -182,7 +183,7 @@ def exercise_restarted_system(ui: ProductUi) -> RestartedSystemObservation:
         '.profile-family-chip[data-family="sequential"]',
         1,
     )
-    _close_system(ui)
+    close_system(ui)
     return RestartedSystemObservation(
         profile_family_count=sum((model_only > 0, sequential > 0, embedding > 0)),
         runtime_loaded_after_restart=True,
@@ -377,11 +378,6 @@ def _create_sequential_profile(ui: ProductUi) -> None:
     ui.wait_value('select[aria-label="Computer resource"]')
     ui.click_text("Create profile", root=dialog)
     ui.wait_hidden(dialog)
-
-
-def _close_system(ui: ProductUi) -> None:
-    ui.click('button[aria-label="Close system settings"]')
-    ui.wait_hidden("dialog.system-modal[open]")
 
 
 def _require_single_request(count: int, label: str) -> None:

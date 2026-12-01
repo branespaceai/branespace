@@ -11,7 +11,7 @@ from tools.web_shell.acceptance.live_activity_ollama import (
     happy_scenario,
     scripted_ollama,
 )
-from tools.web_shell.acceptance.onboarding_system_ui import ProductUi, open_system
+from tools.web_shell.acceptance.onboarding_system_ui import ProductUi, close_system, open_system
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext, phase_evidence
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
@@ -241,8 +241,7 @@ def _disable_spatial_provider(ui: ProductUi) -> None:
         ui.wait_hidden(dialog)
     finally:
         with suppress(BaseException):
-            ui.click('button[aria-label="Close system settings"]')
-            ui.wait_hidden("dialog.system-modal[open]")
+            close_system(ui)
 
 
 def _reduced_review_observations(
