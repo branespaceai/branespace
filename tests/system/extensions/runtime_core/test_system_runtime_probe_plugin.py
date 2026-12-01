@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -23,16 +23,15 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 PLUGIN_DIR = PLUGIN_SOURCE_ROOT / "system.runtime_probe"
@@ -86,7 +85,7 @@ class SystemRuntimeProbePluginTests(unittest.TestCase):
         self,
     ) -> None:
         sys.modules.pop("runtime_probe", None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_runtime_probe(app_home)
 
@@ -94,6 +93,7 @@ class SystemRuntimeProbePluginTests(unittest.TestCase):
                 home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
+            cleanup.callback(runtime_result.close)
             probe_result = next(
                 result for result in runtime_result.plugin_results if result.plugin_id == PLUGIN_ID
             )
@@ -109,23 +109,18 @@ class SystemRuntimeProbePluginTests(unittest.TestCase):
                 "app.lifecycle.ready",
             )
 
-            app_without_lifespan = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-            response_without_lifespan = TestClient(app_without_lifespan).get(
-                "/api/v1/plugins/runtime"
-            )
-
-            self.assertEqual(response_without_lifespan.status_code, 200)
-            self.assertFalse(app_without_lifespan.state.plugin_runtime.started)
-            self.assertIsNone(response_without_lifespan.json()["app_lifecycle_ready_delivery"])
-            self.assertEqual(read_runtime_probe_observation_events(app_home), ())
-
             app = create_server_app(
                 app_home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
+            with closing(TestClient(app)) as client:
+                response_without_lifespan = client.get("/api/v1/plugins/runtime")
+
+            self.assertEqual(response_without_lifespan.status_code, 200)
+            self.assertFalse(app.state.plugin_runtime.started)
+            self.assertIsNone(response_without_lifespan.json()["app_lifecycle_ready_delivery"])
+            self.assertEqual(read_runtime_probe_observation_events(app_home), ())
+
             with TestClient(app) as client:
                 response = client.get("/api/v1/plugins/runtime")
 
@@ -218,12 +213,6 @@ class SystemRuntimeProbePluginTests(unittest.TestCase):
             self.assertEqual(runtime_json["loaded_plugin_count"], 0)
             self.assertEqual(runtime_json["app_lifecycle_hook_count"], 0)
             self.assertEqual(runtime_json["app_lifecycle_ready_delivery"]["delivered_count"], 0)
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
-    return app_home
 
 
 def install_enable_activate_runtime_probe(app_home: Path) -> None:

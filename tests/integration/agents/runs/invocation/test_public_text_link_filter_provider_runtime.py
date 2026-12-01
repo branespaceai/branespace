@@ -22,8 +22,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     install_plugin,
 )
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_DIGEST,
@@ -48,6 +46,7 @@ from tests.support.plugins.catalog import (
     CONFORMANCE_PLUGIN_SOURCE_ROOT,
     PLUGIN_SOURCE_ROOTS,
 )
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 PLUGIN_DIRECTORY = PLUGIN_ROOT / "provider.public_text_link_filter"
@@ -72,9 +71,8 @@ class _Request:
 class PublicTextLinkFilterProviderRuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._temporary = tempfile.TemporaryDirectory()
-        cls.app_home = ensure_home(Path(cls._temporary.name) / ".branespace")
-        initialize_database(cls.app_home)
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.app_home = initialized_home(root)
         install_plugin(
             home=cls.app_home,
             plugin_id=PLUGIN_ID,
@@ -99,9 +97,10 @@ class PublicTextLinkFilterProviderRuntimeTests(unittest.TestCase):
             raise AssertionError(
                 f"public text link-filter activation failed: {activation.failure_detail}"
             )
-        cls.runtime = load_plugin_runtime_providers(
-            home=cls.app_home,
-            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        cls.runtime = cls.enterClassContext(
+            load_plugin_runtime_providers(
+                home=cls.app_home, plugin_source_roots=PLUGIN_SOURCE_ROOTS
+            )
         )
         cls.provider = _only(
             cls.runtime.active_capabilities.descriptors(),
@@ -136,10 +135,6 @@ class PublicTextLinkFilterProviderRuntimeTests(unittest.TestCase):
                 and value.contract_id == AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_ID
             ),
         )
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls._temporary.cleanup()
 
     def test_normal_registration_publishes_exact_contextless_runtime_and_sidecar(self) -> None:
         self.assertEqual(
