@@ -2,7 +2,7 @@ name: Build and verify the Ubuntu 26.04 native application in a signed guest
 on:
   push:
     branches:
-      - codex/rd-ubuntu-core-ready-c01-producer
+      - codex/rd-ubuntu-apt-resolute-producer-7090bd59cf69
     paths:
       - .github/workflows/rd-ubuntu-resolute-native-package.yml
       - .github/diagnostics/ubuntu-native-package-producer/**
@@ -24,9 +24,9 @@ jobs:
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/rd-ubuntu-resolute-producer.tar"
-          gh api "/repos/branespaceai/branespace/releases/assets/815572883" --header 'Accept: application/octet-stream' > "$archive"
+          gh api "/repos/branespaceai/branespace/releases/assets/817621600" --header 'Accept: application/octet-stream' > "$archive"
           test "$(stat -c %s "$archive")" = 202772480
-          printf '%s  %s\n' 02180bc8ff67ba6d224fdd1fbb7fb069ead0915a5c6c48b7502af2435859ab28 "$archive" | sha256sum --strict -c -
+          printf '%s  %s\n' 29b5537cd4e8b7173455b1fae0de55743a834ff65d9b88901e53220a847cb2f8 "$archive" | sha256sum --strict -c -
       - id: retain
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -56,7 +56,7 @@ jobs:
       - name: Read the selected product source without persisting GitHub credentials
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: c01a38159945e2943d4bf03ecf51f9f3b785c6af
+          ref: 7090bd59cf6956125ba3679070330ab82a862c18
           path: product
           fetch-depth: 1
           persist-credentials: false
@@ -69,19 +69,19 @@ jobs:
         run: |
           sudo apt-get -qq update
           sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
-      - name: Build once as a new ordinary Ubuntu 26.04 user and verify the signed feed
+      - name: Build and reopen the signed-source application on the ordinary Ubuntu 26.04 guest
         run: |
           set -euo pipefail
           archive=$(find "$RUNNER_TEMP/native-immutable" -type f -name rd-ubuntu-resolute-producer.tar)
           test -f "$archive"
           bash fixture/.github/diagnostics/ubuntu-native-package-producer/host.sh "$PWD/fixture" "$PWD/product" "$archive" "$RUNNER_TEMP/native-public"
-      - name: Retain the sealed public feed and its independent receipt
+      - name: Retain the unsigned Debian package and its native receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: resolute-native-signed-public
+          name: resolute-native-unsigned-application
           path: |
-            ${{ runner.temp }}/native-public/feed.tar.gz
-            ${{ runner.temp }}/native-public/feed.json
+            ${{ runner.temp }}/native-public/unsigned.tar
+            ${{ runner.temp }}/native-public/unsigned.json
             ${{ runner.temp }}/native-public/public.sha256
           compression-level: 0
           if-no-files-found: error

@@ -25,11 +25,11 @@ build(){
   fi
   grep -E '^(NATIVE_|PRIVATE_APT_PRESIGN )' /q/ordinary.log | cut -c1-300 >/dev/hvc0
   install -d -m 0755 /q/public
-  install -m 0644 /q/worker/build/sealed-ubuntu-26-x86-feed.tar.gz /q/public/feed.tar.gz
-  install -m 0644 /q/worker/build/sealed-ubuntu-26-x86-feed.json /q/public/feed.json
+  install -m 0644 /q/worker/unsigned-public/unsigned.tar /q/public/unsigned.tar
+  install -m 0644 /q/worker/unsigned-public/unsigned.json /q/public/unsigned.json
   cd /q/public
-  sha256sum feed.* >/q/public/public.sha256
-  log "NATIVE_PRODUCER_PUBLIC_READBACK $(sha256sum feed.tar.gz | cut -d' ' -f1) $(sha256sum feed.json | cut -d' ' -f1)"
+  sha256sum unsigned.tar unsigned.json >/q/public/public.sha256
+  log "NATIVE_PRODUCER_PUBLIC_READBACK $(sha256sum unsigned.tar | cut -d' ' -f1) $(sha256sum unsigned.json | cut -d' ' -f1)"
   sync
 }
 set +e

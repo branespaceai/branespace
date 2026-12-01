@@ -6,7 +6,7 @@ product=$(realpath "$2")
 input=$(realpath "$3")
 output=$(realpath -m "$4")
 tools="$fixture/.github/diagnostics/ubuntu-native-package-producer"
-core=c01a38159945e2943d4bf03ecf51f9f3b785c6af
+core=7090bd59cf6956125ba3679070330ab82a862c18
 test "$(uname -m)" = x86_64 && test -c /dev/kvm
 test "$(git -C "$product" rev-parse HEAD)" = "$core"
 test -z "$(git -C "$product" status --porcelain --ignored)"
@@ -63,7 +63,7 @@ cp "$stage/deps/SHA256SUMS" "$seed/deps/"
 cp "$input" "$seed/input.tar"
 git -C "$product" rev-parse 'HEAD^{tree}' > "$seed/source-tree.txt"
 git -C "$product" rev-list --objects --no-object-names HEAD | git -C "$product" pack-objects --threads=2 --stdout > "$seed/source.pack"
-cp "$tools"/{guest.sh,ordinary.sh,read_inputs.py} "$seed/"
+cp "$tools"/{guest.sh,ordinary.sh,read_inputs.py,seal_unsigned_ubuntu.py,original_application.py} "$seed/"
 cp "$fixture/.github/diagnostics/ubuntu-desktop-guest/user-data" "$seed/"
 cp "$fixture/.github/diagnostics/distro-guest"/{meta-data,network-config} "$seed/"
 genisoimage -quiet -volid cidata -joliet -rational-rock -o "$stage/seed.iso" "$seed"
@@ -96,11 +96,11 @@ test "$(grep -c '^NATIVE_PRODUCER_FINISHED 0$' "$stage/markers")" = 1
 readback=$(awk '/^NATIVE_PRODUCER_PUBLIC_READBACK /{print $2 " " $3}' "$stage/markers")
 [[ "$readback" =~ ^[a-f0-9]{64}\ [a-f0-9]{64}$ ]]
 mkdir -m 700 "$output"
-for name in feed.tar.gz feed.json public.sha256; do
+for name in unsigned.tar unsigned.json public.sha256; do
   debugfs -R "dump /public/$name $output/$name" "$stage/work.raw"
 done
 (cd "$output" && sha256sum --strict -c public.sha256)
-host_readback=$(cd "$output" && printf '%s %s' "$(sha256sum feed.tar.gz | cut -d' ' -f1)" "$(sha256sum feed.json | cut -d' ' -f1)")
+host_readback=$(cd "$output" && printf '%s %s' "$(sha256sum unsigned.tar | cut -d' ' -f1)" "$(sha256sum unsigned.json | cut -d' ' -f1)")
 test "$host_readback" = "$readback"
 test "$(find "$output" -maxdepth 1 -type f | wc -l)" = 3
 
