@@ -37,6 +37,10 @@ from tests.integration.agents.function_tools.storage.test_currentness import Sel
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
 from tests.integration.agents.function_tools.storage.test_model import existing
 from tests.integration.agents.sessions.http_session_fixtures import AUTHORIZATION, PATH, route_app
+from tests.integration.models.context.agent_fixture import (
+    with_context_install,
+    with_context_profile,
+)
 
 INSTRUCTIONS = "Use the selected tools only when their declared authority permits."
 WORKER = f"""
@@ -44,13 +48,14 @@ def handle(request, context):
     base = context.seal_base_blocks(tuple(request['goal']))
     instructions = context.seal_transient_blocks(({{'type': 'text', 'text': {INSTRUCTIONS!r}}},))
     answer = context.invoke_bound_instruction_tool_model_inference(
-        instructions=instructions, layout=base, generation={{}})
+        instructions=instructions, layout=(*context.conversation_history_handles, *base), generation={{}})
     return {{'schema_version': 1, 'output': [{{'type': 'text', 'text': answer.result.text}}]}}
 """
 FLAT_WORKER = """
 def handle(request, context):
     base = context.seal_base_blocks(tuple(request['goal']))
-    context.invoke_bound_tool_model_inference(layout=base, generation={})
+    context.invoke_bound_tool_model_inference(
+        layout=(*context.conversation_history_handles, *base), generation={})
     raise RuntimeError('a flat callback was admitted')
 """
 
@@ -81,7 +86,7 @@ class SelectedInstructionContract(SelectedWorkerFixture):
         )
 
     def setup_instructions(self, setup):
-        harness = test_preparation.FunctionToolProfilePreparationTests.harness
+        harness = with_context_profile(test_preparation.FunctionToolProfilePreparationTests.harness)
         unified = self.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
         self.request_version = 4 if unified else 3
         contract = (
@@ -94,6 +99,15 @@ class SelectedInstructionContract(SelectedWorkerFixture):
             return harness(owner, **(values | {"profile": self.execution_profile}))
 
         with (
+            patch.object(
+                test_preparation.options_fixture,
+                "_install",
+                with_context_install(
+                    test_preparation.options_fixture._install,
+                    expand_tool_result=False,
+                    context_limit=65536,
+                ),
+            ),
             patch.object(test_preparation.FunctionToolProfilePreparationTests, "harness", source),
             patch.object(
                 existing,
