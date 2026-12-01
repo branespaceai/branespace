@@ -4,7 +4,6 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from branespace.app.runtime.storage.backup_archive import read_retention
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -16,35 +15,28 @@ from tests.integration.agents.pending_inputs import test_steering as steering_fi
 @unittest.skipUnless(os.name == "posix", "personal archives currently require POSIX")
 class SQLiteSteeringBackupTests(unittest.TestCase):
     def test_completed_worker_and_held_steering_are_captured_without_replay(self):
-        fixture = steering_fixture.hosted.FunctionToolHostedWebEndpointTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
         helper = steering_fixture.SteeringTests()
+        self.addCleanup(helper.doCleanups)
+        fixture = helper.hosted_fixture()
         service = PendingInputs(fixture.h.home)
-        original = PendingInputs.model_updates_in_current_transaction
-        calls, late, delivered = 0, [], []
+        self.addCleanup(service.close)
+        late, delivered = [], []
 
-        def boundary(owner, *, store, content, run_id, invocation_id):
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                delivered.append(
-                    helper.enqueue_at_boundary(service, store, run_id, "Use metric units.")
-                )
-            selected = original(
-                owner, store=store, content=content, run_id=run_id, invocation_id=invocation_id
-            )
-            if calls == 2:
-                late.append(helper.enqueue_at_boundary(service, store, run_id, "A held update"))
-            return selected
+        def before(ordinal, run_id):
+            if ordinal == 1:
+                delivered.append(helper.enqueue_at_boundary(service, run_id, "Use metric units."))
 
-        with patch.object(PendingInputs, "model_updates_in_current_transaction", boundary):
-            fixture.exercise_hosted_tool_worker(retire=False)
+        def after(ordinal, run_id):
+            if ordinal == 2:
+                late.append(helper.enqueue_at_boundary(service, run_id, "A held update"))
+
+        helper.exercise_model_rounds(fixture, before=before, after=after)
         fixture.endpoint.close()
         fixture.f.hosted.close()
-        self.assertEqual(calls, 2)
-        before = service.snapshot(late[0].session_id)
-        self.assertEqual(before["items"][0]["state"], "held")
+        snapshot = service.snapshot(late[0].session_id)
+        self.assertEqual(snapshot["items"][0]["state"], "held")
+        requests = fixture.h.requests()
+        self.assertEqual(len(requests), 2)
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         directory = root / "archive"
         manifest = create_personal_backup(
@@ -72,5 +64,6 @@ class SQLiteSteeringBackupTests(unittest.TestCase):
                 (delivered[0].input_id,),
             ).fetchone()
             self.assertEqual(row[0], "completed")
-        self.assertIn("Use metric units.", repr(fixture.h.requests()))
-        self.assertNotIn("A held update", repr(fixture.h.requests()))
+        self.assertEqual(fixture.h.requests(), requests)
+        self.assertIn("Use metric units.", repr(requests))
+        self.assertNotIn("A held update", repr(requests))

@@ -1,101 +1,100 @@
 """Deliver an operator update through the actual hosted worker/model/tool loop."""
 
 import unittest
-from contextlib import nullcontext
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
+from branespace.data_layer.sqlite.agents.pending_inputs.steering import (
+    SQLiteSteeringInputContentStore,
+)
+from branespace.data_layer.sqlite.substrate.content.store import SQLiteStructuredContentStore
 from tests.integration.agents.function_tool_preparation.submissions import test_submission as hosted
 
 
 class SteeringTests(unittest.TestCase):
     def hosted_fixture(self):
-        from tests.integration.agents.function_tool_preparation.storage import (
-            fixture as storage_fixture,
-        )
-        from tests.integration.agents.function_tools.profiles import test_tool_options as options
-        from tests.integration.agents.function_tools.storage import test_launch
-        from tests.integration.models.context.agent_fixture import (
-            with_context_install,
-            with_context_profile,
-        )
-
-        case = storage_fixture.test_preparation.FunctionToolProfilePreparationTests
-        worker = test_launch.worker_fixture.WORKER_SOURCE.replace(
-            "layout=base,", "layout=(*context.conversation_history_handles, *base),"
-        )
         fixture = hosted.FunctionToolHostedWebEndpointTests()
         self.addCleanup(fixture.doCleanups)
-        with (
-            patch.object(options, "_install", with_context_install(options._install)),
-            patch.object(case, "harness", with_context_profile(case.harness)),
-            patch.object(test_launch.worker_fixture, "WORKER_SOURCE", worker),
-        ):
-            fixture.setUp()
+        fixture.setUp()
         return fixture
 
-    def enqueue_at_boundary(self, service, store, run_id, text, *, content=None):
-        turn = store.turn_for_run(run_id)
-        # Exercise the ordinary enqueue owner in the worker's real writer;
-        # opening a second writer here would deadlock this deterministic hook.
-        context = SimpleNamespace(session=SimpleNamespace(structured_content=content))
-        with patch.object(
-            service, "content_transaction", return_value=nullcontext((context, store))
-        ):
-            arguments = dict(
-                session_id=turn.conversation_id,
-                input_id=str(uuid4()),
-                mode="steer",
-                target_turn_id=turn.turn_id,
-                command=dict(
-                    family="steer",
-                    submission=dict(text="Draft update " + uuid4().hex if content else text),
-                ),
-            )
-            if content is None:
-                return service.enqueue(**arguments)
+    def exercise_model_rounds(self, fixture, *, before=None, after=None):
+        invoke = FunctionToolModelMoves.invoke
+        runs = []
+
+        def observed(moves, **values):
+            run_id = moves._bound.identity.run_id
+            runs.append(run_id)
+            ordinal = len(runs)
+            if before is not None:
+                before(ordinal, run_id)
+            result = invoke(moves, **values)
+            if after is not None:
+                after(ordinal, run_id)
+            return result
+
+        with patch.object(FunctionToolModelMoves, "invoke", observed):
+            fixture.exercise_hosted_tool_worker(retire=False)
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(runs[0], runs[1])
+
+    def enqueue_at_boundary(self, service, run_id, text, *, edit=False):
+        with service.transaction(readonly=True) as store:
+            turn = store.turn_for_run(run_id)
+        arguments = dict(
+            session_id=turn.conversation_id,
+            input_id=str(uuid4()),
+            mode="steer",
+            target_turn_id=turn.turn_id,
+            command=dict(
+                family="steer",
+                submission=dict(text="Draft update " + uuid4().hex if edit else text),
+            ),
+        )
+        if not edit:
+            return service.enqueue(**arguments)
+
+        with service.transaction(readonly=True) as store:
             before = store._events.list_events()
-            with (
-                patch.object(store._steering, "_insert", side_effect=RuntimeError("Insert failed")),
-                self.assertRaisesRegex(RuntimeError, "Insert failed"),
-            ):
-                service.enqueue(**arguments)
+        with (
+            patch.object(
+                SQLiteSteeringInputContentStore,
+                "_insert",
+                side_effect=RuntimeError("Insert failed"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "Insert failed"),
+        ):
+            service.enqueue(**arguments)
+        with service.transaction(readonly=True) as store:
             self.assertIsNone(store.get(arguments["input_id"]))
             self.assertEqual(store._events.list_events(), before)
-            item = service.enqueue(**arguments)
-            with patch.object(
-                content, "read", side_effect=AssertionError("Steering edit JSON read")
-            ):
-                return service.edit(
-                    session_id=item.session_id,
-                    input_id=item.input_id,
-                    revision=item.revision,
-                    action="edit",
-                    text=text,
-                )
+        item = service.enqueue(**arguments)
+        with patch.object(
+            SQLiteStructuredContentStore,
+            "read",
+            side_effect=AssertionError("Steering edit JSON read"),
+        ):
+            return service.edit(
+                session_id=item.session_id,
+                input_id=item.input_id,
+                revision=item.revision,
+                action="edit",
+                text=text,
+            )
 
     def test_update_after_last_model_boundary_is_held_for_review(self):
         fixture = self.hosted_fixture()
         service = PendingInputs(fixture.h.home)
-        original = PendingInputs.model_updates_in_current_transaction
+        self.addCleanup(service.close)
         late = []
-        calls = 0
 
-        def boundary(owner, *, store, content, run_id, invocation_id):
-            nonlocal calls
-            calls += 1
-            selected = original(
-                owner, store=store, content=content, run_id=run_id, invocation_id=invocation_id
-            )
-            if calls == 2:
-                late.append(self.enqueue_at_boundary(service, store, run_id, "A late update"))
-            return selected
+        def after(ordinal, run_id):
+            if ordinal == 2:
+                late.append(self.enqueue_at_boundary(service, run_id, "A late update"))
 
-        with patch.object(PendingInputs, "model_updates_in_current_transaction", boundary):
-            fixture.exercise_hosted_tool_worker(retire=False)
-        self.assertEqual(calls, 2)
+        self.exercise_model_rounds(fixture, after=after)
         self.assertNotIn("A late update", repr(fixture.h.requests()))
         snapshot = service.snapshot(late[0].session_id)
         self.assertEqual(snapshot["items"][0]["state"], "held")
@@ -105,30 +104,26 @@ class SteeringTests(unittest.TestCase):
     def test_update_is_user_context_with_canonical_lineage_and_no_tool_fabrication(self):
         fixture = self.hosted_fixture()
         service = PendingInputs(fixture.h.home)
+        self.addCleanup(service.close)
         original = PendingInputs.model_updates_in_current_transaction
         updates = []
-        calls = 0
+        selected = []
+
+        def before(ordinal, run_id):
+            text = "Use metric units." if ordinal == 1 else "Please summarize in two sentences."
+            updates.append(self.enqueue_at_boundary(service, run_id, text, edit=True))
 
         def boundary(owner, *, store, content, run_id, invocation_id):
-            nonlocal calls
-            calls += 1
-            if calls in (1, 2):
-                item = self.enqueue_at_boundary(
-                    service,
-                    store,
-                    run_id,
-                    "Use metric units." if calls == 1 else "Please summarize in two sentences.",
-                    content=content,
-                )
-                updates.append(item)
             with patch.object(content, "read", side_effect=AssertionError("Steering JSON read")):
-                return original(
+                result = original(
                     owner, store=store, content=content, run_id=run_id, invocation_id=invocation_id
                 )
+            selected.append(invocation_id)
+            return result
 
         with patch.object(PendingInputs, "model_updates_in_current_transaction", boundary):
-            fixture.exercise_hosted_tool_worker(retire=False)
-        self.assertEqual(calls, 2)
+            self.exercise_model_rounds(fixture, before=before)
+        self.assertEqual(len(set(selected)), 2)
         first, second = fixture.h.requests()
         self.assertNotIn("Please summarize", str(first))
         self.assertIn("Please summarize in two sentences.", str(second["input"]))
@@ -229,27 +224,8 @@ class SteeringTests(unittest.TestCase):
             command_reads += 1
             return result
 
-        from branespace.app.services.agents.sessions.personal.storage import (
-            PersonalExecutionStorage,
-        )
-        from branespace.app.services.agents.sessions.runtime import function_tool_web
-
-        def admitted_service(**kwargs):
-            # This persistence rehearsal explicitly supplies complete test-host admission.
-            # Production selected-profile admission is a separate unfinished boundary.
-            return function_tool_service(
-                **kwargs,
-                execution_storage=PersonalExecutionStorage(
-                    kwargs["storage_provider"], _legacy_allowed=True
-                ),
-            )
-
-        function_tool_service = function_tool_web.AgentSessionService
         fixture.submit = queued_submit
-        with (
-            patch.object(function_tool_web, "AgentSessionService", admitted_service),
-            patch.object(PersonalCommandContentStore, "read", relational_read),
-        ):
+        with patch.object(PersonalCommandContentStore, "read", relational_read):
             fixture.exercise_hosted_tool_worker(retire=False)
         self.assertGreater(command_reads, 0)
         self.assertEqual(owner.snapshot(session_id=fixture.f.f.session_id)["items"], [])
