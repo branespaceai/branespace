@@ -16,7 +16,9 @@ stage=$(mktemp -d)
 # The standard hosted VM's root disk may be smaller than the selected ISO plus
 # the whole offline build. Prefer its separate temporary filesystem if present.
 available(){ df -B1 --output=avail "$1" | tail -1 | tr -d ' '; }
-need=$((25*1024*1024*1024))
+# Ten GiB bounds the writable guest volume. The optical and read-only seed
+# occupy under nine GiB, leaving three GiB for the host and archive upload.
+need=$((22*1024*1024*1024))
 if test -d /mnt && test "$(stat -c %d /mnt)" != "$(stat -c %d "$stage")" && test "$(available /mnt)" -ge "$need";then
   sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /mnt/branespace-ubuntu-native-rd
   stage=$(mktemp -d /mnt/branespace-ubuntu-native-rd/guest.XXXXXX)
@@ -65,7 +67,8 @@ cp "$tools"/{guest.sh,ordinary.sh,read_inputs.py} "$seed/"
 cp "$fixture/.github/diagnostics/ubuntu-desktop-guest/user-data" "$seed/"
 cp "$fixture/.github/diagnostics/distro-guest"/{meta-data,network-config} "$seed/"
 genisoimage -quiet -volid cidata -joliet -rational-rock -o "$stage/seed.iso" "$seed"
-truncate -s 13G "$stage/work.raw"
+test "$(available "$stage")" -ge $((12*1024*1024*1024))
+truncate -s 10G "$stage/work.raw"
 mkfs.ext4 -q -L BRANEWORK "$stage/work.raw"
 sudo chmod 0666 /dev/kvm
 df -h "$stage"
