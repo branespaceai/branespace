@@ -24,6 +24,13 @@ python -B -m tools.web_shell.windows.signing.chocolatey_recipe render --manifest
 choco pack (Join-Path $NewRecipe 'branespace.nuspec') --outputdirectory $PrivatePackages --no-progress
 ```
 
+For the Chocolatey Community Repository, pass `--community` to both `render`
+and `admit-production`. The Community recipe declares `vcredist140` with an
+inclusive minimum of 14.44.35228, the MSVC toolset used by the shipped x64
+vector index. Chocolatey resolves this prerequisite before the first install.
+The project-hosted package keeps its existing local-source installation and
+the managed updater uses the exact package selected by the update offer.
+
 Have the release custodian independently approve the complete packed unsigned `.nupkg` and its digest. Supply its unchanged bytes to the signer. Before exposing signing credentials, run the following admission check against those same inputs.
 
 ```powershell
