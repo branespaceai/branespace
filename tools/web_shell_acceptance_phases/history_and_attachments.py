@@ -131,6 +131,7 @@ def _exercise_history_and_attachments(
     ):
         raise WebShellAcceptanceError("unsupported media silently fell back or succeeded")
 
+    ui.resume_empty_queue_after_failure()
     ui.import_attachment(drift_image, display_name=drift_image.name)
     ui.wait_authority_active()
     ui.set_goal("Attempt this exact drifted current attachment without omitting it.")

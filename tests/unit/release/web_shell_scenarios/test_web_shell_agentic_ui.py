@@ -208,6 +208,33 @@ class AgenticUiTests(unittest.TestCase):
             self.assertEqual(ui.submit(), 0)
             click.assert_called_once_with(send)
 
+        panel = f"{ACTIVE} .agentic-queue[aria-label='Pending prompts']"
+        resume = _Element("resume")
+        paused = f"{panel}[data-paused='true']:not([hidden])"
+        resume_controls = f"{paused} .agentic-queue__notice button"
+        driver.elements[resume_controls] = (resume,)
+        driver.text[resume] = "Resume queue"
+        driver.elements[f"{panel} ol > li"] = (_Element("held prompt"),)
+        last = _Element("last-turn")
+        driver.elements[STATE] = (last,)
+        driver.attributes[(last, "data-state")] = "completed"
+        with patch.object(driver, "click", create=True) as click:
+            with self.assertRaisesRegex(WebShellAcceptanceError, "reviewed failure"):
+                ui.resume_empty_queue_after_failure()
+            driver.attributes[(last, "data-state")] = "failed"
+            with self.assertRaisesRegex(WebShellAcceptanceError, "empty queue"):
+                ui.resume_empty_queue_after_failure()
+            click.assert_not_called()
+            del driver.elements[f"{panel} ol > li"]
+
+            def resume_only(button: _Element) -> None:
+                self.assertEqual(button, resume)
+                driver.elements[f"{panel}[data-paused='false']"] = (_Element("empty"),)
+
+            click.side_effect = resume_only
+            ui.resume_empty_queue_after_failure()
+            click.assert_called_once_with(resume)
+
     def test_selects_one_enabled_builtin_conversation_and_waits_for_a_fresh_ready_session(
         self,
     ) -> None:

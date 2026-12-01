@@ -214,6 +214,7 @@ class HistoryAttachmentScenarioTests(unittest.TestCase):
 
         self.assertEqual(ui.authorize.call_count, 3)
         self.assertEqual(ui.submit.call_count, 7)
+        ui.resume_empty_queue_after_failure.assert_called_once_with()
         ui.set_transcript_artifact_context.assert_called_once_with(
             display_name="image.png",
             include=False,

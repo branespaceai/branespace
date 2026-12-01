@@ -266,6 +266,26 @@ class AgenticUi:
         self.driver.click(button)
         return before
 
+    def resume_empty_queue_after_failure(self) -> None:
+        session = self.session_id()
+        states = self._turn_states()
+        if not states or states[-1] != "failed":
+            raise WebShellAcceptanceError("The latest turn was not the reviewed failure")
+        panel = f"{_ACTIVE} .agentic-queue[aria-label='Pending prompts']"
+        paused = f"{panel}[data-paused='true']:not([hidden])"
+        button = self._control(f"{paused} .agentic-queue__notice button", text="Resume queue")
+        if self.session_id() != session or self.driver.find_css_all(f"{panel} ol > li"):
+            raise WebShellAcceptanceError(
+                "Resuming requires the same conversation and an empty queue"
+            )
+        self.driver.click(button)
+        self._wait(
+            lambda: self._optional(f"{panel}[data-paused='false']") is not None,
+            label="reviewed empty queue resume",
+        )
+        if self.session_id() != session or self._turn_states() != states:
+            raise WebShellAcceptanceError("Resuming the empty queue changed conversation turns")
+
     def wait_latest_state(
         self,
         expected: Collection[str],
