@@ -264,15 +264,16 @@ def relevance_source_read(*, provider: ConversationStorageProvider, expected_his
     provider = require_relevance_storage_provider(provider)
     if expected_history is None:
         with relevance_source_storage(provider=provider, readonly=True) as source:
+            session = source.session
             yield source
-        return
-    with (
-        provider.phase_session(readonly=True, expected_history=expected_history) as phase,
-        phase.admitted_read() as (session, _),
-    ):
-        yield RelevanceSourceStorage(
-            session=session, expected_history=expected_history, existing_snapshot=True
-        )
+    else:
+        with (
+            provider.phase_session(readonly=True, expected_history=expected_history) as phase,
+            phase.admitted_read() as (session, _),
+        ):
+            yield RelevanceSourceStorage(
+                session=session, expected_history=expected_history, existing_snapshot=True
+            )
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
     if cleanup is not None and cleanup.confirmed is not True:
         raise CoreStorageUnavailable("Source read cleanup is unconfirmed.")

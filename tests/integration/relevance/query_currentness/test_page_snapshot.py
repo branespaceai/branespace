@@ -73,46 +73,61 @@ class SourcePageSnapshotContract:
             self.case.history = session.admitted_history
 
     def test_false_source_cleanup_withholds_constructor_and_both_pages(self):
-        from types import SimpleNamespace
-
-        from branespace.app.services.relevance.sources.storage import relevance_source_read
-
         self._pinned_source_fixture()
         provider = self.case.storage
-        access, focus = self.case.access(), self.case.focus_value()
-        original = type(provider).phase_session
-        ended = []
+        focus = self.case.focus_value()
+        ordinary, phased = type(provider).session, type(provider).phase_session
 
-        @contextmanager
-        def unconfirmed(selected, **kwargs):
-            with original(selected, **kwargs) as phase:
-                yield phase
-            phase._session._fact_cleanup_receipt = SimpleNamespace(confirmed=False)
-            ended.append(True)
-
-        with (
-            patch.object(type(provider), "phase_session", unconfirmed),
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            RelevanceQuerySourceAccess(
+        def construct(history):
+            return RelevanceQuerySourceAccess(
                 app_home=self.case.home,
                 focus=focus.context_focus,
                 query=focus.authority_query,
                 require_authority=lambda: True,
                 target_authority_id=fixture.AUTHORITY,
                 storage_provider=provider,
-                expected_history=self.case.history,
+                expected_history=history,
             )
-        self.assertTrue(ended)
+
+        with (
+            patch.object(type(provider), "session", side_effect=AssertionError("unexpected read")),
+            patch.object(
+                type(provider), "phase_session", side_effect=AssertionError("unexpected phase")
+            ),
+        ):
+            access = construct(self.case.history)
+
+        def unconfirm(session):
+            receipt = session._fact_cleanup_receipt
+            self.assertIs(receipt.confirmed, True)
+            receipt.confirmed = False
+
+        @contextmanager
+        def unconfirmed_ordinary(selected, **kwargs):
+            with ordinary(selected, **kwargs) as session:
+                yield session
+            unconfirm(session)
+
+        cleanup_error = "Source read cleanup is unconfirmed"
+        with (
+            patch.object(type(provider), "session", unconfirmed_ordinary),
+            self.assertRaisesRegex(CoreStorageUnavailable, cleanup_error),
+        ):
+            construct(None)
+
+        @contextmanager
+        def unconfirmed_phase(selected, **kwargs):
+            with phased(selected, **kwargs) as phase:
+                yield phase
+            unconfirm(phase._session)
+
+        original_storage = access._storage
 
         @contextmanager
         def source_unconfirmed():
             with (
-                patch.object(type(provider), "phase_session", unconfirmed),
-                relevance_source_read(
-                    provider=provider,
-                    expected_history=access._history,
-                ) as source,
+                patch.object(type(provider), "phase_session", unconfirmed_phase),
+                original_storage() as source,
             ):
                 yield source
 
@@ -128,10 +143,10 @@ class SourcePageSnapshotContract:
             patch.object(access, "_storage", source_unconfirmed),
             patch.object(fixture.MessageContentReader, "get_bounded", decode),
         ):
-            with self.assertRaises(CoreStorageUnavailable):
+            with self.assertRaisesRegex(CoreStorageUnavailable, cleanup_error):
                 access.read_focus_page(include_text=True)
             self.assertTrue(decoded)
-            with self.assertRaises(CoreStorageUnavailable):
+            with self.assertRaisesRegex(CoreStorageUnavailable, cleanup_error):
                 access.read_feedback_page()
 
     def test_source_identity_at_snapshot_edges_and_retirement_are_preserved(self):
