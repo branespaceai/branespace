@@ -13,9 +13,6 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.memory.operation_authority.authority_commands import (
-    grant_memory_observe_authority,
-)
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
 )
@@ -29,9 +26,11 @@ from branespace.app.services.memory.provider_databases.commands import (
     _MemoryProviderSessionAuthority,
 )
 from branespace.app.services.memory.provider_databases.corpus_binding import observe_corpus_binding
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     seal_memory_provider_database_binding,
+)
+from tests.integration.memory.profile_data.operation_facets.memory_profile_operation_database_facet_support import (
+    _retain_memory_item,
 )
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_database import (
@@ -47,6 +46,7 @@ from .memory_operation_database_facet_support import (
     _assert_bridge_unavailable,
     _caller_manifest_path,
     _mount,
+    _open_selected_facet,
     _prepare_observe_facet,
     _prepare_recall_facet,
     _revoke_exact_observe_authority,
@@ -101,16 +101,13 @@ class _MemoryOperationDatabaseFacetCustodyCases:
                 _recall_participant(fixture),
             )
 
-            observe_operation = _open_memory_operation_database_facet(observe)
+            observe_operation = _open_selected_facet(observe)
             _assert_bridge_unavailable(self, lambda: observe_operation.provider_context)
             with observe_operation:
                 observe_context = observe_operation.provider_context
                 self.assertEqual(
                     observe_context.with_transaction(
-                        lambda database: database.execute(
-                            "INSERT INTO bridge_probe(probe_key, probe_value) VALUES (?, ?)",
-                            ("counter", 1),
-                        )
+                        lambda database: _retain_memory_item(database, "synthetic counter")
                     ),
                     1,
                 )
@@ -119,36 +116,20 @@ class _MemoryOperationDatabaseFacetCustodyCases:
                 lambda: observe_context.with_transaction(lambda _database: None),
             )
 
-            with _open_memory_operation_database_facet(recall) as recall_operation:
-                row = recall_operation.provider_context.with_transaction(
-                    lambda database: database.fetch_one(
-                        "SELECT probe_value FROM bridge_probe WHERE probe_key = ?",
-                        ("counter",),
-                    )
+            with _open_selected_facet(recall, use_current_generation=True) as recall_operation:
+                rows = recall_operation.provider_context.with_transaction(
+                    lambda database: tuple(row.item.proposition for row in database.read_page())
                 )
-            self.assertEqual(row, (1,))
+            self.assertEqual(rows, ("synthetic counter",))
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_authority_is_checked_before_task_7_open_after_enter_and_each_transaction(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = plan_fixtures._build_fixture(Path(tmpdir), with_provider_databases=True)
+            fixture = _build_database_fixture(Path(tmpdir))
             participant = _observe_participant(fixture)
-            grant_memory_observe_authority(
-                storage_provider=fixture.runtime._publication_metadata.storage_provider,
-                home=fixture.app_home,
-                caller_plugin_id=participant.binding.caller_plugin_id,
-                selection=participant.selection,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(fixture.source_root,),
-            )
-            prepared = _prepare_memory_observe_database_facet(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=_mount(fixture),
-                participant=participant,
-            )
+            prepared = _prepare_observe_facet(fixture, _mount(fixture), participant)
             envelope = _seal_memory_observe_envelope(
                 text_inputs=("Synthetic observation",), causal_exclusion_id=str(uuid4())
             )
@@ -261,12 +242,12 @@ class _MemoryOperationDatabaseFacetCustodyCases:
             ) as open_task_7:
                 _assert_bridge_unavailable(
                     self,
-                    _open_memory_operation_database_facet(prepared).__enter__,
+                    _open_selected_facet(prepared).__enter__,
                 )
             open_task_7.assert_not_called()
 
             _grant_exact_authority(fixture, participant)
-            operation = _open_memory_operation_database_facet(prepared)
+            operation = _open_selected_facet(prepared)
             operation.__enter__()
             context = operation.provider_context
             _revoke_exact_observe_authority(fixture, participant)
@@ -285,7 +266,7 @@ class _MemoryOperationDatabaseFacetCustodyCases:
             _assert_bridge_unavailable(self, lambda: operation.provider_context)
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
-    def test_each_memory_participant_reaches_only_its_own_private_database(self) -> None:
+    def test_each_memory_participant_reads_only_its_own_selected_corpus(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_database_fixture(Path(tmpdir))
             mounted = _mount(fixture)
@@ -321,27 +302,29 @@ class _MemoryOperationDatabaseFacetCustodyCases:
             )
 
             for provider_number, prepared in enumerate(observed, start=1):
-                with _open_memory_operation_database_facet(prepared) as operation:
-                    operation.provider_context.with_transaction(
-                        lambda database, value=provider_number: database.execute(
-                            "INSERT INTO bridge_probe(probe_key, probe_value) VALUES (?, ?)",
-                            ("shared-key", value),
-                        )
+                with _open_selected_facet(prepared) as operation:
+                    self.assertEqual(
+                        operation.provider_context.with_transaction(
+                            lambda database, number=provider_number: _retain_memory_item(
+                                database, f"synthetic provider {number}"
+                            )
+                        ),
+                        1,
                     )
 
             values = []
             for prepared in recalled:
-                with _open_memory_operation_database_facet(prepared) as operation:
+                with _open_selected_facet(prepared, use_current_generation=True) as operation:
                     values.append(
                         operation.provider_context.with_transaction(
-                            lambda database: database.fetch_one(
-                                "SELECT probe_value FROM bridge_probe WHERE probe_key = ?",
-                                ("shared-key",),
+                            lambda database: tuple(
+                                row.item.proposition for row in database.read_page()
                             )
                         )
                     )
 
-            self.assertEqual(values, [(1,), (2,)])
+            self.assertEqual(values, [("synthetic provider 1",), ("synthetic provider 2",)])
+            self.assertFalse((fixture.app_home / "data" / "plugins").exists())
             self.assertNotEqual(
                 observed[0]._provider_database.binding.provider_plugin_id,
                 observed[1]._provider_database.binding.provider_plugin_id,
@@ -497,7 +480,7 @@ class _MemoryOperationDatabaseFacetCustodyCases:
                 _mount(fixture),
                 _observe_participant(fixture),
             )
-            operation = _open_memory_operation_database_facet(prepared)
+            operation = _open_selected_facet(prepared)
             _caller_manifest_path(fixture).write_text("{}\n", encoding="utf-8")
 
             _assert_bridge_unavailable(self, operation.__enter__)

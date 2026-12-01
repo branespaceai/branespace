@@ -311,9 +311,7 @@ class _MemoryOperationDatabaseFacetClassificationCases:
                 database_facets.revalidate_prepared_memory_recall_participant
             )
             original_task_7_prepare = database_facets._prepare_memory_provider_database
-            original_task_7_revalidation = (
-                database_facets._revalidate_prepared_memory_provider_database
-            )
+            original_link = database_facets._validate_database_facet_link
 
             def revalidate_observe(**kwargs):
                 events.append("memory.observe.current")
@@ -324,6 +322,9 @@ class _MemoryOperationDatabaseFacetClassificationCases:
                 return original_recall_revalidation(**kwargs)
 
             def prepare_task_7(**kwargs):
+                session = kwargs["storage_session"]
+                session.require_coherent_read()
+                session.require_observed_history(fixture.runtime._publication_metadata.history)
                 events.append(
                     (
                         "task7.prepare",
@@ -334,9 +335,13 @@ class _MemoryOperationDatabaseFacetClassificationCases:
                 )
                 return original_task_7_prepare(**kwargs)
 
-            def revalidate_task_7(prepared):
-                events.append("task7.current")
-                return original_task_7_revalidation(prepared)
+            def validate_link(*, participant, provider_database):
+                result = original_link(participant=participant, provider_database=provider_database)
+                self.assertEqual(
+                    provider_database.binding.operation_binding_digest, participant.binding.digest
+                )
+                events.append("task7.link")
+                return result
 
             with (
                 patch.object(
@@ -356,8 +361,8 @@ class _MemoryOperationDatabaseFacetClassificationCases:
                 ),
                 patch.object(
                     database_facets,
-                    "_revalidate_prepared_memory_provider_database",
-                    side_effect=revalidate_task_7,
+                    "_validate_database_facet_link",
+                    side_effect=validate_link,
                 ),
             ):
                 observe = _prepare_observe_facet(fixture, mounted, observe_participant)
@@ -373,7 +378,7 @@ class _MemoryOperationDatabaseFacetClassificationCases:
                         observe_participant.binding.capability_name,
                         observe_participant.binding.digest,
                     ),
-                    "task7.current",
+                    "task7.link",
                     "memory.recall.current",
                     (
                         "task7.prepare",
@@ -381,7 +386,7 @@ class _MemoryOperationDatabaseFacetClassificationCases:
                         recall_participant.binding.capability_name,
                         recall_participant.binding.digest,
                     ),
-                    "task7.current",
+                    "task7.link",
                 ],
             )
             _assert_exact_link(self, observe, MemoryProviderDatabaseMode.WRITE)

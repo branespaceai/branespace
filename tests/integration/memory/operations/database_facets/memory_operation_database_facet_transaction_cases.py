@@ -14,7 +14,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import dis
 from branespace.app.services.memory.operation_databases.database_facets import (
     _MEMORY_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON,
     _MemoryOperationDatabaseFacetUnavailable,
-    _open_memory_operation_database_facet,
     _prepare_memory_observe_database_facet,
     _prepare_memory_recall_database_facet,
     _PreparedMemoryOperationDatabaseFacet,
@@ -39,6 +38,7 @@ from .memory_operation_database_facet_support import (
     _caller_manifest_path,
     _migration_path,
     _mount,
+    _open_selected_facet,
     _prepare_observe_facet,
 )
 
@@ -47,7 +47,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
     def test_caller_drift_before_transaction_revokes_without_running_work(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_memory_operation_database_facet(
+            operation = _open_selected_facet(
                 _prepare_observe_facet(
                     fixture,
                     _mount(fixture),
@@ -86,7 +86,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
     def test_transaction_revalidation_base_exception_revokes_and_reraises(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_memory_operation_database_facet(
+            operation = _open_selected_facet(
                 _prepare_observe_facet(
                     fixture,
                     _mount(fixture),
@@ -123,7 +123,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_memory_operation_database_facet(
+            operation = _open_selected_facet(
                 _prepare_observe_facet(
                     fixture,
                     _mount(fixture),
@@ -160,7 +160,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
     def test_task_7_transaction_base_exception_revokes_and_reraises(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_memory_operation_database_facet(
+            operation = _open_selected_facet(
                 _prepare_observe_facet(
                     fixture,
                     _mount(fixture),
@@ -195,7 +195,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 _observe_participant(fixture),
             )
             private_detail = f"PRIVATE {tmpdir} SELECT secret"
-            operation = _open_memory_operation_database_facet(prepared)
+            operation = _open_selected_facet(prepared)
 
             with (
                 patch.object(
@@ -220,7 +220,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
     def test_interrupt_and_freeze_preserve_snapshot_and_revoke_the_wrapper(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_memory_operation_database_facet(
+            operation = _open_selected_facet(
                 _prepare_observe_facet(
                     fixture,
                     _mount(fixture),
@@ -250,7 +250,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
     def test_wrapper_rejects_a_non_exact_task_7_operation_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_memory_operation_database_facet(
+            operation = _open_selected_facet(
                 _prepare_observe_facet(
                     fixture,
                     _mount(fixture),
@@ -283,7 +283,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_database_fixture(Path(tmpdir))
-                operation = _open_memory_operation_database_facet(
+                operation = _open_selected_facet(
                     _prepare_observe_facet(
                         fixture,
                         _mount(fixture),
@@ -330,7 +330,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_database_fixture(Path(tmpdir))
-                operation = _open_memory_operation_database_facet(
+                operation = _open_selected_facet(
                     _prepare_observe_facet(
                         fixture,
                         _mount(fixture),
@@ -384,7 +384,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 fixture = _build_database_fixture(Path(tmpdir))
-                operation = _open_memory_operation_database_facet(
+                operation = _open_selected_facet(
                     _prepare_observe_facet(
                         fixture,
                         _mount(fixture),
@@ -423,7 +423,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 )
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
-    def test_task_7_rejects_lifecycle_artifact_and_migration_drift_at_open(self) -> None:
+    def test_open_rejects_lifecycle_and_artifact_drift_and_ignores_undeclared_sql(self) -> None:
         for drift_name in ("lifecycle", "artifact", "migration"):
             with self.subTest(drift=drift_name), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = _build_database_fixture(Path(tmpdir))
@@ -452,14 +452,25 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                     staged_runtime.chmod(0o600)
                     staged_runtime.write_text("DRIFTED = True\n", encoding="utf-8")
                 else:
-                    _migration_path(fixture, provider_number=1).write_text(
+                    migration = _migration_path(fixture, provider_number=1)
+                    migration.parent.mkdir()
+                    migration.write_text(
                         _MIGRATION_SQL
                         + "\nCREATE INDEX drift_probe ON bridge_probe(probe_value);\n",
                         encoding="utf-8",
                     )
 
-                operation = _open_memory_operation_database_facet(prepared)
-                _assert_bridge_unavailable(self, operation.__enter__)
+                operation = _open_selected_facet(prepared)
+                if drift_name == "migration":
+                    with operation:
+                        self.assertEqual(prepared._provider_database.binding.migrations, ())
+                        self.assertIsNone(
+                            operation.provider_context.with_transaction(
+                                lambda view: view.snapshot().generation
+                            )
+                        )
+                else:
+                    _assert_bridge_unavailable(self, operation.__enter__)
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_database_identity_is_a_one_way_child_of_the_memory_binding(self) -> None:
@@ -498,7 +509,9 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 changed._provider_database.binding.seal_digest,
             )
 
-            _migration_path(fixture, provider_number=1).write_text(
+            migration = _migration_path(fixture, provider_number=1)
+            migration.parent.mkdir()
+            migration.write_text(
                 _MIGRATION_SQL + "\nCREATE INDEX one_way_probe ON bridge_probe(probe_value);\n",
                 encoding="utf-8",
             )
@@ -517,18 +530,16 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 migration_changed._provider_database.binding.operation_binding_digest,
                 first_participant.binding.digest,
             )
-            self.assertNotEqual(
+            self.assertEqual(migration_changed._provider_database.binding.migrations, ())
+            self.assertEqual(
                 migration_changed._provider_database.binding.seal_digest,
                 first._provider_database.binding.seal_digest,
             )
-            memory_evidence = repr(first_participant.binding.payload) + repr(
-                first_participant.authority_scope.payload
-            )
-            self.assertNotIn(first._provider_database.binding.seal_digest, memory_evidence)
-            self.assertNotIn(
-                migration_changed._provider_database.binding.seal_digest,
-                memory_evidence,
-            )
+            for participant, facet in ((first_participant, first), (changed_participant, changed)):
+                memory_evidence = repr(participant.binding.payload) + repr(
+                    participant.authority_scope.payload
+                )
+                self.assertNotIn(facet._provider_database.binding.seal_digest, memory_evidence)
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_bridge_surface_is_private_and_has_no_raw_database_or_routing_overrides(
@@ -540,6 +551,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
             "plugin_source_roots",
             "mounted_runtime",
             "participant",
+            "input_owner",
         )
         for function in (
             _prepare_memory_observe_database_facet,
@@ -554,6 +566,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 "_app_home",
                 "_plugin_source_roots",
                 "_mounted_runtime",
+                "_input_owner",
             ),
         )
         public_fields = {
@@ -594,4 +607,13 @@ class _MemoryOperationDatabaseFacetTransactionCases:
             self.assertEqual(representation, "<prepared Memory operation database facet>")
             self.assertNotIn(tmpdir, representation)
             self.assertNotIn(prepared._participant.provider.provider_id, representation)
+
+            def inspect_view(view):
+                for name in ("execute", "fetch_one", "fetch_all", "connection", "path"):
+                    with self.subTest(name=name), self.assertRaises(AttributeError):
+                        getattr(view, name)
+                return view.snapshot().generation
+
+            with _open_selected_facet(prepared) as operation:
+                self.assertIsNone(operation.provider_context.with_transaction(inspect_view))
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
