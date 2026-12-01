@@ -291,7 +291,7 @@ def _require_restarted_plugin(ui: ProductUi) -> None:
 
 
 def _return_from_plugin_details(ui: ProductUi, dialog: str) -> None:
-    ui.click(f'{dialog} button[aria-label="Close plugin details"]')
+    ui.click_when_unobscured(f'{dialog} button[aria-label="Close plugin details"]')
     ui.wait_hidden(dialog)
     if ui.count(".system-modal[data-expanded]") == 0:
         open_system(ui)

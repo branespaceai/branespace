@@ -41,6 +41,18 @@ _VISIBLE_ELEMENT_SCRIPT = "".join(
         "&&getComputedStyle(item).visibility!=='hidden')??null;",
     )
 )
+_POINTER_CENTER_SCRIPT = "".join(
+    (
+        "const el=arguments[0],r=el.getClientRects()[0];",
+        "if(!r||!el.isConnected||el.closest('[inert]')||getComputedStyle(el).pointerEvents==='none')"
+        "return false;",
+        "const left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),",
+        "top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);",
+        "if(left>=right||top>=bottom)return false;",
+        "const hit=document.elementFromPoint(Math.floor((left+right)/2),Math.floor((top+bottom)/2));",
+        "return hit!==null&&el.contains(hit);",
+    )
+)
 _TEXT_BUTTON_SCRIPT = "".join(
     (
         "const root=document.querySelector(arguments[0]);if(!root)return null;",
@@ -206,6 +218,17 @@ class ProductUi:
             lambda: self._enabled_element(selector),
             label="installed product control",
         )
+        self.driver.click(element)
+
+    def click_when_unobscured(self, selector: str) -> None:
+        def pointer_target() -> WebDriverElement | None:
+            element = self._enabled_element(selector)
+            if element is None:
+                return None
+            reached = self.driver.execute_script(_POINTER_CENTER_SCRIPT, arguments=(element,))
+            return element if reached is True else None
+
+        element = self._wait(pointer_target, label="unobscured installed product control")
         self.driver.click(element)
 
     def wait_control(

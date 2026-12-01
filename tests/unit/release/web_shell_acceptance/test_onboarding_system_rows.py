@@ -427,6 +427,32 @@ class ProductUiParsingTests(unittest.TestCase):
             self.assertEqual(configured.kwargs["managed_plugin_id"], system._LIFECYCLE_PLUGIN_ID)
             self.assertEqual(configured.kwargs["method"], "POST")
             self.assertFalse(configured.kwargs["ambiguous_after_response"])
+        self.assertEqual(
+            [entry.args[0] for entry in ui.click_when_unobscured.call_args_list],
+            [
+                f'{dialog} button[aria-label="Close plugin details"]'
+                for dialog in (first, restarted)
+            ],
+        )
+        driver = Mock()
+        controls = ProductUi(SimpleNamespace(driver=driver))
+        button = WebDriverElement(_identifier="close", _generation=1)
+        with patch.object(controls, "_enabled_element", return_value=button):
+            driver.execute_script.side_effect = (False, True)
+            with patch.object(onboarding_system_ui.time, "sleep"):
+                controls.click_when_unobscured("button")
+            driver.click.assert_called_once_with(button)
+            driver.click.reset_mock()
+            driver.execute_script.side_effect = None
+            driver.execute_script.return_value = False
+            with (
+                patch.object(onboarding_system_ui.time, "monotonic", side_effect=(0, 1000)),
+                self.assertRaisesRegex(
+                    WebShellAcceptanceError, "unobscured installed product control timed out"
+                ),
+            ):
+                controls.click_when_unobscured("button")
+            driver.click.assert_not_called()
 
     def test_lifecycle_metrics_reject_duplicate_or_zero_stage(self) -> None:
         for values in (
