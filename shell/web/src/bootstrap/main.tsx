@@ -6,6 +6,12 @@ const recoveryLaunch = recovery ? captureAndScrubUpdateRecoveryFragment(window.l
 const launch = setup || recovery ? undefined : captureAndScrubLaunchFragment(window.location, window.history, document.title);
 const setupLaunch = setup ? captureAndScrubStorageSetupFragment(window.location, window.history, document.title) : undefined;
 
+// An already-open document keeps its current authority when a link changes its fragment.
+window.addEventListener("hashchange", () => {
+  const { origin, pathname, search } = window.location;
+  window.history.replaceState(window.history.state, document.title, origin + pathname + search);
+});
+
 const root = document.getElementById("root");
 if (root instanceof HTMLElement) {
   const shellRoot = document.createElement("div");

@@ -9,6 +9,36 @@ import {
 const COMMAND_HANDOFF = "A".repeat(43);
 const PRESENTER_HANDOFF = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
+test("an existing Shell document discards later fragments and preserves its selected session", async () => {
+  const selected = "/?session=a31f7c20-ea00-4f82-a12b-fdfc6068034b";
+  const startShell = vi.fn();
+  const fetch = vi.fn();
+  vi.doMock("./startShell", () => ({ startShell }));
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", selected);
+  try {
+    await import("./main");
+    await vi.waitFor(() => expect(startShell).toHaveBeenCalledOnce());
+    for (const anchor of ["first-marker", "second-marker"]) {
+      const changed = new Promise<void>((resolve) => {
+        window.addEventListener("hashchange", () => resolve(), { once: true });
+      });
+      window.location.hash = anchor;
+      const state = window.history.state;
+      await changed;
+      expect(window.location.hash).toBe("");
+      expect(window.location.pathname + window.location.search).toBe(selected);
+      expect(window.history.state).toEqual(state);
+    }
+    expect(startShell).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.doUnmock("./startShell");
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 describe("Web Shell launch fragment custody", () => {
   test("scrubs an exact dual handoff synchronously and consumes it once", () => {
     const replaceState = vi.fn();
