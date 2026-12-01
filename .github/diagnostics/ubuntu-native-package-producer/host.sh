@@ -37,7 +37,10 @@ python3 -I -S -B "$fixture/.github/diagnostics/ubuntu-installed-package/select_d
 docker run --rm --platform linux/amd64 --cpus=2 --memory=1g \
   -v "$stage/live.status:/inputs/live.status:ro" -v "$stage/deps:/dest:rw" -v "$tools/dependencies.sh:/resolve.sh:ro" \
   ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db /bin/bash /resolve.sh
-cp -a "$stage/deps" "$seed/deps"
+mkdir -m 755 "$seed/deps"
+find "$stage/deps" -maxdepth 1 -type f -name '*.deb' -exec cp -t "$seed/deps" -- '{}' +
+cp "$stage/deps/SHA256SUMS" "$seed/deps/"
+(cd "$seed/deps" && sha256sum --strict -c SHA256SUMS >/dev/null)
 cp "$input" "$seed/input.tar"
 git -C "$product" rev-parse 'HEAD^{tree}' > "$seed/source-tree.txt"
 git -C "$product" rev-list --objects --no-object-names HEAD | git -C "$product" pack-objects --threads=2 --stdout > "$seed/source.pack"
@@ -59,7 +62,8 @@ rc=$?
 set -e
 tr -d '\r' <"$stage/proof.log" >"$stage/markers"
 grep -E '^(NATIVE_|PRIVATE_APT_PRESIGN |[A-Za-z.]+(Error|Exception):|E:)' "$stage/markers" | cut -c1-300 | tail -16 || true
-test "$rc" = 0 && grep -Fx 'NATIVE_PRODUCER_FINISHED 0' "$stage/markers"
+test "$rc" = 0
+grep -Fx 'NATIVE_PRODUCER_FINISHED 0' "$stage/markers"
 mkdir -m 700 "$output"
 for name in feed.tar.gz feed.json public.sha256; do
   debugfs -R "dump /public/$name $output/$name" "$stage/work.raw"
