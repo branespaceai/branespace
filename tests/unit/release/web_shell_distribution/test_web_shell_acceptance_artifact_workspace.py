@@ -5,14 +5,23 @@ import hashlib
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.support.release.compatibility_lock_fixtures import _lock_fixture
+from tests.unit.release.web_shell_distribution.test_web_shell_compatibility import (
+    _browser_manifest_identity,
+    _browser_runtime_coordinates,
+)
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
     _normalized_npm_tarball,
+    support_profile,
 )
+from tools.compatibility.compatibility_primitives import canonical_json_bytes as canonical_record
+from tools.release_support.identity import CORE_VERSION
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.artifact import web_shell_artifact
 from tools.web_shell.artifact.artifact_workspace import (
@@ -20,7 +29,12 @@ from tools.web_shell.artifact.artifact_workspace import (
     web_shell_artifact_workspace,
 )
 from tools.web_shell.artifact.web_shell_build_receipt import canonical_json_bytes
+from tools.web_shell.distribution.web_shell_compatibility import (
+    canonical_integration_contract_bytes,
+    create_web_shell_compatibility_record_bytes,
+)
 from tools.web_shell.legal.web_shell_legal import LegalBundleSpec, build_legal_bundle
+from tools.web_shell.legal.web_shell_legal_scope import portable_build_target
 from tools.web_shell.legal.web_shell_legal_support import capture_tree, digest
 
 _TOOLS = {
@@ -61,7 +75,10 @@ class WebShellArtifactWorkspaceTests(unittest.TestCase):
             node, npm = _fake_node_distribution(fixture)
             _bind_exact_receipt_and_legal_bundle(fixture, node, npm, integrities)
             selected = web_shell_artifact.build_artifact(
-                fixture.spec("selected.tar.gz", strict_public=True),
+                replace(
+                    fixture.spec("selected.tar.gz", strict_public=True),
+                    artifact_version=CORE_VERSION,
+                ),
                 _project_legal_policy=fixture.project_legal_policy,
                 _source_repository_root=fixture.source_repository,
             )
@@ -113,6 +130,84 @@ class WebShellArtifactWorkspaceTests(unittest.TestCase):
             self.assertFalse(private_root.exists())
         finally:
             fixture.close()
+
+    def test_v2_reconstructs_both_archives_from_observed_tools_and_authenticated_profile(self):
+        fixture = WebShellArtifactFixture()
+        self.addCleanup(fixture.close)
+        integrities = _extend_source_and_installed_closure(fixture)
+        node, npm = _fake_node_distribution(fixture)
+        target = portable_build_target(platform="darwin", architecture="arm64", libc=None)
+        _bind_exact_receipt_and_legal_bundle(fixture, node, npm, integrities, build_target=target)
+        bounds = support_profile()
+        bounds["browser"]["versions"]["minimum"] = "26.0"
+        lock = _lock_fixture()
+        lock["source_pins"]["core"]["commit"] = fixture.source_commit
+        host = lock["qualified_host"]
+        base = fixture.spec("v2.tar.gz", strict_public=True)
+        selected = web_shell_artifact.build_artifact(
+            replace(
+                base,
+                artifact_version=CORE_VERSION,
+                server_runtime={**base.server_runtime, "version": host["python_version"]},
+                operating_systems=(
+                    {**base.operating_systems[0], "version": host["operating_system_version"]},
+                ),
+                browsers=(_browser_manifest_identity(),),
+                support_profile=bounds,
+            ),
+            _project_legal_policy=fixture.project_legal_policy,
+            _source_repository_root=fixture.source_repository,
+        )
+        archive = selected.path.read_bytes()
+        context = _context(fixture, archive, node, npm)
+        contract = canonical_integration_contract_bytes(CORE_VERSION)
+        record = create_web_shell_compatibility_record_bytes(
+            compatibility_lock_bytes=canonical_record(lock),
+            shell_archive_bytes=archive,
+            integration_contract_bytes=contract,
+            browser_runtime_coordinates=_browser_runtime_coordinates(),
+            dependency_npm_cache=fixture.npm_cache,
+            dependency_node_modules=fixture.node_modules,
+            _project_legal_policy=fixture.project_legal_policy,
+            support_profile=bounds,
+        )
+        context.captures.update(
+            {
+                "compatibility_lock": SimpleNamespace(contents=canonical_record(lock)),
+                "integration_contract": SimpleNamespace(contents=contract),
+                "compatibility_record": SimpleNamespace(contents=record),
+            }
+        )
+        context.safari = SimpleNamespace(as_dict=_browser_runtime_coordinates)
+        context.spec.expected_shell_compatibility_sha256 = digest(record)
+        with web_shell_artifact_workspace(
+            context,
+            _project_legal_policy=fixture.project_legal_policy,
+            _repository_root=fixture.source_repository,
+        ) as workspace:
+            evidence = workspace.qualify()
+            self.assertTrue(evidence["selected_archive_byte_identical"])
+            self.assertEqual(evidence["build_a_archive_sha256"], selected.artifact_sha256)
+            self.assertEqual(evidence["build_b_archive_sha256"], selected.artifact_sha256)
+        forged = json.loads(record)
+        forged["envelope"]["support_profile"]["browser"]["versions"]["maximum_exclusive"] = "28.0"
+        for raw, expected, reason in (
+            (record, digest(b"unrelated record"), "record digest differs"),
+            (canonical_record(forged), digest(canonical_record(forged)), "profile differs"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                web_shell_artifact_workspace(
+                    context,
+                    _project_legal_policy=fixture.project_legal_policy,
+                    _repository_root=fixture.source_repository,
+                ) as workspace,
+            ):
+                context.captures["compatibility_record"] = SimpleNamespace(contents=raw)
+                context.spec.expected_shell_compatibility_sha256 = expected
+                with self.assertRaises(WebShellAcceptanceError) as error:
+                    workspace.qualify()
+                self.assertIn(reason, str(error.exception.__cause__).lower())
 
 
 def _extend_source_and_installed_closure(
@@ -238,18 +333,21 @@ def _bind_exact_receipt_and_legal_bundle(
     node: Path,
     npm: Path,
     integrities: dict[str, str],
+    *,
+    build_target: dict[str, object] | None = None,
 ) -> None:
     fixture.dependency_legal_bundle = fixture.root / "qualified-legal-bundle"
     build_legal_bundle(
         LegalBundleSpec(
             output=fixture.dependency_legal_bundle,
+            build_target=build_target,
             source_root=fixture.source_repository,
             npm_cache=fixture.npm_cache,
             node_modules=fixture.node_modules,
             dist_root=fixture.dist,
             source_date_epoch=0,
             document_namespace=(
-                "https://branespace.ai/spdx/web-shell/0.1.0rc1/" + fixture.source_commit
+                f"https://branespace.ai/spdx/web-shell/{CORE_VERSION}/" + fixture.source_commit
             ),
         ),
         _project_legal_policy=fixture.project_legal_policy,

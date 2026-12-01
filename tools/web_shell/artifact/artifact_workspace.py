@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.process import run_captured_process_bytes
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_gate_runner.materialization import materialize_pinned_checkout
 from tools.release_support.identity import CORE_VERSION
@@ -29,6 +28,14 @@ from tools.web_shell.artifact.web_shell_artifact import (
 from tools.web_shell.artifact.web_shell_build_receipt import (
     QualifiedBuildReceiptError,
     validate_qualified_build_receipt_bytes,
+)
+from tools.web_shell.distribution.web_shell_candidate_preparation import (
+    WebShellCandidatePreparationError,
+    _capture_host_toolchain,
+)
+from tools.web_shell.distribution.web_shell_compatibility import (
+    WebShellCompatibilityError,
+    validate_web_shell_compatibility_record_bytes,
 )
 from tools.web_shell.distribution.web_shell_input_tree import capture_web_shell_input_tree
 from tools.web_shell.distribution.web_shell_offline_npm import (
@@ -173,9 +180,9 @@ class WebShellArtifactQualificationWorkspace:
                 raise WebShellAcceptanceError(
                     "selected Web Shell build receipt is invalid"
                 ) from exc
-            self._require_selected_coordinates(selected_manifest, receipt)
-            first = self._build_one("a", selected_manifest, receipt, receipt_bytes)
-            second = self._build_one("b", selected_manifest, receipt, receipt_bytes)
+            build_target = self._require_selected_coordinates(selected_manifest, receipt)
+            first = self._build_one("a", selected_manifest, receipt, receipt_bytes, build_target)
+            second = self._build_one("b", selected_manifest, receipt, receipt_bytes, build_target)
             self._require_equal_selected(first, second, selected_bytes, selected_identity)
             self._builds = (first, second)
             self._qualified_source_root = source_root
@@ -232,7 +239,7 @@ class WebShellArtifactQualificationWorkspace:
         self,
         manifest: Mapping[str, object],
         receipt: Mapping[str, object],
-    ) -> None:
+    ) -> dict[str, object] | None:
         source = _mapping(manifest.get("source"), label="selected source")
         artifact = _mapping(manifest.get("artifact"), label="selected artifact")
         build = _mapping(manifest.get("build"), label="selected build")
@@ -251,9 +258,30 @@ class WebShellArtifactQualificationWorkspace:
             or npm.get("cli_sha256") != self.context.captures["npm_cli"].sha256
         ):
             raise WebShellAcceptanceError("selected Web Shell toolchain files differ")
-        actual = _host_toolchain_coordinates(self.context, receipt, private_root=self.root)
-        if actual != {"node": dict(node), "npm": dict(npm)}:
+        try:
+            actual = _capture_host_toolchain(
+                self.context.spec.node_executable,
+                self.context.spec.npm_cli,
+                node_bytes=self.context.captures["node_executable"].contents,
+                npm_bytes=self.context.captures["npm_cli"].contents,
+                workspace=self.root,
+                capture_target=manifest["schema_version"] == 2,
+            )
+        except (LegalInputError, ReleaseValidationError, WebShellCandidatePreparationError) as exc:
+            raise WebShellAcceptanceError(
+                "selected Web Shell host toolchain is unavailable"
+            ) from exc
+        target = actual.build_target
+        if (
+            actual.node != node
+            or actual.npm != npm
+            or (
+                target is not None
+                and any(target[key] != toolchain[key] for key in ("platform", "architecture"))
+            )
+        ):
             raise WebShellAcceptanceError("selected Web Shell host toolchain differs")
+        return target
 
     def _build_one(
         self,
@@ -261,6 +289,7 @@ class WebShellArtifactQualificationWorkspace:
         manifest: Mapping[str, object],
         receipt: Mapping[str, object],
         receipt_bytes: bytes,
+        build_target: dict[str, object] | None,
     ) -> ArtifactBuildRecord:
         environment = _closed_environment(self.root)
         try:
@@ -303,6 +332,22 @@ class WebShellArtifactQualificationWorkspace:
                 self.context.spec.runtime_pin,
                 f"Web Shell build {build_id} source",
             )
+            # v2 binds the selected profile to its authenticated compatibility record.
+            profile = None
+            if build_target is not None:
+                captures = self.context.captures
+                record = validate_web_shell_compatibility_record_bytes(
+                    captures["compatibility_record"].contents,
+                    compatibility_lock_bytes=captures["compatibility_lock"].contents,
+                    shell_archive_bytes=captures["shell_archive"].contents,
+                    integration_contract_bytes=captures["integration_contract"].contents,
+                    browser_runtime_coordinates=self.context.safari.as_dict(),
+                    dependency_npm_cache=self.context.spec.npm_cache,
+                    dependency_node_modules=retained_node_modules,
+                    expected_record_sha256=self.context.spec.expected_shell_compatibility_sha256,
+                    _project_legal_policy=self._project_legal_policy,
+                )
+                profile = record.value["envelope"]["support_profile"]
             legal_root = self.root / f"legal-{build_id}"
             legal = build_legal_bundle(
                 LegalBundleSpec(
@@ -311,6 +356,7 @@ class WebShellArtifactQualificationWorkspace:
                     npm_cache=self.context.spec.npm_cache,
                     node_modules=retained_node_modules,
                     dist_root=retained_dist,
+                    build_target=build_target,
                     source_date_epoch=epoch,
                     document_namespace=(
                         f"https://branespace.ai/spdx/web-shell/{CORE_VERSION}/"
@@ -359,11 +405,13 @@ class WebShellArtifactQualificationWorkspace:
                     qualified_build_receipt=receipt_path,
                     dependency_npm_cache=self.context.spec.npm_cache,
                     strict_public=True,
+                    support_profile=profile,
                 ),
                 _project_legal_policy=self._project_legal_policy,
                 _source_repository_root=checkout,
             )
         except (
+            WebShellCompatibilityError,
             LegalInputError,
             ReleaseValidationError,
             WebShellArtifactError,
@@ -467,57 +515,6 @@ def _receipt_bytes(raw: bytes, manifest: Mapping[str, object]) -> bytes:
     return contents
 
 
-def _host_toolchain_coordinates(
-    context: AcceptanceContext,
-    receipt: Mapping[str, object],
-    *,
-    private_root: Path,
-) -> dict[str, object]:
-    toolchain = _mapping(receipt.get("toolchain"), label="selected toolchain")
-    _mapping(toolchain.get("node"), label="selected Node")
-    _mapping(toolchain.get("npm"), label="selected npm")
-    node = context.spec.node_executable
-    npm = context.spec.npm_cli
-    if node.parent.name != "bin" or npm.parent.name != "bin" or npm.name != "npm-cli.js":
-        raise WebShellAcceptanceError("Web Shell toolchain layout is invalid")
-    node_output = _version_output(
-        (str(node), "--version"),
-        cwd=_REPOSITORY_ROOT,
-        private_root=private_root,
-    )
-    npm_output = _version_output(
-        (str(node), str(npm), "--version"),
-        cwd=_REPOSITORY_ROOT,
-        private_root=private_root,
-    )
-    node_version = node_output.decode("utf-8").strip().removeprefix("v")
-    npm_version = npm_output.decode("utf-8").strip()
-    try:
-        node_tree = capture_tree(
-            node.parent.parent, role="Node distribution", maximum_file_bytes=512 * 1024 * 1024
-        )
-        npm_tree = capture_tree(npm.parent.parent, role="npm package tree")
-    except LegalInputError as exc:
-        raise WebShellAcceptanceError("Web Shell host toolchain tree is invalid") from exc
-    return {
-        "node": {
-            "distribution_tree_sha256": node_tree.tree_sha256,
-            "executable_sha256": context.captures["node_executable"].sha256,
-            "implementation": "node",
-            "version": node_version,
-            "version_output_sha256": digest(node_output),
-        },
-        "npm": {
-            "cli_path": "bin/npm-cli.js",
-            "cli_sha256": context.captures["npm_cli"].sha256,
-            "implementation": "npm",
-            "package_tree_sha256": npm_tree.tree_sha256,
-            "version": npm_version,
-            "version_output_sha256": digest(npm_output),
-        },
-    }
-
-
 def _require_installed_tool_coordinates(
     web_root: Path,
     node_modules: Path,
@@ -599,30 +596,6 @@ def _require_package_tool(
         )
     if dict(expected) != actual:
         raise WebShellAcceptanceError("Web Shell installed build tool differs")
-
-
-def _version_output(
-    arguments: tuple[str, ...],
-    *,
-    cwd: Path,
-    private_root: Path,
-) -> bytes:
-    try:
-        raw = run_captured_process_bytes(
-            arguments,
-            cwd=cwd,
-            environment=_closed_environment(private_root),
-            timeout_seconds=15,
-            label="Web Shell toolchain version",
-            maximum_bytes=4096,
-            child_umask=0o077,
-        )
-        text = raw.decode("utf-8")
-    except (ReleaseValidationError, UnicodeError) as exc:
-        raise WebShellAcceptanceError("Web Shell toolchain version is invalid") from exc
-    if not text.strip() or "\0" in text or "\r" in text:
-        raise WebShellAcceptanceError("Web Shell toolchain version is invalid")
-    return raw
 
 
 def _closed_environment(root: Path) -> dict[str, str]:
