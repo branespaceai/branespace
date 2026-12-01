@@ -15,8 +15,10 @@ from tools.compatibility.compatibility_primitives import (
     sha256_bytes,
     validate_schema_value,
 )
+from tools.compatibility.schema_documents import load_release_schema
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.publication import publish_file_no_replace
+from tools.release_foundation.source_coordinates import SourcePin
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 RESULT_SCHEMA_PATH = (
@@ -82,8 +84,7 @@ def validate_web_shell_acceptance_result_bytes(raw: bytes) -> dict[str, object]:
         value = parse_json_object(raw, label="Web Shell acceptance result")
         if raw != canonical_json_bytes(value):
             raise CompatibilityLockError("result is not canonical JSON")
-        schema_raw = read_regular_file(RESULT_SCHEMA_PATH, label="Web Shell result schema")
-        schema = parse_json_object(schema_raw, label="Web Shell result schema")
+        schema = load_release_schema(RESULT_SCHEMA_PATH)
         validate_schema_value(value, schema=schema, root=schema, path="$", depth=0)
     except CompatibilityLockError as exc:
         raise WebShellAcceptanceError("Web Shell acceptance result is invalid") from exc
@@ -195,19 +196,10 @@ def source_pins_from_lock(lock: Mapping[str, object]) -> dict[str, object]:
     raw = lock.get("source_pins")
     if type(raw) is not dict or set(raw) != set(SOURCE_PIN_IDS):
         raise WebShellAcceptanceError("Web Shell acceptance source-pin inventory is invalid")
-    pins: dict[str, object] = {}
-    for role in SOURCE_PIN_IDS:
-        coordinate = raw.get(role)
-        if type(coordinate) is not dict:
-            raise WebShellAcceptanceError("Web Shell acceptance source pin is invalid")
-        repository_id = coordinate.get("repository_id")
-        if repository_id is None:
-            repository_id = coordinate.get("repository")
-        commit = coordinate.get("commit")
-        if type(repository_id) is not str or type(commit) is not str:
-            raise WebShellAcceptanceError("Web Shell acceptance source pin is incomplete")
-        pins[role] = {"repository_id": repository_id, "commit": commit}
-    return pins
+    try:
+        return {role: SourcePin.parse(role, raw[role]).as_dict() for role in SOURCE_PIN_IDS}
+    except ReleaseValidationError as exc:
+        raise WebShellAcceptanceError("Web Shell acceptance source pin is invalid") from exc
 
 
 def _validate_correlations(result: Mapping[str, object]) -> None:

@@ -24,7 +24,7 @@
     "status": {"const": "passed"},
     "inputs": {"$ref": "#/$defs/input_digests"},
     "builds": {"$ref": "#/$defs/builds"},
-    "source_pins": {"$ref": "#/$defs/source_pins"},
+    "source_pins": {"$ref": "source-pins-v1.schema.json"},
     "host": {"$ref": "#/$defs/host"},
     "rows": {"$ref": "#/$defs/rows"},
     "diagnostic_tree_sha256": {"$ref": "#/$defs/sha256"},
@@ -143,39 +143,6 @@
         "a": {"$ref": "#/$defs/build_record"},
         "b": {"$ref": "#/$defs/build_record"},
         "equality": {"$ref": "#/$defs/build_equality"}
-      }
-    },
-    "source_pin": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["repository_id", "commit"],
-      "properties": {
-        "repository_id": {"$ref": "#/$defs/safe_text"},
-        "commit": {"$ref": "#/$defs/git_commit"}
-      }
-    },
-    "source_pins": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "core",
-        "ollama_provider",
-        "openai_provider",
-        "public_text_link_filter",
-        "spatial_local_lexical",
-        "agentic_engine",
-        "memory",
-        "macos_computer_resource"
-      ],
-      "properties": {
-        "core": {"$ref": "#/$defs/source_pin"},
-        "ollama_provider": {"$ref": "#/$defs/source_pin"},
-        "openai_provider": {"$ref": "#/$defs/source_pin"},
-        "public_text_link_filter": {"$ref": "#/$defs/source_pin"},
-        "spatial_local_lexical": {"$ref": "#/$defs/source_pin"},
-        "agentic_engine": {"$ref": "#/$defs/source_pin"},
-        "memory": {"$ref": "#/$defs/source_pin"},
-        "macos_computer_resource": {"$ref": "#/$defs/source_pin"}
       }
     },
     "safari": {

@@ -7,7 +7,8 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -151,10 +152,7 @@ def prepare_accessibility_review(
         raise WebShellAcceptanceError("Shell compatibility record digest differs")
     safari = _capture_qualified_safari(_safari_coordinates)
     _require_locked_host(lock)
-    with tempfile.TemporaryDirectory(prefix="branespace-accessibility-preparation-") as raw:
-        temporary = Path(raw).resolve()
-        os.chmod(temporary, 0o700)
-        diagnostics = WebShellDiagnosticSession.open_new(temporary / "diagnostics")
+    with _review_diagnostics() as diagnostics:
         acceptance_spec = _acceptance_spec(spec, diagnostic_directory=diagnostics.root)
         context = AcceptanceContext(
             spec=acceptance_spec,
@@ -165,33 +163,30 @@ def prepare_accessibility_review(
             safari=safari,
             diagnostics=diagnostics,
         )
-        try:
-            with web_shell_artifact_workspace(
-                context,
+        with web_shell_artifact_workspace(
+            context,
+            _project_legal_policy=_project_legal_policy,
+            _repository_root=_source_repository,
+        ) as artifact_workspace:
+            artifact_workspace.qualify()
+            qualified = replace(context, artifact_workspace=artifact_workspace)
+            _validate_compatibility(
+                qualified,
+                artifact_workspace=artifact_workspace,
                 _project_legal_policy=_project_legal_policy,
-                _repository_root=_source_repository,
-            ) as artifact_workspace:
-                artifact_workspace.qualify()
-                qualified = replace(context, artifact_workspace=artifact_workspace)
-                _validate_compatibility(
-                    qualified,
-                    artifact_workspace=artifact_workspace,
-                    _project_legal_policy=_project_legal_policy,
-                )
-                # Imported lazily so the secret-delivery membrane remains
-                # independently testable from acceptance phase composition.
-                from tools.web_shell.acceptance.web_shell_acceptance import _installed_core_context
+            )
+            # Imported lazily so the secret-delivery membrane remains
+            # independently testable from acceptance phase composition.
+            from tools.web_shell.acceptance.web_shell_acceptance import _installed_core_context
 
-                with _installed_core_context(qualified) as installed:
-                    identity = prepare_accessibility_review_inputs(
-                        installed,
-                        spec.review_directory,
-                        _confirm_motion_setting=_confirm_motion_setting,
-                        _probe_runner=_probe_runner,
-                    )
-                artifact_workspace.validate_selected_artifact(captures["shell_archive"].contents)
-        finally:
-            diagnostics.close()
+            with _installed_core_context(qualified) as installed:
+                identity = prepare_accessibility_review_inputs(
+                    installed,
+                    spec.review_directory,
+                    _confirm_motion_setting=_confirm_motion_setting,
+                    _probe_runner=_probe_runner,
+                )
+            artifact_workspace.validate_selected_artifact(captures["shell_archive"].contents)
     validate_core_artifacts_current(
         artifact_snapshot,
         runtime_pin=spec.runtime_pin,
@@ -209,6 +204,15 @@ def prepare_accessibility_review(
     )
     _require_published_review_identity(spec.review_directory, identity)
     return identity
+
+
+@contextmanager
+def _review_diagnostics() -> Iterator[WebShellDiagnosticSession]:
+    with tempfile.TemporaryDirectory(prefix="branespace-accessibility-preparation-") as raw:
+        directory = Path(raw).resolve()
+        os.chmod(directory, 0o700)
+        with closing(WebShellDiagnosticSession.open_new(directory)) as diagnostics:
+            yield diagnostics
 
 
 def _capture_release_inputs(

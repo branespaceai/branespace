@@ -17,6 +17,7 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     ROW_IDS,
     WebShellAcceptanceError,
     publish_web_shell_acceptance_result,
+    source_pins_from_lock,
     validate_web_shell_acceptance_result_bytes,
     web_shell_details,
 )
@@ -89,6 +90,16 @@ class WebShellAcceptanceResultContractTests(unittest.TestCase):
         self.assertEqual(tuple(details["rows"]), tuple(sorted(ROW_IDS)))
         self.assertNotIn("path", canonical_json_bytes(details).decode("utf-8"))
 
+        for role, pin in value["source_pins"].items():
+            if role != "core":
+                pin["source_subpath"] = pin["repository_id"]
+                pin["repository_id"] = "branespace_plugins"
+        locked = source_pins_from_lock(value)
+        self.assertEqual(locked, value["source_pins"])
+        self.assertEqual(
+            web_shell_details(value, raw=canonical_json_bytes(value))["source_pins"], locked
+        )
+
     def test_result_rejects_noncanonical_unknown_skipped_and_build_drift(self) -> None:
         value = _result_fixture()
         mutations = []
@@ -107,6 +118,15 @@ class WebShellAcceptanceResultContractTests(unittest.TestCase):
         disclosed = copy.deepcopy(value)
         disclosed["source_pins"]["core"]["repository_path"] = "/private/source"
         mutations.append(canonical_json_bytes(disclosed))
+        for project in (None, "provider.openai", "/private/source/memory", "../memory"):
+            invalid = copy.deepcopy(value)
+            pin = invalid["source_pins"]["memory"]
+            pin["repository_id"] = "branespace_plugins"
+            if project is not None:
+                pin["source_subpath"] = project
+            mutations.append(canonical_json_bytes(invalid))
+            with self.subTest(project=project), self.assertRaises(WebShellAcceptanceError):
+                source_pins_from_lock(invalid)
         session_drift = copy.deepcopy(value)
         session_drift["host"]["safari"]["session_count"] = 3
         mutations.append(canonical_json_bytes(session_drift))

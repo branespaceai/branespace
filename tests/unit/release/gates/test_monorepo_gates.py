@@ -136,29 +136,22 @@ class MonorepoGateTests(unittest.TestCase):
                 )
             verify.assert_called_once_with(mono, commit, "direct gate repository")
             projects = {role: roles.for_working_role(role) for role in names}
+            pins = web_shell_acceptance.source_pins_from_lock(fixture.snapshot.lock)
+            self.assertEqual(pins, fixture.snapshot.lock["source_pins"])
             with patch.object(
                 repository_inputs,
                 "verify_exact_pinned_worktree",
                 wraps=verify_exact_pinned_worktree,
             ) as verify:
-                web_shell_acceptance._require_repositories(
-                    projects,
-                    fixture.snapshot.lock["source_pins"],
-                )
+                web_shell_acceptance._require_repositories(projects, pins)
             self.assertEqual(verify.call_count, 1)
-            web_shell_accessibility_preparation._require_repositories(
-                projects, fixture.snapshot.lock["source_pins"]
-            )
+            web_shell_accessibility_preparation._require_repositories(projects, pins)
             swapped = dict(projects, memory=projects["openai_provider"])
             with self.assertRaises(web_shell_acceptance.WebShellAcceptanceError):
-                web_shell_accessibility_preparation._require_repositories(
-                    swapped, fixture.snapshot.lock["source_pins"]
-                )
+                web_shell_accessibility_preparation._require_repositories(swapped, pins)
             (mono / "memory/README.md").write_text("dirty sibling\n")
             with self.assertRaises(web_shell_acceptance.WebShellAcceptanceError):
-                web_shell_accessibility_preparation._require_repositories(
-                    projects, fixture.snapshot.lock["source_pins"]
-                )
+                web_shell_accessibility_preparation._require_repositories(projects, pins)
             with self.assertRaises(ReleaseValidationError):
                 coordinates.require_repositories_current(
                     roles,

@@ -27,6 +27,7 @@ from tools.web_shell.accessibility.web_shell_accessibility_preparation import (
     REDUCED_EVIDENCE_FILENAME,
     AccessibilityPreparationIdentity,
     AccessibilityReviewPreparationSpec,
+    _review_diagnostics,
     prepare_accessibility_review,
     prepare_accessibility_review_inputs,
 )
@@ -63,6 +64,17 @@ class AccessibilityPreparationTests(unittest.TestCase):
                     _validate_host=False,
                 )
             safari.assert_not_called()
+
+    def test_preparer_owns_an_empty_private_diagnostic_directory_for_each_review(self) -> None:
+        with _review_diagnostics() as first:
+            self.assertEqual(first.root.stat().st_mode & 0o777, 0o700)
+            self.assertTrue((first.root / "00-run-started.json").is_file())
+            with _review_diagnostics() as second:
+                self.assertNotEqual(first.root, second.root)
+                second.require_current()
+            self.assertFalse(second.root.exists())
+            first.require_current()
+        self.assertFalse(first.root.exists())
 
     def test_release_cli_returns_only_content_free_digests(self) -> None:
         from tools.core_release import release
