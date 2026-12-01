@@ -34,6 +34,7 @@ class ReleaseToolCliTests(unittest.TestCase):
                 "install-server",
                 "create-lock",
                 "run-gate",
+                "run-independent-gates",
                 "web-shell-prepare-candidate",
                 "web-shell-prepare-accessibility-review",
                 "web-shell-acceptance",
