@@ -270,7 +270,7 @@ class AgenticUi:
                 for item in self.driver.find_css_all(f"{rows} .agentic-authority-grant-row__label")
             ]
             states = [
-                self.driver.element_text(item).strip()
+                self.driver.element_text(item).strip().casefold()
                 for item in self.driver.find_css_all(f"{rows} .agentic-authority-grant-row__state")
             ]
             if not (

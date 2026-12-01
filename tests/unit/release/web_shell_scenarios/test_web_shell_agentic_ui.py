@@ -95,7 +95,7 @@ class AgenticUiTests(unittest.TestCase):
         driver.attributes[(manage, "aria-controls")] = "selected-dialog"
         driver.attributes[(modal, "id")] = "selected-dialog"
         driver.text.update({label: label.name for label in labels})
-        driver.text.update({state: "active" for state in states})
+        driver.text.update({state: "Active" for state in states})
 
         def visit(item: _Element) -> None:
             if item == manage:
@@ -109,7 +109,7 @@ class AgenticUiTests(unittest.TestCase):
         with patch.object(driver, "click", create=True, side_effect=visit) as click:
             ui.wait_authority_active()
             self.assertEqual([call.args[0] for call in click.call_args_list], [manage, close])
-            driver.text[states[-1]] = "revoked"
+            driver.text[states[-1]] = "Revoked"
             with self.assertRaisesRegex(WebShellAcceptanceError, "all its grants active"):
                 ui.wait_authority_active()
             self.assertNotIn(dialog, driver.elements)
