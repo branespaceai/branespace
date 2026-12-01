@@ -282,10 +282,11 @@ class SelectedExternalRelevanceContract:
     def test_external_credentials_do_not_reselect_database_after_runtime_mount(self):
         self.prepare_relevance()
         with patch(
-            "branespace.app.services.governance.connections.lifecycle.storage.select_core_storage",
+            "branespace.app.runtime.storage.selection.select_core_storage",
             side_effect=AssertionError("captured storage must not be reselected"),
-        ):
+        ) as select_storage:
             response = self.query()
+        select_storage.assert_not_called()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn(self.target, response.text)
 

@@ -328,18 +328,22 @@ class _NativeAcknowledgementFault:
         return getattr(self.connection, name)
 
     def execute(self, query, *args, **kwargs):
-        statement = str(query).strip().upper()
         result = self.connection.execute(query, *args, **kwargs)
+        statement = str(query).strip().upper()
+        self.after_boundary(statement)
+        if statement.startswith("INSERT INTO EVENTS"):
+            self.after_event_write()
+        return result
+
+    def after_boundary(self, statement):
         if statement in {"COMMIT", "ROLLBACK"}:
             self.boundaries.append(statement)
-        if (
-            self.mode == "commit"
-            and statement == "COMMIT"
-            or self.mode == "rollback"
-            and (statement.startswith("INSERT INTO EVENTS") or statement == "ROLLBACK")
-        ):
+        if statement == self.mode.upper():
             raise self.error_type("synthetic-private-native-permission-detail")
-        return result
+
+    def after_event_write(self):
+        if self.mode == "rollback":
+            raise self.error_type("synthetic-private-native-permission-detail")
 
 
 class _SelectedPermissionApplicationContract:
@@ -542,26 +546,31 @@ class _SelectedPermissionApplicationContract:
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
         class Unavailable:
-            calls = 0
+            def __init__(self):
+                self.readonly_calls = []
 
             def __bool__(self):
                 return False
 
             @contextmanager
             def session(self, *, readonly=False):
-                self.calls += 1
+                self.readonly_calls.append(readonly)
                 raise ConversationStorageError("synthetic-private-provider-detail")
                 yield
 
+            def phase_session(self, *, readonly, expected_history):
+                return self.session(readonly=readonly)
+
         unavailable = Unavailable()
         with patch(
-            "branespace.app.services.governance.permissions.storage.select_core_storage",
+            "branespace.app.runtime.storage.selection.select_core_storage",
             side_effect=AssertionError("explicit provider must not select a fallback"),
-        ):
+        ) as select_storage:
             with self.assertRaises(PermissionGrantCommandError) as failure:
                 grant_permission(**self.arguments(storage_provider=unavailable))
             listed = list_permission_grants(home=self.home, storage_provider=unavailable)
-        self.assertEqual(unavailable.calls, 2)
+        select_storage.assert_not_called()
+        self.assertEqual(unavailable.readonly_calls, [False, True])
         self.assertEqual(str(failure.exception), "Permission persistence is unavailable.")
         self.assertEqual(listed.database_error, "Permission persistence is unavailable.")
         self.assertEqual(self.grants().returned_count, 0)
@@ -574,12 +583,9 @@ class _SelectedPermissionApplicationContract:
         class Faulty:
             @contextmanager
             def session(self, *, readonly=False):
-                with owner.provider.session(readonly=readonly) as admitted:
-                    proxy = _NativeAcknowledgementFault(
-                        admitted._connection, mode, owner.native_error
-                    )
-                    owner.fault_connections.append(proxy)
-                    yield owner.rebind_session(proxy)
+                with owner.fault_session(mode, readonly) as (session, fault):
+                    owner.fault_connections.append(fault)
+                    yield session
 
         return Faulty()
 
@@ -620,17 +626,34 @@ class SelectedSQLitePermissionApplicationTests(
         self.addCleanup(directory.cleanup)
         self.home = initialized_home(Path(directory.name))
         self.selected = select_core_storage(self.home)
+        self.addCleanup(self.selected.close)
         self.provider = self.selected.conversation_storage()
         self.fault_connections = []
 
-    def rebind_session(self, connection):
-        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
-            SQLiteConversationSession,
-        )
+    @contextmanager
+    def fault_session(self, mode, readonly):
+        with self.provider.session(readonly=readonly) as session:
+            fault = _NativeAcknowledgementFault(session._connection, mode, self.native_error)
+            execute = session.transactions._execute_owned_transaction
+            append = session.events.append
 
-        return SQLiteConversationSession(
-            connection, self.provider.expected_identity, self.provider.expected_revision
-        )
+            def execute_boundary(statement):
+                result = execute(statement)
+                fault.after_boundary(statement)
+                return result
+
+            def append_event(**fields):
+                event = append(**fields)
+                fault.after_event_write()
+                return event
+
+            # Keep the admitted physical participant throughout. Lose only the
+            # acknowledgement after the actual native boundary or event write.
+            with (
+                patch.object(session.transactions, "_execute_owned_transaction", execute_boundary),
+                patch.object(session.events, "append", append_event),
+            ):
+                yield session, fault
 
     def assert_storage_location(self):
         self.assertEqual(self.provider.path, database_path(self.home))
@@ -686,16 +709,22 @@ class SelectedPostgreSQLPermissionApplicationTests(
         self.assertEqual(history.identity, self.identity)
         self.provider = replace(self.provider, expected_history=history)
 
-    def rebind_session(self, connection):
+    @contextmanager
+    def fault_session(self, mode, readonly):
         from branespace.data_layer.postgresql.agents.composition.session import (
             PostgreSQLConversationSession,
         )
 
-        return PostgreSQLConversationSession(
-            connection,
-            self.identity.store_id,
-            expected_history=self.provider.expected_history,
-        )
+        with self.provider.session(readonly=readonly) as admitted:
+            fault = _NativeAcknowledgementFault(admitted._connection, mode, self.native_error)
+            yield (
+                PostgreSQLConversationSession(
+                    fault,
+                    self.identity.store_id,
+                    expected_history=self.provider.expected_history,
+                ),
+                fault,
+            )
 
     def assert_storage_location(self):
         self.assertFalse(database_path(self.home).exists())

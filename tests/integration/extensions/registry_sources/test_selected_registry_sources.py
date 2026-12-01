@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -52,11 +53,8 @@ destination = PostgreSQLDestination(
     local_tcp=True,
 )
 provider = PostgreSQLPluginConfigurationProofProvider(destination, store_id)
-selected = SimpleNamespace(plugin_configuration_storage=lambda: provider)
-with patch('branespace.app.runtime.storage.selection.select_core_storage', return_value=selected), patch(
-    'branespace.app.services.extensions.management.persistence.storage.select_core_storage',
-    return_value=selected,
-):
+selected = SimpleNamespace(plugin_configuration_storage=lambda: provider, close=lambda: None)
+with patch('branespace.app.cli.main.select_core_storage', return_value=selected):
     raise SystemExit(main(['plugin-registries', 'inspect', source_id, '--home', home]))
 """
 
@@ -114,7 +112,8 @@ class RegistryWorkflow:
     def prepare_workflow(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "personal"
         initialize_selected_core(self.home)
-        self.local_storage = select_core_storage(self.home).plugin_configuration_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        self.local_storage = selected.plugin_configuration_storage()
         self.registry = self.enterContext(LoopbackRegistry())
         self.token = secrets.token_urlsafe(32)
         self.headers = {"Authorization": "Bearer " + self.token}
@@ -358,16 +357,15 @@ class PostgreSQLSelectedRegistrySourceTests(
         self.storage = PostgreSQLPluginConfigurationProofProvider(
             self.runtime, self.identity.store_id
         )
-        selection = SimpleNamespace(plugin_configuration_storage=lambda: self.storage)
+        selection = SimpleNamespace(
+            plugin_configuration_storage=lambda: self.storage, close=lambda: None
+        )
         self.enterContext(
-            patch(
-                "branespace.app.runtime.storage.selection.select_core_storage",
-                return_value=selection,
-            )
+            patch("branespace.app.cli.main.select_core_storage", return_value=selection)
         )
         self.enterContext(
             patch(
-                "branespace.app.services.extensions.management.persistence.storage.select_core_storage",
-                return_value=selection,
+                "branespace.app.runtime.storage.selection.select_core_storage",
+                return_value=nullcontext(selection),
             )
         )
