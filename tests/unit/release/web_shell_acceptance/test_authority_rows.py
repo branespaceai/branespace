@@ -11,7 +11,6 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcc
 from tools.web_shell.runtime_harness import http
 from tools.web_shell.runtime_harness.http import (
     HttpObservation,
-    ReattachmentProof,
     ResponseSecretCustody,
     SecretText,
 )
@@ -65,12 +64,20 @@ class InitialAuthorityRowTests(unittest.TestCase):
 
     def test_bootstrap_order_rejects_reordered_or_replayed_requests(self) -> None:
         browser = _FakeBrowser()
-        browser.driver.execute_script.return_value = [
-            "/api/v1/shell/presenter-sessions",
-            "/api/v1/shell/authority-handoff",
+        expected = [
+            "handoff", "presenter", "registration-challenges", "registrations", "renewal-challenges", "renewals",
         ]
-        with self.assertRaisesRegex(WebShellAcceptanceError, "order was invalid"):
-            initial_authority._require_bootstrap_order(browser)
+        browser.driver.execute_script.return_value = expected
+        initial_authority._require_bootstrap_order(browser)
+        for observed in (
+            expected[:-1], ["presenter", "handoff", *expected[2:]], [*expected, "renewals"], [*expected, "unexpected"],
+        ):
+            browser.driver.execute_script.return_value = observed
+            with (
+                self.subTest(count=len(observed)),
+                self.assertRaisesRegex(WebShellAcceptanceError, "order was invalid"),
+            ):
+                initial_authority._require_bootstrap_order(browser)
 
     def test_rejection_body_must_not_reflect_handoff_or_bearer(self) -> None:
         response = HttpObservation(
@@ -129,18 +136,19 @@ class ReattachmentRowTests(unittest.TestCase):
                 return_value="sha256:" + "b" * 64,
             ),
             patch.object(reattachment, "safari_phase", return_value=nullcontext(browser)),
-            patch.object(reattachment, "_successful_rotation"),
-            patch.object(reattachment, "_proof_negatives", return_value=3),
+            patch.object(reattachment, "_ordinary_reload_and_key_loss"),
+            patch.object(reattachment, "_proof_negatives"),
             patch.object(reattachment, "_genuine_storage_unavailability"),
-            patch.object(reattachment, "_core_restart_requires_fresh_launch"),
+            patch.object(reattachment, "_same_home_restart"),
         ):
             evidence = reattachment.run(SimpleNamespace())
 
         observations = {item["observation_id"]: item["value"] for item in evidence["observations"]}
-        self.assertEqual(observations["reattachment.real_browser_negative_count"], 5)
+        self.assertTrue(observations["reattachment.consumed_challenge_rejected"])
+        self.assertTrue(observations["reattachment.binding_preserved_on_same_home_restart"])
         self.assertEqual(observations["reattachment.source_unit_negative_count"], 2)
         self.assertEqual(
-            observations["reattachment.webcrypto_unavailable_unit_sha256"],
+            observations["reattachment.legacy_webcrypto_unavailable_unit_sha256"],
             _DIGEST,
         )
         self.assertNotIn("webcrypto_unavailable", evidence["webdriver_sessions"][0])
@@ -177,50 +185,44 @@ class ReattachmentRowTests(unittest.TestCase):
         ):
             reattachment.run(SimpleNamespace())
 
-    def test_rotation_rejects_reused_selector_or_key(self) -> None:
+    def test_renewal_refuses_a_replaced_or_unobserved_binding(self) -> None:
         browser = _FakeBrowser()
-        browser.require_storage_postcondition = Mock(return_value=_storage())
+        browser.require_storage_postcondition = Mock(return_value=SimpleNamespace(binding_digest=_DIGEST))
+        launch = _FakeProduct().launch
         with (
-            patch.object(
-                reattachment,
-                "installed_web_shell",
-                return_value=nullcontext(_FakeProduct()),
-            ),
             patch.object(reattachment, "require_authority_state"),
             patch.object(reattachment, "require_scrubbed_url"),
-            patch.object(reattachment, "_require_reload_request_shape"),
-            self.assertRaisesRegex(WebShellAcceptanceError, "rotation was invalid"),
+            patch.object(reattachment, "require_requests") as requests,
         ):
-            reattachment._successful_rotation(SimpleNamespace(), browser)
+            reattachment._require_renewed(browser, launch, _DIGEST)
+            for before in (None, "sha256:" + "b" * 64):
+                with self.subTest(before=before is None), self.assertRaisesRegex(WebShellAcceptanceError, "changed"):
+                    reattachment._require_renewed(browser, launch, before)
+            requests.assert_called_with(browser, ("renewal-challenges", "renewals"))
+
+    def test_wrong_origin_rejection_requires_exact_credential_free_error(self) -> None:
+        body = {"schema": "shell.browser_binding.error.v2", "version": 2, "code": "origin_mismatch",
+                "message": "The trusted Shell origin is required.", "retryable": False}
+        headers = (("Cache-Control", "no-store"),)
+        reattachment._require_wrong_origin(HttpObservation(403, headers, json.dumps(body).encode()))
+        for extra in ({"message": "private-response-value"}, {"authority_token": "fixture"}, {"retryable": 0}):
+            with self.subTest(extra=next(iter(extra))), self.assertRaises(WebShellAcceptanceError):
+                reattachment._require_wrong_origin(
+                    HttpObservation(403, headers, json.dumps({**body, **extra}).encode())
+                )
+
+    def test_proof_refusal_is_required_before_emitting_the_row(self) -> None:
+        browser = _FakeBrowser()
+        browser.require_storage_postcondition = Mock()
+        browser.driver.execute_async_script.return_value = {"passed": True}
+        with (
+            patch.object(reattachment, "installed_web_shell", return_value=nullcontext(_FakeProduct())),
+            patch.object(reattachment, "_open_paired"), patch.object(reattachment, "request"),
+            patch.object(reattachment, "_require_wrong_origin"),
+            self.assertRaisesRegex(WebShellAcceptanceError, "proof refusal failed"),
+        ):
+            reattachment._proof_negatives(SimpleNamespace(), browser)
         self.assertEqual(browser.cleared, 1)
-
-    def test_proof_rejection_must_not_reflect_signed_material(self) -> None:
-        proof = _proof()
-        response = HttpObservation(
-            status=401,
-            headers=(("Cache-Control", "no-store"),),
-            body=b"hmac-sha256:" + b"b" * 64,
-        )
-        with self.assertRaisesRegex(WebShellAcceptanceError, "disclosed material"):
-            reattachment._require_proof_rejection(response, proof=proof)
-
-    def test_proof_replay_must_not_reflect_rotated_response_secret(self) -> None:
-        proof = _proof()
-        custody = ResponseSecretCustody.parse(
-            ("rotated-response-secret",),
-            label="test reattachment response",
-        )
-        response = HttpObservation(
-            status=401,
-            headers=(("Cache-Control", "no-store"),),
-            body=b'{"detail":"rotated-response-secret"}',
-        )
-        with self.assertRaisesRegex(WebShellAcceptanceError, "disclosed material"):
-            reattachment._require_proof_rejection(
-                response,
-                proof=proof,
-                response_secrets=custody,
-            )
 
 
 class StaticServerAndProxyRowTests(unittest.TestCase):
@@ -407,30 +409,6 @@ class _FakeProductContext(_FakeProduct):
     def __exit__(self, *_ignored: object) -> bool:
         self.closed = True
         return False
-
-
-def _storage() -> SimpleNamespace:
-    return SimpleNamespace(
-        id_digest=_DIGEST,
-        key_probe_digest=_DIGEST,
-        expiry_digest=_DIGEST,
-    )
-
-
-def _proof() -> ReattachmentProof:
-    return ReattachmentProof.parse(
-        {
-            "schema_id": "shell.session_reattachment_proof.v1",
-            "schema_version": 1,
-            "reattachment_id": "30000000-0000-4000-8000-000000000003",
-            "shell_origin": _ORIGIN,
-            "nonce": "A" * 43,
-            "issued_at": "2026-08-25T07:00:00Z",
-            "expires_at": "2026-08-25T07:00:30Z",
-            "mac": "hmac-sha256:" + "b" * 64,
-        },
-        expected_origin=_ORIGIN,
-    )
 
 
 def _base64url_key(fill: int) -> str:

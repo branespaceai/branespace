@@ -11,6 +11,7 @@ from tools.web_shell.acceptance.phase_contracts import (
     phase_evidence,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.runtime_harness.binding_requests import PAIRING_REQUESTS, require_requests
 from tools.web_shell.runtime_harness.browser import (
     BrowserPhase,
     require_authority_state,
@@ -32,16 +33,6 @@ from tools.web_shell.runtime_harness.runtime import (
 )
 
 _HANDOFF_EXPIRY_SECONDS = 301.0
-_BOOTSTRAP_PATHS_SCRIPT = "".join(
-    (
-        "return performance.getEntriesByType('resource').map(entry=>{",
-        "try{return new URL(entry.name).pathname;}catch{return '';}}).filter(path=>",
-        "path==='/api/v1/shell/authority-handoff'||",
-        "path==='/api/v1/shell/presenter-sessions'||",
-        "path==='/api/v1/shell/session-reattachments');",
-    )
-)
-
 
 def run(context: AcceptanceContext) -> Mapping[str, object]:
     shutdown_count = 0
@@ -193,14 +184,7 @@ def _visited_origin(
 
 
 def _require_bootstrap_order(browser: BrowserPhase) -> None:
-    value = browser.driver.execute_script(_BOOTSTRAP_PATHS_SCRIPT)
-    expected = [
-        "/api/v1/shell/authority-handoff",
-        "/api/v1/shell/presenter-sessions",
-        "/api/v1/shell/session-reattachments",
-    ]
-    if value != expected:
-        raise WebShellAcceptanceError("Safari bootstrap request order was invalid")
+    require_requests(browser, PAIRING_REQUESTS)
 
 
 def _require_rejection(

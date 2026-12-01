@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import re
+import secrets
 import socket
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell.runtime_harness.http import ReattachmentProof
 from tools.web_shell_browser_support.web_shell_browser import (
     SafariWebDriver,
     WebDriverProtocolError,
@@ -24,65 +25,21 @@ BROWSER_COMMAND_SECONDS = 8.0
 BROWSER_CLEANUP_SECONDS = 5.0
 UI_SETTLE_SECONDS = 15.0
 
-_AUTHORITY_SELECTOR = ".dogfood-summary .status-badge"
+_AUTHORITY_SELECTOR = "section[aria-labelledby=dogfood-title] .dogfood-summary .status-badge"
 _DIGEST_PREFIX = "sha256:"
 # The product workspace selects a durable session on its root route.
 _SESSION_QUERY = re.compile(
     r"session=[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
 
-_STORAGE_SCRIPT = "".join(
-    (
-        "const done=arguments[arguments.length-1];",
-        "(async()=>{",
-        "const hex=async value=>{const bytes=new TextEncoder().encode(value);",
-        "const digest=await crypto.subtle.digest('SHA-256',bytes);",
-        "return 'sha256:'+Array.from(new Uint8Array(digest),",
-        "item=>item.toString(16).padStart(2,'0')).join('');};",
-        "const databases=await indexedDB.databases();",
-        "const cacheNames=await caches.keys();",
-        "const registrations=await navigator.serviceWorker.getRegistrations();",
-        "const named=databases.filter(item=>item.name==='branespace.trusted-shell.v1');",
-        "let record=null;let storeCount=-1;",
-        "if(named.length===1&&named[0].version===1){",
-        "record=await new Promise((resolve,reject)=>{",
-        "const request=indexedDB.open('branespace.trusted-shell.v1',1);",
-        "request.onerror=()=>reject(new Error('open'));",
-        "request.onsuccess=()=>{const database=request.result;",
-        "storeCount=database.objectStoreNames.length;",
-        "if(!database.objectStoreNames.contains('session-reattachment')){",
-        "database.close();resolve(null);return;}",
-        "const transaction=database.transaction('session-reattachment','readonly');",
-        "const get=transaction.objectStore('session-reattachment').get('active');",
-        "transaction.oncomplete=()=>{database.close();resolve(get.result??null);};",
-        "transaction.onabort=()=>reject(new Error('abort'));",
-        "get.onerror=()=>reject(new Error('get'));",
-        "};});}",
-        "let exact=false;let keyValid=false;let idDigest=null;",
-        "let issuedDigest=null;let expiryDigest=null;let keyProbeDigest=null;",
-        "if(record!==null&&typeof record==='object'){",
-        "exact=Object.keys(record).sort().join(',')===",
-        "'expiresAt,issuedAt,reattachmentId,reattachmentKey,shellOrigin,slot'",
-        "&&record.slot==='active'&&record.shellOrigin===location.origin;",
-        "const key=record.reattachmentKey;const algorithm=key?.algorithm;",
-        "keyValid=key?.type==='secret'&&key.extractable===false",
-        "&&key.usages?.length===1&&key.usages[0]==='sign'",
-        "&&algorithm?.name==='HMAC'&&algorithm?.hash?.name==='SHA-256';",
-        "if(exact&&keyValid){idDigest=await hex(record.reattachmentId);",
-        "issuedDigest=await hex(record.issuedAt);expiryDigest=await hex(record.expiresAt);",
-        "const signature=await crypto.subtle.sign('HMAC',key,",
-        "new TextEncoder().encode('branespace.acceptance.key-rotation.v1'));",
-        "keyProbeDigest='sha256:'+Array.from(new Uint8Array(signature),",
-        "item=>item.toString(16).padStart(2,'0')).join('');}}",
-        "return {databaseCount:databases.length,namedDatabaseCount:named.length,",
-        "namedDatabaseVersion:named[0]?.version??null,storeCount,recordPresent:record!==null,",
-        "recordExact:exact,keyValid,idDigest,issuedDigest,expiryDigest,keyProbeDigest,",
-        "localCount:localStorage.length,sessionCount:sessionStorage.length,",
-        "cookieEmpty:document.cookie==='',cacheCount:cacheNames.length,",
-        "serviceWorkerCount:registrations.length};",
-        "})().then(done,()=>done({failed:true}));",
+def webdriver_script(source: str) -> str:
+    """Encode these fixed, semicolon-delimited probe programs as single-line W3C text."""
+    return " ".join(
+        line.strip() for line in source.splitlines() if line.strip() and not line.lstrip().startswith("//")
     )
-)
+
+
+_STORAGE_SCRIPT = webdriver_script(Path(__file__).with_name("binding_observation.js").read_text(encoding="utf-8"))
 
 _PREFLIGHT_SCRIPT = "".join(
     (
@@ -110,58 +67,30 @@ _URL_CUSTODY_SCRIPT = "".join(
     )
 )
 
-_CLEAR_STORAGE_SCRIPT = "".join(
-    (
-        "const done=arguments[arguments.length-1];",
-        "(async()=>{localStorage.clear();sessionStorage.clear();",
-        "for(const name of await caches.keys()){await caches.delete(name);}",
-        "for(const registration of await navigator.serviceWorker.getRegistrations()){",
-        "await registration.unregister();}",
-        "await new Promise((resolve,reject)=>{",
-        "const request=indexedDB.deleteDatabase('branespace.trusted-shell.v1');",
-        "request.onsuccess=()=>resolve(null);request.onerror=()=>reject(new Error('delete'));",
-        "request.onblocked=()=>reject(new Error('blocked'));});",
-        "return true;})().then(done,()=>done(false));",
-    )
-)
-
-_SIGN_REATTACHMENT_PROOF_SCRIPT = "".join(
-    (
-        "const done=arguments[arguments.length-1];",
-        "(async()=>{const record=await new Promise((resolve,reject)=>{",
-        "const request=indexedDB.open('branespace.trusted-shell.v1',1);",
-        "request.onerror=()=>reject(new Error('open'));",
-        "request.onsuccess=()=>{const database=request.result;",
-        "if(!database.objectStoreNames.contains('session-reattachment')){",
-        "database.close();reject(new Error('store'));return;}",
-        "const transaction=database.transaction('session-reattachment','readonly');",
-        "const get=transaction.objectStore('session-reattachment').get('active');",
-        "transaction.oncomplete=()=>{database.close();resolve(get.result??null);};",
-        "transaction.onabort=()=>reject(new Error('abort'));",
-        "get.onerror=()=>reject(new Error('get'));};});",
-        "if(record===null||record.shellOrigin!==location.origin){throw new Error('record');}",
-        "const bytes=crypto.getRandomValues(new Uint8Array(32));let binary='';",
-        "for(const byte of bytes){binary+=String.fromCharCode(byte);}bytes.fill(0);",
-        "const nonce=btoa(binary).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');",
-        "const issuedEpoch=Math.floor(Date.now()/1000)*1000;",
-        "const timestamp=value=>new Date(value).toISOString().replace('.000Z','Z');",
-        "const unsigned={schema_id:'shell.session_reattachment_proof.v1',schema_version:1,",
-        "reattachment_id:record.reattachmentId,shell_origin:location.origin,nonce,",
-        "issued_at:timestamp(issuedEpoch),expires_at:timestamp(issuedEpoch+30000)};",
-        "const ordered={};for(const key of Object.keys(unsigned).sort()){ordered[key]=unsigned[key];}",
-        "const signature=await crypto.subtle.sign('HMAC',record.reattachmentKey,",
-        "new TextEncoder().encode(JSON.stringify(ordered)));",
-        "const mac='hmac-sha256:'+Array.from(new Uint8Array(signature),",
-        "item=>item.toString(16).padStart(2,'0')).join('');",
-        "return {...unsigned,mac};})().then(done,()=>done({failed:true}));",
-    )
-)
+_CLEAR_STORAGE_SCRIPT = webdriver_script("""
+const done = arguments[arguments.length - 1];
+(async () => {
+    const databases = await indexedDB.databases();
+    const binding = "branespace-shell-browser-bindings-v2";
+    if (databases.length > 1 || databases.some(db => db.name !== binding) ||
+        localStorage.length || sessionStorage.length || document.cookie !== "" ||
+        (await caches.keys()).length || (await navigator.serviceWorker.getRegistrations()).length) return false;
+    if (databases.length) {
+        await new Promise((resolve, reject) => {
+            const request = indexedDB.deleteDatabase(binding);
+            request.onsuccess = resolve;
+            request.onerror = request.onblocked = () => reject(new Error("delete"));
+        });
+    }
+    return true;
+})().then(done, () => done(false));
+""")
 
 _MAKE_STORAGE_UNAVAILABLE_SCRIPT = "".join(
     (
         "const done=arguments[arguments.length-1];",
         "(async()=>{await new Promise((resolve,reject)=>{",
-        "const request=indexedDB.open('branespace.trusted-shell.v1',2);",
+        "const request=indexedDB.open('branespace-shell-browser-bindings-v2',3);",
         "request.onupgradeneeded=()=>{};",
         "request.onsuccess=()=>{const database=request.result;",
         "const version=database.version;const stores=database.objectStoreNames.length;",
@@ -173,52 +102,49 @@ _MAKE_STORAGE_UNAVAILABLE_SCRIPT = "".join(
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class StorageObservation:
     database_count: int
     named_database_count: int
     named_database_version: int | None
     store_count: int
-    record_present: bool
+    stores_exact: bool
+    active_count: int
+    pending_count: int
+    hold_count: int
     record_exact: bool
     key_valid: bool
-    id_digest: str | None
-    issued_digest: str | None
-    expiry_digest: str | None
-    key_probe_digest: str | None
+    binding_digest: str | None
     local_count: int
     session_count: int
     cookie_empty: bool
     cache_count: int
     service_worker_count: int
 
-    def require_only_allowed_reattachment(self, *, record_required: bool) -> None:
-        common = (
-            self.database_count == 1
-            and self.named_database_count == 1
-            and self.named_database_version == 1
-            and self.store_count == 1
-            and self.local_count == 0
-            and self.session_count == 0
+    def ancillary_storage_empty(self) -> bool:
+        return (
+            self.local_count == self.session_count == self.cache_count == self.service_worker_count == 0
             and self.cookie_empty
-            and self.cache_count == 0
-            and self.service_worker_count == 0
+        )
+
+    def require_only_allowed_binding(self, *, record_required: bool) -> None:
+        structure = (
+            self.database_count == self.named_database_count == 1
+            and self.named_database_version == 2
+            and self.store_count == 3
+            and self.stores_exact
+            and self.pending_count == self.hold_count == 0
+            and self.active_count == int(record_required)
+            and self.ancillary_storage_empty()
         )
         record = (
-            self.record_present
-            and self.record_exact
+            self.record_exact
             and self.key_valid
-            and all(
-                _valid_digest(value)
-                for value in (
-                    self.id_digest,
-                    self.issued_digest,
-                    self.expiry_digest,
-                    self.key_probe_digest,
-                )
-            )
+            and _valid_digest(self.binding_digest)
+            if record_required
+            else not self.record_exact and not self.key_valid and self.binding_digest is None
         )
-        if not common or record != record_required:
+        if not structure or not record:
             raise WebShellAcceptanceError("Safari origin storage custody failed")
 
 
@@ -229,6 +155,7 @@ class BrowserPhase:
     reduced_motion: bool
     _preflight_empty: bool = False
     _postcondition_empty: bool = False
+    _binding_comparison_salt: str = field(default_factory=lambda: secrets.token_hex(32), repr=False)
 
     def __repr__(self) -> str:
         return "BrowserPhase(driver=<private>, session=<digest>)"
@@ -257,6 +184,7 @@ class BrowserPhase:
     def storage(self) -> StorageObservation:
         value = self.driver.execute_async_script(
             _STORAGE_SCRIPT,
+            arguments=(self._binding_comparison_salt,),
             timeout_seconds=BROWSER_COMMAND_SECONDS,
         )
         observed = _mapping(value, label="Safari origin storage")
@@ -265,13 +193,13 @@ class BrowserPhase:
             "namedDatabaseCount",
             "namedDatabaseVersion",
             "storeCount",
-            "recordPresent",
+            "storesExact",
+            "activeCount",
+            "pendingCount",
+            "holdCount",
             "recordExact",
             "keyValid",
-            "idDigest",
-            "issuedDigest",
-            "expiryDigest",
-            "keyProbeDigest",
+            "bindingDigest",
             "localCount",
             "sessionCount",
             "cookieEmpty",
@@ -285,13 +213,13 @@ class BrowserPhase:
             named_database_count=_integer(observed["namedDatabaseCount"]),
             named_database_version=_optional_integer(observed["namedDatabaseVersion"]),
             store_count=_integer(observed["storeCount"], minimum=-1),
-            record_present=_boolean(observed["recordPresent"]),
+            stores_exact=_boolean(observed["storesExact"]),
+            active_count=_integer(observed["activeCount"], minimum=-1),
+            pending_count=_integer(observed["pendingCount"], minimum=-1),
+            hold_count=_integer(observed["holdCount"], minimum=-1),
             record_exact=_boolean(observed["recordExact"]),
             key_valid=_boolean(observed["keyValid"]),
-            id_digest=_optional_digest(observed["idDigest"]),
-            issued_digest=_optional_digest(observed["issuedDigest"]),
-            expiry_digest=_optional_digest(observed["expiryDigest"]),
-            key_probe_digest=_optional_digest(observed["keyProbeDigest"]),
+            binding_digest=_optional_digest(observed["bindingDigest"]),
             local_count=_integer(observed["localCount"]),
             session_count=_integer(observed["sessionCount"]),
             cookie_empty=_boolean(observed["cookieEmpty"]),
@@ -301,15 +229,8 @@ class BrowserPhase:
 
     def require_storage_postcondition(self, *, record_required: bool) -> StorageObservation:
         observed = self.storage()
-        observed.require_only_allowed_reattachment(record_required=record_required)
+        observed.require_only_allowed_binding(record_required=record_required)
         return observed
-
-    def sign_reattachment_proof(self, *, expected_origin: str) -> ReattachmentProof:
-        value = self.driver.execute_async_script(
-            _SIGN_REATTACHMENT_PROOF_SCRIPT,
-            timeout_seconds=BROWSER_COMMAND_SECONDS,
-        )
-        return ReattachmentProof.parse(value, expected_origin=expected_origin)
 
     def make_storage_genuinely_unavailable(self) -> None:
         created = self.driver.execute_async_script(
@@ -325,14 +246,14 @@ class BrowserPhase:
         if (
             observed.database_count != 1
             or observed.named_database_count != 1
-            or observed.named_database_version != 2
+            or observed.named_database_version != 3
             or observed.store_count != -1
-            or observed.record_present
-            or observed.local_count != 0
-            or observed.session_count != 0
-            or not observed.cookie_empty
-            or observed.cache_count != 0
-            or observed.service_worker_count != 0
+            or observed.stores_exact
+            or (observed.active_count, observed.pending_count, observed.hold_count) != (-1, -1, -1)
+            or observed.record_exact
+            or observed.key_valid
+            or observed.binding_digest is not None
+            or not observed.ancillary_storage_empty()
         ):
             raise WebShellAcceptanceError("Safari storage did not become genuinely unavailable")
 
@@ -412,8 +333,9 @@ def require_authority_state(browser: BrowserPhase, *, ready: bool) -> None:
     deadline = time.monotonic() + UI_SETTLE_SECONDS
     while True:
         try:
-            element = browser.driver.find_css(_AUTHORITY_SELECTOR)
-            if browser.driver.element_text(element) == expected:
+            badge = "pass" if ready else "warn"
+            element = browser.driver.find_css(f"{_AUTHORITY_SELECTOR}.status-badge--{badge}")
+            if browser.driver.element_property(element, "textContent") == expected:
                 return
         except WebDriverProtocolError as exc:
             if exc.error_code != "no such element":

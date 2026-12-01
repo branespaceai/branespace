@@ -8,13 +8,15 @@ import sys
 import tempfile
 import unittest
 from contextlib import nullcontext, suppress
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import phase_evidence
-from tools.web_shell.runtime_harness import browser, http, source_conformance
+from tools.web_shell.runtime_harness import binding_requests, browser, http, source_conformance
+from tools.web_shell_browser_support.protocol import _validate_bounded_text
 
 _DIGEST = "sha256:" + "a" * 64
 _ORIGIN = "http://127.0.0.1:8766"
@@ -29,6 +31,12 @@ class StorageObservationTests(unittest.TestCase):
         )
         phase.preflight_origin(_ORIGIN)
         phase.clear_origin_storage()
+        refusal = Path(browser.__file__).with_name("binding_refusal.js").read_text(encoding="utf-8")
+        for script in (
+            browser._STORAGE_SCRIPT, browser._CLEAR_STORAGE_SCRIPT,
+            binding_requests._REQUESTS_SCRIPT, browser.webdriver_script(refusal),
+        ):
+            self.assertEqual(_validate_bounded_text(script, label="script"), script)
         self.assertTrue(phase.evidence()["origin_storage_postcondition_empty"])
 
         phase.preflight_origin("http://127.0.0.1:8767")
@@ -53,13 +61,21 @@ class StorageObservationTests(unittest.TestCase):
     def test_allowed_record_rejects_extra_origin_state(self) -> None:
         observed = _storage(True, local_count=1)
         with self.assertRaisesRegex(WebShellAcceptanceError, "custody failed"):
-            observed.require_only_allowed_reattachment(record_required=True)
+            observed.require_only_allowed_binding(record_required=True)
 
     def test_empty_store_is_allowed_only_when_no_record_is_required(self) -> None:
         observed = _storage(False)
-        observed.require_only_allowed_reattachment(record_required=False)
+        observed.require_only_allowed_binding(record_required=False)
         with self.assertRaises(WebShellAcceptanceError):
-            observed.require_only_allowed_reattachment(record_required=True)
+            observed.require_only_allowed_binding(record_required=True)
+
+        for change in (
+            {"active_count": 1}, {"record_exact": True}, {"key_valid": True},
+            {"binding_digest": _DIGEST}, {"pending_count": 1}, {"hold_count": 1},
+            {"database_count": 2}, {"stores_exact": False}, {"named_database_version": 1},
+        ):
+            with self.subTest(field=next(iter(change))), self.assertRaises(WebShellAcceptanceError):
+                replace(observed, **change).require_only_allowed_binding(record_required=False)
 
     def test_storage_unavailable_requires_a_real_higher_version_database(self) -> None:
         phase = browser.BrowserPhase(
@@ -67,23 +83,9 @@ class StorageObservationTests(unittest.TestCase):
             session_id_sha256=_DIGEST,
             reduced_motion=False,
         )
-        unavailable = browser.StorageObservation(
-            database_count=1,
-            named_database_count=1,
-            named_database_version=2,
-            store_count=-1,
-            record_present=False,
-            record_exact=False,
-            key_valid=False,
-            id_digest=None,
-            issued_digest=None,
-            expiry_digest=None,
-            key_probe_digest=None,
-            local_count=0,
-            session_count=0,
-            cookie_empty=True,
-            cache_count=0,
-            service_worker_count=0,
+        unavailable = replace(
+            _storage(False), named_database_version=3, store_count=-1, stores_exact=False,
+            active_count=-1, pending_count=-1, hold_count=-1,
         )
         with patch.object(browser.BrowserPhase, "storage", return_value=unavailable):
             phase.require_storage_genuinely_unavailable()
@@ -590,15 +592,15 @@ def _storage(record: bool, *, local_count: int = 0) -> browser.StorageObservatio
     return browser.StorageObservation(
         database_count=1,
         named_database_count=1,
-        named_database_version=1,
-        store_count=1,
-        record_present=record,
+        named_database_version=2,
+        store_count=3,
+        stores_exact=True,
+        active_count=int(record),
+        pending_count=0,
+        hold_count=0,
         record_exact=record,
         key_valid=record,
-        id_digest=_DIGEST if record else None,
-        issued_digest=_DIGEST if record else None,
-        expiry_digest=_DIGEST if record else None,
-        key_probe_digest=_DIGEST if record else None,
+        binding_digest=_DIGEST if record else None,
         local_count=local_count,
         session_count=0,
         cookie_empty=True,

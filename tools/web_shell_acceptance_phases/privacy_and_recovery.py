@@ -215,6 +215,7 @@ def _browser_probe(
             browser.driver.navigate(launch.plain_url(path="/developer"))
             require_authority_state(browser, ready=False)
             require_scrubbed_url(browser, origin=launch.origin)
+            browser.require_storage_postcondition(record_required=False)
             state_scan = _browser_state_scan(browser, markers, authority.raw())
             argv_scan = process_argument_scan(markers.needles())
             browser.require_storage_postcondition(record_required=False)
