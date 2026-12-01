@@ -51,31 +51,55 @@ def write(path, value):
         os.fsync(handle.fileno())
 
 
-def sqlite_readback(database):
+def sqlite_readback(database, marker):
     check(database.resolve(strict=True)==database and database.is_file() and database.stat().st_uid==os.getuid(),
           "unselected_personal_database")
+    selected = None
+    if marker.is_file():
+        check(marker.resolve(strict=True)==marker and marker.stat().st_uid==os.getuid() and marker.stat().st_size==64,
+              "unselected_conversation_marker")
+        selected = marker.read_text(encoding="ascii")
+        check(HEX.fullmatch(selected), "conversation_marker_invalid")
     with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True,timeout=8)) as connection:
         connection.execute("PRAGMA query_only=ON")
+        connection.execute("BEGIN")
         check(connection.execute("PRAGMA integrity_check").fetchone()==("ok",),"database_integrity_failed")
         typ="kernel.local_shell_browser_binding.registered.v1"
-        count=connection.execute("SELECT COUNT(*) FROM local_shell_browser_bindings b "
-            "JOIN events e ON e.id=b.registered_event_id WHERE b.lifecycle_state='active' AND e.event_type=?",(typ,)).fetchone()[0]
+        origins=connection.execute("SELECT b.shell_origin FROM local_shell_browser_bindings b "
+            "JOIN events e ON e.id=b.registered_event_id WHERE b.lifecycle_state='active' AND e.event_type=? LIMIT 2",(typ,)).fetchall()
         total=connection.execute("SELECT COUNT(*) FROM events WHERE event_type=?",(typ,)).fetchone()[0]
-        renamed=connection.execute("SELECT COUNT(*) FROM conversation_agent_sessions s JOIN events e ON e.id=s.latest_event_id "
-            "WHERE s.title_override=? AND e.event_type=? AND s.revision>0",
-            ("First Mac conversation","kernel.conversation.session.renamed")).fetchone()[0]
-    check((count,total,renamed)==(1,1,1),"binding_or_session_event_missing")
-    return {"ordinaryActiveBindings":count,"registrationEvents":total,"matchingRenamedConversations":renamed,"integrity":"ok"}
+        sessions=connection.execute("SELECT s.conversation_id FROM conversation_agent_sessions s "
+            "JOIN branes b ON b.id=s.conversation_id JOIN events e ON e.id=b.source_event_id "
+            "WHERE s.archived=0 AND s.revision>=1 AND b.brane_type='core.conversation' "
+            "AND e.source='kernel.branes' AND e.event_type='kernel.brane.created' "
+            "AND json_extract(e.payload_json,'$.brane_id')=b.id "
+            "AND json_extract(e.payload_json,'$.brane_type')=b.brane_type LIMIT 2").fetchall()
+        turns=connection.execute("SELECT COUNT(*) FROM conversation_agent_turns").fetchone()[0]
+        connection.rollback()
+    matches=sum(hashlib.sha256((origin+"|"+sid).encode("ascii")).hexdigest()==selected
+                for origin, in origins for sid, in sessions)
+    return {"ordinaryActiveBindings":len(origins),"registrationEvents":total,
+            "createdConversations":len(sessions),"selectedConversationMatches":matches,
+            "submittedTurns":turns,"integrity":"ok"}
 
 
 def stages(output):
-    allowed={"setup","review_local_sqlite","create_database","open_paired_workspace","close_optional_provider_wizard",
-             "confirm_finish_later","conversation_options","rename_conversation","save_conversation",
-             "stop_owned_workspace","confirm_stop_owned_workspace"}
-    return [word for word in output.decode("ascii","replace").splitlines() if word in
-            ({"first_run_"+kind+"_"+x for x in allowed for kind in ("attempt","pressed")} |
-            {"first_run_paired_conversation_visible","public_setup_and_paired_conversation_verified",
-             "first_run_stop_request_observed_at_modal","owned_workspace_stop_confirmed"})]
+    actions={"setup","review_local_sqlite","create_database","open_paired_workspace","close_optional_provider_wizard",
+             "confirm_finish_later","stop_owned_workspace","confirm_stop_owned_workspace"}
+    observed={"first_run_attempt_type_local_draft","first_run_paired_conversation_editable",
+              "first_run_typed_local_draft_verified","first_run_paired_conversation_visible",
+              "public_setup_and_paired_conversation_verified","first_run_stop_request_observed_at_modal",
+              "owned_workspace_stop_confirmed"}
+    words=output.decode("ascii","replace").splitlines()
+    return [word for word in words if word in observed or word in
+            {"first_run_"+phase+"_"+action for action in actions for phase in ("attempt","pressed")}]
+
+
+def shape(output):
+    categories={"workspace_document_seen","selected_conversation_route","composer_seen","composer_disabled_observed",
+                "send_control_seen","profile_choice_offered","conversation_reader_seen","conversation_composer_group_seen"}
+    return sorted({word.removeprefix("first_run_") for word in output.decode("ascii","replace").splitlines()
+                   if word in {"first_run_"+item for item in categories}})
 
 
 def mounted_volume(image):
@@ -130,7 +154,7 @@ def main():
     database=app_home/".branespace/data/branespace.sqlite3"
     empty=area/"unused-home"
     mark=area/"press.attempt"
-    result={"schema":"branespace.private_direct_installer_result.v1","selection":a.selection_sha256,
+    result={"schema":"branespace.private_direct_installer_conversation.v1","selection":a.selection_sha256,
             "image":s["image"],"distribution":s["distribution"],"core":s["core"],
             "hosted":True,"pressed_count":0,"state":"host_check","installed_running":False,
             "installed_cli_verified":False}
@@ -213,6 +237,11 @@ def main():
             result["state"]="direct_install_confirmed_first_run_started"
             startup=run([binary,"first-run",s["distribution"],mark],env=native_env,wait=760,tested=False)
             result["public_first_run_stages"]=stages(startup.stdout)
+            result["workspace_shape"]=shape(startup.stdout)
+            result["user_cli_setup_or_pairing"]=False
+            result["model_reply_measured"]=False
+            if database.is_file():
+                result["paired_conversation_sqlite"]=sqlite_readback(database,area/"selected-conversation.sha256")
             if startup.returncode!=0:
                 # Only a fixed program-defined category may enter the public pass/fail artifact.
                 closed=startup.stdout.decode("ascii","replace").splitlines()[-1:] or ["first_run_observer_stopped"]
@@ -220,9 +249,9 @@ def main():
                 raise ValueError("first_run_unverified")
             check(result["public_first_run_stages"][-1:] == ["public_setup_and_paired_conversation_verified"],
                   "first_run_verdict_missing")
-            result["paired_conversation_sqlite"]=sqlite_readback(database)
-            result["user_cli_setup_or_pairing"]=False
-            result["model_reply_measured"]=False
+            store=result.get("paired_conversation_sqlite")
+            check(store=={"ordinaryActiveBindings":1,"registrationEvents":1,"createdConversations":1,
+                          "selectedConversationMatches":1,"submittedTurns":0,"integrity":"ok"},"durable_conversation_unconfirmed")
             result["state"]="verified"
             return 0
         finally:

@@ -1,12 +1,13 @@
 import AppKit
 import ApplicationServices
+import CryptoKit
 import Darwin
 import Foundation
 
 // All browser interaction is restricted to public controls on the local
 // Branespace page that the installed application opened in the default browser.
 // Browser URLs and credential-bearing attributes are never emitted or forwarded.
-let rehearsalTitle = "First Mac conversation"
+let rehearsalDraft = "First Mac conversation"
 typealias NativeAX = AXUIElement
 
 func label(_ element: NativeAX, matches: (String) -> Bool) -> Bool {
@@ -79,7 +80,7 @@ func pressOnce(_ element:NativeAX,_ stage:String,_ folder:URL) {
     announced("pressed_"+stage)
 }
 
-func browserNodes(_ browserID:String,storage:Bool) -> [NativeAX] {
+func browserNodes(_ browserID:String,storage:Bool,selected: ((String)->Void)? = nil) -> [NativeAX] {
     // Safari W3C automation windows are unrelated. Use the actual default
     // browser's active document after the application's own normal handoff.
     let matches=NSRunningApplication.runningApplications(withBundleIdentifier:browserID).filter { !$0.isTerminated }
@@ -99,6 +100,21 @@ func browserNodes(_ browserID:String,storage:Bool) -> [NativeAX] {
           "^session=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",options:.regularExpression) != nil)
     }
     guard candidates.count==1,let area=candidates.first else {return []}
+    if !storage, let report=selected, let areaValue=readAttribute(area,kAXURLAttribute),
+       let areaURL=(areaValue as? URL) ?? ((areaValue as? String).flatMap{URL(string:$0)}),
+       let expectedPort=areaURL.port {
+        // A browser can update its selected document URL with replaceState.
+        // Match it only against the already validated active local document.
+        let documentValue=readAttribute(window,kAXDocumentAttribute)
+        let documentURL=(documentValue as? URL) ?? ((documentValue as? String).flatMap{URL(string:$0)})
+        for candidate in [areaURL,documentURL].compactMap({$0}) {
+            guard candidate.scheme=="http", candidate.host=="127.0.0.1",candidate.port==expectedPort,
+                  candidate.user==nil,candidate.password==nil,candidate.path=="/",candidate.fragment==nil,
+                  let query=candidate.query,query.range(of:"^session=[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",options:.regularExpression) != nil else {continue}
+            let input="http://127.0.0.1:"+String(expectedPort)+"|"+String(query.dropFirst("session=".count))
+            report(SHA256.hash(data:Data(input.utf8)).map{String(format:"%02x",$0)}.joined())
+        }
+    }
     return descendants(area)
 }
 
@@ -132,12 +148,56 @@ func firstRun(_ distribution:String,_ folder:URL) {
         return exactControl(nodes,titles:{$0=="Open Branespace"},roles:buttonRoles)
     }
     pressOnce(open,"open_paired_workspace",folder)
-    enum Arrival { case setup(NativeAX), conversation(NativeAX) }
-    func menu(_ nodes:[NativeAX]) -> NativeAX? {
-        exactControl(nodes,titles:{$0.hasPrefix("Session options for ")},roles:buttonRoles)
+    var selectedHash:String?
+    var observed=Set<String>()
+    func once(_ category:String) {
+        if observed.insert(category).inserted {announced(category)}
     }
+    func select(_ value:String) {
+        if let prior=selectedHash {
+            guard prior==value else {finish("first_run_selected_conversation_changed",78)}
+            return
+        }
+        let target=folder.appendingPathComponent("selected-conversation.sha256")
+        do {try Data(value.utf8).write(to:target,options:.withoutOverwriting)}
+        catch {finish("first_run_selected_conversation_not_recorded",78)}
+        selectedHash=value
+        once("selected_conversation_route")
+    }
+    func workspace()->[NativeAX] {
+        let nodes=browserNodes(browserID,storage:false,selected:select)
+        if !nodes.isEmpty {once("workspace_document_seen")}
+        return nodes
+    }
+    func goal(_ nodes:[NativeAX])->NativeAX? {
+        let fields=nodes.filter { element in
+            guard let role=readAttribute(element,kAXRoleAttribute) as? String,
+                  [kAXTextAreaRole,kAXTextFieldRole].contains(role),
+                  readAttribute(element,kAXHiddenAttribute) as? Bool != true else {return false}
+            if label(element,matches:{$0=="Goal"}) {return true}
+            if readAttribute(element,kAXPlaceholderValueAttribute) as? String=="Ask the agent, paste files or images, or enter a command…" {return true}
+            if let linked=readAttribute(element,kAXTitleUIElementAttribute),
+               CFGetTypeID(linked)==AXUIElementGetTypeID() {
+                return label(linked as! NativeAX,matches:{$0=="Goal"})
+            }
+            return false
+        }
+        return fields.count==1 ? fields.first:nil
+    }
+    func witness(_ nodes:[NativeAX]) {
+        if let field=goal(nodes) {
+            once("composer_seen")
+            if readAttribute(field,kAXEnabledAttribute) as? Bool==false {once("composer_disabled_observed")}
+        }
+        if has(nodes,"Send message") {once("send_control_seen")}
+        if has(nodes,"Choose a run profile") {once("profile_choice_offered")}
+        if has(nodes,"Agentic conversation") {once("conversation_reader_seen")}
+        if has(nodes,"Compose a message") {once("conversation_composer_group_seen")}
+    }
+    enum Arrival {case setup(NativeAX), conversation}
     let arrival:Arrival=waitFor(180,"normal_paired_workspace") {
-        let nodes=browserNodes(browserID,storage:false)
+        let nodes=workspace()
+        witness(nodes)
         let dialogs=nodes.filter { e in
             let role=readAttribute(e,kAXSubroleAttribute) as? String ?? ""
             return (role.localizedCaseInsensitiveContains("dialog") || readAttribute(e,kAXRoleAttribute) as? String==kAXGroupRole)
@@ -145,59 +205,52 @@ func firstRun(_ distribution:String,_ folder:URL) {
         }
         if dialogs.count==1,let wizard=dialogs.first,
            let close=exactControl(descendants(wizard),titles:{$0=="Close"},roles:buttonRoles) {return .setup(close)}
-        if let value=menu(nodes) {return .conversation(value)}
-        return nil
+        return dialogs.isEmpty && selectedHash != nil && goal(nodes) != nil ? .conversation:nil
     }
-    let options:NativeAX
-    switch arrival {
-    case .setup(let close):
+    if case .setup(let close)=arrival {
         pressOnce(close,"close_optional_provider_wizard",folder)
         let confirm:NativeAX=waitFor(30,"finish_later_confirmation") {
-            let nodes=browserNodes(browserID,storage:false)
+            let nodes=workspace()
             guard has(nodes,"Close setup?") else {return nil}
             return exactControl(nodes,titles:{$0=="Close setup"},roles:buttonRoles)
         }
         pressOnce(confirm,"confirm_finish_later",folder)
-        options=waitFor(60,"conversation_menu"){menu(browserNodes(browserID,storage:false))}
-    case .conversation(let value): options=value
     }
-    pressOnce(options,"conversation_options",folder)
-    let rename:NativeAX=waitFor(30,"rename_menu_item"){
-        exactControl(browserNodes(browserID,storage:false),titles:{$0=="Rename"},roles:[kAXMenuItemRole,kAXButtonRole])
+    let input:NativeAX=waitFor(85,"editable_paired_composer") {
+        let nodes=workspace()
+        witness(nodes)
+        guard selectedHash != nil, let field=goal(nodes), readAttribute(field,kAXEnabledAttribute) as? Bool==true,
+              readAttribute(field,kAXValueAttribute) as? String=="" else {return nil}
+        return field
     }
-    pressOnce(rename,"rename_conversation",folder)
-    let input:NativeAX=waitFor(35,"conversation_name_field"){
-        let fields=browserNodes(browserID,storage:false).filter { e in
-            readAttribute(e,kAXRoleAttribute) as? String==kAXTextFieldRole && label(e,matches:{$0.hasPrefix("Conversation name")})
-        }
-        return fields.count==1 ? fields.first:nil
+    announced("paired_conversation_editable")
+    _=AXUIElementSetAttributeValue(input,kAXFocusedAttribute as CFString,kCFBooleanTrue)
+    let _:NativeAX=waitFor(12,"focused_conversation_composer"){
+        let nodes=workspace()
+        guard let field=goal(nodes),readAttribute(field,kAXFocusedAttribute) as? Bool==true,
+              readAttribute(field,kAXEnabledAttribute) as? Bool==true,
+              readAttribute(field,kAXValueAttribute) as? String=="" else{return nil}
+        return field
     }
-    // Type into the already focused normal editable field. The OS delivers
-    // editing/input events; the app's public Save name button performs the write.
-    guard readAttribute(input,kAXFocusedAttribute) as? Bool==true else {finish("first_run_name_field_not_focused",78)}
     let targets=NSRunningApplication.runningApplications(withBundleIdentifier:browserID).filter{$0.isActive}
     guard targets.count==1,let pid=targets.first?.processIdentifier else {finish("first_run_selected_browser_changed",78)}
     let src=CGEventSource(stateID:.combinedSessionState)
-    guard let select=CGEvent(keyboardEventSource:src,virtualKey:0,keyDown:true),
-          let selectUp=CGEvent(keyboardEventSource:src,virtualKey:0,keyDown:false),
-          let text=CGEvent(keyboardEventSource:src,virtualKey:0,keyDown:true),
+    guard let text=CGEvent(keyboardEventSource:src,virtualKey:0,keyDown:true),
           let textUp=CGEvent(keyboardEventSource:src,virtualKey:0,keyDown:false) else {finish("first_run_text_input_unavailable",78)}
-    select.flags=[.maskCommand]; selectUp.flags=[.maskCommand]
-    select.postToPid(pid);selectUp.postToPid(pid)
-    let chars=Array(rehearsalTitle.utf16)
+    let chars=Array(rehearsalDraft.utf16)
     chars.withUnsafeBufferPointer { p in
         text.keyboardSetUnicodeString(stringLength:chars.count,unicodeString:p.baseAddress)
         textUp.keyboardSetUnicodeString(stringLength:chars.count,unicodeString:p.baseAddress)
     }
+    markPress("type_local_draft",folder)
     text.postToPid(pid);textUp.postToPid(pid)
-    let save:NativeAX=waitFor(30,"save_conversation"){
-        guard readAttribute(input,kAXValueAttribute) as? String==rehearsalTitle else{return nil}
-        return exactControl(browserNodes(browserID,storage:false),titles:{$0=="Save name"},roles:buttonRoles)
+    let _:NativeAX=waitFor(30,"typed_conversation_draft"){
+        let nodes=workspace()
+        guard let field=goal(nodes),readAttribute(field,kAXEnabledAttribute) as? Bool==true,
+              readAttribute(field,kAXValueAttribute) as? String==rehearsalDraft else{return nil}
+        return field
     }
-    pressOnce(save,"save_conversation",folder)
-    let _:NativeAX=waitFor(45,"saved_conversation"){
-        exactControl(browserNodes(browserID,storage:false),titles:{$0=="Session options for "+rehearsalTitle},roles:buttonRoles)
-    }
+    announced("typed_local_draft_verified")
     announced("paired_conversation_visible")
     finish("public_setup_and_paired_conversation_verified",0)
 }

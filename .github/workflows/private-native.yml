@@ -1,7 +1,7 @@
 name: Private signed macOS graphical first run
 on:
   push:
-    branches: ['codex/mac-first-run-988e6325865f-observe']
+    branches: ['codex/mac-first-run-988e6325865f-conversation']
 permissions:
   contents: read
 jobs:
