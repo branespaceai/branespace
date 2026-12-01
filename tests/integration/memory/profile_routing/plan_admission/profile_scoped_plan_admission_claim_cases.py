@@ -211,9 +211,12 @@ class MemoryProfileScopedPlanAdmissionClaimCases:
                 owner: _MemoryRecallProfilePlanAdmissionLease,
                 *,
                 selection: _MemoryRecallPrebindingSelection,
+                runtime_observation,
             ) -> _MemoryRecallPrebindingSelection:
                 events.append(f"claim:{selection.participant_ordinal}")
-                return original_claim(owner, selection=selection)
+                return original_claim(
+                    owner, selection=selection, runtime_observation=runtime_observation
+                )
 
             with (
                 patch.object(
@@ -237,7 +240,14 @@ class MemoryProfileScopedPlanAdmissionClaimCases:
                     ),
                     admission_lease=lease,
                 )
-            self.assertEqual(events[:2], ["allocate", "allocate"])
+            self.assertEqual(
+                events,
+                [
+                    "allocate",
+                    "allocate",
+                    *(f"claim:{selection.participant_ordinal}" for selection in selections),
+                ],
+            )
             self.assertEqual(
                 tuple(lane.operation_nonce for lane in admitted.lanes),
                 tuple(str(value) for value in fixed),
@@ -329,8 +339,11 @@ class MemoryProfileScopedPlanAdmissionClaimCases:
                 owner: _MemoryRecallProfilePlanAdmissionLease,
                 *,
                 selection: _MemoryRecallPrebindingSelection,
+                runtime_observation,
             ) -> _MemoryRecallPrebindingSelection:
-                snapshot = original_claim(owner, selection=selection)
+                snapshot = original_claim(
+                    owner, selection=selection, runtime_observation=runtime_observation
+                )
                 sealed.append(snapshot)
                 barrier.wait()
                 barrier.wait()
