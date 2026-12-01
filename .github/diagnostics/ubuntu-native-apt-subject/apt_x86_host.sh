@@ -49,7 +49,7 @@ done < <(find "$stage/cd/casper" -maxdepth 1 -name '*.squashfs' -print0)
 sudo umount "$stage/cd"
 python3 -I -S -B "$ops/select_desktop_status.py" "$stage/status" "$stage/live.status"
 if test "$distribution" = ubuntu/24.04; then
-  sudo apt-get -o Dir::State::status="$stage/live.status" -o Dir::Cache::archives="$stage/deps" -o Debug::NoLocking=true -o APT::Get::AllowUnauthenticated=false --download-only --no-install-recommends --no-remove -y install git apt-utils dpkg gnupg gpgv binutils >"$stage/tools.log" 2>&1
+  sudo apt-get -o Dir::State::status="$stage/live.status" -o Dir::Cache::archives="$stage/deps" -o Debug::NoLocking=true -o APT::Get::AllowUnauthenticated=false --download-only --no-install-recommends --no-remove -y install git apt-utils dpkg dpkg-dev gnupg gpgv binutils xterm >"$stage/tools.log" 2>&1
   (cd "$stage/deps"; find . -maxdepth 1 -name '*.deb' -type f -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
 else
   docker run --rm --platform linux/amd64 --cpus=1 --memory=1g --security-opt no-new-privileges \
@@ -85,5 +85,10 @@ for name in result.tar result.json files.sha; do
   debugfs -R "dump /public/$name $out/$name" "$stage/work.raw"
 done
 cp "$stage/clean" "$out/markers.txt"
+if grep -q '^APT_LIFECYCLE_OK [a-f0-9]\{64\}$' "$stage/clean"; then
+  native_life=$(awk '/^APT_LIFECYCLE_OK /{print $2}' "$stage/clean")
+  debugfs -R "dump /public/lifecycle.json $out/lifecycle.json" "$stage/work.raw"
+  echo "$native_life  $out/lifecycle.json" | sha256sum --strict -c -
+fi
 (cd "$out"; sha256sum --strict --quiet -c files.sha)
 python3 -I -S -B "$ops/apt_guest_return.py" --transfer "$case_input/transfer.json" --transfer-sha "$proof_sha" --receipt "$out/result.json" --archive "$out/result.tar" --control "$out/markers.txt" --output "$stage/verified"

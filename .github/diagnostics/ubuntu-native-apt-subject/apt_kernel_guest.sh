@@ -48,7 +48,7 @@ native() {
       DEBIAN_FRONTEND=noninteractive apt-get -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=- --no-remove --no-install-recommends -y install "${packages[@]}" >/q/apt.log 2>&1
     fi
   )
-  for tool in git apt-get apt-ftparchive dpkg-deb gpg gpgv readelf; do command -v "$tool" >/dev/null || { marker "APT_NATIVE_TOOL_MISSING $tool"; return 1; }; done
+  for tool in git apt-get apt-ftparchive dpkg-deb dpkg-shlibdeps gpg gpgv readelf; do command -v "$tool" >/dev/null || { marker "APT_NATIVE_TOOL_MISSING $tool"; return 1; }; done
   if ! id braneapt >/dev/null 2>&1; then useradd --create-home --shell /bin/bash braneapt; fi
   test "$(id -u braneapt)" -ge 1000
   install -d -o braneapt -g braneapt -m 0700 /q/ordinary
@@ -76,6 +76,12 @@ PYCHECK
   install -m 0644 /q/ordinary/native/result.tar /q/ordinary/native/result.json /q/public/
   ( cd /q/public; sha256sum result.tar result.json > files.sha )
   sync
+  if [[ -f life.py ]]; then
+    # The separately retained package-manager readback is complete before this
+    # disposable, privileged OS installation begins.
+    python3 -I -S -B /mnt/braneq/life.py >/dev/hvc0 2>/q/lifecycle-setup.log || marker "APT_LIFECYCLE_INCOMPLETE"
+    sync
+  fi
 }
 (native) >/run/brane-private-apt-native/stages.log 2>&1
 code=$?

@@ -8,7 +8,7 @@ apt-get -qq update
 mkdir -p /dest/partial
 apt-get -o Dir::State::status=/inputs/live.status -o Dir::Cache::archives=/dest \
     -o Debug::NoLocking=true -o APT::Get::AllowUnauthenticated=false \
-    --download-only --no-install-recommends --no-remove -y install git apt-utils dpkg gnupg gpgv binutils
+    --download-only --no-install-recommends --no-remove -y install git apt-utils dpkg dpkg-dev gnupg gpgv binutils xterm
 cd /dest
 find . -maxdepth 1 -type f -name '*.deb' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
 test -s SHA256SUMS
