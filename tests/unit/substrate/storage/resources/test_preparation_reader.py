@@ -12,11 +12,11 @@ import secrets
 import sqlite3
 import tempfile
 import unittest
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
@@ -28,6 +28,8 @@ from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes i
 )
 from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangeCursor,
+    ProfilePreparationChanges,
     ProfilePreparationChangesUnavailable,
 )
 from branespace.kernel.domain.substrate.storage import (
@@ -52,30 +54,59 @@ class OraclePreparationReservationTests(unittest.TestCase):
         self.addCleanup(self.owner.close)
 
     def test_public_preparation_read_reserves_confirmation_inside_writer_and_child(self):
+        from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
         from branespace.data_layer.oracle.extensions import preparation_changes
-        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+        from branespace.data_layer.oracle.runtime import history
+        from branespace.data_layer.oracle.transactions import fixed_reads
 
-        reader = preparation_changes.OracleProfilePreparationChangeReader(
-            self.destination, "synthetic-store", connection_owner=self.owner
+        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
+        admitted = CoreHistoryAdmission(identity, identity.history_id)
+        cursor = ProfilePreparationChangeCursor(
+            identity.store_id, identity.history_id, 0, None, None, None
         )
-        expected = object()
+        reader = preparation_changes.OracleProfilePreparationChangeReader(
+            self.destination,
+            identity.store_id,
+            expected_history=admitted,
+            connection_owner=self.owner,
+        )
         observed = []
 
-        def read(connection, *args, transactions, **kwargs):
+        def begin(connection, statement):
+            self.assertEqual(statement, "SET TRANSACTION READ ONLY")
+            native = connection.native_for_validation()
+            self.assertFalse(native.transaction_in_progress)
+            native.transaction_in_progress = True
+            native.rollback = Mock(
+                side_effect=lambda: setattr(native, "transaction_in_progress", False)
+            )
+
+        def read(connection, **inputs):
             self.assertEqual(self.owner.state().active, 3)
-            self.assertTrue(transactions._readonly)
-            observed.append(connection.native_for_validation())
-            return expected
+            self.assertEqual(inputs["expected_history"], admitted)
+            self.assertEqual(inputs["expected_identity"], identity)
+            self.assertEqual(inputs["expected_store_id"], identity.store_id)
+            self.assertIsNone(inputs["cursor"])
+            native = connection.native_for_validation()
+            self.assertTrue(native.transaction_in_progress)
+            observed.append(native)
+            return CurrentStorageObservation(admitted, None, cursor)
 
         with (
-            patch.object(OracleUnitOfWork, "read_snapshot", return_value=nullcontext()),
-            patch.object(preparation_changes, "_read", side_effect=read),
+            patch.object(fixed_reads, "execute", side_effect=begin),
+            patch.object(history, "_read_current_admission", side_effect=read) as query,
             self.owner.lease(readonly=False) as root,
         ):
             with self.owner.lease(readonly=True) as nested:
-                self.assertIs(reader.read(), expected)
+                self.assertEqual(
+                    reader.read(),
+                    ProfilePreparationChanges(cursor, frozenset(), True, "initial_snapshot"),
+                )
+                query.assert_called_once()
                 self.assertIsNot(observed[0], root.connection)
                 self.assertIsNot(observed[0], nested.connection)
+                observed[0].rollback.assert_called_once()
+                self.assertFalse(observed[0].transaction_in_progress)
                 self.assertEqual(self.owner.state().active, 2)
                 self.owner.finish(nested, self.unit(nested.connection))
             self.owner.finish(root, self.unit(root.connection))
@@ -149,24 +180,22 @@ class SQLitePreparationOwnershipTests(unittest.TestCase):
             self.assertEqual((self.owner.state().active, self.owner.state().owned), (0, 1))
             second = reader.read(cursor=first.cursor)
             self.assertFalse(second.invalidate_all)
-            # The suffix reader and fixed current-head reader have distinct
-            # native profiles; repeated pulses reuse the latter after cleanup.
-            self.assertEqual((self.owner.state().active, self.owner.state().owned), (0, 2))
+            # The initial read and unchanged-frontier reads reuse the reserved
+            # read-only connection after each independent observation.
+            self.assertEqual((self.owner.state().active, self.owner.state().owned), (0, 1))
             third = reader.read(cursor=second.cursor)
             self.assertFalse(third.invalidate_all)
             self.assertEqual(third.cursor, first.cursor)
-            self.assertEqual(connect.call_count, 2)
-            self.assertEqual(
-                [call.args[0] for call in connect.call_args_list],
-                [f"{self.path.resolve().as_uri()}?mode=ro"] * 2,
-            )
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.args[0], f"{self.path.resolve().as_uri()}?mode=ro")
             reader.close()
-            self.assertEqual((self.owner.state().active, self.owner.state().owned), (0, 2))
+            self.assertEqual((self.owner.state().active, self.owner.state().owned), (0, 1))
             with self.assertRaises(ProfilePreparationChangesUnavailable):
                 reader.read()
             with self.provider.session(readonly=True) as session, session.read_snapshot():
                 self.assertIsNotNone(session.history.require_current(self.history))
             self.assertEqual(connect.call_count, 2)
+            self.assertEqual(connect.call_args.args[0], f"{self.path.resolve().as_uri()}?mode=ro")
 
     def test_preparation_frontier_uses_reserved_readonly_capacity_inside_writer_and_child(self):
         from branespace.data_layer.common.transactions import admission_rows
