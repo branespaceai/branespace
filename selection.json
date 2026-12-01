@@ -1,0 +1,67 @@
+{
+  "artifact_bytes": 13415,
+  "artifact_id": 15544290910,
+  "artifact_member": "branespace.0.1.0.1.nupkg",
+  "artifact_name": "windows-unsigned-chocolatey-46753113700",
+  "artifact_sha256": "08349ba5037a2d91a88e19226af501e56fc5e9684dd1d48e578beb2d116007e6",
+  "build_commit": "7ce8687f1c00abb6ae6b00aa995787f8e36b2a1b",
+  "build_job_id": 143021296371,
+  "build_run": 46753113700,
+  "build_step_number": 4,
+  "build_workflow": ".github/workflows/ci.yml",
+  "core": "7090bd59cf6956125ba3679070330ab82a862c18",
+  "distribution": {
+    "architecture": "x86_64",
+    "channel": "production",
+    "compatibility_sha256": "sha256:aaf5d3914b0efb7e73ffba438d3474e4f050e88748c964e49016f48b05dfbd2f",
+    "installation_owner": "chocolatey",
+    "origin": "https://branespace.ai",
+    "platform": "windows",
+    "revision": 1,
+    "schema": "branespace.application_distribution.v1",
+    "signer_sha256": [
+      "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af"
+    ],
+    "track": "stable",
+    "version": "0.1.0"
+  },
+  "manifest_sha256": "4ed6e6ac78e470b457dea3650c03cd0f6490a495c183f060c431b42ba2648369",
+  "native_client": {
+    "architecture": "x86_64",
+    "browser": "edge",
+    "kind": "client",
+    "operating_system": "windows",
+    "packaging_host_selection_sha256": "714ba1a19575507bc32f3a12c82b449ce016602263651c3ec5a17ff9113a3e5b",
+    "python": "3.14.8",
+    "version": "10.0.22631"
+  },
+  "native_recipe_receipt_bytes": 2494,
+  "native_recipe_receipt_sha256": "196860c43228db4e1a974c47d9bd805a5ea56831aceef4bc9e05a03f45f94c38",
+  "payload": {
+    "architecture": "x86_64",
+    "archive_bytes": 98315924,
+    "archive_sha256": "33d8b7f30ae232316c824e934aa8dfe6df2fd49a46cdeb5f28c5182714bbc386",
+    "compatibility_sha256": "aaf5d3914b0efb7e73ffba438d3474e4f050e88748c964e49016f48b05dfbd2f",
+    "installer_bytes": 298256,
+    "installer_sha256": "5a5ee6da71cba937f73819a2ce416699a4a6caa1d70d648c8c44a9dbac9c0237",
+    "schema": "branespace.windows_download.v1",
+    "version": "0.1.0"
+  },
+  "schema": "branespace.private_chocolatey_recipe_selection.v1",
+  "signature_limit": 1,
+  "signed_shared_run": 46463544981,
+  "signer_sha256": "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af",
+  "tag": "internal-windows-sign-chocolatey-recipe-823ee8a00a899df6",
+  "unsigned_members": {
+    "[Content_Types].xml": "8a665f261018943ffa9eb478a82ab5969741b674cf247cad0838ada33482a9fa",
+    "_rels/.rels": "99f49c179d570fd7202dd026c6b6663cc88c2c1d9d134655fbe590462fa12d42",
+    "branespace.nuspec": "efed19502729891f9e26ee8277c6acfad787e7922d59efb8921453ffcdf042c1",
+    "package/services/metadata/core-properties/0c71f8e49e8a49fab912d8277e2bad10.psmdcp": "53bcd6bf09f6b2ffa73699ce03e97022bc5d5d1d23fb896a694e1937ea9149cf",
+    "tools/branespace.ps1": "ea160052ddf6ac1b6bdc8ef4c3c5fdab543c9eb9eb82ee923725321d17667e4b",
+    "tools/chocolateyInstall.ps1": "a63aa2bc550ebb59c0fd08ff385d50e22a0bd2f28de6b3533b5cada3a7aefee4",
+    "tools/chocolateyUninstall.ps1": "14ae7e512873b0fd483a4d3a652ff488336ce3442dcc1ace356cb65dbd20d01d",
+    "tools/payload.json": "4ed6e6ac78e470b457dea3650c03cd0f6490a495c183f060c431b42ba2648369"
+  },
+  "unsigned_package_bytes": 12795,
+  "unsigned_package_sha256": "823ee8a00a899df654a1160314d8e47e9265e49558b3ba655edd7e7c801390e5"
+}
