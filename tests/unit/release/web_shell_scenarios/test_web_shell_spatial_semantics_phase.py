@@ -507,6 +507,60 @@ class SpatialSignedReviewBindingTests(unittest.TestCase):
 
 
 class SpatialPhaseCompositionTests(unittest.TestCase):
+    def test_retirement_keeps_the_same_binding_until_strict_cleanup(self) -> None:
+        ui = Mock()
+        ui.driver = ui.browser.driver
+        origin = "http://127.0.0.1:23456"
+        launch = Mock(origin=origin)
+        launch.plain_url.return_value = origin + "/missing.js"
+        ui.driver.current_url.return_value = launch.plain_url.return_value
+        ui.driver.execute_script.return_value = {
+            "routeAdmitted": True,
+            "hashEmpty": True,
+            "resourceFragmentFree": True,
+        }
+        order = Mock()
+        order.attach_mock(ui.browser.require_storage_postcondition, "binding")
+        order.attach_mock(ui.driver.navigate, "retire")
+        order.attach_mock(ui.finish_session, "cleanup")
+        expected = ui.finish_session.return_value
+        result = phase._finish_before_cold_launch(ui, SimpleNamespace(launch=launch))
+        self.assertIs(result, expected)
+        self.assertEqual(
+            order.mock_calls,
+            [
+                call.binding(record_required=True),
+                call.retire(origin + "/missing.js"),
+                call.binding(record_required=True),
+                call.cleanup(),
+            ],
+        )
+        launch.plain_url.assert_called_once_with(path="/missing.js")
+
+        for observations, final_url, error in (
+            (
+                [WebShellAcceptanceError("unrelated storage")],
+                ui.driver.current_url.return_value,
+                "unrelated storage",
+            ),
+            (["binding-one", "binding-two"], ui.driver.current_url.return_value, "binding changed"),
+            (
+                ["binding-one", WebShellAcceptanceError("unrelated storage")],
+                ui.driver.current_url.return_value,
+                "unrelated storage",
+            ),
+            (["binding-one"], "http://127.0.0.1:23457/missing.js", "retained trusted"),
+        ):
+            with self.subTest(error=error, observations=len(observations)):
+                order.reset_mock()
+                ui.browser.require_storage_postcondition.side_effect = observations
+                ui.driver.current_url.return_value = final_url
+                with self.assertRaisesRegex(WebShellAcceptanceError, error):
+                    phase._finish_before_cold_launch(ui, SimpleNamespace(launch=launch))
+                ui.finish_session.assert_not_called()
+                if isinstance(observations[0], BaseException):
+                    ui.driver.navigate.assert_not_called()
+
     def _run_fixture(
         self,
         *,
@@ -536,9 +590,12 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         )
         cleanup = SimpleNamespace(orphan_child_count=0, orphan_listener_count=0)
         workspace.require_quiescent.side_effect = (cleanup, cleanup)
+        origin = "http://127.0.0.1:23456"
+        first_launch = Mock(origin=origin)
+        first_launch.plain_url.return_value = origin + "/missing.js"
         products = (
-            SimpleNamespace(launch=SimpleNamespace(origin="http://127.0.0.1:23456")),
-            SimpleNamespace(launch=SimpleNamespace(origin="http://127.0.0.1:23456")),
+            SimpleNamespace(launch=first_launch),
+            SimpleNamespace(launch=Mock(origin=origin)),
         )
         workspace.launch.side_effect = (
             nullcontext(products[0]),
@@ -546,6 +603,13 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         )
         direct_session = _session(_DIGEST_E, reduced_motion=False)
         product_uis = (Mock(), Mock())
+        product_uis[0].driver = product_uis[0].browser.driver
+        product_uis[0].driver.current_url.return_value = origin + "/missing.js"
+        product_uis[0].driver.execute_script.return_value = {
+            "routeAdmitted": True,
+            "hashEmpty": True,
+            "resourceFragmentFree": True,
+        }
         product_uis[0].finish_session.return_value = direct_session
         product_uis[1].finish_session.return_value = direct_session
         provider_probe = Mock()

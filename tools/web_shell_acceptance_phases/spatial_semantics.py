@@ -23,7 +23,7 @@ from tools.web_shell.accessibility.web_shell_accessibility_review import (
     ValidatedAccessibilityReview,
     validate_signed_accessibility_owner_review_bytes,
 )
-from tools.web_shell.runtime_harness.browser import BrowserPhase, safari_phase
+from tools.web_shell.runtime_harness.browser import BrowserPhase, require_scrubbed_url, safari_phase
 from tools.web_shell.runtime_harness.runtime import InstalledWebShell, installed_web_shell_workspace
 from tools.web_shell.spatial_probe.conversation_permissions import authorize_conversation_relevance
 from tools.web_shell.spatial_probe.spatial_semantics_probe import SpatialSemanticsProbe
@@ -96,7 +96,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                 )
                 _disable_spatial_provider(product_ui, product)
             finally:
-                first_session = product_ui.finish_session()
+                first_session = _finish_before_cold_launch(product_ui, product)
         first_cleanup = workspace.require_quiescent()
 
         with workspace.launch() as product:
@@ -136,6 +136,16 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
         },
         webdriver_sessions=(final_session,),
     )
+
+
+def _finish_before_cold_launch(ui: ProductUi, product: InstalledWebShell) -> Mapping[str, object]:
+    # A running Shell document can reopen its binding database after deletion.
+    before = ui.browser.require_storage_postcondition(record_required=True)
+    ui.driver.navigate(product.launch.plain_url(path="/missing.js"))
+    require_scrubbed_url(ui.browser, origin=product.launch.origin, path="/missing.js")
+    if ui.browser.require_storage_postcondition(record_required=True) != before:
+        raise WebShellAcceptanceError("Spatial browser binding changed before origin cleanup")
+    return ui.finish_session()
 
 
 def _prepare_desktop_reader_window(driver: SafariWebDriver) -> None:
