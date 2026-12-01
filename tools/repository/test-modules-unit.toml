@@ -417,6 +417,7 @@
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime_launcher" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime_processes" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime_setup" = "unit"
+"tests.unit.release.web_shell_scenarios.test_chrome_history" = "unit"
 "tests.unit.release.web_shell_scenarios.test_first_stable_review" = "unit"
 "tests.unit.release.web_shell_scenarios.test_web_shell_acceptance_contract" = "unit"
 "tests.unit.release.web_shell_scenarios.test_web_shell_agentic_ui" = "unit"
