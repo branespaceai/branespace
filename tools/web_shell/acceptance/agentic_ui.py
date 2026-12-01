@@ -69,7 +69,7 @@ window.__branespaceLiveResumeSeen = () => {
   return state.resumed;
 };
 return true;
-"""
+""".strip().replace("\n", " ")
 _LIVE_ACTIVITY_WAIT_SECONDS = 30.0
 _LIVE_BUFFER_ITEMS = 512
 _CANONICAL_STATES = frozenset(

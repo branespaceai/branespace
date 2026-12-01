@@ -3,10 +3,11 @@ from __future__ import annotations
 import unittest
 from dataclasses import dataclass
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 from tools.web_shell.acceptance.agentic_ui import AgenticUi, LiveActivityUi
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell_browser_support.protocol import WebDriverClient, WebShellBrowserError
 
 ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"
 LIVE_OUTPUT = f"{ACTIVE} .agentic-session-live-output"
@@ -81,8 +82,16 @@ class LiveActivityUiTests(unittest.TestCase):
         agentic.session_id.return_value = "session-a"
         agentic.driver.element_attribute.side_effect = ("same-turn", "first-tab")
         agentic.driver.find_css_all.return_value = ()
-        agentic.driver.execute_script.side_effect = (True, False, True)
-        LiveActivityUi(agentic).reconnect_current_stream()
+        client = WebDriverClient(port=12345, expected_safari_version="27.0")
+        agentic.driver.execute_script.side_effect = client.execute_script
+        with (
+            patch.object(client, "_require_session", return_value="synthetic"),
+            patch.object(client, "_request", side_effect=(True, False, True)) as request,
+        ):
+            LiveActivityUi(agentic).reconnect_current_stream()
+            with self.assertRaisesRegex(WebShellBrowserError, "script is invalid"):
+                client.execute_script("return\ntrue;")
+        self.assertEqual(request.call_count, 3)
         agentic.open_new_session.assert_called_once_with()
         agentic.driver.click.assert_called_once_with("original-tab")
         agentic.wait_session.assert_called_once_with("session-a")
