@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.oauth.writer_owner import StoppedToolOwnerUnavailable
+from branespace.app.runtime.storage import selection
 from branespace.app.services.governance.authorizations.lifecycle import reconciliation
-from branespace.app.services.governance.connections.lifecycle import storage as selection
 from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
 )
@@ -25,11 +25,12 @@ class RecoveryContract(RecoveryFixture):
     def test_captured_provider_closes_local_use_after_real_stop_and_reopens(self):
         with self.ready_tool(prepare_execution=False):
             self.orphan()
-            before = self.events.list_events()
+            before = self.event_rows()
             with patch.object(
                 selection, "select_core_storage", side_effect=AssertionError("provider reselected")
-            ):
+            ) as select_storage:
                 result = self.recover()
+            select_storage.assert_not_called()
             self.assertEqual(
                 result,
                 {
@@ -41,12 +42,12 @@ class RecoveryContract(RecoveryFixture):
             )
             self.assertEqual(self.closure()["receipt_record"]["closure_method"], "owner_reconciled")
             self.check_use()
-            after = self.events.list_events()
+            after = self.event_rows()
             self.assertEqual(after[:-1], before)
             self.assertEqual(after[-1].event_type, TOOL_CUSTODY_CLOSED_EVENT)
             # Canonical readback, with no live witness, writes nothing on repetition.
             self.assertTrue(self.recover()["already_closed"])
-            self.assertEqual(self.events.list_events(), after)
+            self.assertEqual(self.event_rows(), after)
             self.assert_remote_unchanged()
 
     def test_live_owner_keeps_custody_unresolved(self):

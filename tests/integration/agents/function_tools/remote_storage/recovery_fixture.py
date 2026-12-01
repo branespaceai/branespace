@@ -10,6 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.writer_owner import _macos_process_birth
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.execution.local import ToolInvocationOutcomeUnknown
 from branespace.app.services.governance.authorizations.lifecycle import reconciliation
 from branespace.bootstrap.storage.runtime import RUNTIME_LOCK_FILENAME
@@ -42,12 +43,6 @@ class RecoveryFixture(OAuthToolFixture):
                 yield
 
     def arrange_runtime(self):
-        self.storage = self.enterContext(self.provider.session())
-        self.transactions = self.storage.transactions
-        self.events, self.runtime_store = self.storage.events, self.storage.runtime
-        self.runtime = RuntimeService(
-            runtime=self.runtime_store, events=self.events, transactions=self.transactions
-        )
         initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
         commitment = "hmac-sha256:" + "a" * 64
         authority = sequential_agent_run_authority_scope(
@@ -63,24 +58,27 @@ class RecoveryFixture(OAuthToolFixture):
             plan_commitment=commitment,
         )
         actor = self.outer.payload["agent_provider_plugin_id"]
-        with self.storage.transaction() as scope:
-            self.history = self.storage.history.current(scope=scope)
-            job = self.runtime.create_job_in_current_transaction(
+        with self.provider.session() as storage, storage.transaction() as scope:
+            runtime = RuntimeService(
+                runtime=storage.runtime, events=storage.events, transactions=storage.transactions
+            )
+            self.history = storage.history.current(scope=scope)
+            job = runtime.create_job_in_current_transaction(
                 scope=scope,
                 job_type="agent.run.v1",
                 payload=metadata,
                 actor_id=initiator.payload["actor_id"],
             )
-            self.runtime.transition_job_in_current_transaction(
+            runtime.transition_job_in_current_transaction(
                 scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id=actor
             )
-            run = self.runtime.create_run_in_current_transaction(
+            run = runtime.create_run_in_current_transaction(
                 scope=scope, job_id=job.id, actor_id=actor
             )
-            self.runtime.transition_run_in_current_transaction(
+            runtime.transition_run_in_current_transaction(
                 scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id=actor
             )
-            move = self.runtime.create_move_in_current_transaction(
+            move = runtime.create_move_in_current_transaction(
                 scope=scope,
                 run_id=run.id,
                 move_type="agent.run.model_inference.v1",
@@ -88,7 +86,7 @@ class RecoveryFixture(OAuthToolFixture):
                 actor_id=actor,
             )
             for state in (MoveState.RUNNING, MoveState.COMPLETED):
-                self.runtime.transition_move_in_current_transaction(
+                runtime.transition_move_in_current_transaction(
                     scope=scope, move_id=move.id, state=state, actor_id=actor
                 )
         self.parents = {
@@ -97,8 +95,13 @@ class RecoveryFixture(OAuthToolFixture):
             "source_model_move_id": move.id,
             "worker_generation": str(uuid4()),
         }
+        self.run_storage = RunStorage(self.provider, self.history)
+        self.addCleanup(self.run_storage.close)
         self.monotonic_now = 100.0
-        self.store = self.storage.tool_approvals
+
+    def event_rows(self):
+        with self.run_storage.read("fixture_recovery_events") as phase:
+            return phase.session.events.list_events()
 
     def start_owner(self):
         code = """

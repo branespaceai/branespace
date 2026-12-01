@@ -8,6 +8,7 @@ from dataclasses import replace
 from threading import Barrier
 from unittest.mock import patch
 
+from branespace.app.runtime.storage import selection
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.authorizations.custody import credentials
 from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
@@ -19,7 +20,6 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 from branespace.app.services.governance.capabilities.invocation_traces.commands import (
     trace_capability_provider_invocation_result,
 )
-from branespace.app.services.governance.connections.lifecycle import storage as selection
 from branespace.data_layer.common.authorization_journal.resource.direct_invocations import (
     DirectResourceInvocationJournal,
 )
@@ -85,7 +85,7 @@ class DirectOAuthContract(DirectOAuthFixture):
         with self.ready(), self.recipient() as seen:
             prepared = self.prepare()
             self.assertEqual(prepared.preparation.preparation_state, "ready")
-            self.enterContext(
+            select_storage = self.enterContext(
                 patch.object(
                     selection, "select_core_storage", side_effect=AssertionError("reselected")
                 )
@@ -112,6 +112,7 @@ class DirectOAuthContract(DirectOAuthFixture):
                 traces,
             )
             self.assert_not_replayed(prepared, seen, 1)
+            select_storage.assert_not_called()
 
     def test_concurrent_claims_of_one_preparation_send_only_one_request(self):
         with self.ready(), self.recipient() as seen:
