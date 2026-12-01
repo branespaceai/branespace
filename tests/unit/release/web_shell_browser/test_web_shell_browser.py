@@ -233,9 +233,11 @@ class WebDriverProtocolTests(unittest.TestCase):
                     {
                         "sessionId": "session-1",
                         "capabilities": {
-                            "browserName": "safari",
-                            "browserVersion": "26.0",
-                            "platformName": "mac",
+                            "browserName": "Safari",
+                            "browserVersion": "27.0.1",
+                            "platformName": "macOS",
+                            "safari:platformBuildVersion": "26A434",
+                            "safari:platformVersion": "27.0.1",
                         },
                     }
                 ),
@@ -256,12 +258,15 @@ class WebDriverProtocolTests(unittest.TestCase):
         with patch.object(protocol, "_run_http_exchange", side_effect=exchange):
             client = browser.WebDriverClient(
                 port=4444,
-                expected_safari_version="26.0",
+                expected_safari_version="27.0.1",
                 timeout_seconds=2,
             )
             self.assertTrue(client.status())
             session = client.create_session()
-            self.assertEqual(session.browser_version, "26.0")
+            self.assertEqual(
+                (session.browser_name, session.browser_version, session.platform_name),
+                ("Safari", "27.0.1", "macOS"),
+            )
             expected_identity = f"sha256:{hashlib.sha256(b'session-1').hexdigest()}"
             self.assertEqual(session.session_id_sha256, expected_identity)
             self.assertEqual(len(session.session_id_sha256), 71)
@@ -294,6 +299,10 @@ class WebDriverProtocolTests(unittest.TestCase):
         )
         timeout_payload = json.loads(requests[2]["body"])
         self.assertEqual(timeout_payload, {"implicit": 0, "pageLoad": 2000, "script": 2000})
+        self.assertEqual(
+            json.loads(requests[1]["body"])["capabilities"]["alwaysMatch"],
+            {"browserName": "safari"},
+        )
 
     def test_navigation_is_numeric_loopback_only_and_never_echoes_input(self) -> None:
         client = browser.WebDriverClient(
@@ -376,6 +385,30 @@ class WebDriverProtocolTests(unittest.TestCase):
         self.assertIsNone(client._session_id_sha256)
         self.assertFalse(hasattr(client, "session_id_sha256"))
         self.assertNotIn("private", str(failure.exception))
+
+        selected = {"browserName": "Safari", "browserVersion": "27.0.1", "platformName": "macOS"}
+        for mismatch in (
+            {"browserName": "Safari Technology Preview"},
+            {"browserName": "SAFARI"},
+            {"browserName": "firefox"},
+            {"platformName": "iOS"},
+            {"platformName": "MACOS"},
+            {"browserVersion": "27.0"},
+            {"browserVersion": "27.0.10"},
+        ):
+            with self.subTest(mismatch=mismatch):
+                client = browser.WebDriverClient(port=4444, expected_safari_version="27.0.1")
+                response = _exchange(
+                    {"sessionId": "session-1", "capabilities": selected | mismatch}
+                )
+                with patch.object(
+                    protocol, "_run_http_exchange", return_value=response
+                ) as exchange:
+                    with self.assertRaisesRegex(browser.WebShellBrowserError, "do not match"):
+                        client.create_session()
+                    with self.assertRaisesRegex(browser.WebShellBrowserError, "unusable"):
+                        client.navigate("http://127.0.0.1:8766/")
+                self.assertEqual(exchange.call_count, 1)
 
     def test_public_session_rejects_unvalidated_identity_digest(self) -> None:
         with self.assertRaisesRegex(browser.WebShellBrowserError, "identity digest"):

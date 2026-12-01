@@ -165,10 +165,11 @@ class WebDriverClient:
     ) -> None:
         self._port = validated_port(port)
         if expected_safari_version is not None and firefox is None:
-            name, version, platforms = "safari", expected_safari_version, {"mac", "macos"}
+            names, version = ("safari", "Safari"), expected_safari_version
+            platforms = ("mac", "macos", "macOS")
             capabilities = {"browserName": "safari"}
         elif expected_safari_version is None and isinstance(firefox, FirefoxSelection):
-            name, version, platforms = "firefox", firefox.version, {"linux"}
+            names, version, platforms = ("firefox",), firefox.version, ("linux",)
             capabilities = {
                 "browserName": "firefox",
                 "moz:firefoxOptions": {
@@ -180,7 +181,7 @@ class WebDriverClient:
             raise WebShellBrowserError("one explicit Safari or Linux Firefox selection is required")
         if not valid_coordinate(version):
             raise WebShellBrowserError("expected browser version is invalid")
-        self._expected_browser_name = name
+        self._expected_browser_names = names
         self._expected_browser_version = version
         self._expected_firefox_build = firefox.build if firefox is not None else None
         self._expected_platforms = platforms
@@ -258,7 +259,7 @@ class WebDriverClient:
         browser_version = capabilities.get("browserVersion")
         platform_name = capabilities.get("platformName")
         if (
-            browser_name != self._expected_browser_name
+            browser_name not in self._expected_browser_names
             or browser_version != self._expected_browser_version
             or platform_name not in self._expected_platforms
             or (
