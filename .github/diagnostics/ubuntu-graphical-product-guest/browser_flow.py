@@ -211,7 +211,11 @@ try:
     assert evaluate("return /sqlite/i.test(document.querySelector('.storage-setup__databases input[type=radio]:checked')?.getAttribute('aria-label') || '')") and body_contains('Your personal Branespace')
     public_click("Next: Review")
     public_click("Create database storage")
-    wait_for(lambda:body_contains("Personal storage is ready"),'published Personal storage')
+    # The stock browser can move the selected context during the real storage
+    # transition. Observe the already-created local result across its windows.
+    # The preceding state-changing Create database button is pressed once.
+    wait_for(lambda:across(lambda:body_contains("Personal storage is ready") and button("Open Branespace")),
+             'published Personal storage and its next visible local control',105)
     print("STORAGE_PERSONAL_READY",flush=True);public_click("Open Branespace")
     try:confirm_active()
     except ValueError:
