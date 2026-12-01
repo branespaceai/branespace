@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -47,7 +47,29 @@ _DURABLE_ASSISTANT_TEXT = (
     "&& child.getClientRects().length > 0).map(child => child.innerText).join('\\n'));"
 )
 _ASSISTANT_OUTPUT = f"{_ACTIVE} .agentic-session-message--assistant .agentic-markdown"
-_LIVE_OUTPUT = f"{_ACTIVE} .agentic-session-live-output"
+# Streaming replaces the message card. Read identity, state and both text projections
+# in one browser task so a later delta cannot change the element between reads.
+_PROVISIONAL_SNAPSHOT = """
+const [active, session] = arguments;
+const selected = new URLSearchParams(location.search).getAll('session');
+if (selected.length !== 1 || selected[0] !== session) return false;
+const panes = document.querySelectorAll(active);
+if (!panes.length) return null;
+if (panes.length !== 1) return false;
+const cards = panes[0].querySelectorAll('article[data-role="assistant"][data-turn-id]');
+const outputs = panes[0].querySelectorAll('.agentic-session-live-output');
+if (!cards.length && !outputs.length) return null;
+if (cards.length !== 1 || outputs.length > 1) return false;
+const card = cards[0];
+const states = card.querySelectorAll('.agentic-session-turn-state[data-state]');
+if (states.length !== 1) return false;
+const identity = [card.dataset.turnId, states[0].dataset.state];
+if (!outputs.length) return [...identity, null, null];
+const output = outputs[0];
+const visible = output.checkVisibility({opacityProperty: true, visibilityProperty: true});
+if (!card.contains(output) || !visible) return false;
+return [...identity, output.textContent, output.innerText];
+""".strip().replace("\n", " ")
 _CORE_STATUS_LABEL = f'{_ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'
 _ACTIVITY_SUMMARY = f"{_ACTIVE} details.agentic-live-activity:not([open]) > summary"
 _INSERT_DRAFT_TEXT = """
@@ -772,6 +794,7 @@ class LiveActivityUi:
     """Observe genuine transient UI without retaining prompt or output content."""
 
     agentic: AgenticUi
+    _observed_turn: tuple[str, str] | None = field(default=None, init=False)
 
     def __repr__(self) -> str:
         return "LiveActivityUi(agentic=<private>)"
@@ -828,33 +851,20 @@ class LiveActivityUi:
 
     def wait_provisional_exact(self, expected: str) -> None:
         _private_text(expected)
-        self._wait(
-            lambda: self._provisional_text() == expected,
-            label="exact provisional model output",
-        )
+        self._wait_provisional(expected, label="exact provisional model output")
 
     def wait_evicted_unit_output(self, *, unit: str, original_count: int) -> int:
         _private_text(unit)
         if len(unit) != 1 or not 513 <= original_count <= 640:
             raise WebShellAcceptanceError("live-activity eviction expectation is invalid")
-        observed_count = 0
-
-        def observed() -> bool:
-            nonlocal observed_count
-            value = self._provisional_text()
-            if value is None or not value or set(value) != {unit}:
-                return False
-            observed_count = len(value)
-            return observed_count == _LIVE_BUFFER_ITEMS
-
-        self._wait(observed, label="evicted provisional model output")
-        return observed_count
+        observed = self._wait_provisional(
+            unit * _LIVE_BUFFER_ITEMS, label="evicted provisional model output"
+        )
+        assert observed is not None
+        return len(observed)
 
     def wait_no_provisional_output(self) -> None:
-        self._wait(
-            lambda: self._provisional_text() is None,
-            label="provisional model output removal",
-        )
+        self._wait_provisional(None, label="provisional model output removal")
 
     def require_private_fragments_absent(self, fragments: Collection[str]) -> None:
         private = tuple(fragments)
@@ -865,17 +875,47 @@ class LiveActivityUi:
         if any(fragment in visible for fragment in private):
             raise WebShellAcceptanceError("transient provider material survived reconciliation")
 
-    def _provisional_text(self) -> str | None:
-        elements = self.agentic.driver.find_css_all(_LIVE_OUTPUT)
-        if len(elements) > 1:
-            raise WebShellAcceptanceError("live-activity provisional projection was ambiguous")
-        if not elements:
-            return None
-        value = self.agentic.driver.element_property(elements[0], "textContent")
-        rendered = self.agentic.driver.element_text(elements[0])
-        if type(value) is not str or not value or rendered.strip() != value.strip():
-            raise WebShellAcceptanceError("live-activity provisional output was not visible")
-        return value
+    def _wait_provisional(self, expected: str | None, *, label: str) -> str | None:
+        session = self.agentic.session_id()
+        observed = None
+
+        def matches() -> bool:
+            nonlocal observed
+            row = self.agentic.driver.execute_script(
+                _PROVISIONAL_SNAPSHOT, arguments=(_ACTIVE, session)
+            )
+            if row is None:
+                return False
+            if not isinstance(row, list) or len(row) != 4:
+                raise WebShellAcceptanceError("live-activity provisional projection was invalid")
+            turn, state, raw, rendered = row
+            if (
+                not isinstance(turn, str)
+                or not turn
+                or not isinstance(state, str)
+                or state not in _CANONICAL_STATES
+            ):
+                raise WebShellAcceptanceError("live-activity provisional turn was invalid")
+            if (
+                self._observed_turn
+                and self._observed_turn[0] == session
+                and self._observed_turn[1] != turn
+            ):
+                raise WebShellAcceptanceError("live-activity observed a different turn")
+            self._observed_turn = (session, turn)
+            if (raw is not None or rendered is not None) and (
+                not isinstance(raw, str)
+                or not raw
+                or not isinstance(rendered, str)
+                or rendered.strip() != raw.strip()
+            ):
+                raise WebShellAcceptanceError("live-activity provisional output was not visible")
+            observed = raw
+            states = _TERMINAL_STATES if expected is None else {"running", "queued"}
+            return state in states and observed == expected
+
+        self._wait(matches, label=label)
+        return observed
 
     def _wait(self, predicate: Callable[[], bool], *, label: str) -> None:
         deadline = time.monotonic() + _LIVE_ACTIVITY_WAIT_SECONDS

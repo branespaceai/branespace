@@ -10,7 +10,7 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcc
 from tools.web_shell_browser_support.protocol import WebDriverClient, WebShellBrowserError
 
 ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"
-LIVE_OUTPUT = f"{ACTIVE} .agentic-session-live-output"
+SESSION = "bf682f3e-df4e-4e98-9471-1731dc32b0d1"
 CORE_STATUS = f'{ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'
 ACTIVITY_SUMMARY = f"{ACTIVE} details.agentic-live-activity:not([open]) > summary"
 
@@ -25,6 +25,10 @@ class _Driver:
         self.elements: dict[str, tuple[_Element, ...]] = {}
         self.text: dict[_Element, str] = {}
         self.disabled: dict[_Element, list[bool]] = {}
+        self.execute_script = Mock()
+
+    def current_url(self) -> str:
+        return f"http://127.0.0.1/?session={SESSION}"
 
     def find_css(self, selector: str) -> _Element:
         return self.elements[selector][0]
@@ -36,8 +40,6 @@ class _Driver:
         return self.text[element]
 
     def element_property(self, element: _Element, name: str) -> object:
-        if name == "textContent":
-            return self.text[element]
         if name != "disabled":
             raise AssertionError("unexpected property")
         values = self.disabled[element]
@@ -57,18 +59,15 @@ class LiveActivityUiTests(unittest.TestCase):
     def test_observes_core_status_exact_provisional_and_buffer_eviction(self) -> None:
         driver = _Driver()
         root = _Element("root")
-        output = _Element("output")
         core = _Element("core")
         summary = _Element("summary")
         driver.elements = {
             ACTIVE: (root,),
-            LIVE_OUTPUT: (output,),
             CORE_STATUS: (core,),
             ACTIVITY_SUMMARY: (summary,),
         }
         driver.text = {
             root: "Core private-stream-marker",
-            output: "private-stream-marker",
             core: "Core",
             summary: "Activity",
         }
@@ -76,7 +75,17 @@ class LiveActivityUiTests(unittest.TestCase):
         ui = _ui(driver)
 
         ui.wait_core_status()
-        ui.wait_provisional_exact("private-stream-marker")
+        # A detached card and a new card with partial text are ordinary read-only polls.
+        driver.execute_script.side_effect = [
+            None,
+            ["turn", "running", "private-", "private-"],
+            ["turn", "running", "private-stream-marker", "private-stream-marker"],
+        ]
+        with patch("tools.web_shell.acceptance.agentic_ui.time.sleep"):
+            ui.wait_provisional_exact("private-stream-marker")
+        self.assertEqual(driver.execute_script.call_count, 3)
+        for read in driver.execute_script.call_args_list:
+            self.assertEqual(read.kwargs["arguments"], (ACTIVE, SESSION))
         agentic = Mock(spec=AgenticUi)
         agentic._control.side_effect = ("live", "selected", "original-tab")
         agentic.session_id.return_value = "session-a"
@@ -99,7 +108,8 @@ class LiveActivityUiTests(unittest.TestCase):
         self.assertIn("activity_after", observed[0].args[0])
         self.assertEqual(observed[0].kwargs["arguments"], ("session-a", "same-turn"))
         self.assertEqual(observed[-1], call("return window.__branespaceLiveResumeSeen();"))
-        driver.text[output] = "x" * 512
+        driver.execute_script.side_effect = None
+        driver.execute_script.return_value = ["turn", "running", "x" * 512, "x" * 512]
         self.assertEqual(ui.wait_evicted_unit_output(unit="x", original_count=520), 512)
         self.assertNotIn("private-stream-marker", repr(ui))
 
@@ -110,7 +120,37 @@ class LiveActivityUiTests(unittest.TestCase):
         driver.text[root] = "State failed Safe closed diagnosis"
         ui = _ui(driver)
 
-        ui.wait_no_provisional_output()
+        # A missing card or a running turn without text is insufficient terminal evidence.
+        driver.execute_script.side_effect = [
+            None,
+            ["turn", "running", None, None],
+            ["turn", "failed", None, None],
+        ]
+        with patch("tools.web_shell.acceptance.agentic_ui.time.sleep"):
+            ui.wait_no_provisional_output()
+        self.assertEqual(driver.execute_script.call_count, 3)
+        driver.execute_script.side_effect = None
+        for projection, message in (
+            (False, "projection was invalid"),
+            (["other", "failed", None, None], "different turn"),
+            (["turn", "running", "partial", ""], "was not visible"),
+            (["turn", {}, None, None], "turn was invalid"),
+        ):
+            with self.subTest(message=message):
+                driver.execute_script.return_value = projection
+                with self.assertRaisesRegex(WebShellAcceptanceError, message):
+                    ui.wait_no_provisional_output()
+        driver.execute_script.return_value = None
+        with (
+            patch("tools.web_shell.acceptance.agentic_ui.time.monotonic", side_effect=[0, 31]),
+            self.assertRaisesRegex(WebShellAcceptanceError, "removal timed out"),
+        ):
+            ui.wait_no_provisional_output()
+        driver.execute_script.reset_mock()
+        driver.execute_script.side_effect = WebShellBrowserError("session unavailable")
+        with self.assertRaisesRegex(WebShellBrowserError, "session unavailable"):
+            ui.wait_provisional_exact("expected")
+        driver.execute_script.assert_called_once()
         ui.require_private_fragments_absent(("provider-private-body", "provisional only"))
 
         driver.text[root] = "State failed provider-private-body"
