@@ -12,7 +12,10 @@ from typing import Any
 from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import (
+    conversation_storage_scope,
+    initialize_selected_core,
+)
 from branespace.app.services.extensions.runtime.loading.runtime_loading import (
     inspect_plugin_runtime_loading,
     load_plugin_runtime_providers,
@@ -82,6 +85,9 @@ class RuntimeFixture:
         self.plugin_root = root / "plugins"
         self.plugin_root.mkdir(parents=True)
         initialize_selected_core(self.app_home)
+        with conversation_storage_scope(self.app_home) as selected:
+            history = selected.runtime_catalog_facts().history
+        self.storage_provider = sqlite_storage_provider(self.app_home, expected_history=history)
         steward_data = steward_manifest_data()
         steward_manifest = PluginManifest.from_source_mapping(steward_data)
         self.contract_digest = capability_contract_digest(
@@ -161,14 +167,14 @@ class RuntimeFixture:
     def load(self):
         return load_plugin_runtime_providers(
             home=self.app_home,
-            storage_provider=sqlite_storage_provider(self.app_home),
+            storage_provider=self.storage_provider,
             plugin_source_roots=(self.plugin_root,),
         )
 
     def inspect(self):
         return inspect_plugin_runtime_loading(
             home=self.app_home,
-            storage_provider=sqlite_storage_provider(self.app_home),
+            storage_provider=self.storage_provider,
             plugin_source_roots=(self.plugin_root,),
         )
 
@@ -638,11 +644,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import inspect_plugin_runtime_loading
-from tests.support.substrate.home import sqlite_storage_provider
 
 inspection = inspect_plugin_runtime_loading(
     home=Path(sys.argv[1]),
-    storage_provider=sqlite_storage_provider(Path(sys.argv[1])),
     plugin_source_roots=(Path(sys.argv[2]),),
 )
 payload = {

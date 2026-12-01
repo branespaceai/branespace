@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
@@ -20,11 +21,9 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_and_mount_plugin_runtime,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -41,6 +40,7 @@ from branespace.kernel.services.extensions.plugins.activation import (
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     MISSING_CONTRACT,
 )
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_ID = "ai.branespace.fixture.release_rollover"
 CAPABILITY_NAME = "fixture.release.compute"
@@ -52,12 +52,18 @@ class CapabilityContractReleaseRolloverTests(unittest.TestCase):
     def test_changed_release_requires_explicit_reactivation_and_fresh_runtime_mount(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as mounts:
+            root = Path(tmpdir).resolve(strict=True)
+            app_home = initialized_home(root)
             old_source_root = root / "plugins-old"
             new_source_root = root / "plugins-new"
-            initialize_database(app_home)
+
+            def mount_release(source_root: Path):
+                mounted = load_and_mount_plugin_runtime(
+                    home=app_home, plugin_source_roots=(source_root,)
+                )
+                mounts.callback(lambda: asyncio.run(mounted.stop()))
+                return mounted
 
             old_manifest_path = write_plugin_release(
                 old_source_root,
@@ -89,10 +95,7 @@ class CapabilityContractReleaseRolloverTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 actor_id="test-user",
             )
-            old_mount = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(old_source_root,),
-            )
+            old_mount = mount_release(old_source_root)
 
             self.assertEqual(installed.state, PluginLifecycleState.INSTALLED.value)
             self.assertEqual(enabled.state, PluginLifecycleState.ENABLED.value)
@@ -132,10 +135,7 @@ class CapabilityContractReleaseRolloverTests(unittest.TestCase):
                 home=app_home,
                 plugin_source_roots=(new_source_root,),
             ).entries[0]
-            stale_mount = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(new_source_root,),
-            )
+            stale_mount = mount_release(new_source_root)
 
             self.assertTrue(replacement.release_replaced)
             self.assertEqual(replacement.version, "0.1.1")
@@ -166,10 +166,7 @@ class CapabilityContractReleaseRolloverTests(unittest.TestCase):
                 home=app_home,
                 plugin_source_roots=(new_source_root,),
             ).entries[0]
-            enabled_but_stale_mount = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(new_source_root,),
-            )
+            enabled_but_stale_mount = mount_release(new_source_root)
 
             self.assertEqual(reenabled.state, PluginLifecycleState.ENABLED.value)
             self.assertTrue(enabled_but_stale.enabled)
@@ -216,10 +213,7 @@ class CapabilityContractReleaseRolloverTests(unittest.TestCase):
                 home=app_home,
                 plugin_source_roots=(new_source_root,),
             ).entries[0]
-            fresh_mount = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(new_source_root,),
-            )
+            fresh_mount = mount_release(new_source_root)
 
             self.assertTrue(current_listing.activated)
             self.assertEqual(
