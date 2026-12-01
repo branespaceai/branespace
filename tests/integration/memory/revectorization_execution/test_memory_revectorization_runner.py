@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import struct
 import tempfile
 import unittest
 from collections.abc import Iterator, Mapping
@@ -44,8 +45,10 @@ from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
+from branespace.kernel.ports.memory.corpus import MemoryCorpusGeneration, MemoryCorpusOwner
 from tests.support.memory.revectorization.start import (
     GENERATION_PIN,
+    MEMORY_PLUGIN_ID,
     MEMORY_SCOPE_ID,
     SOURCE_PROVIDER_ID,
     _authorization_row,
@@ -75,6 +78,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self.job_id = started.job_id
 
     def test_build_proof_reacquires_target_confirmation_and_completes(self) -> None:
+        self._stage_ready_rebuild()
         calls: list[str] = []
 
         def handler(request: object, context: Any) -> object:
@@ -84,9 +88,13 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
                 context.promote(lambda database: self._promote_source_to_target(database, context))
                 return {"schema_version": 1, "outcome": "activated"}
             if context.phase == "promotion_reconciliation":
-                context.confirm_promoted(
-                    lambda _database: self._confirm_active(context, target=True)
-                )
+
+                def confirm(database):
+                    generation = database.snapshot().generation
+                    self._confirm_active(context, target=True, pin=generation.generation_pin)
+                    database.confirm_promoted()
+
+                context.confirm_promoted(confirm)
                 return {"schema_version": 1, "outcome": "already_active"}
             raise AssertionError("unexpected runner phase")
 
@@ -175,6 +183,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self.assertEqual(_runtime_child_counts(self.fixture), (0, 0))
 
     def test_cutover_reserved_source_proof_completes_without_another_lane(self) -> None:
+        self._stage_ready_rebuild()
         self._reserve_cutover()
 
         def handler(_request: object, context: Any) -> object:
@@ -217,6 +226,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self.assertEqual(_job_state(self.fixture, self.job_id), JobState.CANCELLED.value)
 
     def test_proof_wins_over_invalid_response_and_database_close_error(self) -> None:
+        self._stage_ready_rebuild()
         self._reserve_cutover()
 
         def handler(_request: object, context: Any) -> object:
@@ -929,10 +939,10 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
                 )
             yield
 
-    def _confirm_active(self, context: Any, *, target: bool) -> None:
+    def _confirm_active(self, context: Any, *, target: bool, pin: str = GENERATION_PIN) -> None:
         vector_space = context.target_vector_space if target else context.source_vector_space
         context.active_generation.confirm_current(
-            generation_pin=GENERATION_PIN,
+            generation_pin=pin,
             embedding_provider_id=vector_space.provider_id,
             embedding_model_id=vector_space.model_id,
             vector_space_schema_id=vector_space.schema_id,
@@ -940,25 +950,37 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         )
 
     def _promote_source_to_target(self, database: Any, context: Any) -> None:
-        self._confirm_active(context, target=False)
-        target = context.target_vector_space
-        database.execute(
-            """
-            UPDATE active_generations
-            SET embedding_provider_id = ?,
-                embedding_model_id = ?,
-                vector_space_schema_id = ?,
-                vector_space_digest = ?
-            WHERE memory_scope_id = ?
-            """.strip(),
-            (
-                target.provider_id,
-                target.model_id,
-                target.schema_id,
-                target.digest,
-                MEMORY_SCOPE_ID,
-            ),
+        generation = database.snapshot().generation
+        self._confirm_active(context, target=False, pin=generation.generation_pin)
+        database.promote()
+
+    def _stage_ready_rebuild(self) -> None:
+        owner = MemoryCorpusOwner(MEMORY_PLUGIN_ID, MEMORY_SCOPE_ID)
+        target = MemoryCorpusGeneration(
+            "target-" + self.job_id,
+            self.fixture.target_binding.vector_space,
+            self.fixture.settings_revision,
         )
+        with self.fixture.storage_provider.session() as session, session.transaction() as scope:
+            corpus = session.memory_corpus
+            source = corpus.snapshot(owner=owner).generation
+            self.assertIsNotNone(source)
+            state = corpus.begin_rebuild(
+                owner=owner,
+                job_id=self.job_id,
+                source_generation_pin=source.generation_pin,
+                target=target,
+                scope=scope,
+            )
+            page = corpus.read_rebuild_page(owner=owner, expected=state, scope=scope)
+            self.assertEqual(len(page), 1)
+            dimensions = target.vector_space.payload["dimensions"]
+            vector = struct.pack("<" + "f" * dimensions, 0.0, 1.0, *([0.0] * (dimensions - 2)))
+            state = corpus.commit_rebuild_page(
+                owner=owner, expected=state, page=page, vectors=(vector,), scope=scope
+            )
+            ready = corpus.ready_rebuild(owner=owner, expected=state, scope=scope)
+            self.assertEqual(ready.state, "ready")
 
     def _request_cancel(self) -> None:
         with closing(connect_existing_database(database_path(self.fixture.app_home))) as connection:
