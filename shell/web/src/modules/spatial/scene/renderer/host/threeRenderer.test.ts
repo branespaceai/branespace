@@ -13,8 +13,25 @@ import {
 } from "./threeRenderer.test.fixture";
 import * as THREE from "three";
 import { mountThreeSpatialRenderer } from "./threeRenderer";
+import { observeAccelerationLoss } from "./backend";
 
 describe("ThreeSpatialRenderer", () => {
+  test("only the mounted WebGPU device loss restores the reader, exactly once", async () => {
+    const canvas = document.createElement("canvas");
+    let signalLoss!: (reason: GPUDeviceLostInfo) => void;
+    const lostDevice = new Promise<GPUDeviceLostInfo>(resolve => { signalLoss = resolve; });
+    const lost = vi.fn(), closed = vi.fn();
+    const stop = observeAccelerationLoss(canvas, lostDevice, lost);
+    const closeBeforeLoss = observeAccelerationLoss(canvas, lostDevice, closed);
+    closeBeforeLoss();
+    signalLoss({ reason: "destroyed", message: "" });
+    await lostDevice;
+    canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(closed).not.toHaveBeenCalled();
+    stop();
+  });
+
   test("shares one camera, renders only supplied semantics, and settles", async () => {
     const container = document.createElement("div");
     mockRect(container, rect(0, 0, 1000, 600));

@@ -26,7 +26,7 @@ import type {
   SpatialRendererPick,
   ThreeSpatialRenderer,
 } from "./contracts";
-import { createRenderer } from "./backend";
+import { createRenderer, observeAccelerationLoss } from "./backend";
 import { createScenePost } from "../optics/scenePost";
 import { trackSpatialPointerGesture } from "../input/pointerGesture";
 import type { SpatialHudTarget } from "../callouts/hudCallout";
@@ -891,25 +891,22 @@ export async function mountThreeSpatialRenderer(
     return sourceShellRaycaster.ray.intersectsSphere(sourceShellSphere);
   }
 
-  const onWebGLContextLost = (event: Event): void => {
+  const stopObservingLoss = observeAccelerationLoss(canvas, mounted.deviceLost, () => {
     if (disposed || accelerationLost) return;
-    event.preventDefault();
     accelerationLost = true;
     try {
       disposeRenderer();
     } finally {
       callbacks.onAccelerationLost?.();
     }
-  };
+  });
 
   function disposeRenderer(): void {
     if (disposed) return;
     disposed = true;
     pointer.clearProbe();
     abort.abort();
-    if (backend === "webgl") {
-      canvas.removeEventListener("webglcontextlost", onWebGLContextLost);
-    }
+    stopObservingLoss();
     paletteObserver?.disconnect();
     scheduler.dispose();
     let cleanupFailed = false;
@@ -936,10 +933,6 @@ export async function mountThreeSpatialRenderer(
     canvas.remove();
     cssHost.remove();
     if (cleanupFailed) throw cleanupError;
-  }
-
-  if (backend === "webgl") {
-    canvas.addEventListener("webglcontextlost", onWebGLContextLost);
   }
 
   resize();

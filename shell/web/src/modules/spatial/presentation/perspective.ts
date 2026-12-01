@@ -478,7 +478,7 @@ export class SpatialPerspective {
       this.callbacks.scheduleLayout();
     }
     this.chrome.announce(
-      "WebGL acceleration was lost. The linear reader and composer remain operable."
+      "Graphics acceleration was lost. The linear reader and composer remain operable."
     );
   }
 
