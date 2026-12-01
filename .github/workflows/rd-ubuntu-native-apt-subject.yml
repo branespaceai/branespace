@@ -1,0 +1,80 @@
+name: Verify a frozen public Ubuntu APT subject in a genuine amd64 desktop guest
+on:
+  push:
+    branches: ["codex/rd-ubuntu-apt-noble-admit-7090bd59cf69"]
+    paths:
+      - .github/workflows/rd-ubuntu-native-apt-subject.yml
+      - .github/diagnostics/ubuntu-native-apt-subject/**
+permissions:
+  contents: read
+jobs:
+  read-exact-private-draft:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      artifact: ${{ steps.retain.outputs.artifact-id }}
+    steps:
+      - name: Read one fixed public-data asset and confirm its hash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/frozen-apt-case.tar"
+          gh api '/repos/branespaceai/branespace/releases/assets/817626767' -H 'Accept: application/octet-stream' > "$archive"
+          test "$(stat -c %s "$archive")" = '473016320'
+          test "$(sha256sum "$archive" | cut -d' ' -f1)" = 'ad269425c1c1f09321819f7e4aa7818be502414bc24683b552f8a8361a0f6e2e'
+      - id: retain
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: frozen-ubuntu-public-input
+          path: ${{ runner.temp }}/frozen-apt-case.tar
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+  native-consumer:
+    needs: read-exact-private-draft
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/diagnostics/ubuntu-native-apt-subject
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.read-exact-private-draft.outputs.artifact }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/frozen-public-carrier
+      - name: Verify the selected public case before starting any VM
+        run: |
+          set -euo pipefail
+          ops="$GITHUB_WORKSPACE/.github/diagnostics/ubuntu-native-apt-subject"
+          archive=$(find "$RUNNER_TEMP/frozen-public-carrier" -type f -name frozen-apt-case.tar)
+          test -f "$archive"
+          python3 -I -S -B "$ops/apt_hosted_case.py" receive --directory "$RUNNER_TEMP/frozen-case" --archive "$archive" --archive-sha ad269425c1c1f09321819f7e4aa7818be502414bc24683b552f8a8361a0f6e2e --case-sha f88d56c741be83dbf41e00e1ea09073945b36f689f26adfea368ff32b0dc12f9 --proof-sha bdd4aa6eb3d2a56358f384fe20ce183c085f878da91d6a6b38b12aab0ed03264
+      - name: Install stock Ubuntu tools for an offline KVM guest
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
+      - name: Run stock selected APT admission or authenticated return
+        run: |
+          set -euo pipefail
+          ops="$GITHUB_WORKSPACE/.github/diagnostics/ubuntu-native-apt-subject"
+          bash "$ops/apt_x86_host.sh" "$ops" "$RUNNER_TEMP/frozen-case" 'ubuntu/24.04' f88d56c741be83dbf41e00e1ea09073945b36f689f26adfea368ff32b0dc12f9 bdd4aa6eb3d2a56358f384fe20ce183c085f878da91d6a6b38b12aab0ed03264 "$RUNNER_TEMP/verified-native"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ubuntu-apt-native-public-result
+          path: |
+            ${{ runner.temp }}/verified-native/result.tar
+            ${{ runner.temp }}/verified-native/result.json
+            ${{ runner.temp }}/verified-native/files.sha
+            ${{ runner.temp }}/verified-native/markers.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
