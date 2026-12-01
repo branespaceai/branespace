@@ -32,8 +32,6 @@ from branespace.app.services.extensions.runtime.loading import (
     queries,
     runtime_loading,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -55,6 +53,7 @@ from branespace.kernel.services.capabilities.registry import (
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
+from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_ID = "ai.branespace.fixture.memory_pin_provider"
@@ -753,8 +752,7 @@ def memory_runtime_source(
 def activated_memory_runtime(*, runtime_source: str) -> Iterator[PluginRuntimeLoadingResult]:
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
-        app_home = ensure_home(root / ".branespace")
-        initialize_database(app_home)
+        app_home = initialized_home(root)
         source_root = root / "plugins"
         shutil.copytree(CORE_MEMORY_SOURCE, source_root / "core.memory")
         provider_dir = source_root / "memory.fixture"
@@ -792,10 +790,11 @@ def activated_memory_runtime(*, runtime_source: str) -> Iterator[PluginRuntimeLo
         if not activation.activated:
             raise AssertionError(f"fixture activation failed: {activation.failure_detail}")
 
-        yield load_plugin_runtime_providers(
+        with load_plugin_runtime_providers(
             home=app_home,
             plugin_source_roots=(source_root,),
-        )
+        ) as runtime:
+            yield runtime
 
 
 def memory_plugin_result(runtime: PluginRuntimeLoadingResult) -> PluginRuntimeLoadResult:
