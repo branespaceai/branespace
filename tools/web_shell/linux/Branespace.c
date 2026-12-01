@@ -13,6 +13,7 @@
 #include "../package_retirement/recovery_files.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -35,6 +37,25 @@
 static _Noreturn void fail(const char *message) {
     fprintf(stderr, "%s\n", message);
     exit(126);
+}
+
+static void drop_desktop_wake_inheritance(void) {
+    uid_t uid, euid, suid;
+    gid_t gid, egid, sgid;
+    if (getresuid(&uid, &euid, &suid) || !uid || uid != euid || uid != suid ||
+        getresgid(&gid, &egid, &sgid) || !gid || gid != egid || gid != sgid) return;
+
+    struct __user_cap_header_struct header = {.version = _LINUX_CAPABILITY_VERSION_3, .pid = 0};
+    struct __user_cap_data_struct caps[_LINUX_CAPABILITY_U32S_3] = {{0}};
+    if (syscall(SYS_capget, &header, caps)) return;
+    /* A desktop login can inherit CAP_WAKE_ALARM without holding any active
+     * authority. Ambient capabilities are always a subset of permitted.
+     * Leave every other capability profile to the normal authority checks. */
+    if (caps[0].permitted || caps[1].permitted || caps[0].effective || caps[1].effective ||
+        caps[0].inheritable || caps[1].inheritable != CAP_TO_MASK(CAP_WAKE_ALARM)) return;
+    caps[CAP_TO_INDEX(CAP_WAKE_ALARM)].inheritable = 0;
+    if (syscall(SYS_capset, &header, caps))
+        fail("Branespace could not drop the inherited desktop wake capability.");
 }
 
 /* Fixed package-manager dispatch. The OS elevation broker owns authorization;
@@ -326,6 +347,7 @@ int main(int argc, char **argv) {
         offset = 5;
     }
     for (int index = 1; index < argc; index++) arguments[offset++] = argv[index];
+    drop_desktop_wake_inheritance();
 #ifdef __aarch64__
     /* NumPy 2.5.2's bundled OpenBLAS can choose ARMV9SME here, but its dot
      * kernel uses non-streaming SVE. Both installed entry points recheck the

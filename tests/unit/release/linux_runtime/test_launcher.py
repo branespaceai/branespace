@@ -124,6 +124,52 @@ class LinuxLauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b"-I\0-B\0-m\0branespace\0probe\0", result.stdout)
 
+    def test_only_inherited_desktop_wake_capability_is_released_before_python(self):
+        source = Path(__file__).resolve().parents[4] / "tools/web_shell/linux/Branespace.c"
+        fixture = Path(__file__).with_name("capability_entry_fixture.c")
+        self.build_test_launcher(
+            lambda command: (
+                [
+                    f'-DBRANESPACE_TEST_ENTRY="{source}"' if arg == str(source) else arg
+                    for arg in command
+                ]
+                + [str(fixture)]
+            )
+        )
+        self.python.write_text('#!/bin/sh\nprintf "%s" "${TEST_CAPSET_OBSERVED-0}"\n')
+        wake = 1 << 35
+        # A permitted or effective bit in either word, another inherited bit,
+        # or a privileged saved identity must never be treated as ordinary.
+        for identity, inherited, permitted, effective, dropped in (
+            ("ordinary", wake, 0, 0, True),
+            ("ordinary", 0, 0, 0, False),
+            ("ordinary", 1, 0, 0, False),
+            ("ordinary", wake | 1, 0, 0, False),
+            ("ordinary", wake | (1 << 36), 0, 0, False),
+            ("ordinary", wake, 1, 0, False),
+            ("ordinary", wake, wake, 0, False),
+            ("ordinary", wake, 1, 1, False),
+            ("ordinary", wake, wake, wake, False),
+            ("root", wake, 0, 0, False),
+            ("saved-root", wake, 0, 0, False),
+            ("saved-root-group", wake, 0, 0, False),
+        ):
+            with self.subTest(identity=identity, capabilities=(inherited, permitted, effective)):
+                self.environment.update(
+                    TEST_IDENTITY=identity,
+                    TEST_INHERITED=str(inherited),
+                    TEST_PERMITTED=str(permitted),
+                    TEST_EFFECTIVE=str(effective),
+                )
+                result = self.run_launcher()
+                self.assertEqual((result.returncode, result.stdout), (0, b"1" if dropped else b"0"))
+        self.environment.update(TEST_IDENTITY="ordinary", TEST_CAPGET_FAILURE="1")
+        self.assertEqual(self.run_launcher().stdout, b"0")
+        self.environment.pop("TEST_CAPGET_FAILURE")
+        self.environment["TEST_CAPSET_FAILURE"] = "1"
+        refused = self.run_launcher()
+        self.assertEqual((refused.returncode, refused.stdout), (126, b""))
+
     def test_relocated_application_retains_the_cli_exit_status(self):
         moved = self.root / "relocated app"
         self.application.rename(moved)
