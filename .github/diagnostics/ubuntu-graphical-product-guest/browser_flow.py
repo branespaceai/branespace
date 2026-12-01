@@ -50,6 +50,19 @@ def evaluate(script,*args):
 def open_process(argv):
     p=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     owned.append(p);return p
+def firefox_listener():
+    # geckodriver's own status can be ready before a cold Snap Firefox has a
+    # Marionette socket. Observe the actual loopback listener without claiming
+    # its connection or sending a second WebDriver session request.
+    for path in (pathlib.Path('/proc/self/net/tcp'),pathlib.Path('/proc/self/net/tcp6')):
+        if not path.is_file():continue
+        for line in path.read_text().splitlines()[1:]:
+            fields=line.split()
+            addr,port=fields[1].split(':')
+            if (fields[3]=='0A' and int(fields[7])==os.getuid() and int(port,16)==2828
+                    and addr in {'0100007F','00000000000000000000000001000000','0000000000000000FFFF00000100007F'}):
+                return True
+    return False
 def wait_for(predicate,label,timeout=42):
     end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -167,10 +180,17 @@ try:
     assert not test_home.exists(),"Requires an unused personal product home"
     firefox='/snap/bin/firefox'
     gecko=next(str(x) for x in (pathlib.Path('/snap/bin/geckodriver'),pathlib.Path('/snap/bin/firefox.geckodriver')) if x.exists())
-    open_process([firefox,'--marionette','about:blank'])
+    firefox_process=open_process([firefox,'--marionette','about:blank'])
+    started=time.monotonic()
+    try:
+        wait_for(firefox_listener,'the stock ordinary Firefox loopback Marionette listener',100)
+    except RuntimeError:
+        print('COLD_STOCK_FIREFOX_SOCKET',False,'browser-exit',firefox_process.poll(),flush=True)
+        raise
+    print('COLD_STOCK_FIREFOX_SOCKET',True,'seconds',round(time.monotonic()-started,2),flush=True)
     open_process([gecko,'--connect-existing','--marionette-port','2828','--port','4448','--host','127.0.0.1'])
     wait_for(lambda:request('GET','/status')['ready'],"the ordinary desktop browser driver")
-    handshake=request('POST','/session',{'capabilities':{'alwaysMatch':{'browserName':'firefox'}}},timeout=53)
+    handshake=request('POST','/session',{'capabilities':{'alwaysMatch':{'browserName':'firefox'}}},timeout=75)
     session=handshake['sessionId'];caps=handshake['capabilities']
     assert caps['moz:headless'] is False
     print("PRODUCT_ACTUAL_BROWSER",json.dumps({k:caps.get(k) for k in ('browserVersion','moz:geckodriverVersion','moz:headless')}),flush=True)
