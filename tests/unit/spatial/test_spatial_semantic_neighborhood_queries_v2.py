@@ -97,7 +97,7 @@ class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
             candidate_records=candidate_records,
         )
         with (
-            patch.object(subject, "_materialize_records", _materialize),
+            patch.object(subject, "_materialize_records", side_effect=_materialize) as materialize,
             patch.object(
                 service._storage,
                 "read_for_home",
@@ -107,6 +107,9 @@ class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
             first = service.paged_query(query)
 
         self.assertEqual(first.state, "ready")
+        self.assertTrue(materialize.call_args_list)
+        for call in materialize.call_args_list:
+            self.assertIs(call.kwargs["access"], service._storage)
         self.assertEqual([edge.rank for edge in first.edges], [1, 2])
         self.assertTrue(first.candidate_snapshot_truncated)
         self.assertIsNotNone(first.next_cursor)
@@ -567,13 +570,13 @@ class _RecordingCursorStore(SpatialSemanticPageCursorStore):
 
 def _materialize(
     *,
-    app_home: Path,
+    access: object,
     records: tuple[SpatialSemanticCandidateRecord, ...],
     is_focus: bool,
     maximum_items: int,
     maximum_text_bytes: int,
 ) -> tuple[tuple[subject._MaterializedMessage, ...], bool]:
-    del app_home, maximum_items, maximum_text_bytes
+    del access, maximum_items, maximum_text_bytes
     items = tuple(
         item
         for record in records

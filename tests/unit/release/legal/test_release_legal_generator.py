@@ -28,6 +28,7 @@ from tools.release_legal.legal_policy import (
 from tools.release_legal.licenses import select_license
 from tools.release_legal.model import LockCoordinate
 from tools.release_legal.render import _legal_tree
+from tools.release_support.identity import CORE_VERSION
 
 RUNTIME_NAMES = (
     "annotated-doc",
@@ -339,7 +340,7 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
     def test_rejects_incomplete_core_direct_requirement_contract(self) -> None:
         contents = _wheel_bytes(
             "branespace",
-            "0.1.0rc1",
+            CORE_VERSION,
             self.fixture.core_wheel.name,
             license_expression=CORE_PROJECT_LICENSE,
             project_legal=True,
@@ -521,8 +522,8 @@ class _Fixture:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.wheelhouse = root / "wheelhouse"
-        self.core_wheel = root / "branespace-0.1.0rc1-py3-none-any.whl"
-        self.core_sdist = root / "branespace-0.1.0rc1.tar.gz"
+        self.core_wheel = root / f"branespace-{CORE_VERSION}-py3-none-any.whl"
+        self.core_sdist = root / f"branespace-{CORE_VERSION}.tar.gz"
         self.compatibility_lock = root / "compatibility-lock.json"
         self.server_lock = root / "pylock.server.toml"
         self.dev_lock = root / "pylock.dev.toml"
@@ -746,7 +747,7 @@ class _Fixture:
                     "sha256": f"sha256:{hashlib.sha256(self.server_lock.read_bytes()).hexdigest()}",
                 },
             },
-            "release": {"product": "branespace", "version": "0.1.0rc1"},
+            "release": {"product": "branespace", "version": CORE_VERSION},
             "source_pins": {"core": {"commit": CORE_SOURCE_COMMIT, "repository_id": "branespace"}},
         }
         self.compatibility_lock.write_bytes(_json(value))
@@ -756,7 +757,7 @@ class _Fixture:
         self.core_wheel.write_bytes(
             _wheel_bytes(
                 "branespace",
-                "0.1.0rc1",
+                CORE_VERSION,
                 self.core_wheel.name,
                 license_expression=license_expression,
                 project_legal=True,
@@ -772,16 +773,16 @@ class _Fixture:
     ) -> None:
         metadata = _metadata(
             "branespace",
-            "0.1.0rc1",
+            CORE_VERSION,
             license_expression=license_expression,
             project_legal=True,
         )
         payloads = {
-            "branespace-0.1.0rc1/PKG-INFO": metadata,
-            "branespace-0.1.0rc1/LICENSE": license_bytes,
-            "branespace-0.1.0rc1/NOTICE": CORE_NOTICE,
-            "branespace-0.1.0rc1/COPYRIGHT": CORE_COPYRIGHT,
-            "branespace-0.1.0rc1/LICENSING.md": CORE_LICENSING,
+            f"branespace-{CORE_VERSION}/PKG-INFO": metadata,
+            f"branespace-{CORE_VERSION}/LICENSE": license_bytes,
+            f"branespace-{CORE_VERSION}/NOTICE": CORE_NOTICE,
+            f"branespace-{CORE_VERSION}/COPYRIGHT": CORE_COPYRIGHT,
+            f"branespace-{CORE_VERSION}/LICENSING.md": CORE_LICENSING,
         }
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w:gz") as archive:

@@ -8,10 +8,53 @@ import importlib.util
 import sqlite3
 import unittest
 from contextlib import contextmanager
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from branespace.kernel.domain.substrate.branes import BraneValidationError, RelationParticipant
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+
+class _OracleFixtureConnection(sqlite3.Connection):
+    def cursor(self):
+        return _OracleFixtureCursor(self)
+
+
+class _OracleFixtureCursor(sqlite3.Cursor):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def var(self, value_type, *, size=None):
+        return Mock(spec=["getvalue"])
+
+    @property
+    def description(self):
+        return tuple(SimpleNamespace(name=column[0]) for column in super().description)
+
+    def execute(self, statement, parameters, *, fetch_lobs=False):
+        if statement.startswith("BEGIN "):
+            self.connection.submissions.append("relation and participants")
+            header, count_header, members, count_members, end = statement[6:].split("; ")
+            assert (count_header, count_members, end) == (
+                ":nh := SQL%ROWCOUNT",
+                ":np := SQL%ROWCOUNT",
+                "END;",
+            )
+            header = header.removesuffix(" INTO :created")
+            super().execute(header, parameters)
+            parameters["created"].getvalue.return_value = self.fetchone()[0]
+            parameters["nh"].getvalue.return_value = self.rowcount
+            super().execute(members, parameters)
+            parameters["np"].getvalue.return_value = self.rowcount - self.connection.count_shortfall
+            return self
+        if statement.startswith("INSERT INTO relations "):
+            self.connection.submissions.append("relation")
+        elif statement.startswith("INSERT INTO relation_participants "):
+            self.connection.submissions.append("participants")
+        return super().execute(statement, parameters)
 
 
 class _Transactions:
@@ -38,11 +81,11 @@ class _Transactions:
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleRelationFragmentTests(unittest.TestCase):
     def setUp(self):
-        from branespace.data_layer.oracle.database import statements
-        from branespace.data_layer.oracle.substrate import relations
+        from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 
-        self.statements, self.relations = statements, relations
-        self.connection = sqlite3.connect(":memory:", isolation_level=None)
+        self.connection = sqlite3.connect(
+            ":memory:", isolation_level=None, factory=_OracleFixtureConnection
+        )
         self.addCleanup(self.connection.close)
         self.connection.execute("PRAGMA foreign_keys=ON").close()
         self.connection.executescript("""
@@ -63,33 +106,12 @@ class OracleRelationFragmentTests(unittest.TestCase):
         """)
         self.connection.execute("BEGIN").close()
         self.connection.execute("INSERT INTO outer_work VALUES ('keep')").close()
-        self.writer = self.relations.OracleRelationStore(
+        self.writer = OracleRelationStore(
             self.connection,
             _Transactions(self.connection),
         )
-        self.submissions = []
-        self.enterContext(patch.object(self.relations, "execute_returning", self._returning))
-        self.enterContext(patch.object(self.statements, "execute", self._execute))
-
-    def _returning(self, connection, sql, parameters, *, outputs):
-        self.assertIs(connection, self.connection)
-        self.assertEqual(outputs, (("returned_created_at", str),))
-        self.submissions.append("relation")
-        sql = sql.replace("RETURNING created_at INTO :returned_created_at", "RETURNING created_at")
-        cursor = connection.execute(sql, parameters)
-        try:
-            return {"returned_created_at": cursor.fetchone()[0]}
-        finally:
-            cursor.close()
-
-    def _execute(self, connection, sql, parameters):
-        self.assertIs(connection, self.connection)
-        self.submissions.append("participants")
-        cursor = connection.execute(sql, parameters)
-        try:
-            return cursor.rowcount
-        finally:
-            cursor.close()
+        self.connection.submissions = self.submissions = []
+        self.connection.count_shortfall = 0
 
     def participants(self, count, *, missing_last=False):
         values = tuple(
@@ -128,7 +150,7 @@ class OracleRelationFragmentTests(unittest.TestCase):
             (result.weight, result.schema_version, result.created_at),
             (0.25, 2, "2026-11-08T20:00:00Z"),
         )
-        self.assertEqual(self.submissions, ["relation", "participants"])
+        self.assertEqual(self.submissions, ["relation and participants"])
         self.assertEqual(
             self.connection.execute(
                 "SELECT position,role,target_id FROM relation_participants ORDER BY position",
@@ -149,15 +171,8 @@ class OracleRelationFragmentTests(unittest.TestCase):
 
     def test_incomplete_affected_count_rolls_back_written_fragment(self):
         participants = self.participants(3)
-        execute = self._execute
-
-        def short_count(connection, sql, parameters):
-            return execute(connection, sql, parameters) - 1
-
-        with (
-            patch.object(self.statements, "execute", short_count),
-            self.assertRaisesRegex(TransactionScopeError, "incomplete row set"),
-        ):
+        self.connection.count_shortfall = 1
+        with self.assertRaisesRegex(TransactionScopeError, "incomplete row set"):
             self.create(participants)
         self.assert_fragment_empty()
 
