@@ -354,8 +354,10 @@ def _process_group_exists(process_group: int) -> bool:
         os.killpg(process_group, 0)
     except ProcessLookupError:
         return False
-    except PermissionError as exc:
-        raise WebShellAcceptanceError("installed Web Shell child identity changed") from exc
+    except PermissionError:
+        # A denied signal-zero probe cannot prove absence. Keep the group
+        # outstanding until ESRCH or the existing settlement deadline.
+        return True
     return True
 
 

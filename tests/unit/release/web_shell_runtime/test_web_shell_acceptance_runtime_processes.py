@@ -321,6 +321,31 @@ class InstalledWebShellProcessCustodyTests(unittest.TestCase):
             runtime_processes.settle_supervised_processes(expected)
         self.assertEqual(kill.call_args_list, [call(101, 0), call(102, 0)])
 
+        with (
+            patch.object(runtime_processes.time, "sleep") as sleep,
+            patch.object(
+                runtime_processes.os,
+                "killpg",
+                side_effect=(
+                    PermissionError(),
+                    ProcessLookupError(),
+                    ProcessLookupError(),
+                    ProcessLookupError(),
+                ),
+            ) as probe,
+        ):
+            runtime_processes.settle_supervised_processes(expected)
+        self.assertEqual(probe.call_args_list, [call(101, 0), call(102, 0)] * 2)
+        sleep.assert_called_once()
+
+        with (
+            patch.object(runtime_processes.time, "monotonic", side_effect=(0.0, 16.0)),
+            patch.object(runtime_processes.os, "killpg", side_effect=PermissionError()) as probe,
+            self.assertRaisesRegex(WebShellAcceptanceError, "cleanup is unproven"),
+        ):
+            runtime_processes.settle_supervised_processes(expected)
+        self.assertEqual(probe.call_args_list, [call(101, 0), call(102, 0)])
+
 
 if __name__ == "__main__":
     unittest.main()
