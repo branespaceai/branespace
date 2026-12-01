@@ -3,8 +3,10 @@ from __future__ import annotations
 import unittest
 from dataclasses import dataclass
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from tools.web_shell.acceptance.agentic_ui import AgenticUi
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_browser_support.web_shell_browser import WebDriverProtocolError
 
 ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"
@@ -66,6 +68,115 @@ def _ui(driver: _Driver) -> AgenticUi:
 
 
 class AgenticUiTests(unittest.TestCase):
+    def test_reads_all_grants_from_the_selected_dialog_then_closes_it_without_granting_again(
+        self,
+    ) -> None:
+        driver = _Driver()
+        manage, modal, close = map(_Element, ("manage", "modal", "close"))
+        dialog = ".agentic-authority-dialog[role='dialog']"
+        manager = f"{ACTIVE} button.agentic-authority-management-action:not([hidden]):enabled"
+        rows = f"{dialog} [role='listitem']"
+        labels = tuple(
+            map(_Element, ("Leaf model", "Conversation context", "Private context retention"))
+        )
+        states = tuple(map(_Element, ("leaf state", "history state", "retention state")))
+        driver.elements = {
+            manager: (manage,),
+            rows: tuple(map(_Element, ("leaf row", "history row", "retention row"))),
+            f"{rows} .agentic-authority-grant-row__label": labels,
+            f"{rows} .agentic-authority-grant-row__state": states,
+            f"{dialog} button[aria-label='Close model data access']": (close,),
+        }
+        driver.attributes[(manage, "aria-controls")] = "selected-dialog"
+        driver.attributes[(modal, "id")] = "selected-dialog"
+        driver.text.update({label: label.name for label in labels})
+        driver.text.update({state: "active" for state in states})
+
+        def visit(item: _Element) -> None:
+            if item == manage:
+                driver.elements[dialog] = (modal,)
+            elif item == close:
+                del driver.elements[dialog]
+            else:
+                self.fail("Reading a profile may only open and close its management dialog")
+
+        ui = _ui(driver)
+        with patch.object(driver, "click", create=True, side_effect=visit) as click:
+            ui.wait_authority_active()
+            self.assertEqual([call.args[0] for call in click.call_args_list], [manage, close])
+            driver.text[states[-1]] = "revoked"
+            with self.assertRaisesRegex(WebShellAcceptanceError, "all its grants active"):
+                ui.wait_authority_active()
+            self.assertNotIn(dialog, driver.elements)
+            driver.text[states[-1]] = "active"
+            driver.text[labels[-1]] = "Leaf model"
+            with self.assertRaisesRegex(WebShellAcceptanceError, "all its grants active"):
+                ui.wait_authority_active()
+            driver.attributes[(modal, "id")] = "unrelated-dialog"
+            with self.assertRaisesRegex(WebShellAcceptanceError, "selected profile"):
+                ui.wait_authority_active()
+            self.assertEqual(click.call_args.args, (manage,))
+
+    def test_send_uses_the_named_action_and_refuses_a_disabled_button(self) -> None:
+        driver = _Driver()
+        send = _Element("send")
+        driver.elements[f"{ACTIVE} button.agentic-run-action[aria-label='Send message']"] = (send,)
+        driver.properties[(send, "disabled")] = True
+        ui = _ui(driver)
+        with patch.object(driver, "click", create=True) as click:
+            self.assertTrue(ui.send_disabled())
+            with self.assertRaisesRegex(WebShellAcceptanceError, "disabled"):
+                ui.submit()
+            click.assert_not_called()
+            driver.properties[(send, "disabled")] = False
+            self.assertEqual(ui.submit(), 0)
+            click.assert_called_once_with(send)
+
+    def test_selects_one_enabled_builtin_conversation_and_waits_for_a_fresh_ready_session(
+        self,
+    ) -> None:
+        driver = _Driver()
+        trigger, menu, record, conversation = map(
+            _Element, ("view", "menu", "records", "conversation")
+        )
+        portal = ".workspace-view-menu__items[role='menu']"
+        builtin_labels = (
+            f"{portal} > [role='group']:not([aria-labelledby]) "
+            "[role='menuitem']:not([aria-disabled='true']) strong"
+        )
+        driver.elements = {
+            "button[aria-label='Choose a view type']": (trigger,),
+            portal: (menu,),
+            builtin_labels: (record, conversation),
+            f"{ACTIVE} .agentic-status": (_Element("status"),),
+            f"{ACTIVE} .agentic-field--goal textarea": (_Element("composer"),),
+        }
+        driver.text = {record: "Records", conversation: "Conversation", _Element("status"): "Ready"}
+        next_id = "22222222-2222-4222-8222-222222222222"
+        selected = _ui(driver)
+        with (
+            patch.object(driver, "click", create=True) as click,
+            patch.object(
+                driver,
+                "current_url",
+                side_effect=[
+                    f"http://127.0.0.1/?session={value}"
+                    for value in (SESSION_ID, SESSION_ID, next_id)
+                ],
+            ),
+        ):
+            self.assertEqual(selected.open_new_session(), next_id)
+            self.assertEqual(
+                [call.args[0] for call in click.call_args_list], [trigger, conversation]
+            )
+
+        for choices in ((), (conversation, conversation)):
+            with self.subTest(choices=choices), patch.object(driver, "click", create=True) as click:
+                driver.elements[builtin_labels] = choices
+                with self.assertRaisesRegex(WebShellAcceptanceError, "unavailable or ambiguous"):
+                    selected.open_new_session()
+                click.assert_called_once_with(trigger)
+
     def test_reads_exact_visible_state_and_sensitive_transcript_only_in_memory(self) -> None:
         driver = _Driver()
         user = _Element("user")
@@ -146,6 +257,18 @@ class AgenticUiTests(unittest.TestCase):
 
         self.assertTrue(ui.history_grant_conjunction_visible())
         self.assertTrue(ui.history_revoke_separation_visible())
+        driver.text[authority] = (
+            "Authorization required for the selected profile. Leaf model is active; "
+            "Conversation context is revoked; Private context retention is active. "
+            "Authorizing permits this exact profile to use bounded prior requests and selected files. "
+            "Authorizing does not start a run."
+        )
+        self.assertTrue(ui.history_grant_conjunction_visible())
+        self.assertTrue(ui.history_revoke_separation_visible())
+        driver.text[authority] = driver.text[authority].replace(
+            "Leaf model is active", "Leaf model is missing"
+        )
+        self.assertFalse(ui.history_revoke_separation_visible())
         self.assertTrue(
             ui.attachment_contract_visible(
                 display_name="current.png",

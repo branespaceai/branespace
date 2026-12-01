@@ -21,6 +21,9 @@ TURN_WAIT_SECONDS = 240.0
 POLL_SECONDS = 0.05
 
 _ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"
+_SEND = f"{_ACTIVE} button.agentic-run-action[aria-label='Send message']"
+_MANAGE_AUTHORITY = f"{_ACTIVE} button.agentic-authority-management-action:not([hidden]):enabled"
+_AUTHORITY_DIALOG = ".agentic-authority-dialog[role='dialog']"
 _STATE = f"{_ACTIVE} .agentic-session-message--assistant .agentic-session-turn-state"
 _USER_CONTENT = f"{_ACTIVE} .agentic-session-message--user .agentic-session-message__content"
 _ASSISTANT_CONTENT = (
@@ -172,14 +175,11 @@ class AgenticUi:
             raise WebShellAcceptanceError("Agentic goal input did not retain exact text")
 
     def send_disabled(self) -> bool:
-        return self._boolean_property(
-            self._button("Send", selector=f"{_ACTIVE} button"),
-            "disabled",
-        )
+        return self._boolean_property(self._require(_SEND, label="Send message"), "disabled")
 
     def submit(self) -> int:
         before = len(self.transcript().states)
-        button = self._button("Send", selector=f"{_ACTIVE} button")
+        button = self._require(_SEND, label="Send message")
         if self._boolean_property(button, "disabled"):
             raise WebShellAcceptanceError("Agentic send action was unexpectedly disabled")
         self.driver.click(button)
@@ -227,10 +227,7 @@ class AgenticUi:
 
     def authorize(self) -> None:
         self.driver.click(self._button("Authorize this profile", selector=f"{_ACTIVE} button"))
-        self._wait(
-            lambda: "Authorized for this exact profile" in self.authority_status(),
-            label="Agentic profile authorization",
-        )
+        self.wait_authority_active()
 
     def wait_authority_required(self) -> None:
         self._wait(
@@ -246,46 +243,104 @@ class AgenticUi:
 
     def wait_authority_active(self) -> None:
         self._wait(
-            lambda: "Authorized for this exact profile" in self.authority_status(),
+            lambda: (
+                self._optional(_MANAGE_AUTHORITY) is not None
+                and self._optional(f"{_ACTIVE} .agentic-run-details[open]:not([hidden])") is None
+            ),
             label="Agentic active profile authorization",
         )
+        self._open_authority_management()
+        try:
+            status = self._text_or_none(f"{_AUTHORITY_DIALOG} .agentic-authority-status") or ""
+            if "Authorized for this exact profile" in status:
+                return
+            rows = f"{_AUTHORITY_DIALOG} [role='listitem']"
+            labels = [
+                self.driver.element_text(item).strip()
+                for item in self.driver.find_css_all(f"{rows} .agentic-authority-grant-row__label")
+            ]
+            states = [
+                self.driver.element_text(item).strip()
+                for item in self.driver.find_css_all(f"{rows} .agentic-authority-grant-row__state")
+            ]
+            if not (
+                {"Leaf model", "Conversation context"}.issubset(labels)
+                and len(labels)
+                == len(set(labels))
+                == len(states)
+                == len(self.driver.find_css_all(rows))
+                and all(state == "active" for state in states)
+            ):
+                raise WebShellAcceptanceError(
+                    "The selected profile did not show all its grants active"
+                )
+        finally:
+            self.driver.click(
+                self._require(
+                    f"{_AUTHORITY_DIALOG} button[aria-label='Close model data access']",
+                    label="model data access close",
+                )
+            )
+            self._wait(
+                lambda: self._optional(_AUTHORITY_DIALOG) is None, label="model data access close"
+            )
 
     def revoke_history(self) -> None:
-        control = self._require(
-            f"{_ACTIVE} .agentic-history-authority-revoke",
-            label="history revoke action",
+        self._open_authority_management()
+        controls = self.driver.find_css_all(
+            f"{_AUTHORITY_DIALOG} button.agentic-history-authority-revoke:not([hidden]):enabled, "
+            f"{_AUTHORITY_DIALOG} button[data-authority-grant-kind='conversation_history']:enabled"
         )
-        if self._boolean_property(control, "hidden"):
-            raise WebShellAcceptanceError("Agentic history revoke action was hidden")
-        self.driver.click(control)
+        if len(controls) != 1:
+            raise WebShellAcceptanceError(
+                "Agentic history revoke action was unavailable or ambiguous"
+            )
+        self.driver.click(controls[0])
         self._wait(
             self.history_revoke_separation_visible,
             label="Agentic history revoke separation",
         )
 
-    def authority_status(self) -> str:
-        return self.driver.element_text(
-            self._require(
-                f"{_ACTIVE} .agentic-authority-status",
-                label="authority status",
+    def _open_authority_management(self) -> None:
+        opener = self._require(_MANAGE_AUTHORITY, label="model data access")
+        expected = self.driver.element_attribute(opener, "aria-controls")
+        if not expected:
+            raise WebShellAcceptanceError(
+                "The selected profile did not identify its data access dialog"
             )
+        self.driver.click(opener)
+        self._wait(
+            lambda: self._optional(_AUTHORITY_DIALOG) is not None, label="model data access dialog"
         )
+        dialogs = self.driver.find_css_all(_AUTHORITY_DIALOG)
+        if len(dialogs) != 1 or self.driver.element_attribute(dialogs[0], "id") != expected:
+            raise WebShellAcceptanceError(
+                "The data access dialog did not belong to the selected profile"
+            )
+
+    def authority_status(self) -> str:
+        return self._text_or_none(f"{_ACTIVE} .agentic-authority-status") or ""
 
     def history_revoke_separation_visible(self) -> bool:
         value = self.authority_status()
         return (
             "Leaf-model authorization is active." in value
             and "Conversation-context authorization is revoked." in value
-        )
+        ) or ("Leaf model is active" in value and "Conversation context is revoked" in value)
 
     def history_grant_conjunction_visible(self) -> bool:
         value = self.authority_status()
-        return (
+        traditional = (
             "Leaf-model authorization is " in value
             and "Conversation-context authorization is " in value
             and "Eligible completed conversation files are included by default." in value
-            and "Authorizing does not start a run." in value
         )
+        autonomous = (
+            "Leaf model is " in value
+            and "Conversation context is " in value
+            and "selected files" in value
+        )
+        return "Authorizing does not start a run." in value and (traditional or autonomous)
 
     def import_attachment(self, path: Path, *, display_name: str) -> None:
         if not path.is_absolute() or path.name != display_name:
@@ -493,17 +548,22 @@ class AgenticUi:
 
     def open_new_session(self) -> str:
         previous = self.session_id()
-        direct = self._optional("button[aria-label='Open Agentic Workspace']")
-        if direct is not None:
-            self.driver.click(direct)
-        else:
-            self.driver.click(self._require("[aria-label='Open a view']", label="view menu"))
-            self.driver.click(
-                self._button(
-                    "Agentic Workspace",
-                    selector=".workspace-view-menu[open] .workspace-view-menu__items button",
-                )
-            )
+        self.driver.click(
+            self._require("button[aria-label='Choose a view type']", label="view menu")
+        )
+        menu = ".workspace-view-menu__items[role='menu']"
+        self._wait(lambda: self._optional(menu) is not None, label="open view menu")
+        # Installed modules have a named group and can also offer a view called Conversation.
+        labels = self.driver.find_css_all(
+            f"{menu} > [role='group']:not([aria-labelledby]) "
+            "[role='menuitem']:not([aria-disabled='true']) strong"
+        )
+        choices = [
+            item for item in labels if self.driver.element_text(item).strip() == "Conversation"
+        ]
+        if len(choices) != 1:
+            raise WebShellAcceptanceError("Built-in Conversation view was unavailable or ambiguous")
+        self.driver.click(choices[0])
         selected: str | None = None
 
         def changed() -> bool:
