@@ -64,9 +64,9 @@ def run_owner(
         source = runtime_path.read_text(encoding="utf-8")
         host_import = (
             "from branespace.app.runtime.computer.host import "
-            "resolve_local_macos_computer_host_facts\n"
+            "resolve_local_computer_host_facts\n"
         )
-        host_resolution = "    facts = resolve_local_macos_computer_host_facts()\n"
+        host_resolution = "    facts = resolve_local_computer_host_facts()\n"
         import_marker = "import time\n"
         handler_marker = "def execute(request, context):\n"
         host_fields = {
