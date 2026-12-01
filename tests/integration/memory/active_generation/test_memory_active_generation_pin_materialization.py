@@ -3,16 +3,14 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.binding_resolution as binding_resolution
 import branespace.app.services.memory.operation_coordination.plans.currentness as memory_operation_plans
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.settings import (
-    PluginSettingsInspectResult,
-    PluginSettingsSnapshotResult,
     replace_plugin_settings,
 )
 from branespace.app.services.extensions.runtime import (
@@ -40,6 +38,10 @@ from branespace.app.services.memory.operation_coordination.active_generation imp
 from branespace.app.services.memory.operation_coordination.active_generation.participant_materialization import (
     _materialize_memory_observe_participant,
     _materialize_memory_recall_participant,
+)
+from branespace.app.services.memory.operation_coordination.plans import (
+    retention_dependencies,
+    settings,
 )
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
@@ -104,23 +106,15 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         with (
             patch.object(
                 binding_resolution,
-                "resolve_activated_plugin_settings_schema",
-                side_effect=AssertionError("active generations must not inspect desired settings"),
-            ),
-            patch.object(
-                binding_resolution,
-                "get_plugin_settings",
-                side_effect=AssertionError("active generations must not read desired settings"),
+                "_resolve_desired_embedding_selection",
+                side_effect=AssertionError("active generations must not resolve desired settings"),
             ),
             patch.object(
                 memory_operation_plans,
-                "resolve_activated_plugin_settings_schema",
-                side_effect=AssertionError("active generations must not inspect desired settings"),
-            ),
-            patch.object(
-                memory_operation_plans,
-                "get_plugin_settings",
-                side_effect=AssertionError("active generations must not read desired settings"),
+                "_revalidate_desired_embedding_settings",
+                side_effect=AssertionError(
+                    "active generations must not revalidate desired settings"
+                ),
             ),
             patch.object(
                 binding_resolution,
@@ -368,28 +362,18 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         with (
             patch.object(
                 binding_resolution,
-                "resolve_activated_plugin_settings_schema",
-                side_effect=AssertionError("empty Recall must not inspect settings schema"),
+                "_resolve_desired_embedding_selection",
+                side_effect=AssertionError("empty Recall must not resolve desired settings"),
             ),
             patch.object(
-                binding_resolution,
-                "get_plugin_settings",
-                side_effect=AssertionError("empty Recall must not read settings"),
+                memory_operation_plans,
+                "_revalidate_desired_embedding_settings",
+                side_effect=AssertionError("empty Recall must not revalidate desired settings"),
             ),
             patch.object(
                 binding_resolution,
                 "resolve_model_embedding_operation_binding",
                 side_effect=AssertionError("empty Recall must not inspect model options"),
-            ),
-            patch.object(
-                memory_operation_plans,
-                "resolve_activated_plugin_settings_schema",
-                side_effect=AssertionError("empty Recall must not inspect settings schema"),
-            ),
-            patch.object(
-                memory_operation_plans,
-                "get_plugin_settings",
-                side_effect=AssertionError("empty Recall must not read settings"),
             ),
         ):
             materialized = _materialize_memory_recall_participant(
@@ -491,17 +475,20 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
     def test_empty_observe_uses_exact_desired_embedding_selector_after_revocation(self) -> None:
         fixture = self.fixture
         original = binding_resolution.resolve_model_embedding_operation_binding
-        original_schema_resolver = binding_resolution.resolve_activated_plugin_settings_schema
-        original_settings_reader = binding_resolution.get_plugin_settings
+        read_selector = retention_dependencies._memory_model_selection_in_storage
         binding_calls: list[tuple[str, str, str]] = []
 
-        def schema_after_revocation(**kwargs: Any) -> Any:
+        def read_after_revocation(**kwargs: Any) -> Any:
             self._assert_resolver_lifetimes_revoked()
-            return original_schema_resolver(**kwargs)
-
-        def settings_after_revocation(**kwargs: Any) -> Any:
-            self._assert_resolver_lifetimes_revoked()
-            return original_settings_reader(**kwargs)
+            self.assertEqual(kwargs["home"], fixture.app_home)
+            self.assertEqual(kwargs["source_roots"], (fixture.source_root,))
+            self.assertIs(kwargs["runtime_snapshot"], fixture.runtime)
+            self.assertEqual(kwargs["memory_activation"].plugin_id, MEMORY_PLUGIN_ID)
+            self.assertEqual(kwargs["capability_name"], "model.embed")
+            kwargs["session"].require_observed_history(
+                fixture.runtime._publication_metadata.history
+            )
+            return read_selector(**kwargs)
 
         def resolve_after_revocation(**kwargs: Any) -> ModelEmbeddingOperationBindingContext:
             self._assert_resolver_lifetimes_revoked()
@@ -516,14 +503,9 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
 
         with (
             patch.object(
-                binding_resolution,
-                "resolve_activated_plugin_settings_schema",
-                side_effect=schema_after_revocation,
-            ) as schema_resolver,
-            patch.object(
-                binding_resolution,
-                "get_plugin_settings",
-                side_effect=settings_after_revocation,
+                retention_dependencies,
+                "_memory_model_selection_in_storage",
+                side_effect=read_after_revocation,
             ) as settings_reader,
             patch.object(
                 binding_resolution,
@@ -567,12 +549,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             binding_calls,
             [(MEMORY_PLUGIN_ID, EMBEDDING_PROVIDER_ID, EMBEDDING_MODEL_ID)],
         )
-        schema_resolver.assert_called_once()
-        settings_reader.assert_called_once_with(
-            home=fixture.app_home,
-            plugin_id=MEMORY_PLUGIN_ID,
-            storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        )
+        settings_reader.assert_called_once()
         self._assert_handlers_untouched()
 
     def test_empty_observe_fails_closed_when_settings_revision_drifts_before_final_prepare(
@@ -632,34 +609,25 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         self,
     ) -> None:
         fixture = self.fixture
-        drifted_settings = PluginSettingsInspectResult(
-            app_home=fixture.app_home,
-            snapshot=PluginSettingsSnapshotResult(
-                plugin_id=MEMORY_PLUGIN_ID,
-                plugin_version="0.1.0",
-                manifest_digest=next(
-                    activation.manifest_digest
-                    for activation in fixture.runtime.activated_manifest_digests
-                    if activation.plugin_id == MEMORY_PLUGIN_ID
-                ),
-                revision=fixture.settings_revision,
-                settings={
-                    "embedding_target": {
-                        "provider_id": EMBEDDING_PROVIDER_ID,
-                        "model_id": "deterministic.embed.drifted.v1",
-                    }
-                },
-                created_at="2026-07-18T00:00:00Z",
-                updated_at="2026-07-18T00:00:00Z",
-            ),
-        )
+        read_settings = settings._read_settings
+
+        def read_drifted_selector(home, roots, publication, activation, session):
+            self._assert_resolver_lifetimes_revoked()
+            self.assertEqual(home, fixture.app_home)
+            self.assertEqual(roots, (fixture.source_root,))
+            self.assertIs(publication, fixture.runtime._publication_metadata)
+            self.assertEqual(activation.plugin_id, MEMORY_PLUGIN_ID)
+            artifact, snapshot = read_settings(home, roots, publication, activation, session)
+            self.assertEqual(snapshot.revision, fixture.settings_revision)
+            drifted = dict(snapshot.settings)
+            drifted["embedding_target"] = {
+                "provider_id": EMBEDDING_PROVIDER_ID,
+                "model_id": "deterministic.embed.drifted.v1",
+            }
+            return artifact, replace(snapshot, settings=drifted)
 
         with (
-            patch.object(
-                memory_operation_plans,
-                "get_plugin_settings",
-                return_value=drifted_settings,
-            ) as settings_reader,
+            patch.object(settings, "_read_settings", side_effect=read_drifted_selector) as reader,
             self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
         ):
             _materialize_memory_observe_participant(
@@ -671,11 +639,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
                 operation_nonce=OPERATION_NONCES[1],
             )
 
-        settings_reader.assert_called_once_with(
-            home=fixture.app_home,
-            plugin_id=MEMORY_PLUGIN_ID,
-            storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        )
+        reader.assert_called_once()
         self.assertEqual(
             str(raised.exception),
             MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,

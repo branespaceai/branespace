@@ -169,7 +169,7 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
                     self.subTest(home=home, roots=roots),
                     patch.object(
                         queries,
-                        "configuration_facts_for_home",
+                        "_memory_database_configuration_facts",
                         side_effect=AssertionError("host substitution reached configuration"),
                     ) as configuration,
                     self.assertRaises(MemoryProviderDatabaseFacetUnavailable),

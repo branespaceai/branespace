@@ -218,16 +218,14 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         self.assertGreater(counts[0], 0)
         self.assertEqual(counts[0], counts[1])
 
-    def _database_preparation(self, suffix="release_reuse", *, published=True):
+    def _database_preparation(self, suffix="release_reuse"):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         fixture = self.enterContext(MemoryDatabaseFacetFixture(root))
         provider = fixture.add_provider(suffix)
         mounted = fixture.mount()
         self.addCleanup(lambda: asyncio.run(mounted.stop()))
-        if not published:
-            object.__setattr__(mounted.loading_result, "_publication_metadata", None)
         proof = _profile_currentness(fixture, mounted, provider, _exact_route(mounted, provider))
-        self.assertEqual(proof._published is not None, published)
+        self.assertIsNotNone(proof._published)
         prepared = queries._prepare_memory_profile_provider_database(
             home=fixture.app_home,
             plugin_source_roots=fixture.source_roots,
@@ -255,6 +253,27 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                 for record in activated_manifests(**kwargs)
             )
 
+        currentness = prepared._provider_currentness
+        participant, source, discovery = currentness._published
+        records = tuple(
+            replace(record, manifest=replace(record.manifest, migrations=(relative,)))
+            if record.manifest.id == provider.plugin_id
+            else record
+            for record in source.records
+        )
+        self.assertEqual(
+            [
+                record.manifest.migrations
+                for record in records
+                if record.manifest.id == provider.plugin_id
+            ],
+            [(relative,)],
+        )
+        profile_with_migration = replace(
+            currentness,
+            _published=(participant, replace(source, records=records), discovery),
+        )
+
         def observe_read(path, *args, **kwargs):
             if path == sql_file:
                 reads.append(path)
@@ -274,7 +293,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                                 home=fixture.app_home,
                                 plugin_source_roots=fixture.source_roots,
                                 mounted_runtime=mounted,
-                                provider_currentness=prepared._provider_currentness,
+                                provider_currentness=profile_with_migration,
                                 operation_binding_digest=prepared._operation_binding_digest,
                             )
                     self.assertEqual(reads, [])
@@ -284,7 +303,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         fixture, provider, _, prepared = self._database_preparation()
         with ExitStack() as stack:
             for name in (
-                "configuration_facts_for_home",
+                "_memory_database_configuration_facts",
                 "discover_activation_manifest_candidates",
                 "verify_plugin_runtime_artifact_stage",
                 "_require_current_memory_contract_package_and_reference",
@@ -445,14 +464,37 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                 self.assertTrue(operation.snapshot.revoked)
 
     def test_unpublished_database_preparation_never_acquires_release_reuse(self):
-        _, _, _, prepared = self._database_preparation("release_legacy", published=False)
-        self.assertIsNone(prepared._release_evidence)
-        with patch.object(
-            queries, "configuration_facts_for_home", wraps=queries.configuration_facts_for_home
-        ) as facts:
-            for _ in range(3):
-                queries._revalidate_prepared_memory_profile_provider_database(prepared)
-        self.assertEqual(facts.call_count, 3)
+        fixture, provider, mounted, published = self._database_preparation("release_legacy")
+        runtime = mounted.loading_result
+        publication = runtime._publication_metadata
+        try:
+            object.__setattr__(runtime, "_publication_metadata", None)
+            proof = _profile_currentness(
+                fixture, mounted, provider, _exact_route(mounted, provider)
+            )
+            self.assertIsNone(proof._published)
+            with patch.object(
+                lifecycle_queries,
+                "configuration_facts_for_session",
+                side_effect=AssertionError("unpublished runtime read selected storage"),
+            ) as facts:
+                for _ in range(3):
+                    with self.assertRaises(
+                        queries.MemoryProviderDatabaseFacetUnavailable
+                    ) as failure:
+                        queries._prepare_memory_profile_provider_database(
+                            home=fixture.app_home,
+                            plugin_source_roots=fixture.source_roots,
+                            mounted_runtime=mounted,
+                            provider_currentness=proof,
+                            operation_binding_digest=published._operation_binding_digest,
+                        )
+                    self.assertIsNone(failure.exception.__cause__)
+                facts.assert_not_called()
+        finally:
+            object.__setattr__(runtime, "_publication_metadata", publication)
+        queries._revalidate_prepared_memory_profile_provider_database(published)
+        self.assertFalse(provider.marker_path.exists())
 
     def test_unreadable_publication_evidence_never_retains_positive_currentness(self):
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:

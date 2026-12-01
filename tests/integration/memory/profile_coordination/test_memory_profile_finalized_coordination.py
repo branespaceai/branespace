@@ -21,7 +21,7 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
 from branespace.app.services.memory.operation_coordination.active_generation import (
     binding_resolution,
     participant_materialization,
-    profile_validation,
+    profile_currentness,
 )
 from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _MemoryProfileCoordinationUnavailable,
@@ -111,7 +111,7 @@ class MemoryProfileFinalizedCoordinationTests(unittest.TestCase):
                         side_effect=forbidden,
                     ),
                     patch.object(
-                        profile_validation,
+                        profile_currentness,
                         "_revalidate_profile_scoped_model_embedding_operation_binding",
                         side_effect=forbidden,
                     ),
@@ -259,8 +259,8 @@ class MemoryProfileFinalizedCoordinationTests(unittest.TestCase):
             try:
                 with (
                     patch.object(
-                        profile_validation,
-                        "_require_prepared_memory_profile_participant_current",
+                        profile_currentness,
+                        "_profile_memory_runtime_evidence",
                         side_effect=fatal,
                     ),
                     self.assertRaises(_FatalProbe) as raised,
