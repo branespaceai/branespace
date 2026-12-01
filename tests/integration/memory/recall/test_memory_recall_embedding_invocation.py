@@ -4,9 +4,10 @@ import asyncio
 import builtins
 import json
 import shutil
+import struct
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Thread
@@ -26,6 +27,9 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.memory.operation_authority.authority_commands import (
     grant_memory_recall_authority,
     revoke_memory_recall_authority,
+)
+from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
+    _VolatileMemoryActiveGenerationPin,
 )
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
@@ -96,6 +100,13 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_FAILED_EVENT_TYPE,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.memory.corpus import (
+    MemoryCorpusGeneration,
+    MemoryCorpusOwner,
+    MemoryObservationIdentity,
+    MemoryRetainedItem,
+)
 from tests.support.models.embedding_provider import (
     FIXTURE_MODEL_ID,
     _embedding_runtime_source,
@@ -139,14 +150,14 @@ class _Fixture:
     memory_call_log_path: Path
     embedding_call_log_path: Path
     retained_callbacks_key: str
+    generation_pin: str | None
 
 
 class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
     def test_sealed_query_embedding_then_known_read_releases_one_seeded_item_in_order(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fixture(retain_item=True) as fixture:
             snapshots: list[MemoryProviderDatabaseOperationSnapshot] = []
             original_classifier = (
                 recall_invocations_recall_execution_2._classify_memory_recall_database_snapshot
@@ -215,19 +226,16 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
             self.assertIs(type(snapshot), MemoryProviderDatabaseOperationSnapshot)
             self.assertTrue(snapshot.revoked)
             self.assertFalse(snapshot.outcome_unknown)
-            self.assertEqual(len(snapshot.sessions), 1)
-            self.assertIs(snapshot.sessions[0].mode, MemoryProviderDatabaseSessionMode.READ)
-            self.assertIs(
-                snapshot.sessions[0].outcome,
-                MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
-            )
+            self.assertEqual(len(snapshot.sessions), 2)
+            for session in snapshot.sessions:
+                self.assertIs(session.mode, MemoryProviderDatabaseSessionMode.READ)
+                self.assertIs(session.outcome, MemoryProviderDatabaseSessionOutcome.KNOWN_READ)
             outcome = _memory_outcome(fixture)
             self.assertEqual(outcome.payload["outcome_reason"], MEMORY_RECALL_SUCCEEDED_REASON)
             self.assertEqual(outcome.payload["recall_item_count"], 1)
 
     def test_nonempty_response_without_a_confirmed_read_is_not_released(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fixture() as fixture:
             snapshots: list[MemoryProviderDatabaseOperationSnapshot] = []
             original_classifier = (
                 recall_invocations_recall_execution_2._classify_memory_recall_database_snapshot
@@ -258,9 +266,7 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
     def test_second_embedding_attempt_caught_by_plugin_poison_fails_without_release(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with _fixture() as fixture:
             result = _invoke(fixture, mode="double_embed_caught")
 
             self.assertEqual(result.invocation_state, "provider_failed")
@@ -282,8 +288,7 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
     def test_embedding_inside_database_transaction_is_blocked_and_read_rolls_back(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fixture(retain_item=True) as fixture:
             snapshots: list[MemoryProviderDatabaseOperationSnapshot] = []
             original_classifier = (
                 recall_invocations_recall_execution_2._classify_memory_recall_database_snapshot
@@ -322,8 +327,7 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
     def test_child_authority_denial_caught_by_plugin_remains_memory_authority_denied(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fixture() as fixture:
             revoked = False
 
             def revoke_after_started() -> None:
@@ -359,8 +363,7 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
     def test_retained_embedding_and_database_callbacks_are_revoked_after_success(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fixture(retain_item=True) as fixture:
             try:
                 result = _invoke(fixture, mode="retain_callbacks")
                 embed_query, with_transaction = getattr(
@@ -389,8 +392,7 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
     def test_runtime_stop_after_child_completion_withholds_embedding_and_recall_response(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fixture() as fixture:
             original_child_invocation = (
                 recall_invocations_recall_context_1._invoke_presealed_model_embedding
             )
@@ -430,8 +432,7 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
     def test_cross_thread_poison_during_child_revalidation_prevents_provider_egress(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fixture() as fixture:
             revalidation_count = 0
             thread_errors: list[BaseException] = []
 
@@ -483,8 +484,7 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
     def test_memory_grant_revoked_immediately_before_read_admission_stays_denied(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fixture() as fixture:
             original_transaction = database_facets._MemoryOperationDatabaseContext.with_transaction
             transaction_attempt_count = 0
 
@@ -523,8 +523,24 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
             )
 
 
-def _build_fixture(root: Path) -> _Fixture:
-    app_home = initialized_home(root)
+@contextmanager
+def _fixture(*, retain_item: bool = False):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        home = initialized_home(root)
+        with closing(select_core_storage(home)) as selected:
+            fixture = _build_fixture(
+                root, home, selected.conversation_storage(), retain_item=retain_item
+            )
+            try:
+                yield fixture
+            finally:
+                asyncio.run(fixture.mounted_runtime.stop())
+
+
+def _build_fixture(
+    root: Path, app_home: Path, storage_provider: ConversationStorageProvider, *, retain_item: bool
+) -> _Fixture:
     source_root = root / "plugins"
     mode_path = root / "memory-provider-mode.txt"
     memory_call_log_path = root / "memory-provider-calls.log"
@@ -560,6 +576,7 @@ def _build_fixture(root: Path) -> _Fixture:
 
     runtime = load_plugin_runtime_providers(
         home=app_home,
+        storage_provider=storage_provider,
         plugin_source_roots=(source_root,),
     )
     if {
@@ -605,7 +622,7 @@ def _build_fixture(root: Path) -> _Fixture:
         selection=selection,
     )
     grant_memory_recall_authority(
-        storage_provider=runtime._publication_metadata.storage_provider,
+        storage_provider=storage_provider,
         home=app_home,
         caller_plugin_id=CALLER_PLUGIN_ID,
         selection=selection,
@@ -613,7 +630,7 @@ def _build_fixture(root: Path) -> _Fixture:
         plugin_source_roots=(source_root,),
     )
     grant_model_embedding_authority(
-        storage_provider=select_core_storage(app_home).conversation_storage(),
+        storage_provider=storage_provider,
         home=app_home,
         caller_plugin_id=MEMORY_PROVIDER_PLUGIN_ID,
         provider_id=EMBEDDING_PROVIDER_ID,
@@ -622,6 +639,34 @@ def _build_fixture(root: Path) -> _Fixture:
         plugin_source_roots=(source_root,),
         actor_id="test-user",
     )
+    generation_pin = None
+    if retain_item:
+        generation = MemoryCorpusGeneration(
+            "fixture.recall.generation.v1", embedding_binding.vector_space, "fixture.settings.v1"
+        )
+        corpus_owner = MemoryCorpusOwner(
+            MEMORY_PROVIDER_PLUGIN_ID, selection.memory_scope.memory_scope_id
+        )
+        observation = MemoryObservationIdentity(str(uuid4()), "sha256:" + "a" * 64, str(uuid4()))
+        item = MemoryRetainedItem(
+            str(uuid4()), 1, _SEEDED_PRIVATE_TEXT, struct.pack("<ffff", 1, 0, 0, 0)
+        )
+        with storage_provider.session() as session, session.transaction() as scope:
+            session.memory_corpus.reserve(
+                owner=corpus_owner,
+                observation=observation,
+                expected_generation_pin=None,
+                scope=scope,
+            )
+            session.memory_corpus.retain(
+                owner=corpus_owner,
+                observation=observation,
+                expected_generation_pin=None,
+                generation=generation,
+                items=(item,),
+                scope=scope,
+            )
+        generation_pin = generation.generation_pin
     return _Fixture(
         app_home=app_home,
         source_root=source_root,
@@ -631,6 +676,7 @@ def _build_fixture(root: Path) -> _Fixture:
         memory_call_log_path=memory_call_log_path,
         embedding_call_log_path=embedding_call_log_path,
         retained_callbacks_key=retained_callbacks_key,
+        generation_pin=generation_pin,
     )
 
 
@@ -646,7 +692,11 @@ def _invoke(
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         participant=fixture.participant,
-        active_generation_pin=None,
+        active_generation_pin=(
+            _VolatileMemoryActiveGenerationPin(fixture.generation_pin)
+            if fixture.generation_pin is not None
+            else None
+        ),
         empty_materialized=False,
         text_inputs=(_PROMPT,),
         operation_id=str(uuid4()),
@@ -659,7 +709,7 @@ def _invoke(
 
 def _revoke_embedding_authority(fixture: _Fixture) -> None:
     revoke_model_embedding_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
+        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
         home=fixture.app_home,
         caller_plugin_id=MEMORY_PROVIDER_PLUGIN_ID,
         provider_id=EMBEDDING_PROVIDER_ID,
@@ -712,20 +762,6 @@ def _write_memory_provider(
 ) -> None:
     plugin_dir = source_root / "memory_recall_embedding_provider"
     plugin_dir.mkdir(parents=True)
-    migration_path = plugin_dir / "migrations" / "001_memory.sql"
-    migration_path.parent.mkdir(parents=True)
-    migration_path.write_text(
-        f"""
-CREATE TABLE memory_items (
-    item_key TEXT PRIMARY KEY NOT NULL,
-    item_text TEXT NOT NULL
-);
-INSERT INTO memory_items(item_key, item_text)
-VALUES ('seeded', {_sql_string(_SEEDED_PRIVATE_TEXT)});
-""".strip()
-        + "\n",
-        encoding="utf-8",
-    )
     _write_json(
         plugin_dir / "plugin.json",
         _base_manifest(
@@ -749,7 +785,6 @@ VALUES ('seeded', {_sql_string(_SEEDED_PRIVATE_TEXT)});
                 ],
             },
             runtime_artifacts=["runtime.py"],
-            migrations=["migrations/001_memory.sql"],
         ),
     )
     (plugin_dir / "runtime.py").write_text(
@@ -777,11 +812,21 @@ CALL_LOG_PATH = {str(call_log_path)!r}
 RETAINED_CALLBACKS_KEY = {retained_callbacks_key!r}
 
 
-def _read_seeded(database):
-    return database.fetch_one(
-        "SELECT item_text FROM memory_items WHERE item_key = ?",
-        ("seeded",),
+def _confirm_generation(database, context):
+    generation = database.snapshot().generation
+    space = generation.vector_space
+    context.embedding_generation.confirm_current(
+        generation_pin=generation.generation_pin,
+        embedding_provider_id=space.payload["provider_id"],
+        embedding_model_id=space.model_id,
+        vector_space_schema_id=space.payload["schema_id"],
+        vector_space_digest=space.digest,
     )
+
+
+def _read_seeded(database, context):
+    _confirm_generation(database, context)
+    return tuple(row.item.proposition for row in database.read_page())
 
 
 def handle_recall(request, context):
@@ -804,7 +849,7 @@ def handle_recall(request, context):
 
     if mode == "embed_inside_database_caught":
         def work(database):
-            row = _read_seeded(database)
+            row = _read_seeded(database, context)
             try:
                 context.embed_query()
             except Exception:
@@ -842,15 +887,22 @@ def handle_recall(request, context):
     if mode == "transaction_authority_denied_caught":
         context.embed_query()
         try:
-            context.provider_database.with_transaction(_read_seeded)
+            context.provider_database.with_transaction(
+                lambda database: _read_seeded(database, context)
+            )
         except Exception:
             pass
         return {{"schema_version": 1, "items": [{{"text": {_SEEDED_PRIVATE_TEXT!r}}}]}}
 
+    context.provider_database.with_transaction(
+        lambda database: _confirm_generation(database, context)
+    )
     embedding = context.embed_query()
     if len(embedding.float_vectors) != 1:
         raise RuntimeError("unexpected embedding count")
-    row = context.provider_database.with_transaction(_read_seeded)
+    row = context.provider_database.with_transaction(
+        lambda database: _read_seeded(database, context)
+    )
     if mode == "retain_callbacks":
         setattr(
             builtins,
@@ -883,7 +935,6 @@ def _base_manifest(
     entrypoints: dict[str, str],
     capabilities: dict[str, object],
     runtime_artifacts: list[str] | None = None,
-    migrations: list[str] | None = None,
 ) -> dict[str, object]:
     manifest: dict[str, object] = {
         "id": plugin_id,
@@ -897,7 +948,7 @@ def _base_manifest(
         "event_types": [],
         "projections": [],
         "streams": [],
-        "migrations": [] if migrations is None else migrations,
+        "migrations": [],
         "settings_schema": {},
     }
     if runtime_artifacts is not None:
@@ -930,10 +981,6 @@ def _activation(
 
 def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def _sql_string(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
 
 
 def _all_events(fixture: _Fixture):
