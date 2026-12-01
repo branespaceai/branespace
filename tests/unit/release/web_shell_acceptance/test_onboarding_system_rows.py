@@ -485,6 +485,30 @@ class ProductUiParsingTests(unittest.TestCase):
         ui = ProductUi(SimpleNamespace(driver=driver))
         with self.assertRaisesRegex(WebShellAcceptanceError, "count was invalid"):
             ui.request_count(method="PUT", path="/api/v1/plugin-settings/example")
+        plugin = "ai.branespace.example"
+        disable = f"/api/v1/plugins/{plugin}/disable"
+        ui.configure_fetch_observer(
+            method="POST", path=disable, ambiguous_after_response=False, managed_plugin_id=plugin
+        )
+        self.assertEqual(
+            driver.execute_script.call_args.kwargs["arguments"], ("POST", disable, False, plugin)
+        )
+        for method, path, ambiguous in (
+            ("GET", disable, False),
+            ("POST", disable.replace(plugin, "ai.branespace.other"), False),
+            ("POST", disable, True),
+            ("POST", disable.replace("/disable", "/uninstall"), False),
+        ):
+            with (
+                self.subTest(method=method, path=path, ambiguous=ambiguous),
+                self.assertRaisesRegex(WebShellAcceptanceError, "observer was invalid"),
+            ):
+                ui.configure_fetch_observer(
+                    method=method,
+                    path=path,
+                    ambiguous_after_response=ambiguous,
+                    managed_plugin_id=plugin,
+                )
         managed_path = "/api/v1/plugins/ai.branespace.example/activate"
         driver.execute_script.reset_mock()
         driver.execute_script.side_effect = (False, None, True)

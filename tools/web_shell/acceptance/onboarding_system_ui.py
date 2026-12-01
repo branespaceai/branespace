@@ -119,11 +119,13 @@ _FETCH_OBSERVER_SCRIPT = "".join(
         "const response=await original(input,init);",
         "if(matched&&plugin&&target.origin===location.origin&&response.status===200){",
         "const result=await response.clone().json().catch(()=>null);",
+        "const changed=result?.changed===true&&",
+        "((path.endsWith('/enable')&&result.state==='enabled'&&result.enabled===true)||",
+        "(path.endsWith('/disable')&&result.state==='disabled'&&result.enabled===false));",
+        "const activated=path.endsWith('/activate')&&result?.activated===true&&",
+        "result.already_activated===false&&result.event_appended===true&&result.failure_code===null;",
         "state.managedChange=result?.plugin_id===plugin&&",
-        "result.runtime_reconciliation==='managed_reconnect'&&",
-        "(path.endsWith('/enable')?result.state==='enabled'&&result.enabled===true&&",
-        "result.changed===true:result.activated===true&&result.already_activated===false&&",
-        "result.event_appended===true&&result.failure_code===null);}",
+        "result.runtime_reconciliation==='managed_reconnect'&&(changed||activated);}",
         "if(matched&&state.ambiguous&&!state.triggered){",
         "state.triggered=true;throw new TypeError('transport outcome is ambiguous');}",
         "return response;};return true;",
@@ -384,6 +386,7 @@ class ProductUi:
                     or path
                     not in {
                         f"/api/v1/plugins/{managed_plugin_id}/enable",
+                        f"/api/v1/plugins/{managed_plugin_id}/disable",
                         f"/api/v1/plugins/{managed_plugin_id}/activate",
                     }
                 )
