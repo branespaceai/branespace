@@ -81,27 +81,42 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
     def test_web_roles_and_acceptance_prepare_once_and_validate_both_writer_boundaries(self):
         prepare = Mock(wraps=profile_module.prepare_function_tool_profile)
         boundaries = []
-        original = roles_module.PreparedFunctionToolRunRoles.require_current
+        prepared_roles = roles_module.PreparedFunctionToolRunRoles
+        check_context = prepared_roles._require_context_current
+        check_current = prepared_roles.require_current
+
+        def observe_context(roles, *, storage_session=None, preliminary=False):
+            check_context(roles, storage_session=storage_session, preliminary=preliminary)
+            if preliminary:
+                self.assertIsNone(
+                    storage_session.idempotency.get(scope=self.scope, idempotency_key=self.f.key)
+                )
+                self.assertIsNone(storage_session.turns.active_for_conversation(self.f.session_id))
+                boundaries.append(("before_reservation", storage_session))
 
         def validate(roles, **values):
-            boundaries.append((values.get("_storage_session"), values.get("_transaction_scope")))
-            return original(roles, **values)
+            check_current(roles, **values)
+            session = values["_storage_session"]
+            session.require_participants(values["_transaction_scope"])
+            receipt = session.idempotency.get(scope=self.scope, idempotency_key=self.f.key)
+            self.assertIs(receipt.state, CommandIdempotencyRecordState.COMPLETED)
+            turn = session.turns.active_for_conversation(self.f.session_id)
+            self.assertEqual(turn.turn_id, receipt.invocation_id)
+            self.assertEqual(turn.state.value, "running")
+            boundaries.append(("before_commit", session))
 
         with (
             patch.object(roles_module, "prepare_function_tool_profile", prepare),
             patch.object(profile_module, "prepare_function_tool_profile", prepare),
         ):
             roles, _ = self.f.web_roles()
-            with patch.object(
-                roles_module.PreparedFunctionToolRunRoles, "require_current", validate
+            with (
+                patch.object(prepared_roles, "_require_context_current", observe_context),
+                patch.object(prepared_roles, "require_current", validate),
             ):
                 result, claimed = self.f.submit_web(roles)
         self.assertEqual(prepare.call_count, 1)
-        self.assertEqual(len(boundaries), 2)
-        self.assertTrue(
-            all(session is not None and scope is not None for session, scope in boundaries)
-        )
-        self.assertIs(boundaries[0][0], boundaries[1][0])
+        self.assertEqual([name for name, _ in boundaries], ["before_reservation", "before_commit"])
         self.assertIs(boundaries[0][1], boundaries[1][1])
         self.assertFalse(result.duplicate)
         self.assertEqual(claimed.state.value, "running")
@@ -118,6 +133,12 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
         self.assertEqual(command.invocation_id, claimed.turn_id)
         self.assertEqual(command.trace_event_id, claimed.accepted_event_id)
         self.assertEqual(command.trace_event_sequence, claimed.accepted_event_sequence)
+        events = self.h.events.list_events()
+        duplicate, new_claim = self.f.submit_web(roles)
+        self.assertTrue(duplicate.duplicate)
+        self.assertEqual(duplicate.turn.turn_id, claimed.turn_id)
+        self.assertIsNone(new_claim)
+        self.assertEqual(self.h.events.list_events(), events)
         self.assert_no_effects()
 
     def test_private_web_custody_mismatches_fail_before_content_storage(self):
