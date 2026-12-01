@@ -28,9 +28,12 @@ from tests.integration.relevance.native_vectors.fixture import NativeMessageVect
 
 class NativePostgreSQLVectorFixture(NativeMessageVectorFixture):
     def setUp(self):
+        settings_path = os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+        if not settings_path:
+            self.skipTest("Disposable PostgreSQL environment required.")
         settings = dict(
             line.split("=", 1)
-            for line in Path(os.environ["BRANESPACE_TEST_POSTGRES_ENV"]).read_text().splitlines()
+            for line in Path(settings_path).read_text().splitlines()
             if "=" in line
         )
         self.owner = PostgreSQLDestination(
