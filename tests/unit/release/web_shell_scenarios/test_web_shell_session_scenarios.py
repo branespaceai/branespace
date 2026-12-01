@@ -91,6 +91,10 @@ class DurableSessionScenarioTests(unittest.TestCase):
                 hard_restart=hard_restart,
             )
 
+        title = ui.rename_active.call_args.args[0]
+        ui.archive_active.assert_called_once_with(title)
+        ui.restore_archived.assert_called_once_with(title, session_id=SESSION_ID)
+        ui.close_active.assert_called_once_with(title)
         self.assertEqual(ui.submit.call_count, 4)
         self.assertEqual(ui.stop_active_turn.call_count, 1)
         self.assertEqual(ui.install_lost_turn_response_fault.call_count, 1)

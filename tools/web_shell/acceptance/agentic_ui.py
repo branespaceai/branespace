@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -24,6 +25,10 @@ _ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"
 _SEND = f"{_ACTIVE} button.agentic-run-action[aria-label='Send message']"
 _MANAGE_AUTHORITY = f"{_ACTIVE} button.agentic-authority-management-action:not([hidden]):enabled"
 _AUTHORITY_DIALOG = ".agentic-authority-dialog[role='dialog']"
+_TAB = ".workspace-tab-list [role='tab']"
+_SELECTED_TAB = f"{_TAB}[aria-selected='true']"
+_SESSION_DIALOG = ".workspace-session-action-dialog[data-expanded]"
+_SETTINGS_MENU = ".system-menu__content[role='menu'][aria-label='Settings'][data-expanded]"
 _STATE = f"{_ACTIVE} .agentic-session-message--assistant .agentic-session-turn-state"
 _USER_CONTENT = f"{_ACTIVE} .agentic-session-message--user .agentic-session-message__content"
 _ASSISTANT_CONTENT = (
@@ -123,7 +128,7 @@ class AgenticUi:
         return found
 
     def active_title(self) -> str:
-        element = self._require("[role='tab'][aria-selected='true']", label="active tab")
+        element = self._require(f"{_SELECTED_TAB} .workspace-tab__label", label="active tab title")
         title = self.driver.element_text(element).strip()
         if not title:
             raise WebShellAcceptanceError("Agentic active tab title was invalid")
@@ -437,114 +442,90 @@ class AgenticUi:
         )
 
     def navigate_away_and_back(self) -> None:
-        self.driver.click(self._require("[aria-label='Open System menu']", label="System menu"))
-        self.driver.click(
-            self._require(
-                ".system-menu__settings > summary",
-                label="Settings submenu",
-            )
-        )
-        self.driver.click(self._button("All settings", selector=".system-menu button"))
+        session_id = self.session_id()
+        self._open_settings_menu()
+        self.driver.click(self._control(f"{_SETTINGS_MENU} [role='menuitem']", text="All settings"))
+        settings = ".system-modal[role='dialog'][data-expanded]"
+        self.driver.click(self._control(f"{settings} button[aria-label='Close system settings']"))
         self._wait(
-            lambda: self._optional(".system-surface") is not None,
-            label="System settings navigation",
+            lambda: (
+                self._optional(settings) is None
+                and self._optional(f"{_ACTIVE} .agentic-field--goal textarea") is not None
+            ),
+            label="Agentic return from Settings",
         )
-        self.driver.click(
-            self._require(
-                "[aria-label='Close system settings']",
-                label="System settings close action",
-            )
-        )
-        self._wait(
-            lambda: self._optional(f"{_ACTIVE} .agentic-field--goal textarea") is not None,
-            label="Agentic return navigation",
-        )
+        self.wait_session(session_id)
 
     def refresh(self) -> None:
         self.driver.refresh()
         self.wait_ready()
 
     def stop_active_turn(self) -> None:
-        control = self._button("Stop", selector=f"{_ACTIVE} button")
-        if self._boolean_property(control, "hidden"):
-            raise WebShellAcceptanceError("Agentic stop action was hidden")
-        self.driver.click(control)
+        self.driver.click(self._control(f"{_ACTIVE} button.agentic-stop-action[aria-label='Stop']"))
 
     def rename_active(self, new_title: str) -> None:
-        self._open_active_tab_menu()
-        self.driver.click(
-            self._button(
-                "Rename",
-                selector=".workspace-tab-menu[open] > .workspace-tab-menu__items button",
-            )
+        title = self.active_title()
+        session_id = self.session_id()
+        self._open_tab_action("Rename", title)
+        dialog = f"{_SESSION_DIALOG}[role='dialog']"
+        selector = f"{dialog} input.br-input[required]"
+        field = self._control(selector)
+        if self.driver.element_property(field, "value") != title:
+            raise WebShellAcceptanceError("Agentic rename opened for a different title")
+        self.driver.click(field)
+        selected = self.driver.execute_script(
+            "const field=document.activeElement;"
+            "if (!(field instanceof HTMLInputElement)||!field.matches(arguments[0])) return false;"
+            "field.select();return field.selectionStart===0 && field.selectionEnd===field.value.length;",
+            arguments=(selector,),
         )
-        self._wait_alert()
-        self.driver.set_alert_text(new_title)
-        self.driver.accept_alert()
-        self._wait(
-            lambda: self.active_title() == new_title,
-            label="Agentic session rename",
-        )
+        if selected is not True:
+            raise WebShellAcceptanceError("Agentic rename input was not selected")
+        self.driver.send_keys(field, new_title)
+        if self.driver.element_property(field, "value") != new_title:
+            raise WebShellAcceptanceError("Agentic rename input did not retain the requested title")
+        self.driver.click(self._control(f"{dialog} button[type='submit']", text="Save name"))
+        self._wait(lambda: self.active_title() == new_title, label="Agentic session rename")
+        self.wait_session(session_id)
 
     def archive_active(self, title: str) -> None:
-        self._open_active_tab_menu()
+        tab_id = self._open_tab_action("Archive", title)
+        dialog = f"{_SESSION_DIALOG}[role='alertdialog']"
+        self._control(f"{dialog} .br-dialog-window__title", text=f"Archive “{title}”?")
         self.driver.click(
-            self._button(
-                "Archive",
-                selector=".workspace-tab-menu[open] > .workspace-tab-menu__items button",
-            )
+            self._control(f"{dialog} button[type='submit']", text="Archive conversation")
         )
-        self._wait_alert()
-        self.driver.accept_alert()
-        self._wait(
-            lambda: title not in self.tab_titles(),
-            label="Agentic session archive",
+        self._wait_tab_closed(tab_id)
+
+    def restore_archived(self, title: str, *, session_id: str) -> None:
+        if not _canonical_session_id(session_id):
+            raise WebShellAcceptanceError("Agentic archived session identity was invalid")
+        self._open_settings_menu()
+        inventory = self._control(
+            f"{_SETTINGS_MENU} [role='menuitem'][aria-haspopup='dialog']",
+            matches=lambda item: (
+                re.fullmatch(
+                    r"Archived conversations \([0-9]+\)", self.driver.element_text(item).strip()
+                )
+                is not None
+            ),
         )
-
-    def restore_archived(self, title: str) -> None:
-        self.driver.click(
-            self._require(
-                ".workspace-archived-sessions > summary",
-                label="archived-session menu",
-            )
+        self.driver.click(inventory)
+        compact_id = session_id.replace("-", "")
+        # The archive dialog lengthens the visible suffix until it uniquely identifies a session.
+        identities = [f"…{compact_id[-size:]}" for size in range(8, 32, 4)] + [compact_id]
+        labels = {f"Restore and open archived session {title}, ID {value}" for value in identities}
+        restore = self._control(
+            ".workspace-archive-dialog[role='dialog'][data-expanded] "
+            ".workspace-archive-dialog__item button[aria-label^='Restore and open archived session ']",
+            matches=lambda item: self.driver.element_attribute(item, "aria-label") in labels,
         )
-
-        def restore_button() -> WebDriverElement | None:
-            for element in self.driver.find_css_all(
-                ".workspace-archived-sessions button[aria-label^='Restore archived session']"
-            ):
-                label = self.driver.element_attribute(element, "aria-label") or ""
-                if title in label:
-                    return element
-            return None
-
-        found: WebDriverElement | None = None
-
-        def available() -> bool:
-            nonlocal found
-            found = restore_button()
-            return found is not None
-
-        self._wait(available, label="Agentic archived-session restoration")
-        assert found is not None
-        self.driver.click(found)
-        self._wait(
-            lambda: self.active_title() == title,
-            label="Agentic restored session selection",
-        )
+        self.driver.click(restore)
+        self.wait_session(session_id)
+        self._wait(lambda: self.active_title() == title, label="Agentic restored session title")
 
     def close_active(self, title: str) -> None:
-        self._open_active_tab_menu()
-        self.driver.click(
-            self._button(
-                "Close",
-                selector=".workspace-tab-menu[open] > .workspace-tab-menu__items button",
-            )
-        )
-        self._wait(
-            lambda: title not in self.tab_titles(),
-            label="Agentic tab close",
-        )
+        self._wait_tab_closed(self._open_tab_action("Close", title))
 
     def open_new_session(self) -> str:
         previous = self.session_id()
@@ -579,12 +560,6 @@ class AgenticUi:
         assert selected is not None
         return selected
 
-    def tab_titles(self) -> tuple[str, ...]:
-        return tuple(
-            self.driver.element_text(element).strip()
-            for element in self.driver.find_css_all("[role='tab']")
-        )
-
     def install_lost_turn_response_fault(self) -> None:
         if self.driver.execute_script(_LOST_TURN_RESPONSE_SCRIPT) is not True:
             raise WebShellAcceptanceError("Agentic ambiguity fault was not installed")
@@ -597,26 +572,86 @@ class AgenticUi:
             raise WebShellAcceptanceError("Agentic mutation count was invalid")
         return value
 
-    def _open_active_tab_menu(self) -> None:
-        title = self.active_title()
-        for element in self.driver.find_css_all(".workspace-tab-menu__summary"):
-            if self.driver.element_attribute(element, "aria-label") == (
-                f"Session options for {title}"
-            ):
-                self.driver.click(element)
-                return
-        raise WebShellAcceptanceError("Agentic active tab menu was unavailable")
+    def _open_settings_menu(self) -> None:
+        self.driver.click(self._control("button[aria-label='Open System menu']"))
+        self.driver.click(
+            self._control(
+                ".system-menu__content[role='menu'][aria-label='System options'][data-expanded] "
+                "[role='menuitem']",
+                text="Settings",
+            )
+        )
 
-    def _wait_alert(self) -> None:
-        def available() -> bool:
-            try:
-                return type(self.driver.alert_text()) is str
-            except WebDriverProtocolError as exc:
-                if exc.error_code == "no such alert":
-                    return False
-                raise
+    def _open_tab_action(self, action: str, title: str) -> str:
+        tab = self._control(_SELECTED_TAB)
+        tab_id = self.driver.element_attribute(tab, "id")
+        if not tab_id or self.active_title() != title:
+            raise WebShellAcceptanceError("Agentic action did not match the selected tab")
+        label = f"Session options for {title}"
+        trigger = self._control(
+            ".workspace-tab-wrap:has(> [role='tab'][aria-selected='true']) "
+            "button.workspace-tab-menu__trigger",
+            matches=lambda item: self.driver.element_attribute(item, "aria-label") == label,
+        )
+        self.driver.click(trigger)
+        menu = ".workspace-tab-menu__items[role='menu'][data-expanded]"
+        self._control(
+            menu, matches=lambda item: self.driver.element_attribute(item, "aria-label") == label
+        )
+        # Archive includes a visible keyboard shortcut. Its accessible label names the exact session.
+        if action == "Archive":
+            item = self._control(
+                f"{menu} [role='menuitem']",
+                matches=lambda item: (
+                    self.driver.element_attribute(item, "aria-label")
+                    == f"Archive {title} and preserve its history"
+                ),
+            )
+        else:
+            item = self._control(f"{menu} [role='menuitem']", text=action)
+        self.driver.click(item)
+        return tab_id
 
-        self._wait(available, label="Agentic confirmation prompt")
+    def _wait_tab_closed(self, tab_id: str) -> None:
+        self._wait(
+            lambda: all(
+                self.driver.element_attribute(tab, "id") != tab_id
+                for tab in self.driver.find_css_all(_TAB)
+            ),
+            label="Agentic tab removal",
+        )
+
+    def _control(
+        self,
+        selector: str,
+        *,
+        text: str | None = None,
+        matches: Callable[[WebDriverElement], bool] | None = None,
+    ) -> WebDriverElement:
+        found = None
+
+        def ready() -> bool:
+            nonlocal found
+            items = [
+                item
+                for item in self.driver.find_css_all(selector)
+                if (text is None or self.driver.element_text(item).strip() == text)
+                and (matches is None or matches(item))
+            ]
+            if len(items) > 1:
+                raise WebShellAcceptanceError("Agentic UI control was ambiguous")
+            if not items:
+                return False
+            found = items[0]
+            return (
+                self.driver.element_property(found, "hidden") is not True
+                and self.driver.element_property(found, "disabled") is not True
+                and self.driver.element_attribute(found, "aria-disabled") != "true"
+            )
+
+        self._wait(ready, label="Agentic UI control")
+        assert found is not None
+        return found
 
     def _button(self, text: str, *, selector: str) -> WebDriverElement:
         for element in self.driver.find_css_all(selector):

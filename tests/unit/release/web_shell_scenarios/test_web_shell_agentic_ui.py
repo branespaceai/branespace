@@ -30,6 +30,7 @@ class _Driver:
         self.properties: dict[tuple[_Element, str], object] = {}
         self.scripts: list[str] = []
         self.mutation_count = 0
+        self.clicks: list[_Element] = []
 
     def current_url(self) -> str:
         return f"http://127.0.0.1:8765/?session={SESSION_ID}"
@@ -43,6 +44,9 @@ class _Driver:
     def find_css_all(self, selector: str) -> tuple[_Element, ...]:
         return self.elements.get(selector, ())
 
+    def click(self, element: _Element) -> None:
+        self.clicks.append(element)
+
     def element_text(self, element: _Element) -> str:
         return self.text[element]
 
@@ -50,7 +54,7 @@ class _Driver:
         return self.attributes.get((element, name))
 
     def element_property(self, element: _Element, name: str) -> object:
-        return self.properties[(element, name)]
+        return self.properties.get((element, name))
 
     def execute_script(self, script: str, *, arguments=()):  # type: ignore[no-untyped-def]
         del arguments
@@ -226,6 +230,95 @@ class AgenticUiTests(unittest.TestCase):
         ui.install_lost_turn_response_fault()
         self.assertEqual(ui.turn_mutation_count(), 1)
         self.assertEqual(len(driver.scripts), 2)
+
+    def test_stop_requires_one_visible_enabled_control_for_the_active_workspace(self) -> None:
+        driver = _Driver()
+        ui = _ui(driver)
+        stop = _Element("stop")
+        selector = f"{ACTIVE} button.agentic-stop-action[aria-label='Stop']"
+        driver.elements[selector] = (stop,)
+        ui.stop_active_turn()
+        self.assertEqual(driver.clicks, [stop])
+        for unavailable in ("hidden", "disabled"):
+            with self.subTest(unavailable=unavailable):
+                driver.properties[(stop, unavailable)] = True
+                with (
+                    patch("time.monotonic", side_effect=[0, 100]),
+                    self.assertRaises(WebShellAcceptanceError),
+                ):
+                    ui.stop_active_turn()
+                del driver.properties[(stop, unavailable)]
+        driver.elements[selector] = (stop, _Element("second-stop"))
+        with self.assertRaisesRegex(WebShellAcceptanceError, "ambiguous"):
+            ui.stop_active_turn()
+        self.assertEqual(driver.clicks, [stop])
+
+    def test_restore_uses_the_displayed_title_and_session_id_and_refuses_ambiguity(self) -> None:
+        title = 'Conversation "name"'
+        driver = _Driver()
+        ui = _ui(driver)
+        menu = _Element("archive-list")
+        target, namesake, other_title = (_Element(name) for name in ("target", "namesake", "other"))
+        settings = ".system-menu__content[role='menu'][aria-label='Settings'][data-expanded]"
+        driver.elements[f"{settings} [role='menuitem'][aria-haspopup='dialog']"] = (menu,)
+        driver.text[menu] = "Archived conversations (3)"
+        selector = (
+            ".workspace-archive-dialog[role='dialog'][data-expanded] "
+            ".workspace-archive-dialog__item button[aria-label^='Restore and open archived session ']"
+        )
+        driver.elements[selector] = (namesake, other_title, target)
+        for item, name, suffix in (
+            (target, title, "111111111111"),
+            (namesake, title, "222211111111"),
+            (other_title, title + " copy", "111111111111"),
+        ):
+            driver.attributes[(item, "aria-label")] = (
+                f"Restore and open archived session {name}, ID …{suffix}"
+            )
+
+        with (
+            patch.object(AgenticUi, "_open_settings_menu"),
+            patch.object(AgenticUi, "active_title", return_value=title),
+            patch.object(AgenticUi, "wait_session") as selected,
+        ):
+            ui.restore_archived(title, session_id=SESSION_ID)
+            selected.assert_called_once_with(SESSION_ID)
+            self.assertEqual(driver.clicks, [menu, target])
+            driver.elements[selector] = (target, target)
+            with self.assertRaisesRegex(WebShellAcceptanceError, "ambiguous"):
+                ui.restore_archived(title, session_id=SESSION_ID)
+            driver.elements[selector] = (namesake, other_title)
+            with (
+                patch("time.monotonic", side_effect=[0, 0, 100]),
+                self.assertRaises(WebShellAcceptanceError),
+            ):
+                ui.restore_archived(title, session_id=SESSION_ID)
+            with self.assertRaises(WebShellAcceptanceError):
+                ui.restore_archived(title, session_id="bad-id")
+        self.assertEqual(driver.clicks, [menu, target, menu, menu])
+
+    def test_changed_selection_or_wrong_rename_dialog_cannot_confirm_a_mutation(self) -> None:
+        driver = _Driver()
+        ui = _ui(driver)
+        selector = ".workspace-tab-list [role='tab'][aria-selected='true']"
+        tab, title, field = (_Element(name) for name in ("tab", "selected-title", "name-input"))
+        driver.elements[selector] = (tab,)
+        driver.elements[f"{selector} .workspace-tab__label"] = (title,)
+        driver.attributes[(tab, "id")] = "workspace-tab-one"
+        driver.text[title] = "Actually selected"
+        for action in (ui.archive_active, ui.close_active):
+            with self.assertRaisesRegex(WebShellAcceptanceError, "did not match"):
+                action("A different tab")
+        driver.elements[
+            ".workspace-session-action-dialog[data-expanded][role='dialog'] input.br-input[required]"
+        ] = (field,)
+        driver.properties[(field, "value")] = "Stale dialog"
+        with (
+            patch.object(AgenticUi, "_open_tab_action"),
+            self.assertRaisesRegex(WebShellAcceptanceError, "different title"),
+        ):
+            ui.rename_active("New title")
+        self.assertEqual(driver.clicks, [])
 
     def test_reads_separate_history_grants_and_exact_attachment_disclosure(self) -> None:
         driver = _Driver()
