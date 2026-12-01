@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import plistlib
 import pwd
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -65,10 +67,10 @@ def sqlite_readback(database, marker):
         connection.execute("BEGIN")
         check(connection.execute("PRAGMA integrity_check").fetchone()==("ok",),"database_integrity_failed")
         typ="kernel.local_shell_browser_binding.registered.v1"
-        origins=connection.execute("SELECT b.shell_origin FROM local_shell_browser_bindings b "
+        origins=connection.execute("SELECT b.shell_origin,b.binding_id,b.registered_event_id FROM local_shell_browser_bindings b "
             "JOIN events e ON e.id=b.registered_event_id WHERE b.lifecycle_state='active' AND e.event_type=? LIMIT 2",(typ,)).fetchall()
         total=connection.execute("SELECT COUNT(*) FROM events WHERE event_type=?",(typ,)).fetchone()[0]
-        sessions=connection.execute("SELECT s.conversation_id FROM conversation_agent_sessions s "
+        sessions=connection.execute("SELECT s.conversation_id,b.source_event_id FROM conversation_agent_sessions s "
             "JOIN branes b ON b.id=s.conversation_id JOIN events e ON e.id=b.source_event_id "
             "WHERE s.archived=0 AND s.revision>=1 AND b.brane_type='core.conversation' "
             "AND e.source='kernel.branes' AND e.event_type='kernel.brane.created' "
@@ -77,19 +79,57 @@ def sqlite_readback(database, marker):
         turns=connection.execute("SELECT COUNT(*) FROM conversation_agent_turns").fetchone()[0]
         connection.rollback()
     matches=sum(hashlib.sha256((origin+"|"+sid).encode("ascii")).hexdigest()==selected
-                for origin, in origins for sid, in sessions)
-    return {"ordinaryActiveBindings":len(origins),"registrationEvents":total,
+                for origin,_,_ in origins for sid,_ in sessions)
+    facts={"ordinaryActiveBindings":len(origins),"registrationEvents":total,
             "createdConversations":len(sessions),"selectedConversationMatches":matches,
             "submittedTurns":turns,"integrity":"ok"}
+    identity=None
+    if matches==len(origins)==len(sessions)==1:
+        stat=database.stat()
+        identity=(*origins[0],*sessions[0],stat.st_dev,stat.st_ino)
+    return facts,identity
+
+
+def observe_listener(origin, *, running):
+    match=re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})",origin)
+    check(match and 1024<int(match[1])<=65535 and int(match[1]) not in (5173,8774),
+          "not_the_selected_local_browser_origin")
+    port=int(match[1])
+    until=time.monotonic()+35
+    while time.monotonic()<until:
+        if running:
+            with closing(http.client.HTTPConnection("127.0.0.1",port,timeout=2)) as conn:
+                try:
+                    conn.request("GET","/")
+                    response=conn.getresponse()
+                    kind=response.getheader("Content-Type","").split(";",1)[0].lower()
+                    document=response.read(32769)
+                    if response.status==200 and kind=="text/html" and len(document)<=32768 and b'id="root"' in document:
+                        return True
+                except (OSError,http.client.HTTPException):
+                    pass
+        else:
+            try:
+                with socket.create_connection(("127.0.0.1",port),timeout=1):
+                    pass
+            except ConnectionRefusedError:
+                return True
+            except OSError:
+                pass
+        time.sleep(.25)
+    return False
 
 
 def stages(output):
     actions={"setup","review_local_sqlite","create_database","open_paired_workspace","close_optional_provider_wizard",
-             "confirm_finish_later","stop_owned_workspace","confirm_stop_owned_workspace"}
-    observed={"first_run_attempt_type_local_draft","first_run_paired_conversation_editable",
-              "first_run_typed_local_draft_verified","first_run_paired_conversation_visible",
-              "public_setup_and_paired_conversation_verified","first_run_stop_request_observed_at_modal",
-              "owned_workspace_stop_confirmed"}
+             "confirm_finish_later","stop_owned_workspace","confirm_stop_owned_workspace",
+             "reopen_owned_workspace","stop_reopened_workspace","confirm_stop_reopened_workspace"}
+    observed={"first_run_paired_conversation_visible","public_setup_and_paired_conversation_verified",
+              "first_run_stop_request_observed_at_modal","owned_workspace_stop_confirmed",
+              "first_run_reopened_original_conversation_visible","public_same_workspace_reopened",
+              "reopened_workspace_stop_confirmed"}
+    observed.update("first_run_reopen_ax_"+suffix for suffix in ("acknowledged","cannot_complete","element_retired",
+                                                                 "action_unsupported","access_disabled","other_response"))
     words=output.decode("ascii","replace").splitlines()
     return [word for word in words if word in observed or word in
             {"first_run_"+phase+"_"+action for action in actions for phase in ("attempt","pressed")}]
@@ -154,11 +194,12 @@ def main():
     database=app_home/".branespace/data/branespace.sqlite3"
     empty=area/"unused-home"
     mark=area/"press.attempt"
-    result={"schema":"branespace.private_direct_installer_conversation.v1","selection":a.selection_sha256,
+    result={"schema":"branespace.private_direct_installer_reopen.v1","selection":a.selection_sha256,
             "image":s["image"],"distribution":s["distribution"],"core":s["core"],
             "hosted":True,"pressed_count":0,"state":"host_check","installed_running":False,
             "installed_cli_verified":False}
     volume=None
+    original=None
     try:
         check(run(["/usr/bin/sw_vers","-productVersion"]).stdout.strip()==b"27.0.1" and
               run(["/usr/bin/sw_vers","-buildVersion"]).stdout.strip()==b"26A434" and platform.machine()=="arm64",
@@ -241,7 +282,7 @@ def main():
             result["user_cli_setup_or_pairing"]=False
             result["model_reply_measured"]=False
             if database.is_file():
-                result["paired_conversation_sqlite"]=sqlite_readback(database,area/"selected-conversation.sha256")
+                result["paired_conversation_sqlite"],original=sqlite_readback(database,area/"selected-conversation.sha256")
             if startup.returncode!=0:
                 # Only a fixed program-defined category may enter the public pass/fail artifact.
                 closed=startup.stdout.decode("ascii","replace").splitlines()[-1:] or ["first_run_observer_stopped"]
@@ -252,15 +293,44 @@ def main():
             store=result.get("paired_conversation_sqlite")
             check(store=={"ordinaryActiveBindings":1,"registrationEvents":1,"createdConversations":1,
                           "selectedConversationMatches":1,"submittedTurns":0,"integrity":"ok"},"durable_conversation_unconfirmed")
+            check(original is not None, "original_workspace_identity_unavailable")
+            result["original_listener_responded"]=observe_listener(original[0],running=True)
+            check(result["original_listener_responded"],"original_shell_listener_unavailable")
+            stopped=run([binary,"shutdown",s["distribution"],mark],env=native_env,wait=125,tested=False)
+            result["owned_shutdown_stages"]=stages(stopped.stdout)
+            result["owned_workspace_stop_confirmed"]=stopped.returncode==0 and result["owned_shutdown_stages"][-1:]==["owned_workspace_stop_confirmed"]
+            check(result["owned_workspace_stop_confirmed"],"initial_stop_unconfirmed")
+            result["original_listener_closed"]=observe_listener(original[0],running=False)
+            check(result["original_listener_closed"],"original_listener_not_stopped")
+            resumed=run([binary,"reopen",s["distribution"],mark],env=native_env,wait=210,tested=False)
+            result["reopen_stages"]=stages(resumed.stdout)
+            if resumed.returncode:
+                final=resumed.stdout.decode("ascii","replace").splitlines()[-1:] or ["first_run_observer_stopped"]
+                result["first_run_last_category"]=final[0] if re.fullmatch("first_run_[a-z_]{1,90}",final[0]) else "first_run_observer_stopped"
+            result["reopened_listener_responded"]=observe_listener(original[0],running=True)
+            after,current=sqlite_readback(database,area/"selected-conversation.sha256")
+            result["reopened_conversation_sqlite"]=after
+            result["same_database_inode"]=current is not None and current[-2:]==original[-2:]
+            result["same_registered_binding_and_origin"]=current is not None and current[:3]==original[:3]
+            result["same_conversation_and_creation_event"]=current is not None and current[3:5]==original[3:5]
+            check(resumed.returncode==0 and result["reopen_stages"][-1:]==["public_same_workspace_reopened"] and
+                  result["reopened_listener_responded"] and after==store and current==original,"native_reopen_unverified")
             result["state"]="verified"
             return 0
         finally:
-            if (area/"setup.attempt").is_file() and (area/"open_paired_workspace.attempt").is_file():
-                stopped=run([binary,"shutdown",s["distribution"],mark],env=native_env,wait=105,tested=False)
+            if (area/"reopen_owned_workspace.attempt").is_file() and not (area/"stop_reopened_workspace.attempt").exists():
+                finished=run([binary,"shutdown-reopened",s["distribution"],mark],env=native_env,wait=125,tested=False)
+                result["reopened_shutdown_stages"]=stages(finished.stdout)
+                result["reopened_workspace_stop_confirmed"]=finished.returncode==0 and result["reopened_shutdown_stages"][-1:]==["reopened_workspace_stop_confirmed"]
+                if result["reopened_workspace_stop_confirmed"] and original:
+                    result["reopened_listener_closed"]=observe_listener(original[0],running=False)
+                if result.get("state")=="verified" and (not result["reopened_workspace_stop_confirmed"] or
+                                                         not result.get("reopened_listener_closed")):
+                    result["state"]="cleanup_unconfirmed"
+            elif (area/"setup.attempt").is_file() and (area/"open_paired_workspace.attempt").is_file() and not (area/"stop_owned_workspace.attempt").exists():
+                stopped=run([binary,"shutdown",s["distribution"],mark],env=native_env,wait=125,tested=False)
                 result["owned_shutdown_stages"]=stages(stopped.stdout)
                 result["owned_workspace_stop_confirmed"]=stopped.returncode==0 and result["owned_shutdown_stages"][-1:]==["owned_workspace_stop_confirmed"]
-                if result.get("state")=="verified" and not result["owned_workspace_stop_confirmed"]:
-                    result["state"]="cleanup_unconfirmed"
             close=run([binary,"close",s["distribution"],mark],env=native_env,wait=20,tested=False)
             result["harness_owned_apps_closed"]=close.returncode==0 and close.stdout.strip()==b"closed"
             if volume is not None:

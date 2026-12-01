@@ -118,6 +118,16 @@ if mode == "first-run" {
           (try? String(contentsOf:mark,encoding:.utf8)) == distribution+"\n" else {finish("installed_subject_not_measured",78)}
     firstRun(distribution,mark.deletingLastPathComponent())
 }
+if mode == "reopen" || mode == "shutdown-reopened" {
+    let area=mark.deletingLastPathComponent()
+    guard (try? String(contentsOf:mark,encoding:.utf8)) == distribution+"\n",
+          FileManager.default.fileExists(atPath:area.appendingPathComponent("confirm_stop_owned_workspace.attempt").path)
+        else {finish("first_run_initial_stop_missing",78)}
+    if mode == "reopen" {reopenFirstRun(distribution,area)}
+    guard FileManager.default.fileExists(atPath:area.appendingPathComponent("reopen_owned_workspace.attempt").path)
+        else {finish("first_run_reopen_was_not_attempted",78)}
+    shutdownFirstRun(distribution,area,reopened:true)
+}
 if mode == "shutdown" {
     guard FileManager.default.fileExists(atPath:mark.deletingLastPathComponent().appendingPathComponent("setup.attempt").path)
         else {finish("no_setup_was_attempted",78)}

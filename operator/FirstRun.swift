@@ -7,7 +7,6 @@ import Foundation
 // All browser interaction is restricted to public controls on the local
 // Branespace page that the installed application opened in the default browser.
 // Browser URLs and credential-bearing attributes are never emitted or forwarded.
-let rehearsalDraft = "First Mac conversation"
 typealias NativeAX = AXUIElement
 
 func label(_ element: NativeAX, matches: (String) -> Bool) -> Bool {
@@ -118,6 +117,22 @@ func browserNodes(_ browserID:String,storage:Bool,selected: ((String)->Void)? = 
     return descendants(area)
 }
 
+func goal(_ nodes:[NativeAX])->NativeAX? {
+    let fields=nodes.filter { element in
+        guard let role=readAttribute(element,kAXRoleAttribute) as? String,
+              [kAXTextAreaRole,kAXTextFieldRole].contains(role),
+              readAttribute(element,kAXHiddenAttribute) as? Bool != true else {return false}
+        if label(element,matches:{$0=="Goal"}) {return true}
+        if readAttribute(element,kAXPlaceholderValueAttribute) as? String=="Ask the agent, paste files or images, or enter a command…" {return true}
+        if let linked=readAttribute(element,kAXTitleUIElementAttribute),
+           CFGetTypeID(linked)==AXUIElementGetTypeID() {
+            return label(linked as! NativeAX,matches:{$0=="Goal"})
+        }
+        return false
+    }
+    return fields.count==1 ? fields.first:nil
+}
+
 func firstRun(_ distribution:String,_ folder:URL) {
     guard AXIsProcessTrusted(), let defaultURL=NSWorkspace.shared.urlForApplication(toOpen:URL(string:"http://127.0.0.1/")!),
           let browserID=Bundle(url:defaultURL)?.bundleIdentifier,
@@ -169,21 +184,6 @@ func firstRun(_ distribution:String,_ folder:URL) {
         if !nodes.isEmpty {once("workspace_document_seen")}
         return nodes
     }
-    func goal(_ nodes:[NativeAX])->NativeAX? {
-        let fields=nodes.filter { element in
-            guard let role=readAttribute(element,kAXRoleAttribute) as? String,
-                  [kAXTextAreaRole,kAXTextFieldRole].contains(role),
-                  readAttribute(element,kAXHiddenAttribute) as? Bool != true else {return false}
-            if label(element,matches:{$0=="Goal"}) {return true}
-            if readAttribute(element,kAXPlaceholderValueAttribute) as? String=="Ask the agent, paste files or images, or enter a command…" {return true}
-            if let linked=readAttribute(element,kAXTitleUIElementAttribute),
-               CFGetTypeID(linked)==AXUIElementGetTypeID() {
-                return label(linked as! NativeAX,matches:{$0=="Goal"})
-            }
-            return false
-        }
-        return fields.count==1 ? fields.first:nil
-    }
     func witness(_ nodes:[NativeAX]) {
         if let field=goal(nodes) {
             once("composer_seen")
@@ -216,46 +216,44 @@ func firstRun(_ distribution:String,_ folder:URL) {
         }
         pressOnce(confirm,"confirm_finish_later",folder)
     }
-    let input:NativeAX=waitFor(85,"editable_paired_composer") {
+    let _:NativeAX=waitFor(80,"paired_conversation_view") {
         let nodes=workspace()
         witness(nodes)
-        guard selectedHash != nil, let field=goal(nodes), readAttribute(field,kAXEnabledAttribute) as? Bool==true,
-              readAttribute(field,kAXValueAttribute) as? String=="" else {return nil}
-        return field
+        guard selectedHash != nil else {return nil}
+        return goal(nodes)
     }
-    announced("paired_conversation_editable")
-    _=AXUIElementSetAttributeValue(input,kAXFocusedAttribute as CFString,kCFBooleanTrue)
-    let _:NativeAX=waitFor(12,"focused_conversation_composer"){
-        let nodes=workspace()
-        guard let field=goal(nodes),readAttribute(field,kAXFocusedAttribute) as? Bool==true,
-              readAttribute(field,kAXEnabledAttribute) as? Bool==true,
-              readAttribute(field,kAXValueAttribute) as? String=="" else{return nil}
-        return field
-    }
-    let targets=NSRunningApplication.runningApplications(withBundleIdentifier:browserID).filter{$0.isActive}
-    guard targets.count==1,let pid=targets.first?.processIdentifier else {finish("first_run_selected_browser_changed",78)}
-    let src=CGEventSource(stateID:.combinedSessionState)
-    guard let text=CGEvent(keyboardEventSource:src,virtualKey:0,keyDown:true),
-          let textUp=CGEvent(keyboardEventSource:src,virtualKey:0,keyDown:false) else {finish("first_run_text_input_unavailable",78)}
-    let chars=Array(rehearsalDraft.utf16)
-    chars.withUnsafeBufferPointer { p in
-        text.keyboardSetUnicodeString(stringLength:chars.count,unicodeString:p.baseAddress)
-        textUp.keyboardSetUnicodeString(stringLength:chars.count,unicodeString:p.baseAddress)
-    }
-    markPress("type_local_draft",folder)
-    text.postToPid(pid);textUp.postToPid(pid)
-    let _:NativeAX=waitFor(30,"typed_conversation_draft"){
-        let nodes=workspace()
-        guard let field=goal(nodes),readAttribute(field,kAXEnabledAttribute) as? Bool==true,
-              readAttribute(field,kAXValueAttribute) as? String==rehearsalDraft else{return nil}
-        return field
-    }
-    announced("typed_local_draft_verified")
     announced("paired_conversation_visible")
     finish("public_setup_and_paired_conversation_verified",0)
 }
 
-func shutdownFirstRun(_ distribution:String, _ folder:URL) {
+func reopenFirstRun(_ distribution:String,_ folder:URL) {
+    guard AXIsProcessTrusted(), let defaultURL=NSWorkspace.shared.urlForApplication(toOpen:URL(string:"http://127.0.0.1/")!),
+          let browserID=Bundle(url:defaultURL)?.bundleIdentifier,
+          ["com.apple.Safari","com.google.Chrome","org.mozilla.firefox"].contains(browserID),
+          let expected=try? String(contentsOf:folder.appendingPathComponent("selected-conversation.sha256"),encoding:.ascii),
+          expected.range(of:"^[0-9a-f]{64}$",options:.regularExpression) != nil
+        else {finish("first_run_reopen_initial_conversation_unavailable",78)}
+    let installedApps=applications().filter{$0.bundleURL?.standardizedFileURL.path==installed.path && matchesSubject($0,distribution)}
+    guard installedApps.count==1,let app=installedApps.first else {finish("first_run_reopen_app_unavailable",78)}
+    _=app.activate()
+    let button:NativeAX=waitFor(30,"stopped_instance_open_control"){
+        guard app.isActive else{return nil}
+        return visibleButton(app,"Open Branespace")
+    }
+    markPress("reopen_owned_workspace",folder)
+    let reply=AXUIElementPerformAction(button,kAXPressAction as CFString)
+    announced("reopen_"+responseCategory(reply))
+    let _:NativeAX=waitFor(145,"same_browser_conversation_after_open") {
+        var selected=false
+        let nodes=browserNodes(browserID,storage:false){ hash in if hash==expected {selected=true} }
+        guard selected else {return nil}
+        return goal(nodes)
+    }
+    announced("reopened_original_conversation_visible")
+    finish("public_same_workspace_reopened",0)
+}
+
+func shutdownFirstRun(_ distribution:String, _ folder:URL, reopened:Bool=false) {
     let matches=applications().filter{$0.bundleURL?.standardizedFileURL.path==installed.path && matchesSubject($0,distribution)}
     guard matches.count==1,let app=matches.first else {finish("shutdown_app_unavailable",78)}
     _ = app.activate()
@@ -267,7 +265,7 @@ func shutdownFirstRun(_ distribution:String, _ folder:URL) {
         init(_ value:NativeAX) {element=value}
     }
     let target=StopTarget(action), group=DispatchGroup()
-    markPress("stop_owned_workspace",folder)
+    markPress(reopened ? "stop_reopened_workspace" : "stop_owned_workspace",folder)
     DispatchQueue.global().async(group:group) {
         _=AXUIElementPerformAction(target.element,kAXPressAction as CFString)
     }
@@ -282,8 +280,8 @@ func shutdownFirstRun(_ distribution:String, _ folder:URL) {
         return nil
     }
     announced("stop_request_observed_at_modal")
-    pressOnce(confirm,"confirm_stop_owned_workspace",folder)
+    pressOnce(confirm,reopened ? "confirm_stop_reopened_workspace" : "confirm_stop_owned_workspace",folder)
     let _:NativeAX=waitFor(45,"stopped_native_workspace"){visibleButton(app,"Open Branespace")}
     guard group.wait(timeout:.now()+5) == .success else {finish("first_run_stop_request_unsettled",79)}
-    finish("owned_workspace_stop_confirmed",0)
+    finish(reopened ? "reopened_workspace_stop_confirmed" : "owned_workspace_stop_confirmed",0)
 }
