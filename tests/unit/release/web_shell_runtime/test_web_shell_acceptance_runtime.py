@@ -673,6 +673,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             _context=context,
             root=Path("/private/root"),
             catalog_root=Path("/private/catalog"),
+            _last_origin=None,
             home=Path("/private/home"),
             _retain_unresolved_launcher=Mock(),
         )
@@ -746,6 +747,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             _context=context,
             root=Path("/private/root"),
             catalog_root=Path("/private/catalog"),
+            _last_origin=None,
             home=Path("/private/home"),
             _record_settlement=Mock(),
             _retain_launcher=Mock(),

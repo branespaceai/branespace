@@ -11,6 +11,7 @@ import subprocess
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field
+from typing import BinaryIO
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from tools.release_foundation import _process_custody as _custody
@@ -120,8 +121,7 @@ def require_process_support() -> None:
         ) from None
 
 
-def read_launch_line(process: subprocess.Popen[bytes]) -> str:
-    stream = process.stdout
+def read_launch_line(process: subprocess.Popen[bytes], *, stream: BinaryIO) -> str:
     if stream is None:
         raise WebShellAcceptanceError("installed Web Shell launch output is unavailable")
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS

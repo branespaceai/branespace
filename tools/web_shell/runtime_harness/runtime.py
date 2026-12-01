@@ -530,14 +530,7 @@ def _start_installed_web_shell(
     python = context.installed_python
     if python is None:
         raise WebShellAcceptanceError("fresh installed Core custody is unavailable")
-    command = (
-        str(python),
-        "-I",
-        "-B",
-        "-m",
-        "branespace",
-        "shell",
-        "launch",
+    options = (
         "--shell-artifact",
         str(context.spec.shell_archive),
         "--shell-compatibility",
@@ -560,20 +553,34 @@ def _start_installed_web_shell(
     leader = None
     try:
         _require_process_support()
-        process = subprocess.Popen(
-            command,
-            close_fds=True,
-            cwd="/",
-            env=_closed_environment(
-                workspace.root,
-                development_registry_url=development_registry_url,
-            ),
-            start_new_session=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-        )
-        launch_line = _read_launch_line(process)
+        read_descriptor, write_descriptor = os.pipe()
+        with os.fdopen(read_descriptor, "rb") as handoffs:
+            try:
+                command = (
+                    str(python),
+                    "-I",
+                    "-B",
+                    str(Path(__file__).with_name("installed_browser.py")),
+                    str(write_descriptor),
+                    workspace._last_origin or "-",
+                    *options,
+                )
+                process = subprocess.Popen(
+                    command,
+                    close_fds=True,
+                    pass_fds=(write_descriptor,),
+                    cwd="/",
+                    env=_closed_environment(
+                        workspace.root, development_registry_url=development_registry_url
+                    ),
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            finally:
+                os.close(write_descriptor)
+            launch_line = _read_launch_line(process, stream=handoffs)
         supervised = capture_supervised_processes(process.pid)
         launch = TrustedLaunch.parse(launch_line)
         if process.stdout is not None:
