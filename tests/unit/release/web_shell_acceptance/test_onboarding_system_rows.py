@@ -374,11 +374,13 @@ class ProductUiParsingTests(unittest.TestCase):
 
     def test_optional_runtime_is_installed_then_loaded_in_a_fresh_system_view(self) -> None:
         ui = Mock(spec=ProductUi)
+        product = Mock()
+        product.expected_runtime_rollover.side_effect = nullcontext
         first, restarted = ".live-plugin", ".restarted-plugin"
         with patch.object(
             system, "_open_lifecycle_plugin", side_effect=(first, restarted)
         ) as opened:
-            system._exercise_plugin_lifecycle(ui)
+            system._exercise_plugin_lifecycle(ui, product)
             system._require_restarted_plugin(ui)
         self.assertEqual(
             [item.args[1] for item in opened.call_args_list], ["available", "installed"]
@@ -400,6 +402,18 @@ class ProductUiParsingTests(unittest.TestCase):
             [(item.args[0], item.kwargs["root"]) for item in ui.click_text.call_args_list],
             [(label, first) for label in ("Install", "Enable", "Activate", "Confirm activation")],
         )
+        self.assertEqual(product.expected_runtime_rollover.call_count, 2)
+        self.assertEqual(
+            [item.args[0] for item in ui.require_managed_plugin_change.call_args_list],
+            [
+                f"/api/v1/plugins/{system._LIFECYCLE_PLUGIN_ID}/{operation}"
+                for operation in ("enable", "activate")
+            ],
+        )
+        for configured in ui.configure_fetch_observer.call_args_list:
+            self.assertEqual(configured.kwargs["managed_plugin_id"], system._LIFECYCLE_PLUGIN_ID)
+            self.assertEqual(configured.kwargs["method"], "POST")
+            self.assertFalse(configured.kwargs["ambiguous_after_response"])
 
     def test_lifecycle_metrics_reject_duplicate_or_zero_stage(self) -> None:
         for values in (

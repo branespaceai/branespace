@@ -490,6 +490,42 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         self.assertEqual(workspace._retained_launchers, [])
         self.assertFalse(root.exists())
 
+    def test_managed_rollover_requires_observed_action_and_retained_replacement(self) -> None:
+        process = SimpleNamespace(pid=99, returncode=None)
+        workspace = Mock()
+        old = runtime.SupervisedProcessSet(99, 101, 102)
+        new = runtime.SupervisedProcessSet(99, 201, 202)
+        product = runtime.InstalledWebShell(process, _launch(), workspace, old)
+        with (
+            patch.object(runtime._launcher, "observe_process", return_value=None),
+            patch.object(runtime, "require_supervised_processes_current") as current,
+            patch.object(runtime, "wait_for_restarted_children", return_value=new) as wait,
+        ):
+            with (
+                self.assertRaisesRegex(WebShellAcceptanceError, "missing response"),
+                product.expected_runtime_rollover(),
+            ):
+                raise WebShellAcceptanceError("missing response")
+            self.assertEqual(product._supervised, old)
+            wait.assert_not_called()
+            workspace._record_settlement.assert_not_called()
+            wait.side_effect = WebShellAcceptanceError("old group survived")
+            with (
+                self.assertRaisesRegex(WebShellAcceptanceError, "old group survived"),
+                product.expected_runtime_rollover(),
+            ):
+                pass
+            self.assertEqual(product._supervised, old)
+            workspace._record_settlement.assert_not_called()
+            wait.side_effect = None
+            with product.expected_runtime_rollover():
+                pass
+        self.assertEqual(current.call_args_list, [call(old)] * 3)
+        self.assertEqual(wait.call_args.args, (process, old))
+        self.assertEqual(wait.call_args.kwargs["origin"], product.launch.origin)
+        workspace._record_settlement.assert_called_once_with(old)
+        self.assertEqual(product._supervised, new)
+
     def test_force_core_loss_settles_and_releases_exact_product_custody(self) -> None:
         process = SimpleNamespace(pid=99, returncode=None)
         workspace = Mock()

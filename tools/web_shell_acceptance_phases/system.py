@@ -27,6 +27,7 @@ from tools.web_shell.acceptance.phase_contracts import (
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.runtime_harness.browser import safari_phase
 from tools.web_shell.runtime_harness.runtime import (
+    InstalledWebShell,
     InstalledWebShellWorkspace,
     installed_web_shell_workspace,
 )
@@ -77,6 +78,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                     workspace,
                     ui,
                     registry,
+                    product=product,
                 )
             finally:
                 sessions.append(ui.finish_session())
@@ -133,13 +135,15 @@ def exercise_initial_system(
     workspace: InstalledWebShellWorkspace,
     ui: ProductUi,
     registry: ControlledRegistry,
+    *,
+    product: InstalledWebShell,
 ) -> InitialSystemObservation:
     """Exercise live projections and exact fail-closed command reconciliation."""
 
     open_system(ui)
     health_checks, health_requests, metrics = _exercise_health(ui)
     settings_requests = _exercise_settings_conflict(context, workspace, ui)
-    _exercise_plugin_lifecycle(ui)
+    _exercise_plugin_lifecycle(ui, product)
     ambiguous, conflict, catalogs = _exercise_registry(
         context,
         workspace,
@@ -244,7 +248,7 @@ def _exercise_settings_conflict(
     return requests
 
 
-def _exercise_plugin_lifecycle(ui: ProductUi) -> None:
+def _exercise_plugin_lifecycle(ui: ProductUi, product: InstalledWebShell) -> None:
     dialog = _open_lifecycle_plugin(ui, "available")
     ui.wait_definition_field(dialog, "Source", "Yes")
     ui.wait_definition_field(dialog, "Installed", "No")
@@ -252,13 +256,29 @@ def _exercise_plugin_lifecycle(ui: ProductUi) -> None:
 
     ui.click_text("Install", root=dialog)
     ui.wait_definition_field(dialog, "Installed", "Yes")
-    ui.click_text("Enable", root=dialog)
+    _perform_managed_plugin_change(ui, product, dialog, operation="enable", button="Enable")
     ui.wait_definition_field(dialog, "Enabled", "Yes")
     ui.click_text("Activate", root=dialog)
-    ui.click_text("Confirm activation", root=dialog)
+    _perform_managed_plugin_change(
+        ui, product, dialog, operation="activate", button="Confirm activation"
+    )
     ui.wait_definition_field(dialog, "Activation", "Activated")
-    # Activation may already load the runtime here. The next process must load it independently.
     _return_from_plugin_details(ui, dialog)
+
+
+def _perform_managed_plugin_change(
+    ui: ProductUi, product: InstalledWebShell, dialog: str, *, operation: str, button: str
+) -> None:
+    path = f"/api/v1/plugins/{_LIFECYCLE_PLUGIN_ID}/{operation}"
+    ui.configure_fetch_observer(
+        method="POST",
+        path=path,
+        ambiguous_after_response=False,
+        managed_plugin_id=_LIFECYCLE_PLUGIN_ID,
+    )
+    with product.expected_runtime_rollover():
+        ui.click_text(button, root=dialog)
+        ui.require_managed_plugin_change(path)
 
 
 def _require_restarted_plugin(ui: ProductUi) -> None:

@@ -93,7 +93,7 @@ _SECRET_ABSENT_SCRIPT = "".join(
 )
 _FETCH_OBSERVER_SCRIPT = "".join(
     (
-        "const method=arguments[0],path=arguments[1],ambiguous=arguments[2];",
+        "const method=arguments[0],path=arguments[1],ambiguous=arguments[2],plugin=arguments[3];",
         "const previous=window.__branespaceAcceptanceFetch;",
         "const original=previous?.original??window.fetch.bind(window);",
         "const state={original,method,path,count:0,ambiguous,triggered:false};",
@@ -105,6 +105,13 @@ _FETCH_OBSERVER_SCRIPT = "".join(
         "const matched=actual===state.method&&target.pathname===state.path;",
         "if(matched)state.count+=1;",
         "const response=await original(input,init);",
+        "if(matched&&plugin&&target.origin===location.origin&&response.status===200){",
+        "const result=await response.clone().json().catch(()=>null);",
+        "state.managedChange=result?.plugin_id===plugin&&",
+        "result.runtime_reconciliation==='managed_reconnect'&&",
+        "(path.endsWith('/enable')?result.state==='enabled'&&result.enabled===true&&",
+        "result.changed===true:result.activated===true&&result.already_activated===false&&",
+        "result.event_appended===true&&result.failure_code===null);}",
         "if(matched&&state.ambiguous&&!state.triggered){",
         "state.triggered=true;throw new TypeError('transport outcome is ambiguous');}",
         "return response;};return true;",
@@ -339,20 +346,43 @@ class ProductUi:
         method: str,
         path: str,
         ambiguous_after_response: bool,
+        managed_plugin_id: str | None = None,
     ) -> None:
         if (
             method not in {"GET", "POST", "PUT", "DELETE"}
             or not path.startswith("/api/")
             or "?" in path
             or "#" in path
+            or (
+                managed_plugin_id is not None
+                and (
+                    method != "POST"
+                    or ambiguous_after_response
+                    or path
+                    not in {
+                        f"/api/v1/plugins/{managed_plugin_id}/enable",
+                        f"/api/v1/plugins/{managed_plugin_id}/activate",
+                    }
+                )
+            )
         ):
             raise WebShellAcceptanceError("installed product request observer was invalid")
         installed = self.driver.execute_script(
             _FETCH_OBSERVER_SCRIPT,
-            arguments=(method, path, ambiguous_after_response),
+            arguments=(method, path, ambiguous_after_response, managed_plugin_id),
         )
         if installed is not True:
             raise WebShellAcceptanceError("installed product request observer failed")
+
+    def require_managed_plugin_change(self, path: str) -> None:
+        script = (
+            "const s=window.__branespaceAcceptanceFetch;"
+            "return s?.method==='POST'&&s.path===arguments[0]&&s.count===1&&s.managedChange===true;"
+        )
+        self._wait(
+            lambda: self.driver.execute_script(script, arguments=(path,)) is True,
+            label="managed plugin lifecycle response",
+        )
 
     def request_count(self, *, method: str, path: str) -> int:
         value = self.driver.execute_script(

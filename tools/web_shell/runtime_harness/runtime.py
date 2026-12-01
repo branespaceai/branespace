@@ -100,6 +100,23 @@ class InstalledWebShell:
         if self._closed or _launcher.observe_process(self.process) is not None:
             raise WebShellAcceptanceError("installed Web Shell exited early")
 
+    @contextmanager
+    def expected_runtime_rollover(self) -> Iterator[None]:
+        """Track an explicitly observed managed change on the retained launcher."""
+
+        self.require_running()
+        previous = self._supervised
+        require_supervised_processes_current(previous)
+        yield
+        replacement = wait_for_restarted_children(
+            self.process,
+            previous,
+            origin=self.launch.origin,
+            deadline=time.monotonic() + CORE_LOSS_SETTLE_SECONDS,
+        )
+        self._workspace._record_settlement(previous)
+        self._supervised = replacement
+
     def close(self) -> None:
         if self._closed:
             return
