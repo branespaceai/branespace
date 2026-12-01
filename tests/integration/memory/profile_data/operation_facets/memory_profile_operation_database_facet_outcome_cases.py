@@ -182,10 +182,26 @@ class _MemoryProfileOperationDatabaseFacetOutcomeCases:
                 snapshot = operation.snapshot
                 self.assertIsNotNone(snapshot)
                 self.assertFalse(snapshot.outcome_unknown)  # type: ignore[union-attr]
-                self.assertEqual(len(snapshot.sessions), 1)  # type: ignore[union-attr]
-                self.assertIs(
-                    snapshot.sessions[0].outcome,  # type: ignore[union-attr]
-                    MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+                self.assertEqual(
+                    tuple(
+                        (entry.ordinal, entry.mode, entry.outcome) for entry in snapshot.sessions
+                    ),
+                    (
+                        (
+                            1,
+                            MemoryProviderDatabaseSessionMode.WRITE,
+                            MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+                        ),
+                        (
+                            2,
+                            MemoryProviderDatabaseSessionMode.WRITE,
+                            MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
+                        ),
+                    ),
+                )
+                self.assertEqual(
+                    _read_memory_items(joined, lane.participant.provider.provider_plugin_id),
+                    ("profile-observe",),
                 )
                 _assert_profile_facet_unavailable(
                     self,

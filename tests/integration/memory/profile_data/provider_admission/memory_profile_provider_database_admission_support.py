@@ -1,16 +1,28 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from branespace.app.services.memory.operation_coordination.active_generation.admission import (
     _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
 )
+from branespace.app.services.memory.provider_databases.corpus_binding import recall_corpus_binding
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.profiles.profile_coordination import _prepare_joined
 from tests.support.memory.providers.provider_database import _grant_exact_authority
+
+
+def _recall_corpus_binding(lane):
+    return recall_corpus_binding(lane.participant, str(uuid4()), None)
+
+
+def _read_recall_items(database):
+    if database.snapshot().generation is None:
+        return ()
+    return tuple(candidate.item.memory_id for candidate in database.read_page())
 
 
 class _FatalProbe(BaseException):
@@ -82,6 +94,7 @@ def _activate_recall_database_with_terminal_claim(joined: object):
         custody._activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
             prepared_owner=recall,
+            corpus_binding=_recall_corpus_binding(admitted_lane),
             admitted_lane=admitted_lane,
             admission=admission,
         )
@@ -91,7 +104,7 @@ def _activate_recall_database_with_terminal_claim(joined: object):
         prepared_owner=recall,
         admitted_lane=admitted_lane,
         admission=admission,
-        work=lambda database: database.fetch_all("SELECT item_key FROM memory_items"),
+        work=_read_recall_items,
     )
     if rows != ():
         raise AssertionError("unexpected Recall provider-database rows")
@@ -112,6 +125,7 @@ def _exercise_recall_database_lane(
     custody._activate_profile_provider_database_for_claimed_effect(
         _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
         prepared_owner=owner,
+        corpus_binding=_recall_corpus_binding(admitted_lane),
         admitted_lane=admitted_lane,
         admission=admission,
     )
@@ -120,7 +134,7 @@ def _exercise_recall_database_lane(
         prepared_owner=owner,
         admitted_lane=admitted_lane,
         admission=admission,
-        work=lambda database: database.fetch_all("SELECT item_key FROM memory_items"),
+        work=_read_recall_items,
     )
     if rows != ():
         raise AssertionError("unexpected Recall provider-database rows")

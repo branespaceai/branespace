@@ -10,7 +10,6 @@ from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
@@ -31,7 +30,6 @@ from branespace.app.services.memory.operation_coordination.plans import (
 from branespace.app.services.memory.operation_databases import database_facets
 from branespace.app.services.memory.provider_databases import commands as database_commands
 from branespace.app.services.memory.provider_databases import queries as database_queries
-from branespace.app.services.memory.provider_databases.corpus_binding import recall_corpus_binding
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
     MemoryProviderDatabaseSessionMode,
@@ -44,6 +42,8 @@ from .memory_profile_provider_database_admission_support import (
     _claim_one_recall_lane,
     _claim_recall_lanes,
     _exercise_recall_database_lane,
+    _read_recall_items,
+    _recall_corpus_binding,
 )
 
 
@@ -114,6 +114,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                         custody._activate_profile_provider_database_for_claimed_effect(
                             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                             prepared_owner=recall,
+                            corpus_binding=_recall_corpus_binding(admitted_lane),
                             admitted_lane=admitted_lane,
                             admission=admission,
                         ),
@@ -132,9 +133,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
 
                     def read_items(database: object) -> tuple[object, ...]:
                         retained_sessions.append(database)
-                        return database.fetch_all(  # type: ignore[attr-defined]
-                            "SELECT item_key FROM memory_items"
-                        )
+                        return _read_recall_items(database)
 
                     self.assertEqual(
                         custody._with_profile_provider_database_transaction_for_claimed_effect(
@@ -178,11 +177,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                 self.assertNotIn(participant.selection.provider_id, repr(snapshot))
                 self.assertNotIn(str(joined.fixture.memory.app_home), repr(snapshot))
                 self.assertEqual(len(retained_sessions), 1)
-                self._assert_provider_unavailable(
-                    lambda: retained_sessions[0].fetch_all(  # type: ignore[attr-defined]
-                        "SELECT item_key FROM memory_items"
-                    )
-                )
+                self._assert_provider_unavailable(lambda: retained_sessions[0].snapshot())
                 generic_prepare.assert_not_called()
                 generic_query_revalidation.assert_not_called()
                 generic_command_revalidation.assert_not_called()
@@ -275,6 +270,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                 custody._activate_profile_provider_database_for_claimed_effect(
                     _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                     prepared_owner=recall,
+                    corpus_binding=_recall_corpus_binding(admitted_lane),
                     admitted_lane=admitted_lane,
                     admission=admission,
                 )
@@ -282,7 +278,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
 
                 def retain_session(database: Any) -> tuple[object, ...]:
                     retained_sessions.append(database)
-                    return database.fetch_all("SELECT item_key FROM memory_items")
+                    return _read_recall_items(database)
 
                 self.assertEqual(
                     custody._with_profile_provider_database_transaction_for_claimed_effect(
@@ -300,9 +296,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                 )
 
                 self.assertEqual(len(retained_sessions), 1)
-                self._assert_provider_unavailable(
-                    lambda: retained_sessions[0].fetch_all("SELECT item_key FROM memory_items")
-                )
+                self._assert_provider_unavailable(lambda: retained_sessions[0].snapshot())
                 callback_called = False
 
                 def forbidden_callback(_database: Any) -> None:
@@ -342,9 +336,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                     admitted_lane=admitted_lane,
                 )
                 custody._activate_profile_provider_database_for_claimed_effect(
-                    corpus_binding=recall_corpus_binding(
-                        admitted_lane.participant, str(uuid4()), None
-                    ),
+                    corpus_binding=_recall_corpus_binding(admitted_lane),
                     _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                     prepared_owner=recall,
                     admitted_lane=admitted_lane,
@@ -407,6 +399,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                         failed_custody._activate_profile_provider_database_for_claimed_effect(
                             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                             prepared_owner=recall,
+                            corpus_binding=_recall_corpus_binding(failed_lane),
                             admitted_lane=failed_lane,
                             admission=admission,
                         )
@@ -414,7 +407,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                     target_name = {
                         "prepare": "_prepare_memory_profile_provider_database",
                         "activate": "_open_memory_profile_provider_database",
-                        "currentness": ("_revalidate_prepared_memory_profile_provider_database"),
+                        "currentness": "_validate_memory_profile_provider_database_link",
                     }[phase]
                     raw_failure = RuntimeError(f"raw {phase} failure")
                     with (
@@ -435,6 +428,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                             failed_custody._activate_profile_provider_database_for_claimed_effect(
                                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                                 prepared_owner=recall,
+                                corpus_binding=_recall_corpus_binding(failed_lane),
                                 admitted_lane=failed_lane,
                                 admission=admission,
                             )
@@ -518,6 +512,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                 stale_custody._activate_profile_provider_database_for_claimed_effect(
                     _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                     prepared_owner=recall,
+                    corpus_binding=_recall_corpus_binding(stale_lane),
                     admitted_lane=stale_lane,
                     admission=stale_admission,
                 )
@@ -528,19 +523,18 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                 )
                 revalidated_digests: list[str] = []
 
-                def fail_only_stale_participant(
-                    owner, *, custody, ordinal, runtime_observation
-                ) -> None:
+                def fail_only_stale_participant(owner, *, custody, ordinal, **observations) -> None:
                     participant_digest = custody.participant.binding.digest
                     revalidated_digests.append(participant_digest)
                     if participant_digest == stale_digest:
                         raise RuntimeError("raw lane-specific currentness failure")
-                    original_revalidate(
-                        owner,
-                        custody=custody,
-                        ordinal=ordinal,
-                        runtime_observation=runtime_observation,
-                    )
+                    original_revalidate(owner, custody=custody, ordinal=ordinal, **observations)
+
+                callback_called = False
+
+                def forbidden_callback(_database):
+                    nonlocal callback_called
+                    callback_called = True
 
                 with patch.object(
                     validation_owner,
@@ -548,13 +542,15 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                     new=fail_only_stale_participant,
                 ):
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised:
-                        stale_custody._revalidate_active_profile_provider_database_for_claimed_effect(
+                        stale_custody._with_profile_provider_database_transaction_for_claimed_effect(
                             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                             prepared_owner=recall,
                             admitted_lane=stale_lane,
                             admission=stale_admission,
+                            work=forbidden_callback,
                         )
 
+                    self.assertFalse(callback_called)
                     self.assertIsNone(raised.exception.__cause__)
                     self.assertNotIn("raw lane-specific currentness failure", str(raised.exception))
 

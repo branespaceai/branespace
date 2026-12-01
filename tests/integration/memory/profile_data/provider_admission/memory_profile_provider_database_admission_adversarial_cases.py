@@ -40,6 +40,7 @@ from .memory_profile_provider_database_admission_support import (
     _claim_one_recall_lane,
     _claim_recall_lanes,
     _FatalProbe,
+    _recall_corpus_binding,
 )
 
 
@@ -98,6 +99,7 @@ class MemoryProfileProviderDatabaseAdmissionAdversarialCases:
                     custody._activate_profile_provider_database_for_claimed_effect(
                         _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                         prepared_owner=recall,
+                        corpus_binding=_recall_corpus_binding(admitted_lane),
                         admitted_lane=admitted_lane,
                         admission=admission,
                     ),
@@ -107,6 +109,7 @@ class MemoryProfileProviderDatabaseAdmissionAdversarialCases:
                     custody._activate_profile_provider_database_for_claimed_effect(
                         _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                         prepared_owner=recall,
+                        corpus_binding=_recall_corpus_binding(admitted_lane),
                         admitted_lane=admitted_lane,
                         admission=admission,
                     )
@@ -316,6 +319,7 @@ class MemoryProfileProviderDatabaseAdmissionAdversarialCases:
             return custody._activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 prepared_owner=owner,
+                corpus_binding=_recall_corpus_binding(lane),
                 admitted_lane=lane,
                 admission=admission,
             )
@@ -604,6 +608,7 @@ class MemoryProfileProviderDatabaseAdmissionAdversarialCases:
                             custody._activate_profile_provider_database_for_claimed_effect(
                                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                                 prepared_owner=recall,
+                                corpus_binding=_recall_corpus_binding(admitted_lane),
                                 admitted_lane=admitted_lane,
                                 admission=admission,
                             )
