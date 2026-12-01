@@ -67,8 +67,7 @@ from tests.integration.agents.runs.sequential.http import challenge_custody_fixt
 from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
-from tests.support.substrate.command_idempotency import initialize_home
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 AUTHORITY_SCOPE = "app_home:/tmp/brane"
 NOW = "2026-08-02T12:00:00Z"
@@ -302,7 +301,7 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.home = initialize_home(temporary.name)
+        self.home = initialized_home(Path(temporary.name))
         preparation = custody._preparation(web=True).prepare_result
         assert preparation is not None
         self.start_command = SequentialHttpStartCommand(preparation.challenge_packet)
@@ -753,6 +752,7 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
         manager.cancellation_preflight_state = (
             SequentialHttpCancellationDurablePreflightState.ALREADY_TERMINAL
         )
+        self.cancellation_preflight_reader.set_state(manager.cancellation_preflight_state)
         manager.cancellation_error = SequentialHttpChallengeCancellationError(
             SequentialHttpChallengeCancellationDisposition.CLASSIFY_DURABLE_STATE
         )

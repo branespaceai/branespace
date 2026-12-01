@@ -144,8 +144,8 @@ class SelectedPreparationContract(SelectedStandardAgentFixture):
         committed = []
         original = SequentialWebComputerOperationApprovalPresenter._decide_pending
 
-        def lose_ack(presenter, *arguments):
-            decision = original(presenter, *arguments)
+        def lose_ack(owner, *arguments, **keywords):
+            decision = original(owner, *arguments, **keywords)
             committed.append(decision.approval)
             raise RuntimeError("synthetic approval acknowledgement loss")
 
@@ -157,6 +157,7 @@ class SelectedPreparationContract(SelectedStandardAgentFixture):
             )
         self.assertEqual(len(committed), 1)
         self.assertEqual(committed[0].state.value, "approved")
+        self.assertEqual(self.computer_approval, committed[0])
         self.assertEqual(result.state, "outcome_unknown", result)
         self.assertTrue(result.outcome_unknown)
         self.assert_no_computer_effect(result)
