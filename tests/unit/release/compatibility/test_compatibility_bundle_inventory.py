@@ -31,19 +31,30 @@ from tools.release_support import bundle as release_bundle
 
 class CompatibilityLockTests(unittest.TestCase):
     def test_provider_plugins_have_independent_source_and_catalog_roles(self) -> None:
-        self.assertEqual(
-            release_bundle.CORE_CATALOG_PLUGINS,
-            (
-                ("core.models", "ai.branespace.core.models"),
-                ("core.agent_runtime", "ai.branespace.core.agent_runtime"),
-                ("core.tools", "ai.branespace.core.tools"),
-                ("core.memory", "ai.branespace.core.memory"),
-                ("core.computer_resources", "ai.branespace.core.computer_resources"),
-                ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
-            ),
+        steward_directories = (
+            "core.agent_runtime",
+            "core.artifacts",
+            "core.computer_resources",
+            "core.context_assembly",
+            "core.conversations",
+            "core.domain_records",
+            "core.memory",
+            "core.models",
+            "core.relevance",
+            "core.remote_tool_catalog_caller",
+            "core.settings",
+            "core.spatial_semantics",
+            "core.tools",
         )
-        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-        source_pins = json.loads((SCHEMA_PATH.parent / "source-pins-v1.schema.json").read_text())
+        plugins_root = compatibility_tool.REPOSITORY_ROOT / "plugins"
+        manifests = tuple(
+            (directory, json.loads((plugins_root / directory / "plugin.json").read_bytes())["id"])
+            for directory in steward_directories
+        )
+        self.assertEqual(release_bundle.CORE_CATALOG_PLUGINS, manifests)
+        stable_schema = SCHEMA_PATH.parent / "0.1.0" / SCHEMA_PATH.name
+        schema = json.loads(stable_schema.read_bytes())
+        source_pins = json.loads(stable_schema.with_name("source-pins-v1.schema.json").read_bytes())
         self.assertEqual(
             schema["properties"]["source_pins"], {"$ref": "source-pins-v1.schema.json"}
         )
