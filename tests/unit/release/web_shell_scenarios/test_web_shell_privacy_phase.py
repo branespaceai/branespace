@@ -7,8 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.compatibility.compatibility_primitives import canonical_json_bytes, sha256_bytes
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.first_stable_review import (
+    INTEGRATION_PATH,
+    SCOPE_DIGEST,
+    SCOPE_PATH,
+)
 from tools.web_shell.distribution.web_shell_rollback_selection import (
     WebShellRollbackSelectionError,
     create_web_shell_rollback_selection_bytes,
@@ -224,7 +229,7 @@ class WebShellCompatibilityCloseoutTests(unittest.TestCase):
     def test_closeout_binds_signed_review_and_first_public_selection(self) -> None:
         context = _closeout_context()
         signed = SimpleNamespace(
-            signature_sha256=_DIGEST,
+            signature_sha256=context.captures["accessibility_review_signature"].sha256,
             reviewer_key_fingerprint=_DIGEST,
         )
         with (
@@ -253,6 +258,7 @@ class WebShellCompatibilityCloseoutTests(unittest.TestCase):
             ),
         ):
             evidence = compatibility_closeout.run(context)
+            scope_evidence = compatibility_closeout.run(_closeout_context(deferred=True))
 
         validate_review.assert_called_once_with(
             b"review",
@@ -265,8 +271,25 @@ class WebShellCompatibilityCloseoutTests(unittest.TestCase):
         }
         self.assertIs(observations["binary_rollback_available"], False)
         self.assertIs(observations["same_release_restore_required"], True)
-        self.assertEqual(observations["accessibility_review_signature_sha256"], _DIGEST)
+        self.assertEqual(
+            observations["accessibility_review_signature_sha256"], signed.signature_sha256
+        )
+        self.assertEqual(
+            observations["accessibility_reviewer_key_fingerprint"], signed.reviewer_key_fingerprint
+        )
+        self.assertNotIn("independent_review_scope_sha256", observations)
         self.assertEqual(evidence["webdriver_sessions"], [])
+
+        scoped = {
+            item["observation_id"].removeprefix("compatibility_closeout."): item["value"]
+            for item in scope_evidence["observations"]
+        }
+        self.assertEqual(scoped["independent_review_scope_sha256"], SCOPE_DIGEST)
+        self.assertFalse(any(key.startswith("accessibility_review") for key in scoped))
+        self.assertNotEqual(scoped["complete_tuple_sha256"], observations["complete_tuple_sha256"])
+        self.assertEqual(
+            scoped["integration_contract_sha256"], observations["integration_contract_sha256"]
+        )
 
     def test_bootstrap_selection_is_canonical_and_cannot_invent_rollback(self) -> None:
         inputs = {
@@ -289,22 +312,38 @@ class WebShellCompatibilityCloseoutTests(unittest.TestCase):
             )
 
 
-def _closeout_context() -> SimpleNamespace:
+def _closeout_context(*, deferred: bool = False) -> SimpleNamespace:
     def captured(contents: bytes) -> SimpleNamespace:
-        return SimpleNamespace(contents=contents, sha256=_DIGEST)
+        return SimpleNamespace(contents=contents, sha256="sha256:" + sha256_bytes(contents))
 
+    root = Path(__file__).resolve().parents[4]
+    contract = captured((root / INTEGRATION_PATH).read_bytes())
+    lock = {
+        "release": {"product": "branespace", "channel": "stable", "version": "0.1.0"},
+        "operator_documents": {
+            "web_shell_integration": {"bundle_path": INTEGRATION_PATH, "sha256": contract.sha256}
+        },
+    }
+    review = (
+        {"accessibility_review": captured((root / SCOPE_PATH).read_bytes())}
+        if deferred
+        else {
+            "accessibility_review": captured(b"review"),
+            "accessibility_review_signature": captured(b"signature"),
+        }
+    )
     return SimpleNamespace(
+        lock=lock,
         installed_python=Path("/installed/python"),
         spec=SimpleNamespace(),
         safari=SimpleNamespace(),
         source_pins={"core": {"repository_id": "branespace", "commit": "1" * 40}},
         captures={
-            "accessibility_review": captured(b"review"),
-            "accessibility_review_signature": captured(b"signature"),
+            **review,
             "compatibility_record": captured(b"compatibility"),
-            "compatibility_lock": captured(b"lock"),
+            "compatibility_lock": captured(canonical_json_bytes(lock)),
             "core_wheel": captured(b"wheel"),
-            "integration_contract": captured(b"contract"),
+            "integration_contract": contract,
             "rollback_record": captured(b"rollback"),
             "shell_archive": captured(b"archive"),
         },
