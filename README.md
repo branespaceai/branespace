@@ -22,18 +22,24 @@ From agents and harnesses to memory architectures, open or closed model provider
 
 [Official website](https://branespace.ai/)
 
+[Official documentation](https://docs.branespace.ai/)
+
+[Official plugins registry](https://registry.branespace.ai/)
+
 ## Install
 
-Choose the installation method for your platform. Each tagged release identifies its supported operating systems, architectures and package sources. [Installation guide](https://docs.branespace.ai/source-installation) · [Releases](https://github.com/branespaceai/branespace/releases)
+Choose your package manager below. On a fresh Linux installation, run the Linux bootstrap once to configure the signed repository for your distribution and CPU and install Branespace. The APT and DNF commands use that repository. [Installation guide](https://docs.branespace.ai/source-installation) · [Supported releases](https://github.com/branespaceai/branespace/releases)
 
-| Platform | Installation |
-| --- | --- |
-| macOS | Download [install.sh](https://branespace.ai/install.sh) and run it with Bash. When the release lists Homebrew, use `brew install --cask branespaceai/tap/branespace` with Homebrew 7.0.10 or later. |
-| Linux with APT | Match your distribution, release and CPU to the published download, then run [install.sh](https://branespace.ai/install.sh). It configures the signed APT repository and installs Branespace. |
-| Linux with DNF | Match your distribution, release and CPU to the published download, then run [install.sh](https://branespace.ai/install.sh). A listed CentOS Stream 10 build uses DNF 4 and its matching transaction helper. |
-| Windows | Run [install.ps1](https://branespace.ai/install.ps1) in administrator PowerShell. For Chocolatey, save the release’s signed `.nupkg` in an empty folder, then run `choco install branespace --source .` from that folder. |
+| Platform | Package manager | Install |
+| --- | --- | --- |
+| macOS | Homebrew 7.0.10 or later | `brew install --cask branespaceai/tap/branespace` |
+| Windows | Chocolatey | Save the [signed 0.1.0 package](https://branespace.ai/downloads/windows/production/0.1.0/x86_64/1/chocolatey/branespace.0.1.0.1.nupkg) in an empty folder. Open administrator PowerShell there and run `choco install branespace --source .`. |
+| Ubuntu | APT | `sudo apt install branespace` |
+| Red Hat Enterprise Linux or CentOS Stream | DNF | `sudo dnf install branespace` |
 
-Download the script to a file so you can inspect it before running it. For the 0.1.0 release on macOS, use your ordinary account.
+A version listed in the Chocolatey Community Repository can also be installed from its default source with `choco install branespace`.
+
+For a direct installation, download the script to a file so you can inspect it before running it. On macOS, use your ordinary account.
 
 ```sh
 curl -fsSLo install.sh https://branespace.ai/install.sh
