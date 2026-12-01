@@ -26,6 +26,7 @@ from tools.web_shell.acceptance.onboarding_system_ui import (
     open_system,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.runtime_harness.browser import require_scrubbed_url
 from tools.web_shell_acceptance_phases import onboarding, system
 from tools.web_shell_acceptance_phases.system import (
     InitialSystemObservation,
@@ -33,6 +34,61 @@ from tools.web_shell_acceptance_phases.system import (
     _require_single_request,
 )
 from tools.web_shell_browser_support.web_shell_browser import WebDriverElement
+
+
+class ProductLaunchLocationTests(unittest.TestCase):
+    def test_root_accepts_a_canonical_session_selection_after_scrubbing(self) -> None:
+        browser = Mock()
+        origin = "http://127.0.0.1:8766"
+        browser.driver.current_url.return_value = (
+            origin + "/?session=a31f7c20-ea00-4f82-a12b-fdfc6068034b"
+        )
+        browser.driver.execute_script.return_value = {
+            "routeAdmitted": True,
+            "hashEmpty": True,
+            "resourceFragmentFree": True,
+        }
+        require_scrubbed_url(browser, origin=origin, path="/")
+
+    def test_unrelated_or_noncanonical_routes_still_refuse(self) -> None:
+        origin = "http://127.0.0.1:8766"
+        session = "a31f7c20-ea00-4f82-a12b-fdfc6068034b"
+        for path, current in (
+            ("/", origin + "/?session=" + session + "#anchor"),
+            ("/", origin + "/?session=" + session + "&extra=1"),
+            ("/", origin + "/?session=" + session + "&session=" + session),
+            ("/", origin + "/?%73ession=" + session),
+            ("/", origin + "/?session=" + session.upper()),
+            ("/", origin + "/?session=" + session.replace("-4f82", "-0f82")),
+            ("/", origin + "/?session=" + session.replace("-a12b", "-012b")),
+            ("/", origin + "/?branespace_handoff=fixture"),
+            ("/", "http://127.0.0.1:8767/?session=" + session),
+            ("/", origin + "/elsewhere?session=" + session),
+            ("/developer", origin + "/developer?session=" + session),
+        ):
+            with self.subTest(path=path, current=current):
+                browser = Mock()
+                browser.driver.current_url.return_value = current
+                with self.assertRaises(WebShellAcceptanceError):
+                    require_scrubbed_url(browser, origin=origin, path=path)
+                browser.driver.execute_script.assert_not_called()
+
+    def test_document_and_resource_checks_remain_independent_of_webdriver_url(self) -> None:
+        origin = "http://127.0.0.1:8766"
+        for path in ("/", "/developer"):
+            for dirty in (None, "routeAdmitted", "hashEmpty", "resourceFragmentFree"):
+                with self.subTest(path=path, dirty=dirty):
+                    browser = Mock()
+                    browser.driver.current_url.return_value = origin + path
+                    browser.driver.execute_script.return_value = {
+                        field: field != dirty
+                        for field in ("routeAdmitted", "hashEmpty", "resourceFragmentFree")
+                    }
+                    if dirty is None:
+                        require_scrubbed_url(browser, origin=origin, path=path)
+                    else:
+                        with self.assertRaises(WebShellAcceptanceError):
+                            require_scrubbed_url(browser, origin=origin, path=path)
 
 
 class ControlledRegistryTests(unittest.TestCase):

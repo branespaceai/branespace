@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import socket
 import time
 from collections.abc import Iterator, Mapping
@@ -25,6 +26,10 @@ UI_SETTLE_SECONDS = 15.0
 
 _AUTHORITY_SELECTOR = ".dogfood-summary .status-badge"
 _DIGEST_PREFIX = "sha256:"
+# The product workspace selects a durable session on its root route.
+_SESSION_QUERY = re.compile(
+    r"session=[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+)
 
 _STORAGE_SCRIPT = "".join(
     (
@@ -94,7 +99,11 @@ _PREFLIGHT_SCRIPT = "".join(
 
 _URL_CUSTODY_SCRIPT = "".join(
     (
-        "return {hashEmpty:location.hash==='',",
+        "const [origin,path,sessionPattern]=arguments;",
+        "const routeAdmitted=location.origin===origin&&location.pathname===path&&",
+        "(location.search===''||(path==='/'&&",
+        "new RegExp('^'+sessionPattern+'$').test(location.search.slice(1))));",
+        "return {routeAdmitted,hashEmpty:location.hash==='',",
         "resourceFragmentFree:performance.getEntriesByType('resource').every(",
         "entry=>!entry.name.includes('#')&&!entry.name.includes('branespace_handoff')",
         "&&!entry.name.includes('branespace_presenter_handoff'))};",
@@ -420,15 +429,17 @@ def require_scrubbed_url(browser: BrowserPhase, *, origin: str, path: str = "/de
     if (
         f"{parsed.scheme}://{parsed.netloc}" != origin
         or parsed.path != path
-        or parsed.query
+        or (parsed.query and not (path == "/" and _SESSION_QUERY.fullmatch(parsed.query)))
         or parsed.fragment
     ):
         raise WebShellAcceptanceError("Safari retained trusted launch material in its URL")
     observed = _mapping(
-        browser.driver.execute_script(_URL_CUSTODY_SCRIPT),
+        browser.driver.execute_script(
+            _URL_CUSTODY_SCRIPT, arguments=(origin, path, _SESSION_QUERY.pattern)
+        ),
         label="Safari URL custody",
     )
-    if observed != {"hashEmpty": True, "resourceFragmentFree": True}:
+    if observed != {"routeAdmitted": True, "hashEmpty": True, "resourceFragmentFree": True}:
         raise WebShellAcceptanceError("Safari resource history retained launch material")
 
 
