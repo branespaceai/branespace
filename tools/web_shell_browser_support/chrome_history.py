@@ -47,7 +47,7 @@ def run_chrome_history(
         or context.lock["release"]["version"] != "0.1.0"
     ):
         raise WebShellAcceptanceError("Chrome history release selection is invalid")
-    selected = {
+    selected_paths = {
         "core_wheel": context.spec.core_wheel,
         "shell_archive": context.spec.shell_archive,
         "compatibility_lock": context.spec.compatibility_lock,
@@ -55,7 +55,7 @@ def run_chrome_history(
     }
 
     def check_inputs() -> None:
-        for role, path in selected.items():
+        for role, path in selected_paths.items():
             if capture_release_file(path, role=role) != context.captures[role]:
                 raise WebShellAcceptanceError("Chrome history release inputs changed")
 
@@ -89,8 +89,8 @@ def run_chrome_history(
                     expected_size=len(_DRIFT_IMAGE_BYTES),
                 ),
             )
-            selected = driver.exchange(["file_input_selection_count"])
-            if type(selected) is not int or selected != 3:
+            selection_count = driver.exchange(["file_input_selection_count"])
+            if type(selection_count) is not int or selection_count != 3:
                 raise WebShellAcceptanceError("Chrome history file selection count differs")
             storage = ui.finish_session()
         cleanup = workspace.require_quiescent()
@@ -102,7 +102,7 @@ def run_chrome_history(
         {
             **observations,
             **cold,
-            "file_input_selection_count": selected,
+            "file_input_selection_count": selection_count,
             "fresh_product_process_count": 1,
             "orphan_child_count": cleanup.orphan_child_count,
             "orphan_listener_count": cleanup.orphan_listener_count,
