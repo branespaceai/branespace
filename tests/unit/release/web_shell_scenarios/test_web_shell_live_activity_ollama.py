@@ -4,6 +4,7 @@ import http.client
 import json
 import threading
 import unittest
+from dataclasses import replace
 from urllib.parse import urlsplit
 
 from tools.web_shell.acceptance.live_activity_ollama import (
@@ -248,11 +249,29 @@ class ScriptedOllamaTests(unittest.TestCase):
         self.assertEqual(
             [scenario.name for scenario in scenarios], ["eviction", "truncated", "restart"]
         )
+        self.assertEqual([scenario.hold_timeout_seconds for scenario in scenarios], [120, 30, 30])
+        for invalid in (False, 0.0, 120.001, float("nan"), float("inf")):
+            with self.subTest(hold_timeout=invalid), self.assertRaises(ValueError):
+                replace(scenarios[0], hold_timeout_seconds=invalid)
         for scenario in scenarios:
             self.assertTrue(all(MODEL_ID.encode("utf-8") in chunk for chunk in scenario.chunks))
             self.assertNotIn(MODEL_ID, repr(scenario))
 
     def test_invalid_or_unexpected_requests_cannot_become_pass_observations(self) -> None:
+        with scripted_ollama(model_id=MODEL_ID, model_digest=MODEL_DIGEST) as peer:
+            peer.enqueue(replace(happy_scenario(model_id=MODEL_ID), hold_timeout_seconds=0.02))
+            returned: list[bytes] = []
+            failures: list[BaseException] = []
+            _capture_generate(peer.base_url, returned, failures)
+            peer.wait_completed("happy")
+            self.assertEqual(failures, [])
+            self.assertEqual(len(returned), 1)
+            self.assertEqual(
+                [json.loads(line)["done"] for line in returned[0].splitlines()], [False]
+            )
+            with self.assertRaisesRegex(WebShellAcceptanceError, "did not complete exactly"):
+                peer.observation()
+
         with scripted_ollama(model_id=MODEL_ID, model_digest=MODEL_DIGEST) as peer:
             for invalid_context in (8193, True, "8192"):
                 denied, _ = _raw_request(

@@ -30,6 +30,10 @@ SCRIPTED_CONTEXT_LENGTH = 8192
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_SCENARIOS = 32
 SCENARIO_WAIT_SECONDS = 30.0
+# A real browser observes the full buffer, reloads the document and reads its
+# bounded replay while the eviction response remains open. This leaves a minute
+# of margin before the selected provider's 180-second generation deadline.
+EVICTION_RELOAD_HOLD_SECONDS = 120.0
 SHUTDOWN_SECONDS = 5.0
 MIN_SCRIPTED_PORT = 49_152
 MAX_SCRIPTED_PORT = 65_535
@@ -45,6 +49,7 @@ class StreamScenario:
     hold_after_chunks: int | None = None
     client_disconnect_allowed: bool = False
     inter_chunk_delay_seconds: float = 0.0
+    hold_timeout_seconds: float = SCENARIO_WAIT_SECONDS
 
     def __post_init__(self) -> None:
         total = sum(len(chunk) for chunk in self.chunks)
@@ -56,6 +61,8 @@ class StreamScenario:
             or any(type(chunk) is not bytes or not chunk for chunk in self.chunks)
             or type(self.inter_chunk_delay_seconds) is not float
             or not 0.0 <= self.inter_chunk_delay_seconds <= 0.05
+            or type(self.hold_timeout_seconds) is not float
+            or not 0.0 < self.hold_timeout_seconds <= EVICTION_RELOAD_HOLD_SECONDS
             or (
                 self.hold_after_chunks is not None
                 and not 1 <= self.hold_after_chunks <= len(self.chunks)
@@ -319,7 +326,7 @@ class _OllamaHandler(BaseHTTPRequestHandler):
                     time.sleep(state.scenario.inter_chunk_delay_seconds)
                 if state.scenario.hold_after_chunks == index:
                     state.held.set()
-                    if not state.release.wait(SCENARIO_WAIT_SECONDS):
+                    if not state.release.wait(state.scenario.hold_timeout_seconds):
                         with self.server.lock:
                             self.server.invalid_request_count += 1
                         return
@@ -585,6 +592,7 @@ def eviction_scenario(
         chunks=tuple(_delta(model_id, "x") for _ in range(delta_count)) + (_terminal(model_id),),
         hold_after_chunks=delta_count,
         inter_chunk_delay_seconds=0.005,
+        hold_timeout_seconds=EVICTION_RELOAD_HOLD_SECONDS,
     )
 
 
