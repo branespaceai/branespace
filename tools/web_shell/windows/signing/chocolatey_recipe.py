@@ -120,7 +120,9 @@ def _metadata(raw: bytes, *, packed: bool = False, community: bool = False) -> d
             raise ValueError("Unsupported package metadata field")
         value = node.text or ""
         # Chocolatey's native packer supplies a trailing slash for bare-host URLs.
-        fields[name] = value.rstrip("/") if name.endswith("Url") else value
+        if name.endswith("Url") and re.fullmatch(r"https?://[^/?#]+/", value):
+            value = value[:-1]
+        fields[name] = value
     return fields
 
 

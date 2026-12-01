@@ -128,6 +128,17 @@ class RecipeSigningInputsTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Unsupported package metadata namespace"):
             capture_recipe(recipe=project, package=community)
+        self.recipe = self.root / "wrong-icon"
+        changed = self.packed(
+            lambda entries: {
+                "branespace.nuspec": entries["branespace.nuspec"].replace(
+                    b"/favicon.png<", b"/favicon.png/<"
+                )
+            },
+            community=True,
+        )
+        with self.assertRaisesRegex(ValueError, "metadata differs"):
+            capture_recipe(recipe=self.recipe, package=changed)
 
     def test_changed_script_is_refused_before_signing(self):
         package = self.packed(lambda entries: {"tools/branespace.ps1": b"changed script"})
