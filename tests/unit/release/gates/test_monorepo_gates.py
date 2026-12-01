@@ -17,7 +17,8 @@ from tools.release_gate_runner import coordinates, gates, source_custody
 from tools.release_gate_runner.execution import run_gate_process
 from tools.release_gate_runner.materialization import materialize_pinned_checkout
 from tools.release_support import clean_pins
-from tools.web_shell.acceptance import web_shell_acceptance
+from tools.web_shell.acceptance import repository_inputs, web_shell_acceptance
+from tools.web_shell.accessibility import web_shell_accessibility_preparation
 
 
 def monorepo_gate_fixture(base: Path):
@@ -136,7 +137,7 @@ class MonorepoGateTests(unittest.TestCase):
             verify.assert_called_once_with(mono, commit, "direct gate repository")
             projects = {role: roles.for_working_role(role) for role in names}
             with patch.object(
-                web_shell_acceptance,
+                repository_inputs,
                 "verify_exact_pinned_worktree",
                 wraps=verify_exact_pinned_worktree,
             ) as verify:
@@ -145,7 +146,19 @@ class MonorepoGateTests(unittest.TestCase):
                     fixture.snapshot.lock["source_pins"],
                 )
             self.assertEqual(verify.call_count, 1)
+            web_shell_accessibility_preparation._require_repositories(
+                projects, fixture.snapshot.lock["source_pins"]
+            )
+            swapped = dict(projects, memory=projects["openai_provider"])
+            with self.assertRaises(web_shell_acceptance.WebShellAcceptanceError):
+                web_shell_accessibility_preparation._require_repositories(
+                    swapped, fixture.snapshot.lock["source_pins"]
+                )
             (mono / "memory/README.md").write_text("dirty sibling\n")
+            with self.assertRaises(web_shell_acceptance.WebShellAcceptanceError):
+                web_shell_accessibility_preparation._require_repositories(
+                    projects, fixture.snapshot.lock["source_pins"]
+                )
             with self.assertRaises(ReleaseValidationError):
                 coordinates.require_repositories_current(
                     roles,

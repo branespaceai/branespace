@@ -29,7 +29,6 @@ from tools.release_dependency_install.artifacts import (  # noqa: E402
     inspect_core_artifacts,
     validate_core_artifacts_current,
 )
-from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.repository import verify_exact_pinned_worktree  # noqa: E402
 from tools.release_support.identity import (  # noqa: E402
     QUALIFIED_MACHINE,
@@ -40,6 +39,12 @@ from tools.release_support.inputs import validate_qualified_host  # noqa: E402
 from tools.web_shell.acceptance.phase_contracts import (  # noqa: E402
     AcceptanceContext,
     WebShellAcceptanceSpec,
+)
+from tools.web_shell.acceptance.repository_inputs import (  # noqa: E402
+    canonical_directory as _canonical_directory,
+)
+from tools.web_shell.acceptance.repository_inputs import (  # noqa: E402
+    require_locked_repositories as _require_repositories,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (  # noqa: E402
     WebShellAcceptanceError,
@@ -299,36 +304,6 @@ def _require_runtime_pin(source_pins: Mapping[str, object], runtime_pin: str) ->
         raise WebShellAcceptanceError("Web Shell runtime pin differs from the lock")
 
 
-def _require_repositories(
-    repositories: Mapping[str, Path],
-    source_pins: Mapping[str, object],
-) -> None:
-    role_to_pin = {
-        "ollama_provider": "ollama_provider",
-        "openai_provider": "openai_provider",
-        "public_text_link_filter": "public_text_link_filter",
-        "spatial_local_lexical": "spatial_local_lexical",
-        "agentic_engine": "agentic_engine",
-        "memory": "memory",
-        "macos_computer": "macos_computer_resource",
-    }
-    if set(repositories) != set(role_to_pin):
-        raise WebShellAcceptanceError("Web Shell repository-role inventory is invalid")
-    for role, pin_id in role_to_pin.items():
-        coordinate = source_pins.get(pin_id)
-        commit = coordinate.get("commit") if type(coordinate) is dict else None
-        if type(commit) is not str:
-            raise WebShellAcceptanceError("Web Shell source coordinate is invalid")
-        try:
-            verify_exact_pinned_worktree(
-                _canonical_directory(repositories[role], label=role),
-                commit,
-                f"Web Shell {role}",
-            )
-        except ReleaseValidationError as exc:
-            raise WebShellAcceptanceError("Web Shell source repository differs") from exc
-
-
 def _require_locked_host(lock: Mapping[str, object]) -> None:
     expected = {
         "operating_system": "macos",
@@ -371,18 +346,6 @@ def _canonical_file(path: Path, *, label: str) -> Path:
         raise WebShellAcceptanceError(f"{label} is unavailable") from exc
     if resolved != path or path.is_symlink() or not path.is_file():
         raise WebShellAcceptanceError(f"{label} must be a canonical regular file")
-    return resolved
-
-
-def _canonical_directory(path: Path, *, label: str) -> Path:
-    if not isinstance(path, Path) or not path.is_absolute():
-        raise WebShellAcceptanceError(f"{label} path must be absolute")
-    try:
-        resolved = path.resolve(strict=True)
-    except OSError as exc:
-        raise WebShellAcceptanceError(f"{label} is unavailable") from exc
-    if resolved != path or path.is_symlink() or not path.is_dir():
-        raise WebShellAcceptanceError(f"{label} must be a canonical directory")
     return resolved
 
 
