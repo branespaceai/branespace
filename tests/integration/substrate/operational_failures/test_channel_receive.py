@@ -44,12 +44,12 @@ from branespace.kernel.domain.substrate.operational_failures import (
     FailureEvidence,
 )
 from tests.integration.governance.channels import test_runtime as runtime_fixture
-from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ChannelReceiveRecoveryTests(unittest.TestCase):
     # Reuse the real installed/mounted channel fixture without inheriting its tests.
     setUpClass = classmethod(runtime_fixture.ChannelRuntimeTests.setUpClass.__func__)
+    prepare_storage = classmethod(runtime_fixture.ChannelRuntimeTests.prepare_storage.__func__)
     setUp = runtime_fixture.ChannelRuntimeTests.setUp
     paired = runtime_fixture.ChannelRuntimeTests.paired
     invocations = runtime_fixture.ChannelRuntimeTests.invocations
@@ -81,7 +81,10 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
         return transport, failure
 
     def reopen(self, transport, *, capture=True):
-        with _channel_records(self.home) as (authority, tx), tx.transaction() as scope:
+        with (
+            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
+            tx.transaction() as scope,
+        ):
             route = authority.route(transport.binding.route_id)
             authority.transition_route(
                 route.configuration.route_id,
@@ -111,7 +114,10 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
 
     def admit_turn(self, transport, message, *, rollback=False):
         admission = transport.turn_admission(message)
-        with _channel_records(self.home) as (authority, tx), tx.transaction() as scope:
+        with (
+            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
+            tx.transaction() as scope,
+        ):
             result = authority.events.append(
                 event_type="fixture.turn.accepted",
                 source="fixture",
@@ -121,9 +127,7 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
                     "command_origin": "remote.channel",
                 },
             )
-            admission.record(
-                tx._connection, tx, scope, now=datetime.now(UTC), result_event_id=result.id
-            )
+            admission.record_in_session(tx, scope, now=datetime.now(UTC), result_event_id=result.id)
             if rollback:
                 raise RuntimeError("fixture admission rollback")
         return result
@@ -201,7 +205,7 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "fixture admission rollback"):
             self.admit_turn(reopened, message, rollback=True)
         self.assertEqual(self.failure(failure.failure_id), failure)
-        with _channel_records(self.home) as (authority, _):
+        with _channel_records(self.storage_provider) as (authority, _):
             self.assertIsNone(authority.admission(reopened.binding.route_id, message.external_id))
         self.admit_turn(reopened, message)
         self.assertFalse(self.failure(failure.failure_id).active)
@@ -222,7 +226,7 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
             self.admit_turn(reopened, message)
         self.assertEqual(self.failure(failure.failure_id), failure)
         self.assertEqual(self.history(failure.failure_id), before)
-        with _channel_records(self.home) as (authority, _):
+        with _channel_records(self.storage_provider) as (authority, _):
             self.assertIsNone(authority.admission(reopened.binding.route_id, message.external_id))
 
     def test_newer_failure_revision_wins_over_captured_recovery(self):
@@ -241,8 +245,11 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
         message = self.message(reopened)
         reopened.receiver.offer(message)
         self.assertEqual(reopened.receiver.take(), message)
-        with _channel_records(self.home) as (authority, tx), tx.transaction() as scope:
-            reopened.receive_admitted(tx._connection, authority, message, scope)
+        with (
+            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
+            tx.transaction() as scope,
+        ):
+            reopened.receive_admitted(tx, authority, message, scope)
         self.assertEqual(self.failure(failure.failure_id), failure)
         reopened.close()
         reopened.receiver._observation.reporter(str(uuid4()))("succeeded")
@@ -317,8 +324,11 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
         reopened = self.reopen(transport, capture=False)
         message = self.message(reopened, "/new")
         # The original control transaction changes the route's conversation.
-        with _channel_records(self.home) as (authority, tx), tx.transaction() as scope:
-            _ChannelControlAdmission(reopened, message).record(tx._connection, tx, scope)
+        with (
+            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
+            tx.transaction() as scope,
+        ):
+            _ChannelControlAdmission(reopened, message).record_in_session(tx, scope)
             source = authority.events.append(
                 event_type="fixture.conversation.created",
                 source="fixture",
@@ -356,10 +366,12 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
                 scope_id="capability-scope-v2:" + str(uuid4()),
                 evidence=(FailureEvidence("object", "capability-invocation:" + str(uuid4())),),
             ),
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.storage_provider,
         )
         self.assertIsNotNone(legacy)
         self.admit_turn(reopened, self.message(reopened))
         self.assertFalse(self.failure(failure.failure_id).active)
+        self.assertEqual(unknown.outcome, "outcome_unknown")
         self.assertEqual(self.failure(unknown.failure_id), unknown)
         self.assertEqual(self.failure(legacy.failure_id), legacy)
+        self.assertEqual(self.invocations, [CHANNEL_RECEIVE_CAPABILITY])

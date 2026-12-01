@@ -12,6 +12,7 @@ from time import monotonic
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -50,7 +51,7 @@ from branespace.kernel.domain.governance.remote_channels import (
     ChannelRouteConfiguration,
     RemoteChannelUnavailable,
 )
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import initialized_home
 
 _PLUGIN = "ai.example.channel"
 _CONTRACTS = {**CHANNEL_CONTRACT_DIGESTS, **CHANNEL_SETUP_CONTRACT_DIGESTS}
@@ -200,7 +201,7 @@ class ChannelRuntimeTests(unittest.TestCase):
     @classmethod
     def prepare_storage(cls, root):
         cls.home = initialized_home(root)
-        cls.storage_provider = sqlite_storage_provider(cls.home)
+        cls.storage_provider = cls.enterClassContext(conversation_storage_scope(cls.home))
 
     @property
     def invocations(self):
