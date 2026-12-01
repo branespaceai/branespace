@@ -19,7 +19,10 @@ from branespace.kernel.ports.substrate.transactions import (
 from tests.integration.extensions.authorization.discovery.test_discovery_attempt import (
     OAuthDiscoveryScenario,
 )
-from tests.integration.extensions.authorization.registration_storage.fixture import storage
+from tests.integration.extensions.authorization.registration_storage.fixture import (
+    missing_operation_reservation,
+    storage,
+)
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
     DiscoverySelectionFixture,
     SelectionFixture,
@@ -340,7 +343,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             self.assertEqual(len(self.sockets), 1)
 
     def test_fixed_source_read_rejects_missing_source_or_ceremony_witness(self):
-        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import current
         from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
         )
@@ -348,43 +350,33 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             AuthorizationCeremonyUnavailable,
         )
 
-        read, decode = ProjectionAccess.read, current.decode_current_records
+        read = ProjectionAccess.read
         self.select_current()
         with self.presenter(), self.network(), self.attempt() as attempt:
             attempt.read("protected_resource")
-            for group in ("input_connection", "event"):
+            for group in ("input_connection", "reservation"):
                 removed = []
 
-                def omit_witness(access, *args, removed=removed, group=group, **kwargs):
+                def omit_connection(access, *args, removed=removed, **kwargs):
                     rows = read(access, *args, **kwargs)
                     result = []
                     for row in rows:
                         role = row.get("record_role", "")
-                        if group != "event" and role == group:
+                        if role == "input_connection":
                             removed.append(role)
                         else:
                             result.append(row)
                     return tuple(result)
 
-                def omit_canonical(records, *args, group=group, removed=removed, **kwargs):
-                    # Staged engines independently reacquire locator events.
-                    # Remove a final canonical witness, after that acquisition.
-                    result = []
-                    for row in records:
-                        if group == "event" and not removed and row["record_role"] == "event":
-                            removed.append("event")
-                        else:
-                            result.append(row)
-                    return decode(tuple(result), *args, **kwargs)
-
                 with (
                     self.subTest(group=group),
-                    patch.object(ProjectionAccess, "read", omit_witness),
-                    patch.object(current, "decode_current_records", omit_canonical),
+                    patch.object(ProjectionAccess, "read", omit_connection)
+                    if group == "input_connection"
+                    else missing_operation_reservation(removed),
                     self.assertRaises(AuthorizationCeremonyUnavailable),
                 ):
                     attempt._check_current()
-                self.assertEqual(len(removed), 1)
+                self.assertEqual(removed, [group])
                 self.assertEqual(len(self.sockets), 1)
             # The fault changed only returned evidence, not canonical storage.
             attempt._check_current()
@@ -429,24 +421,11 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
 
     def test_fixed_browser_preparation_rejects_missing_canonical_witness(self):
         from branespace.app.services.governance.authorizations.ceremony import current
-        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import (
-            current as rows,
-        )
         from branespace.kernel.ports.external_authorizations.ceremonies import (
             AuthorizationCeremonyUnavailable,
         )
 
-        decode, removed = rows.decode_current_records, []
-
-        def omit_canonical(records, *args, **kwargs):
-            result = []
-            for row in records:
-                if not removed and row["record_role"] == "event":
-                    removed.append("event")
-                else:
-                    result.append(row)
-            return decode(tuple(result), *args, **kwargs)
-
+        removed = []
         self.select_current()
         with (
             self.presenter(),
@@ -458,11 +437,11 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             attempt.read("authorization_server")
             attempt.approve_ceremony(allow_refresh=True)
             with (
-                patch.object(rows, "decode_current_records", omit_canonical),
+                missing_operation_reservation(removed),
                 self.assertRaises(AuthorizationCeremonyUnavailable),
             ):
                 current.read_browser_preparation(attempt)
-            self.assertEqual(removed, ["event"])
+            self.assertEqual(removed, ["reservation"])
             current.read_browser_preparation(attempt)
 
     def test_fixed_browser_preparation_cleanup_failure_preserves_unknown(self):

@@ -33,7 +33,10 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 from tests.integration.extensions.authorization.discovery.test_discovery_attempt import PendingVault
 from tests.integration.extensions.authorization.lifecycle.test_http_callback import callback_client
-from tests.integration.extensions.authorization.registration_storage.fixture import storage
+from tests.integration.extensions.authorization.registration_storage.fixture import (
+    missing_operation_reservation,
+    storage,
+)
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
     SelectionFixture,
 )
@@ -271,19 +274,9 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
 
     def _assert_callback_entry_refusal(self, fault, ingress):
         from branespace.app.services.governance.connections import update_connection
-        from branespace.data_layer.common.authorization_journal.ceremony.acquisition import current
 
-        accept, decode = discovery._DiscoveryAttempt.accept_callback, current.decode_current_records
+        accept = discovery._DiscoveryAttempt.accept_callback
         removed, uncertain, refused = [], [], []
-
-        def omit_canonical(records, *args, **kwargs):
-            result = []
-            for row in records:
-                if not removed and row["record_role"] == "event":
-                    removed.append("event")
-                else:
-                    result.append(row)
-            return decode(tuple(result), *args, **kwargs)
 
         def changed_entry(attempt, **kwargs):
             if fault == "connection":
@@ -297,11 +290,7 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
                     command_origin="local.cli",
                     storage_provider=self.reopen(),
                 )
-            with (
-                patch.object(current, "decode_current_records", omit_canonical)
-                if fault == "witness"
-                else nullcontext()
-            ):
+            with missing_operation_reservation(removed) if fault == "witness" else nullcontext():
                 try:
                     return accept(attempt, **kwargs)
                 finally:
@@ -332,11 +321,14 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
                 patch.object(vault, "read_secret", wraps=vault.read_secret) as custody_read,
             ):
                 if ingress == "operation":
+                    admitted = False
                     with (
                         self.assertRaises(discovery.OAuthDiscoveryUnavailable) as failure,
                         self.callback_context(query, uri),
                     ):
-                        self.fail("known-refused callback was admitted")
+                        admitted = True
+                    # The callback context sanitizes exceptions from its body.
+                    self.assertFalse(admitted, "A refused callback yielded its validated result")
                     self.assertIs(type(failure.exception), discovery.OAuthDiscoveryUnavailable)
                 else:
                     with (
@@ -352,7 +344,7 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
                     self.assertEqual(response.headers["referrer-policy"], "no-referrer")
                 custody_read.assert_not_called()
             self.assertEqual(uncertain, [False])
-            self.assertEqual(removed, ["event"] if fault == "witness" else [])
+            self.assertEqual(removed, ["reservation"] if fault == "witness" else [])
             self.assertEqual(
                 endpoint.inspect_authorization(connection_id=self.connection.connection_id), status
             )
