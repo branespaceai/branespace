@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -49,6 +50,68 @@ from tools.web_shell.accessibility.first_stable_review import (
 )
 from tools.web_shell.spatial_probe.spatial_semantics_probe import SpatialSemanticsProbe
 from tools.web_shell_browser_support.web_shell_browser import WebDriverElement, WebDriverKey
+
+
+def _chrome_history_session(pins=None, inputs=None):
+    if pins is None:
+        pins = {"core": {"commit": "1" * 40}}
+    if inputs is None:
+        inputs = {
+            key: DIGEST
+            for key in (
+                "core_wheel_sha256",
+                "shell_archive_sha256",
+                "core_compatibility_lock_sha256",
+            )
+        }
+    return {
+        "browser_control_method": "playwright_chromium_cdp",
+        "product": "Google Chrome",
+        "version": "158.0.8127.38",
+        "execution_host": "separate_macos_host",
+        "browser_executable_sha256": _indexed_digest(60),
+        "browser_framework_sha256": _indexed_digest(61),
+        "playwright_sha256": _indexed_digest(62),
+        "browser_context_id_sha256": _indexed_digest(63),
+        "target_id_sha256": _indexed_digest(64),
+        "fresh_context": True,
+        "origin_storage_preflight_empty": True,
+        "origin_cache_storage_preflight_empty": True,
+        "origin_storage_postcondition_empty": True,
+        "origin_cache_storage_postcondition_empty": True,
+        "reduced_motion": False,
+        "core_source_commit": pins["core"]["commit"],
+        "core_wheel_sha256": inputs["core_wheel_sha256"],
+        "shell_archive_sha256": inputs["shell_archive_sha256"],
+        "compatibility_lock_sha256": inputs["core_compatibility_lock_sha256"],
+    }
+
+
+def _chrome_history_facts():
+    return {
+        "attachment_digest_drift_failed": True,
+        "attachment_import_selected": True,
+        "closed_completed_history_selected": True,
+        "contextual_provider_completed": True,
+        "persistent_context_authority_active": True,
+        "history_and_attachment_conjunction_completed": True,
+        "history_revoke_preserved_leaf_authority": True,
+        "missing_contextual_authority_blocked": True,
+        "per_turn_exclusion_available": True,
+        "prior_attachment_reuse_count": 1,
+        "silent_attachment_fallback_count": 0,
+        "unsupported_media_failed": True,
+        "fresh_product_process_count": 1,
+        "orphan_child_count": 0,
+        "orphan_listener_count": 0,
+        "file_input_selection_count": 3,
+        "presenter_accepted_turn_count": 7,
+        "presenter_dispatched_turn_count": 7,
+        "completed_turn_count": 5,
+        "failed_turn_count": 2,
+        "job_count": 6,
+        "material_graph_count": 3,
+    }
 
 
 class FirstStableSafariReviewTests(unittest.TestCase):
@@ -129,8 +192,48 @@ class FirstStableSafariReviewTests(unittest.TestCase):
         safari = result["host"]["safari"]
         safari["ordinary_motion_session_count"] = safari["session_count"]
         safari["reduced_motion_session_count"] = 0
+        with self.assertRaises(WebShellAcceptanceError):
+            validate_web_shell_acceptance_result_bytes(canonical_json_bytes(result))
+        result["host"]["chrome"] = _chrome_history_session(result["source_pins"], result["inputs"])
+        result["rows"]["history_and_attachments"]["browser_control_method"] = (
+            "playwright_chromium_cdp"
+        )
         details = web_shell_details(result, raw=canonical_json_bytes(result))
         validate_schema_value(details, schema=schema, root=audit, path="$", depth=0)
+        for key in (
+            "core_source_commit",
+            "core_wheel_sha256",
+            "shell_archive_sha256",
+            "compatibility_lock_sha256",
+            "target_id_sha256",
+        ):
+            bad = copy.deepcopy(result)
+            bad["host"]["chrome"][key] = (
+                bad["host"]["chrome"]["browser_context_id_sha256"]
+                if key == "target_id_sha256"
+                else ("b" * 40 if key == "core_source_commit" else OTHER_DIGEST)
+            )
+            with self.subTest(key=key), self.assertRaises(WebShellAcceptanceError):
+                validate_web_shell_acceptance_result_bytes(canonical_json_bytes(bad))
+        for mode in ("claim_safari", "claim_old_profile", "move_row", "omit_chrome"):
+            bad = copy.deepcopy(result)
+            if mode == "claim_safari":
+                bad["host"]["safari"]["chrome"] = bad["host"].pop("chrome")
+            elif mode == "claim_old_profile":
+                bad["inputs"] = copy.deepcopy(_result_fixture()["inputs"])
+                bad["rows"]["accessibility"] = copy.deepcopy(
+                    _result_fixture()["rows"]["accessibility"]
+                )
+                bad["host"]["safari"] = copy.deepcopy(_result_fixture()["host"]["safari"])
+            elif mode == "move_row":
+                bad["rows"]["live_activity"], bad["rows"]["history_and_attachments"] = (
+                    bad["rows"]["history_and_attachments"],
+                    bad["rows"]["live_activity"],
+                )
+            else:
+                del bad["host"]["chrome"]
+            with self.subTest(mode=mode), self.assertRaises(WebShellAcceptanceError):
+                validate_web_shell_acceptance_result_bytes(canonical_json_bytes(bad))
         for group, key, value in (
             ("inputs", "accessibility_owner_review_signature_sha256", DIGEST),
             ("inputs", "independent_accessibility_review_scope_sha256", OTHER_DIGEST),
@@ -182,8 +285,66 @@ class FirstStableSafariReviewTests(unittest.TestCase):
                 else ()
             )
             records[row] = phase_evidence(row, facts, webdriver_sessions=sessions)
+        history = "history_and_attachments"
+        with self.assertRaisesRegex(WebShellAcceptanceError, "first-stable"):
+            browser_session_summary_from_records(records)
+        chrome = _chrome_history_session()
+        facts = _chrome_history_facts()
+        records[history] = phase_evidence(history, facts, chrome_session=chrome)
         summary = browser_session_summary_from_records(records)
-        self.assertEqual(summary["session_count"], len(BROWSER_PHASE_IDS))
+        self.assertEqual(summary["chrome"], chrome)
+        self.assertEqual(summary["session_count"], len(BROWSER_PHASE_IDS) - 1)
+        w3c = sorted(
+            s["session_id_sha256"]
+            for value in records.values()
+            for s in value["webdriver_sessions"]
+        )
+        self.assertEqual(
+            summary["webdriver_session_set_sha256"],
+            "sha256:" + hashlib.sha256(canonical_json_bytes(w3c)).hexdigest(),
+        )
+        for wrong in ("webdriver", "signed_review"):
+            with self.subTest(wrong=wrong), self.assertRaises(WebShellAcceptanceError):
+                phase_evidence(
+                    history,
+                    facts,
+                    chrome_session=chrome,
+                    **{wrong + "_sessions": records["system"]["webdriver_sessions"]},
+                )
+        for key in chrome:
+            with self.subTest(missing=key), self.assertRaises(WebShellAcceptanceError):
+                phase_evidence(
+                    history, facts, chrome_session={k: v for k, v in chrome.items() if k != key}
+                )
+        for key, value in (
+            ("product", "Chromium"),
+            ("browser_control_method", "safari"),
+            ("execution_host", "presenter_host"),
+            ("version", "158.0"),
+            ("fresh_context", 1),
+            ("reduced_motion", True),
+            ("origin_storage_preflight_empty", False),
+            ("origin_cache_storage_postcondition_empty", False),
+            ("playwright_sha256", "invalid"),
+            ("core_source_commit", "heads/main"),
+            ("target_id_sha256", chrome["browser_context_id_sha256"]),
+        ):
+            with self.subTest(key=key), self.assertRaises(WebShellAcceptanceError):
+                phase_evidence(history, facts, chrome_session={**chrome, key: value})
+        for field, measured in facts.items():
+            value = (not measured) if type(measured) is bool else measured + 1
+            with self.subTest(fact=field), self.assertRaises(WebShellAcceptanceError):
+                phase_evidence(history, {**facts, field: value}, chrome_session=chrome)
+        for name in set(ROW_IDS) - {history}:
+            with self.subTest(phase_id=name), self.assertRaises(WebShellAcceptanceError):
+                phase_evidence(name, facts, chrome_session=chrome)
+        duplicate = copy.deepcopy(records)
+        duplicate["system"]["webdriver_sessions"][0]["session_id_sha256"] = chrome[
+            "target_id_sha256"
+        ]
+        with self.assertRaises(WebShellAcceptanceError):
+            browser_session_summary_from_records(duplicate)
+        self._check_frozen_chrome_intake(records[history])
         self.assertEqual(summary["reduced_motion_session_count"], 0)
         for altered in (
             {**observed, "manual_review_passed": True},
@@ -216,6 +377,84 @@ class FirstStableSafariReviewTests(unittest.TestCase):
             ]
             with self.assertRaises(WebShellAcceptanceError):
                 browser_session_summary_from_records(mixed)
+
+    def _check_frozen_chrome_intake(self, row):
+        from tools.web_shell.acceptance import web_shell_acceptance as acceptance
+        from tools.web_shell.acceptance.web_shell_acceptance import _selected_chrome_history
+        from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+            browser_sessions_match_host,
+        )
+
+        raw = canonical_json_bytes(row)
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        capture = SimpleNamespace(contents=raw, sha256=digest)
+        captures = {
+            "chrome_history_row": capture,
+            **{
+                k: SimpleNamespace(sha256=DIGEST)
+                for k in ("compatibility_lock", "core_wheel", "shell_archive")
+            },
+        }
+        spec = SimpleNamespace(expected_chrome_history_row_sha256=digest)
+        pins = {"core": {"commit": "1" * 40}}
+        self.assertEqual(canonical_json_bytes(_selected_chrome_history(spec, captures, pins)), raw)
+        # Only the one previously executed phase is imported. The other callbacks still run.
+        implementations = {phase_id: Mock(return_value={}) for phase_id in ROW_IDS}
+        context = SimpleNamespace(
+            spec=spec, captures=captures, source_pins=pins, diagnostics=Mock()
+        )
+        with (
+            patch.object(acceptance, "PHASE_IMPLEMENTATIONS", tuple(implementations.items())),
+            patch.object(acceptance, "_installed_core_context", return_value=nullcontext(context)),
+            patch.object(acceptance, "qualification_outcome") as complete,
+        ):
+            acceptance._run_fixed_internal_phases(context)
+        self.assertEqual(context.diagnostics.phase_started.call_count, len(ROW_IDS))
+        self.assertEqual(context.diagnostics.phase_passed.call_count, len(ROW_IDS))
+        context.diagnostics.phase_failed.assert_not_called()
+        for phase_id, implementation in implementations.items():
+            if phase_id == "history_and_attachments":
+                implementation.assert_not_called()
+            else:
+                implementation.assert_called_once_with(context)
+        self.assertEqual(
+            complete.call_args.kwargs["evidence_by_phase"]["history_and_attachments"], row
+        )
+        for key, wrong in (("skipped", False), ("schema_version", True)):
+            altered = canonical_json_bytes({**row, key: wrong})
+            selected = "sha256:" + hashlib.sha256(altered).hexdigest()
+            with self.subTest(key=key), self.assertRaises(WebShellAcceptanceError):
+                _selected_chrome_history(
+                    SimpleNamespace(expected_chrome_history_row_sha256=selected),
+                    {
+                        **captures,
+                        "chrome_history_row": SimpleNamespace(contents=altered, sha256=selected),
+                    },
+                    pins,
+                )
+        self.assertTrue(
+            browser_sessions_match_host(
+                {"safari": {"session_count": 9}, "chrome": row["chrome_session"]},
+                {"session_count": 9, "chrome": row["chrome_session"]},
+            )
+        )
+        self.assertFalse(
+            browser_sessions_match_host(
+                {"safari": {"session_count": 10, "chrome": row["chrome_session"]}},
+                {"session_count": 9, "chrome": row["chrome_session"]},
+            )
+        )
+        with self.assertRaises(WebShellAcceptanceError):
+            _selected_chrome_history(
+                SimpleNamespace(expected_chrome_history_row_sha256=OTHER_DIGEST), captures, pins
+            )
+        for key in ("compatibility_lock", "core_wheel", "shell_archive"):
+            with self.subTest(key=key), self.assertRaises(WebShellAcceptanceError):
+                _selected_chrome_history(
+                    spec, {**captures, key: SimpleNamespace(sha256=OTHER_DIGEST)}, pins
+                )
+        with self.assertRaises(WebShellAcceptanceError):
+            _selected_chrome_history(spec, captures, {"core": {"commit": "3" * 40}})
 
     def test_functional_related_uses_the_same_native_controls_as_the_full_review(self) -> None:
         driver = Mock()

@@ -52,6 +52,9 @@ def validate_evidence_details(
         if generic is not None or four_role is not None or evidence_source != "direct":
             raise CompatibilityLockError("acceptance evidence details do not match the procedure")
         if "independent_accessibility_review_scope_sha256" in details:
+            from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+                chrome_matches_release,
+            )
             from tools.web_shell.accessibility.first_stable_review import (
                 SCOPE_DIGEST,
                 matches_release_contract,
@@ -64,6 +67,10 @@ def validate_evidence_details(
             ):
                 raise CompatibilityLockError(
                     "independent accessibility deferral belongs only to first stable"
+                )
+            if not chrome_matches_release(details["host"]["chrome"], details, lock["source_pins"]):
+                raise CompatibilityLockError(
+                    "Google Chrome history differs from the frozen artifacts"
                 )
         pins = mapping(lock["source_pins"], path="source_pins")
         host = mapping(lock["qualified_host"], path="qualified_host")

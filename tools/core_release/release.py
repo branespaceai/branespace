@@ -349,6 +349,8 @@ def _build_parser() -> argparse.ArgumentParser:
     run_gate.add_argument("--web-shell-integration-contract", type=Path)
     run_gate.add_argument("--accessibility-review", type=Path)
     run_gate.add_argument("--accessibility-review-signature", type=Path)
+    run_gate.add_argument("--chrome-history-row", type=Path)
+    run_gate.add_argument("--expected-chrome-history-row-sha256")
     run_gate.add_argument("--rollback-record", type=Path)
     batch = subparsers.add_parser(
         "run-independent-gates", help="run independent direct gates with bounded parallelism"
@@ -402,6 +404,8 @@ def _build_parser() -> argparse.ArgumentParser:
     web_shell_acceptance.add_argument("--integration-contract", required=True, type=Path)
     web_shell_acceptance.add_argument("--accessibility-review", required=True, type=Path)
     web_shell_acceptance.add_argument("--accessibility-review-signature", type=Path)
+    web_shell_acceptance.add_argument("--chrome-history-row", type=Path)
+    web_shell_acceptance.add_argument("--expected-chrome-history-row-sha256")
     web_shell_acceptance.add_argument("--rollback-record", required=True, type=Path)
     web_shell_acceptance.add_argument("--diagnostic-dir", required=True, type=Path)
     _add_external_repository_arguments(web_shell_acceptance)
@@ -665,6 +669,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 web_shell_integration_contract=args.web_shell_integration_contract,
                 accessibility_review=args.accessibility_review,
                 accessibility_review_signature=args.accessibility_review_signature,
+                chrome_history_row=args.chrome_history_row,
+                expected_chrome_history_row_sha256=args.expected_chrome_history_row_sha256,
                 rollback_record=args.rollback_record,
             )
             print(f"Canonical direct-gate evidence written to {output}.")
@@ -737,6 +743,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     integration_contract=args.integration_contract,
                     accessibility_review=args.accessibility_review,
                     accessibility_review_signature=args.accessibility_review_signature,
+                    chrome_history_row=args.chrome_history_row,
+                    expected_chrome_history_row_sha256=args.expected_chrome_history_row_sha256,
                     rollback_record=args.rollback_record,
                     diagnostic_directory=args.diagnostic_dir,
                     repositories={

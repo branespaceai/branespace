@@ -29,6 +29,7 @@ RESULT_SCHEMA_ID = "branespace.web_shell_acceptance_result.v1"
 DETAILS_SCHEMA_ID = "branespace.release_web_shell_gate_details.v1"
 RESULT_PUBLICATION_PROFILE = "branespace.atomic_no_replace.v1"
 MAX_RESULT_BYTES = 4 * 1024 * 1024
+CHROME_HISTORY_CONTROL = "playwright_chromium_cdp"
 
 ROW_IDS = (
     "artifact_custody",
@@ -273,6 +274,34 @@ def _validate_correlations(result: Mapping[str, object]) -> None:
         + safari.get("ordinary_motion_session_count", 0)
     ):
         raise WebShellAcceptanceError("Web Shell browser-session aggregate is invalid")
+    if "chrome" in host and not chrome_matches_release(host["chrome"], inputs, pins):
+        raise WebShellAcceptanceError("Google Chrome history used different release artifacts")
+
+
+def chrome_matches_release(
+    chrome: Mapping[str, object], inputs: Mapping[str, object], pins: Mapping[str, object]
+) -> bool:
+    return (
+        chrome["core_source_commit"] == pins["core"]["commit"]
+        and chrome["core_wheel_sha256"] == inputs["core_wheel_sha256"]
+        and chrome["shell_archive_sha256"] == inputs["shell_archive_sha256"]
+        and chrome["compatibility_lock_sha256"] == inputs["core_compatibility_lock_sha256"]
+        and chrome["browser_context_id_sha256"] != chrome["target_id_sha256"]
+    )
+
+
+def browser_sessions_match_host(host: object, measured: Mapping[str, object]) -> bool:
+    """Keep Google Chrome separate from every Safari WebDriver and motion observation."""
+    if (
+        type(host) is not dict
+        or type(host.get("safari")) is not dict
+        or ("chrome" in host) != ("chrome" in measured)
+    ):
+        return False
+    reported = {
+        key: host["chrome"] if key == "chrome" else host["safari"].get(key) for key in measured
+    }
+    return canonical_json_bytes(reported) == canonical_json_bytes(measured)
 
 
 def _new_result_path(path: Path) -> Path:
@@ -305,6 +334,7 @@ def _reject_path_or_payload_disclosure(value: object) -> None:
 
 
 __all__ = (
+    "CHROME_HISTORY_CONTROL",
     "DETAILS_SCHEMA_ID",
     "INPUT_DIGEST_IDS",
     "RESULT_PUBLICATION_PROFILE",
@@ -312,6 +342,8 @@ __all__ = (
     "ROW_IDS",
     "SOURCE_PIN_IDS",
     "WebShellAcceptanceError",
+    "browser_sessions_match_host",
+    "chrome_matches_release",
     "load_web_shell_acceptance_result",
     "publish_web_shell_acceptance_result",
     "result_sha256",

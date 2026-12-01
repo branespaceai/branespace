@@ -182,6 +182,12 @@ def validate_procedure_command(
         for part in _WEB_SHELL_ACCEPTANCE_ARGUMENTS
         if part not in {"--accessibility-review-signature", "{accessibility_review_signature}"}
     )
+    first_stable += (
+        "--chrome-history-row",
+        "{chrome_history_row}",
+        "--expected-chrome-history-row-sha256",
+        "{expected_chrome_history_row_sha256}",
+    )
     web_shell_command = tuple(arguments) == _WEB_SHELL_ACCEPTANCE_ARGUMENTS or (
         release_version == "0.1.0" and tuple(arguments) == first_stable
     )

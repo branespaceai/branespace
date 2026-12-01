@@ -134,6 +134,8 @@ def run_direct_acceptance_gate(
     web_shell_integration_contract: Path | None = None,
     accessibility_review: Path | None = None,
     accessibility_review_signature: Path | None = None,
+    chrome_history_row: Path | None = None,
+    expected_chrome_history_row_sha256: str | None = None,
     rollback_record: Path | None = None,
 ) -> Path:
     """Run one R/L-pinned direct generic gate and publish its canonical evidence."""
@@ -170,6 +172,8 @@ def run_direct_acceptance_gate(
         web_shell_integration_contract=web_shell_integration_contract,
         accessibility_review=accessibility_review,
         accessibility_review_signature=accessibility_review_signature,
+        chrome_history_row=chrome_history_row,
+        expected_chrome_history_row_sha256=expected_chrome_history_row_sha256,
         rollback_record=rollback_record,
     )
     root, directory_descriptor = open_private_evidence_directory(evidence_directory)
@@ -240,6 +244,12 @@ def _run_with_custody(
         if expect_signature != ("accessibility_review_signature" in web_shell_inputs.captures):
             raise ReleaseValidationError(
                 "Web Shell review inputs differ from the selected procedure"
+            )
+        if ("{chrome_history_row}" in command_template) != (
+            "chrome_history_row" in web_shell_inputs.captures
+        ):
+            raise ReleaseValidationError(
+                "Google Chrome history input differs from the selected procedure"
             )
         if not expect_signature:
             deferred_review(initial.lock, web_shell_inputs.captures)

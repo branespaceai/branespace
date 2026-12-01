@@ -26,6 +26,7 @@ from tools.release_gate_runner.coordinates import (
 from tools.release_gate_runner.execution import DiagnosticDirectory
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     WebShellAcceptanceError,
+    browser_sessions_match_host,
     load_web_shell_acceptance_result,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import (
@@ -107,6 +108,12 @@ class WebShellChild:
             "accessibility_review_signature": self.inputs.paths.get(
                 "accessibility_review_signature"
             ),
+            "chrome_history_row": self.inputs.paths.get("chrome_history_row"),
+            "expected_chrome_history_row_sha256": (
+                self.inputs.captures["chrome_history_row"].sha256
+                if "chrome_history_row" in self.inputs.captures
+                else None
+            ),
             "rollback_record": self.inputs.paths["rollback_record"],
             "web_shell_result": self.result_path,
             "diagnostic_directory": self.diagnostics.path,
@@ -185,6 +192,8 @@ def capture_gate_inputs(
     accessibility_review: Path | None,
     accessibility_review_signature: Path | None,
     rollback_record: Path | None,
+    chrome_history_row: Path | None = None,
+    expected_chrome_history_row_sha256: str | None = None,
 ) -> WebShellGateInputs | None:
     values = {
         "shell_archive": web_shell_archive,
@@ -196,6 +205,12 @@ def capture_gate_inputs(
         "accessibility_review_signature": accessibility_review_signature,
         "rollback_record": rollback_record,
     }
+    if (chrome_history_row is None) != (expected_chrome_history_row_sha256 is None):
+        raise ReleaseValidationError(
+            "Google Chrome history requires its original row and independent digest"
+        )
+    if chrome_history_row is not None:
+        values["chrome_history_row"] = chrome_history_row
     supplied = [*values.values(), expected_web_shell_compatibility_sha256, npm_cache]
     if gate_id != WEB_SHELL_GATE_ID:
         if any(value is not None for value in supplied):
@@ -230,6 +245,12 @@ def capture_gate_inputs(
     )
     if captures["compatibility_record"].sha256 != expected:
         raise ReleaseValidationError("Web Shell compatibility record digest differs")
+    if chrome_history_row is not None and (
+        captures["chrome_history_row"].sha256
+        != _digest(expected_chrome_history_row_sha256, label="Google Chrome history digest")
+        or len(captures["chrome_history_row"].contents) > 65536
+    ):
+        raise ReleaseValidationError("Google Chrome history input differs")
     return WebShellGateInputs(
         paths=paths,
         captures=captures,
@@ -330,11 +351,15 @@ def _require_result_matches_inputs(
         raise ReleaseValidationError("Web Shell result source pins differ from the lock")
     if result.get("diagnostic_tree_sha256") != diagnostic_tree_sha256:
         raise ReleaseValidationError("Web Shell result differs from diagnostic evidence")
-    host = result.get("host")
-    safari = host.get("safari") if type(host) is dict else None
-    if type(safari) is not dict or any(
-        safari.get(name) != value for name, value in browser_sessions.items()
+    chrome = inputs.captures.get("chrome_history_row")
+    if (
+        chrome is not None
+        and result["rows"]["history_and_attachments"]["evidence_sha256"] != chrome.sha256
     ):
+        raise ReleaseValidationError(
+            "Web Shell differs from the selected original Google Chrome row"
+        )
+    if not browser_sessions_match_host(result.get("host"), browser_sessions):
         raise ReleaseValidationError("Web Shell result differs from browser-session evidence")
 
 

@@ -39,6 +39,8 @@ class WebShellAcceptanceSpec:
     diagnostic_directory: Path
     repositories: Mapping[str, Path] = field(repr=False)
     result: Path
+    chrome_history_row: Path | None = None
+    expected_chrome_history_row_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

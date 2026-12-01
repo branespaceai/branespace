@@ -146,6 +146,21 @@ class ReleaseGateCliTests(unittest.TestCase):
                 result=Path("/private/tmp/result.json"),
             )
         )
+        signature = argv.index("--accessibility-review-signature")
+        selected = (
+            *argv[:signature],
+            *argv[signature + 2 :],
+            "--chrome-history-row",
+            "/private/tmp/chrome-history.json",
+            "--expected-chrome-history-row-sha256",
+            "sha256:" + ("c" * 64),
+        )
+        with patch.object(release, "run_web_shell_acceptance") as stable:
+            self.assertEqual(release.main(selected), 0)
+        actual = stable.call_args.args[0]
+        self.assertIsNone(actual.accessibility_review_signature)
+        self.assertEqual(actual.chrome_history_row, Path("/private/tmp/chrome-history.json"))
+        self.assertEqual(actual.expected_chrome_history_row_sha256, selected[-1])
         with (
             patch("sys.stderr", new_callable=io.StringIO),
             self.assertRaises(SystemExit) as failure,
@@ -463,6 +478,8 @@ class ReleaseGateCliTests(unittest.TestCase):
             web_shell_integration_contract=None,
             accessibility_review=None,
             accessibility_review_signature=None,
+            chrome_history_row=None,
+            expected_chrome_history_row_sha256=None,
             rollback_record=None,
         )
 

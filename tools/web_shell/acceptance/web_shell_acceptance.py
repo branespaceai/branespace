@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run the fixed Web Shell production-acceptance procedure.
 
-The public CLI deliberately exposes no browser runner, command injection, or
-caller-authored phase evidence.  Fixed repository-owned phase implementations
-are the only production path.  Unit tests may replace the private executor.
+The first-stable history row comes from the fixed Chrome producer on the separately
+verified release host. Its original bytes and independent digest select that row alone.
+All other phases use their fixed implementations. Unit tests may replace the private executor.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from branespace.app.runtime.web_shell.installed_core import (  # noqa: E402
     WebShellReleaseError,
     capture_release_file,
     require_distinct_roles,
+    strict_canonical_object,
 )
 from tools.compatibility.compatibility_lock import load_compatibility_lock  # noqa: E402
 from tools.release_dependency_install import (  # noqa: E402
@@ -58,9 +59,11 @@ from tools.web_shell.acceptance.web_shell_acceptance_aggregate import (  # noqa:
     validated_browser_session_summary,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (  # noqa: E402
+    CHROME_HISTORY_CONTROL,
     RESULT_PUBLICATION_PROFILE,
     ROW_IDS,
     WebShellAcceptanceError,
+    chrome_matches_release,
     publish_web_shell_acceptance_result,
     source_pins_from_lock,
     validate_web_shell_acceptance_result_bytes,
@@ -163,7 +166,13 @@ def _run_web_shell_acceptance(
     )
     if captures["compatibility_record"].sha256 != expected:
         raise WebShellAcceptanceError("Shell compatibility record digest differs")
-    deferred_review(lock, captures)
+    scoped = deferred_review(lock, captures)
+    if scoped != ("chrome_history_row" in captures):
+        raise WebShellAcceptanceError(
+            "Google Chrome history input is required only for first stable"
+        )
+    if scoped:
+        _selected_chrome_history(spec, captures, source_pins)
     safari = _capture_exact_safari()
     _require_locked_host(lock)
     context = AcceptanceContext(
@@ -232,7 +241,12 @@ def _run_fixed_internal_phases(context: AcceptanceContext) -> QualificationOutco
         for name, implementation in PHASE_IMPLEMENTATIONS:
             context.diagnostics.phase_started(name)
             try:
-                evidence = implementation(installed_context)
+                if name == "history_and_attachments" and "chrome_history_row" in context.captures:
+                    evidence = _selected_chrome_history(
+                        context.spec, context.captures, context.source_pins
+                    )
+                else:
+                    evidence = implementation(installed_context)
             except BaseException as exc:
                 context.diagnostics.phase_failed(name, exc)
                 raise
@@ -337,6 +351,9 @@ def _result_value(
         outcome.browser_session_summary,
         diagnostic_directory=context.diagnostics.root,
     )
+    chrome = browser_session.pop("chrome", None)
+    if chrome is not None:
+        rows["history_and_attachments"]["browser_control_method"] = CHROME_HISTORY_CONTROL
     captures = context.captures
     accessibility_coordinates = accessibility_review_coordinates(context)
     if accessibility_coordinates["artifact_manifest_sha256"] != _require_digest(
@@ -394,6 +411,7 @@ def _result_value(
         "builds": dict(outcome.builds),
         "source_pins": dict(context.source_pins),
         "host": {
+            **({"chrome": chrome} if chrome is not None else {}),
             "operating_system": "macos",
             "operating_system_version": QUALIFIED_MACOS_VERSION,
             "operating_system_build": QUALIFIED_MACOS_BUILD,
@@ -442,8 +460,46 @@ def _result_value(
     return value
 
 
+def _selected_chrome_history(
+    spec: WebShellAcceptanceSpec,
+    captures: Mapping[str, CapturedReleaseFile],
+    source_pins: Mapping[str, object],
+) -> dict[str, object]:
+    from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import (
+        validate_phase_evidence,
+    )
+
+    original = captures["chrome_history_row"]
+    if len(original.contents) > 65536 or original.sha256 != spec.expected_chrome_history_row_sha256:
+        raise WebShellAcceptanceError("Google Chrome history original differs from selected digest")
+    try:
+        row = strict_canonical_object(original.contents, label="Google Chrome history row")
+    except WebShellReleaseError as exc:
+        raise WebShellAcceptanceError("Google Chrome history row is not canonical") from exc
+    validate_phase_evidence(row)
+    chrome = row.get("chrome_session")
+    inputs = {name + "_sha256": captures[name].sha256 for name in ("core_wheel", "shell_archive")}
+    inputs["core_compatibility_lock_sha256"] = captures["compatibility_lock"].sha256
+    if (
+        row["phase_id"] != "history_and_attachments"
+        or type(chrome) is not dict
+        or not chrome_matches_release(chrome, inputs, source_pins)
+    ):
+        raise WebShellAcceptanceError("Google Chrome history row differs from the selected release")
+    return row
+
+
 def _capture_inputs(spec: WebShellAcceptanceSpec) -> dict[str, CapturedReleaseFile]:
+    if (spec.chrome_history_row is None) != (spec.expected_chrome_history_row_sha256 is None):
+        raise WebShellAcceptanceError(
+            "Google Chrome history input and digest must be supplied together"
+        )
     inputs = {
+        **(
+            {"chrome_history_row": spec.chrome_history_row}
+            if spec.chrome_history_row is not None
+            else {}
+        ),
         "compatibility_lock": spec.compatibility_lock,
         "core_wheel": spec.core_wheel,
         "shell_archive": spec.shell_archive,
@@ -565,6 +621,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--integration-contract", required=True, type=Path)
     parser.add_argument("--accessibility-review", required=True, type=Path)
     parser.add_argument("--accessibility-review-signature", type=Path)
+    parser.add_argument("--chrome-history-row", type=Path)
+    parser.add_argument("--expected-chrome-history-row-sha256")
     parser.add_argument("--rollback-record", required=True, type=Path)
     parser.add_argument("--diagnostic-dir", required=True, type=Path)
     parser.add_argument("--ollama-provider-repository", required=True, type=Path)
@@ -597,6 +655,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 integration_contract=args.integration_contract,
                 accessibility_review=args.accessibility_review,
                 accessibility_review_signature=args.accessibility_review_signature,
+                chrome_history_row=args.chrome_history_row,
+                expected_chrome_history_row_sha256=args.expected_chrome_history_row_sha256,
                 rollback_record=args.rollback_record,
                 diagnostic_directory=args.diagnostic_dir,
                 repositories={

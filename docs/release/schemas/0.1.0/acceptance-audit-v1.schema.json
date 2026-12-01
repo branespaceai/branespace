@@ -433,6 +433,7 @@
     },
     "web_shell_evidence_details": {
       "allOf": [
+        {"$ref": "#/$defs/web_shell_control_binding"},
         {"oneOf": [
           {"type": "object", "required": ["accessibility_owner_review_sha256", "accessibility_owner_review_signature_sha256"], "properties": {"rows": {"type": "object", "properties": {"accessibility": {"type": "object", "properties": {"status": {"const": "passed"}}}}}, "host": {"type": "object", "properties": {"safari": {"type": "object", "properties": {"reduced_motion_session_count": {"type": "integer", "minimum": 1}}}}}}},
           {"type": "object", "required": ["independent_accessibility_review_scope_sha256"], "properties": {"rows": {"type": "object", "properties": {"accessibility": {"type": "object", "properties": {"status": {"const": "machine_verified"}}}}}, "host": {"type": "object", "properties": {"safari": {"type": "object", "properties": {"reduced_motion_session_count": {"const": 0}}}}}}}
@@ -507,6 +508,7 @@
         "operating_system_version": {"const": "27.0.1"},
         "operating_system_build": {"const": "26A434"},
         "architecture": {"const": "arm64"},
+        "chrome": {"$ref": "#/$defs/web_shell_chrome"},
         "safari": {"$ref": "#/$defs/web_shell_safari"}
       }
     },
@@ -591,6 +593,74 @@
         }
       }
     },
+    "web_shell_chrome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product",
+        "browser_control_method",
+        "execution_host",
+        "version",
+        "core_source_commit",
+        "browser_executable_sha256",
+        "browser_framework_sha256",
+        "playwright_sha256",
+        "browser_context_id_sha256",
+        "target_id_sha256",
+        "core_wheel_sha256",
+        "shell_archive_sha256",
+        "compatibility_lock_sha256",
+        "fresh_context",
+        "origin_storage_preflight_empty",
+        "origin_cache_storage_preflight_empty",
+        "origin_storage_postcondition_empty",
+        "origin_cache_storage_postcondition_empty",
+        "reduced_motion"
+      ],
+      "properties": {
+        "product": {"const": "Google Chrome"},
+        "browser_control_method": {"const": "playwright_chromium_cdp"},
+        "execution_host": {"const": "separate_macos_host"},
+        "version": {"type": "string", "pattern": "^(?:0|[1-9][0-9]{0,5})(?:\\.(?:0|[1-9][0-9]{0,5})){3}$"},
+        "core_source_commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "browser_executable_sha256": {"$ref": "#/$defs/sha256"},
+        "browser_framework_sha256": {"$ref": "#/$defs/sha256"},
+        "playwright_sha256": {"$ref": "#/$defs/sha256"},
+        "browser_context_id_sha256": {"$ref": "#/$defs/sha256"},
+        "target_id_sha256": {"$ref": "#/$defs/sha256"},
+        "core_wheel_sha256": {"$ref": "#/$defs/sha256"},
+        "shell_archive_sha256": {"$ref": "#/$defs/sha256"},
+        "compatibility_lock_sha256": {"$ref": "#/$defs/sha256"},
+        "fresh_context": {"const": true},
+        "origin_storage_preflight_empty": {"const": true},
+        "origin_cache_storage_preflight_empty": {"const": true},
+        "origin_storage_postcondition_empty": {"const": true},
+        "origin_cache_storage_postcondition_empty": {"const": true},
+        "reduced_motion": {"const": false}
+      }
+    },
+    "chrome_history_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "evidence_sha256",
+        "skipped",
+        "browser_control_method"
+      ],
+      "properties": {
+        "status": {"const": "passed"},
+        "evidence_sha256": {"$ref": "#/$defs/sha256"},
+        "skipped": {"const": 0},
+        "browser_control_method": {"const": "playwright_chromium_cdp"}
+      }
+    },
+    "web_shell_control_binding": {
+      "oneOf": [
+        {"type": "object", "properties": {"rows": {"type": "object", "properties": {"history_and_attachments": {"$ref": "#/$defs/web_shell_row"}, "accessibility": {"$ref": "#/$defs/web_shell_row"}}}, "host": {"type": "object", "properties": {"chrome": {"const": null}}}}},
+        {"type": "object", "properties": {"rows": {"type": "object", "properties": {"history_and_attachments": {"$ref": "#/$defs/chrome_history_row"}, "accessibility": {"$ref": "#/$defs/first_stable_web_shell_row"}}}, "host": {"type": "object", "properties": {}, "required": ["chrome"]}}}
+      ]
+    },
     "web_shell_row": {
       "type": "object",
       "additionalProperties": false,
@@ -627,7 +697,7 @@
         "onboarding": {"$ref": "#/$defs/web_shell_row"},
         "system": {"$ref": "#/$defs/web_shell_row"},
         "durable_sessions": {"$ref": "#/$defs/web_shell_row"},
-        "history_and_attachments": {"$ref": "#/$defs/web_shell_row"},
+        "history_and_attachments": {"oneOf": [{"$ref": "#/$defs/web_shell_row"}, {"$ref": "#/$defs/chrome_history_row"}]},
         "live_activity": {"$ref": "#/$defs/web_shell_row"},
         "spatial_semantics": {"$ref": "#/$defs/web_shell_row"},
         "accessibility": {"oneOf": [{"$ref": "#/$defs/web_shell_row"}, {"$ref": "#/$defs/first_stable_web_shell_row"}]},

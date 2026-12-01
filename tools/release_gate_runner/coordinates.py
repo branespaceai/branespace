@@ -75,6 +75,8 @@ _ALLOWED_PLACEHOLDERS = frozenset(
         "web_shell_integration_contract",
         "accessibility_review",
         "accessibility_review_signature",
+        "chrome_history_row",
+        "expected_chrome_history_row_sha256",
         "rollback_record",
         "web_shell_result",
     }
@@ -455,6 +457,8 @@ def placeholder_values(
     web_shell_integration_contract: Path | None = None,
     accessibility_review: Path | None = None,
     accessibility_review_signature: Path | None = None,
+    chrome_history_row: Path | None = None,
+    expected_chrome_history_row_sha256: str | None = None,
     rollback_record: Path | None = None,
     web_shell_result: Path | None = None,
 ) -> Mapping[str, str | None]:
@@ -500,6 +504,8 @@ def placeholder_values(
         "accessibility_review_signature": (
             None if accessibility_review_signature is None else str(accessibility_review_signature)
         ),
+        "chrome_history_row": None if chrome_history_row is None else str(chrome_history_row),
+        "expected_chrome_history_row_sha256": expected_chrome_history_row_sha256,
         "rollback_record": None if rollback_record is None else str(rollback_record),
         "web_shell_result": None if web_shell_result is None else str(web_shell_result),
     }

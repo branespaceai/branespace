@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.acceptance.phase_contracts import (
     AcceptanceContext,
     QualificationOutcome,
@@ -127,7 +128,13 @@ def validated_browser_session_summary(
         "ordinary_motion_session_count": None,
     }
     derived = browser_session_summary(diagnostic_directory)
-    if type(value) is not dict or dict(value) != derived or set(derived) != set(expected):
+    if "chrome" in derived:
+        expected["chrome"] = None
+    if (
+        type(value) is not dict
+        or canonical_json_bytes(value) != canonical_json_bytes(derived)
+        or set(derived) != set(expected)
+    ):
         raise WebShellAcceptanceError("Web Shell browser-session evidence is invalid")
     if any(
         derived.get(name) is not True for name, required in expected.items() if required is True
