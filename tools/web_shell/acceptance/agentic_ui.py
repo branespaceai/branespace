@@ -63,11 +63,13 @@ if (cards.length !== 1 || outputs.length > 1) return false;
 const card = cards[0];
 const states = card.querySelectorAll('.agentic-session-turn-state[data-state]');
 if (states.length !== 1) return false;
+const visibility = {opacityProperty: true, visibilityProperty: true};
+if (!card.checkVisibility(visibility)) return null;
 const identity = [card.dataset.turnId, states[0].dataset.state];
 if (!outputs.length) return [...identity, null, null];
 const output = outputs[0];
-const visible = output.checkVisibility({opacityProperty: true, visibilityProperty: true});
-if (!card.contains(output) || !visible) return false;
+if (!card.contains(output)) return false;
+if (!output.checkVisibility(visibility)) return null;
 return [...identity, output.textContent, output.innerText];
 """.strip().replace("\n", " ")
 _CORE_STATUS_LABEL = f'{_ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'

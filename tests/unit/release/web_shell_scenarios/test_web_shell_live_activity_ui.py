@@ -75,15 +75,16 @@ class LiveActivityUiTests(unittest.TestCase):
         ui = _ui(driver)
 
         ui.wait_core_status()
-        # A detached card and a new card with partial text are ordinary read-only polls.
+        # A detached card, its zero-opacity entrance frame and a partial delta are not proof.
         driver.execute_script.side_effect = [
+            None,
             None,
             ["turn", "running", "private-", "private-"],
             ["turn", "running", "private-stream-marker", "private-stream-marker"],
         ]
         with patch("tools.web_shell.acceptance.agentic_ui.time.sleep"):
             ui.wait_provisional_exact("private-stream-marker")
-        self.assertEqual(driver.execute_script.call_count, 3)
+        self.assertEqual(driver.execute_script.call_count, 4)
         for read in driver.execute_script.call_args_list:
             self.assertEqual(read.kwargs["arguments"], (ACTIVE, SESSION))
         agentic = Mock(spec=AgenticUi)
