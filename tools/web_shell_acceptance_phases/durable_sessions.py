@@ -47,6 +47,7 @@ def _exercise_durable_sessions(
     ui.rename_active(title)
     ui.archive_active(title)
     ui.restore_archived(title, session_id=session_id)
+    ui.wait_latest_state({"completed"}, previous_turn_count=first_count)
     if ui.wait_session() != session_id or ui.transcript() != original:
         raise WebShellAcceptanceError("Agentic archive restoration changed session truth")
     ui.close_active(title)

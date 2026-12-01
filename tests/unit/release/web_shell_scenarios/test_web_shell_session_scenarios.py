@@ -94,6 +94,8 @@ class DurableSessionScenarioTests(unittest.TestCase):
         title = ui.rename_active.call_args.args[0]
         ui.archive_active.assert_called_once_with(title)
         ui.restore_archived.assert_called_once_with(title, session_id=SESSION_ID)
+        self.assertEqual(ui.wait_latest_state.call_args_list[1].args, ({"completed"},))
+        self.assertEqual(ui.wait_latest_state.call_args_list[1].kwargs, {"previous_turn_count": 0})
         ui.close_active.assert_called_once_with(title)
         self.assertEqual(ui.submit.call_count, 4)
         self.assertEqual(ui.stop_active_turn.call_count, 1)

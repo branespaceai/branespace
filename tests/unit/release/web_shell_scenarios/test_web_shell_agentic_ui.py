@@ -231,6 +231,7 @@ class AgenticUiTests(unittest.TestCase):
         ui.install_lost_turn_response_fault()
         self.assertEqual(ui.turn_mutation_count(), 1)
         self.assertEqual(len(driver.scripts), 2)
+        self.assertTrue(driver.scripts[0].startswith("return "))
 
     def test_stop_requires_one_visible_enabled_control_for_the_active_workspace(self) -> None:
         driver = _Driver()

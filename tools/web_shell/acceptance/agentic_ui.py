@@ -86,7 +86,7 @@ _CANONICAL_STATES = frozenset(
 _TERMINAL_STATES = frozenset({"cancelled", "completed", "failed", "outcome_unknown"})
 _LOST_TURN_RESPONSE_SCRIPT = "".join(
     (
-        "(()=>{",
+        "return (()=>{",
         "if(window.__branespaceAcceptanceTurnFaultInstalled===true)return false;",
         "const original=window.fetch.bind(window);",
         "window.__branespaceAcceptanceTurnMutationCount=0;",
@@ -606,6 +606,8 @@ class AgenticUi:
         tab_id = self.driver.element_attribute(tab, "id")
         if not tab_id or self.active_title() != title:
             raise WebShellAcceptanceError("Agentic action did not match the selected tab")
+        # Hover the selected tab through a real pointer action to expose its menu.
+        self.driver.click(tab)
         label = f"Session options for {title}"
         trigger = self._control(
             ".workspace-tab-wrap:has(> [role='tab'][aria-selected='true']) "
