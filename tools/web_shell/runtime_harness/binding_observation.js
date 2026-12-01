@@ -20,9 +20,9 @@ async function observe() {
     cookieEmpty: document.cookie === "", cacheCount: (await caches.keys()).length,
     serviceWorkerCount: (await navigator.serviceWorker.getRegistrations()).length,
   };
-  if (databases.length !== 1 || named.length !== 1 || named[0].version !== 2) return result;
+  if (databases.length !== 1 || named.length !== 1 || ![2, 3].includes(named[0].version)) return result;
   const database = await new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, 2);
+    const request = indexedDB.open(name, named[0].version);
     request.onupgradeneeded = () => request.transaction.abort();
     request.onsuccess = () => resolve(request.result);
     request.onerror = request.onblocked = () => reject(new Error("open"));
@@ -31,6 +31,8 @@ async function observe() {
   try {
     const names = Object.keys(stores);
     result.storeCount = database.objectStoreNames.length;
+    // The deliberately incompatible fixture admits only an empty version 3 schema.
+    if (database.version !== 2) return result;
     if (result.storeCount !== names.length || !names.every(key => database.objectStoreNames.contains(key))) return result;
     const transaction = database.transaction(names, "readonly");
     const active = transaction.objectStore("active-binding");

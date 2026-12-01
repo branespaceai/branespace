@@ -63,6 +63,25 @@ class StorageObservationTests(unittest.TestCase):
         with self.assertRaisesRegex(WebShellAcceptanceError, "custody failed"):
             observed.require_only_allowed_binding(record_required=True)
 
+        phase = browser.BrowserPhase(
+            driver=Mock(), session_id_sha256=_DIGEST, reduced_motion=False, _preflight_empty=True,
+        )
+        for malformed in (
+            observed, replace(_storage(True), record_exact=False), replace(_storage(True), key_valid=False),
+            replace(_storage(False), named_database_version=3, store_count=0),
+            replace(_storage(False), store_count=4), replace(_storage(False), pending_count=1),
+        ):
+            phase._postcondition_empty = True
+            with (
+                self.subTest(version=malformed.named_database_version),
+                patch.object(browser.BrowserPhase, "storage", return_value=malformed),
+                self.assertRaises(WebShellAcceptanceError),
+            ):
+                phase.clear_origin_storage()
+            phase.driver.execute_async_script.assert_not_called()
+            with self.assertRaisesRegex(WebShellAcceptanceError, "custody is incomplete"):
+                phase.evidence()
+
     def test_empty_store_is_allowed_only_when_no_record_is_required(self) -> None:
         observed = _storage(False)
         observed.require_only_allowed_binding(record_required=False)
@@ -84,11 +103,20 @@ class StorageObservationTests(unittest.TestCase):
             reduced_motion=False,
         )
         unavailable = replace(
-            _storage(False), named_database_version=3, store_count=-1, stores_exact=False,
+            _storage(False), named_database_version=3, store_count=0, stores_exact=False,
             active_count=-1, pending_count=-1, hold_count=-1,
         )
         with patch.object(browser.BrowserPhase, "storage", return_value=unavailable):
             phase.require_storage_genuinely_unavailable()
+        for store_count in (-1, 1):
+            with (
+                self.subTest(store_count=store_count),
+                patch.object(
+                    browser.BrowserPhase, "storage", return_value=replace(unavailable, store_count=store_count),
+                ),
+                self.assertRaises(WebShellAcceptanceError),
+            ):
+                phase.require_storage_genuinely_unavailable()
         with (
             patch.object(
                 browser.BrowserPhase,
@@ -572,8 +600,16 @@ class _CleanupDriver:
         script: str,
         *,
         timeout_seconds: float,
+        arguments=(),
     ) -> object:
-        del timeout_seconds
+        del timeout_seconds, arguments
+        if script == browser._STORAGE_SCRIPT:
+            return {
+                "databaseCount": 0, "namedDatabaseCount": 0, "namedDatabaseVersion": None, "storeCount": -1,
+                "storesExact": False, "activeCount": -1, "pendingCount": -1, "holdCount": -1,
+                "recordExact": False, "keyValid": False, "bindingDigest": None, "localCount": 0,
+                "sessionCount": 0, "cookieEmpty": True, "cacheCount": 0, "serviceWorkerCount": 0,
+            }
         if script == browser._CLEAR_STORAGE_SCRIPT:
             return True
         if script == browser._PREFLIGHT_SCRIPT:

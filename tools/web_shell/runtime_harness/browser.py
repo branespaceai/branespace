@@ -89,7 +89,7 @@ const done = arguments[arguments.length - 1];
 _MAKE_STORAGE_UNAVAILABLE_SCRIPT = "".join(
     (
         "const done=arguments[arguments.length-1];",
-        "(async()=>{await new Promise((resolve,reject)=>{",
+        "(async()=>{const observed=await new Promise((resolve,reject)=>{",
         "const request=indexedDB.open('branespace-shell-browser-bindings-v2',3);",
         "request.onupgradeneeded=()=>{};",
         "request.onsuccess=()=>{const database=request.result;",
@@ -97,7 +97,7 @@ _MAKE_STORAGE_UNAVAILABLE_SCRIPT = "".join(
         "database.close();resolve({version,stores});};",
         "request.onerror=()=>reject(new Error('open'));",
         "request.onblocked=()=>reject(new Error('blocked'));});",
-        "return true;})().then(done,()=>done(false));",
+        "return observed.version===3&&observed.stores===0;})().then(done,()=>done(false));",
     )
 )
 
@@ -127,6 +127,21 @@ class StorageObservation:
             and self.cookie_empty
         )
 
+    def require_no_binding_stores(self, *, unavailable_fixture: bool) -> None:
+        expected = (1, 1, 3, 0) if unavailable_fixture else (0, 0, None, -1)
+        if (
+            (self.database_count, self.named_database_count, self.named_database_version, self.store_count) != expected
+            or self.stores_exact
+            or (self.active_count, self.pending_count, self.hold_count) != (-1, -1, -1)
+            or self.record_exact
+            or self.key_valid
+            or self.binding_digest is not None
+            or not self.ancillary_storage_empty()
+        ):
+            if unavailable_fixture:
+                raise WebShellAcceptanceError("Safari storage did not become genuinely unavailable")
+            raise WebShellAcceptanceError("Safari origin cleanup found unrelated stored data")
+
     def require_only_allowed_binding(self, *, record_required: bool) -> None:
         structure = (
             self.database_count == self.named_database_count == 1
@@ -155,6 +170,7 @@ class BrowserPhase:
     reduced_motion: bool
     _preflight_empty: bool = False
     _postcondition_empty: bool = False
+    _unavailable_fixture: bool = False
     _binding_comparison_salt: str = field(default_factory=lambda: secrets.token_hex(32), repr=False)
 
     def __repr__(self) -> str:
@@ -163,6 +179,7 @@ class BrowserPhase:
     def preflight_origin(self, origin: str) -> None:
         self._preflight_empty = False
         self._postcondition_empty = False
+        self._unavailable_fixture = False
         self.driver.navigate(f"{origin}/missing.js?acceptance-preflight=1")
         value = self.driver.execute_async_script(
             _PREFLIGHT_SCRIPT,
@@ -240,24 +257,20 @@ class BrowserPhase:
         if created is not True:
             raise WebShellAcceptanceError("Safari storage-unavailability setup failed")
         self.require_storage_genuinely_unavailable()
+        self._unavailable_fixture = True
 
     def require_storage_genuinely_unavailable(self) -> None:
-        observed = self.storage()
-        if (
-            observed.database_count != 1
-            or observed.named_database_count != 1
-            or observed.named_database_version != 3
-            or observed.store_count != -1
-            or observed.stores_exact
-            or (observed.active_count, observed.pending_count, observed.hold_count) != (-1, -1, -1)
-            or observed.record_exact
-            or observed.key_valid
-            or observed.binding_digest is not None
-            or not observed.ancillary_storage_empty()
-        ):
-            raise WebShellAcceptanceError("Safari storage did not become genuinely unavailable")
+        self.storage().require_no_binding_stores(unavailable_fixture=True)
 
     def clear_origin_storage(self) -> None:
+        self._postcondition_empty = False
+        observed = self.storage()
+        if self._unavailable_fixture:
+            observed.require_no_binding_stores(unavailable_fixture=True)
+        elif observed.database_count:
+            observed.require_only_allowed_binding(record_required=observed.active_count == 1)
+        else:
+            observed.require_no_binding_stores(unavailable_fixture=False)
         cleared = self.driver.execute_async_script(
             _CLEAR_STORAGE_SCRIPT,
             timeout_seconds=BROWSER_COMMAND_SECONDS,
@@ -281,6 +294,7 @@ class BrowserPhase:
         }:
             raise WebShellAcceptanceError("Safari origin storage cleanup was incomplete")
         self._postcondition_empty = True
+        self._unavailable_fixture = False
 
     def evidence(self) -> Mapping[str, object]:
         if not self._preflight_empty or not self._postcondition_empty:
