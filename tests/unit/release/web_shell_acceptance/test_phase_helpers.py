@@ -280,30 +280,55 @@ class SourceConformanceCustodyTests(unittest.TestCase):
 
     def test_web_source_copy_omits_dependency_and_build_trees(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
+            root = Path(raw).resolve()
             source = root / "source"
-            source.mkdir()
-            for relative in source_conformance._CONFORMANCE_ROOT_FILES:
-                (source / relative).write_text("pinned", encoding="utf-8")
-            (source / "src").mkdir()
-            (source / "src" / "production.ts").write_text(
-                "export {};",
-                encoding="utf-8",
+            required = (
+                "shell/web/package.json",
+                "shell/web/package-lock.json",
+                "shell/web/tsconfig.json",
+                "shell/web/vite.config.ts",
+                "shell/web/serving/devShellProxy.ts",
+                "shell/web/serving/preparationHeader.mjs",
+                "shell/web/public/plugin-view-host.html",
+                "shell/web/public/plugin-app-bootstrap.js",
+                "shell/web/public/plugin-app-host.html",
+                "shell/web/public/plugin-worker-app-host.html",
+                "branespace/release_identity/__init__.py",
+                "shell/web/src/production.ts",
             )
-            (source / "node_modules").mkdir()
-            (source / "node_modules" / "ambient.js").write_text(
-                "untrusted",
-                encoding="utf-8",
+            excluded = (
+                "shell/web/node_modules/ambient.js",
+                "shell/web/dist/stale.js",
+                "shell/web/.env.test",
+                "shell/web/public/unrelated.js",
+                "shell/web/serving/unrelated.ts",
+                "branespace/release_identity/unrelated.py",
             )
-            (source / "dist").mkdir()
-            (source / "dist" / "stale.js").write_text("stale", encoding="utf-8")
+            for name in (*required, *excluded):
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(name.encode())
 
             destination = root / "destination"
-            source_conformance._copy_web_conformance_source(source, destination)
+            web = source_conformance._copy_web_conformance_source(source, destination)
+            self.assertEqual(web, destination / "shell/web")
+            self.assertEqual(
+                {
+                    p.relative_to(destination).as_posix(): p.read_bytes()
+                    for p in destination.rglob("*")
+                    if p.is_file()
+                },
+                {name: name.encode() for name in required},
+            )
 
-            self.assertTrue((destination / "src" / "production.ts").is_file())
-            self.assertFalse((destination / "node_modules").exists())
-            self.assertFalse((destination / "dist").exists())
+            identity = source / "branespace/release_identity"
+            identity.rename(root / "elsewhere")
+            identity.symlink_to(root / "elsewhere", target_is_directory=True)
+            with self.assertRaisesRegex(WebShellAcceptanceError, "source file"):
+                source_conformance._copy_web_conformance_source(source, root / "aliased")
+            identity.unlink()
+            with self.assertRaisesRegex(WebShellAcceptanceError, "source file"):
+                source_conformance._copy_web_conformance_source(source, root / "missing")
 
     def test_tree_copy_rejects_symlink_source_members(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

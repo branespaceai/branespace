@@ -19,25 +19,30 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcc
 from tools.web_shell.legal.web_shell_legal_support import (
     LegalInputError,
     canonical_existing_path,
+    capture_regular_file,
 )
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 _WEB_SOURCE = Path("shell/web")
 _CONFORMANCE_TEST = Path("src/bootstrap/trustedShellWebCryptoUnavailable.test.ts")
-_BOUND_SOURCE_FILES = (
-    Path("package.json"),
-    Path("package-lock.json"),
-    Path("tsconfig.json"),
-    Path("vite.config.ts"),
-    Path("src/bootstrap/trustedShellBootstrap.ts"),
-    Path("src/bootstrap/trustedShellReattachment.ts"),
-    _CONFORMANCE_TEST,
+_CONFORMANCE_FILES = (
+    _WEB_SOURCE / "package.json",
+    _WEB_SOURCE / "package-lock.json",
+    _WEB_SOURCE / "tsconfig.json",
+    _WEB_SOURCE / "vite.config.ts",
+    _WEB_SOURCE / "serving/devShellProxy.ts",
+    _WEB_SOURCE / "serving/preparationHeader.mjs",
+    _WEB_SOURCE / "public/plugin-view-host.html",
+    _WEB_SOURCE / "public/plugin-app-bootstrap.js",
+    _WEB_SOURCE / "public/plugin-app-host.html",
+    _WEB_SOURCE / "public/plugin-worker-app-host.html",
+    Path("branespace/release_identity/__init__.py"),
 )
-_CONFORMANCE_ROOT_FILES = (
-    Path("package.json"),
-    Path("package-lock.json"),
-    Path("tsconfig.json"),
-    Path("vite.config.ts"),
+_BOUND_SOURCE_FILES = (
+    *_CONFORMANCE_FILES,
+    _WEB_SOURCE / "src/bootstrap/trustedShellBootstrap.ts",
+    _WEB_SOURCE / "src/bootstrap/trustedShellReattachment.ts",
+    _WEB_SOURCE / _CONFORMANCE_TEST,
 )
 _GENERATION_SOURCE_FILES = (
     Path("branespace/app/services/governance/local_access/shell_session_reattachment/registry.py"),
@@ -60,8 +65,7 @@ def require_webcrypto_unavailable_conformance(context: AcceptanceContext) -> str
     _require_source_current(context)
     with tempfile.TemporaryDirectory(prefix="branespace-webcrypto-conformance-") as name:
         root = Path(name).resolve()
-        web = root / "web"
-        _copy_web_conformance_source(_REPOSITORY_ROOT / _WEB_SOURCE, web)
+        web = _copy_web_conformance_source(_REPOSITORY_ROOT, root)
         temporary = root / "tmp"
         temporary.mkdir(mode=0o700)
         environment = _closed_environment(root, temporary)
@@ -140,9 +144,9 @@ def _require_source_current(context: AcceptanceContext) -> None:
 
 
 def _conformance_digest(context: AcceptanceContext) -> str:
-    source = _REPOSITORY_ROOT / _WEB_SOURCE
     files = {
-        path.as_posix(): _digest(_capture_regular(source / path)) for path in _BOUND_SOURCE_FILES
+        path.as_posix(): _digest(_capture_regular(_REPOSITORY_ROOT / path))
+        for path in _BOUND_SOURCE_FILES
     }
     payload = canonical_json_bytes(
         {
@@ -182,33 +186,29 @@ def _copy_regular_tree(source: Path, destination: Path) -> None:
         target.chmod(0o700 if status.st_mode & stat.S_IXUSR else 0o600)
 
 
-def _copy_web_conformance_source(source: Path, destination: Path) -> None:
-    destination.mkdir(mode=0o700)
-    for relative in _CONFORMANCE_ROOT_FILES:
+def _copy_web_conformance_source(source: Path, destination: Path) -> Path:
+    """Keep the pinned Vite inputs at their repository-relative paths."""
+    for relative in _CONFORMANCE_FILES:
         contents = _capture_regular(source / relative)
         target = destination / relative
-        target.write_bytes(contents)
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(contents)
         target.chmod(0o600)
-    _copy_regular_tree(source / "src", destination / "src")
+    web = destination / _WEB_SOURCE
+    _copy_regular_tree(source / _WEB_SOURCE / "src", web / "src")
+    return web
 
 
 def _capture_regular(path: Path) -> bytes:
     try:
-        before = path.lstat()
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-            raise WebShellAcceptanceError("WebCrypto conformance source file was unsafe")
-        contents = path.read_bytes()
-        after = path.lstat()
-    except OSError as exc:
-        raise WebShellAcceptanceError("WebCrypto conformance source file was unreadable") from exc
-    if len(contents) != before.st_size or (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-        before.st_mtime_ns,
-    ) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns):
-        raise WebShellAcceptanceError("WebCrypto conformance source file changed")
-    return contents
+        return capture_regular_file(
+            path, role="WebCrypto conformance source", maximum=_MAX_TOTAL_BYTES
+        )
+    except LegalInputError as exc:
+        raise WebShellAcceptanceError(
+            "WebCrypto conformance source file was unsafe or unreadable"
+        ) from exc
 
 
 def _closed_environment(root: Path, temporary: Path) -> dict[str, str]:
