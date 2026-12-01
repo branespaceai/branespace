@@ -1,0 +1,107 @@
+name: Candidate regression
+run-name: Candidate regression · ${{ github.sha }}
+
+on:
+  push:
+    branches: ["candidate/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    if: github.event_name == 'workflow_dispatch' || github.event.deleted == false
+    name: Fast and focused integration tests
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: branespace
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_INPUT: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the candidate and its history
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          path: branespace
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned development Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: branespace/.python-version
+          architecture: arm64
+
+      - name: Read the candidate's Plugins selection and development lock
+        id: selection
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          python -B - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, platform, re, sys
+          from pathlib import Path
+          from branespace import __version__
+
+          assert platform.python_implementation() == "CPython" and sys.platform == "darwin"
+          assert platform.machine() == "arm64" and platform.python_version() == Path(".python-version").read_text().strip()
+          assert Path(__version__).name == __version__ and __version__ not in {"", ".", ".."}
+          locks = Path("docs/release/locks") / __version__
+          catalog = json.loads((locks / "official-plugin-archives.json").read_bytes())
+          assert catalog["coreVersion"] == __version__
+          assert catalog["pluginRepository"] == "https://github.com/branespaceai/branespace_plugins"
+          assert re.fullmatch(r"[0-9a-f]{40}", catalog["pluginCommit"])
+          dev_lock = locks / "pylock.dev-macos-arm64-py314.toml"
+          assert dev_lock.is_file()
+          print("plugins_sha=" + catalog["pluginCommit"])
+          print("dev_lock=" + str(dev_lock))
+          PY
+
+      - name: Check out the public sibling Plugins repository at the selected revision
+        env:
+          PLUGINS_SHA: ${{ steps.selection.outputs.plugins_sha }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          git clone --quiet --no-checkout https://github.com/branespaceai/branespace_plugins.git ../branespace_plugins
+          git -C ../branespace_plugins checkout --quiet --detach "$PLUGINS_SHA"
+          test "$(git -C ../branespace_plugins rev-parse HEAD)" = "$PLUGINS_SHA"
+          test "$(git -C ../branespace_plugins rev-parse --is-shallow-repository)" = false
+          printf 'Core %s · Plugins %s\n' "$GITHUB_SHA" "$PLUGINS_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the locked dependencies and the candidate Core
+        id: install
+        env:
+          DEV_LOCK: ${{ steps.selection.outputs.dev_lock }}
+        run: |
+          venv="$RUNNER_TEMP/candidate-venv"
+          python -m venv "$venv"
+          python -B - <<'PY' > "$RUNNER_TEMP/candidate-pip.txt"
+          from tools.release_foundation.python_wheel import QUALIFIED_PIP_VERSION, QUALIFIED_PIP_WHEEL_SHA256
+          print(f"pip=={QUALIFIED_PIP_VERSION} --hash=sha256:{QUALIFIED_PIP_WHEEL_SHA256}")
+          PY
+          "$venv/bin/python" -m pip --isolated install --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/candidate-pip.txt"
+          "$venv/bin/python" -m pip --isolated install --no-deps --only-binary=:all: -r "$DEV_LOCK"
+          mkdir "$RUNNER_TEMP/candidate-source"
+          git archive "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/candidate-source"
+          "$venv/bin/python" -m pip --isolated install --no-index --no-deps --no-build-isolation "$RUNNER_TEMP/candidate-source"
+          "$venv/bin/python" -m pip check
+          "$venv/bin/python" -I -B -c 'import branespace, sys; from pathlib import Path; assert Path(branespace.__file__).is_relative_to(sys.prefix)'
+          echo "$venv/bin" >> "$GITHUB_PATH"
+
+      - name: Fast tests
+        run: python -B -m tools.development.candidate_ci fast
+
+      - name: Focused integration tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -B -m tools.development.candidate_ci first-stable-focused

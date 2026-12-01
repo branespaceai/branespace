@@ -276,6 +276,7 @@
 "tests.unit.release.compatibility.test_provider_snapshot_provenance" = "unit"
 "tests.unit.release.compatibility.test_schema_alternatives" = "unit"
 "tests.unit.release.compatibility.test_schema_documents" = "unit"
+"tests.unit.release.core.test_candidate_ci" = "unit"
 "tests.unit.release.core.test_ci_scope" = "unit"
 "tests.unit.release.core.test_core_dependency_metadata" = "unit"
 "tests.unit.release.core.test_non_live_workers" = "unit"
