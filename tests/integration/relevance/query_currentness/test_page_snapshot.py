@@ -209,6 +209,14 @@ class SQLiteSourcePageSnapshotTests(SourcePageSnapshotContract, unittest.TestCas
     fixture_type = fixture.SQLiteSelectedSourcesTests
 
 
+@unittest.skipIf(
+    getattr(fixture.PostgreSQLSelectedSourcesTests, "__unittest_skip__", False),
+    getattr(
+        fixture.PostgreSQLSelectedSourcesTests,
+        "__unittest_skip_why__",
+        "native fixture unavailable",
+    ),
+)
 class PostgreSQLSourcePageSnapshotTests(SourcePageSnapshotContract, unittest.TestCase):
     fixture_type = fixture.PostgreSQLSelectedSourcesTests
 
