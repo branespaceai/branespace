@@ -1,5 +1,7 @@
 """Local complete-inventory disconnect through the actual host entry and journal."""
 
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +19,25 @@ from tests.integration.extensions.authorization.discovery.test_discovery_attempt
     PendingVault,
 )
 from tests.support.substrate.home import sqlite_storage_provider
+
+
+class OAuthDisconnectImportTests(unittest.TestCase):
+    def test_disconnect_and_connection_commands_load_in_either_order(self):
+        disconnect = (
+            "from branespace.app.services.governance.authorizations.lifecycle.disconnect "
+            "import disconnect_oauth_authorization"
+        )
+        commands = "from branespace.app.services.governance.connections import delete_connection"
+        for first, second in ((disconnect, commands), (commands, disconnect)):
+            with self.subTest(first=first):
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", first + "\n" + second],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):

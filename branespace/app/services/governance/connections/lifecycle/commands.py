@@ -6,11 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
-    OAuthDisconnectOutcomeUnknown,
-    OAuthDisconnectUnavailable,
-    disconnect_oauth_authorization,
-)
+from branespace.app.services.governance.authorizations.lifecycle import disconnect
 from branespace.app.services.governance.secrets import SecretCommandError
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.commands import (
@@ -315,12 +311,12 @@ def delete_connection(
             if existing is None:
                 raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
         try:
-            authorization = disconnect_oauth_authorization(
+            authorization = disconnect.disconnect_oauth_authorization(
                 home=app_home, connection_id=normalized_connection_id, storage_provider=provider
             )
-        except OAuthDisconnectOutcomeUnknown:
+        except disconnect.OAuthDisconnectOutcomeUnknown:
             raise ConnectionCommandOutcomeUnknown("OAuth cleanup outcome is unknown.") from None
-        except OAuthDisconnectUnavailable:
+        except disconnect.OAuthDisconnectUnavailable:
             raise ConnectionCommandError(
                 "OAuth credential cleanup could not be completed."
             ) from None
