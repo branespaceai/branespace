@@ -32,6 +32,7 @@ from branespace.kernel.domain.substrate.json_values import json_object_without_d
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
+from tools.web_shell.delivery.apt_predecessor import AptPredecessor, load_predecessor
 from tools.web_shell.delivery.linux_coordinates import package_identity
 from tools.web_shell.delivery.linux_package_inspection import inspect_package
 from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
@@ -142,6 +143,7 @@ def _apt_catalog(
     expires: datetime,
     *,
     channel: str = "staging",
+    predecessor: AptPredecessor | None = None,
 ) -> Path:
     arch = {"arm64": "arm64", "x86_64": "amd64"}[facts["architecture"]]
     digest = _digest(artifact)
@@ -154,6 +156,19 @@ def _apt_catalog(
         + f"Filename: {relative}\nSize: {destination.stat().st_size}\nSHA256: {digest}\n\n"
     ).encode()
     dist = root / "dists" / channel
+    if predecessor is not None:
+        for old in predecessor.artifacts:
+            old_package = destination.parent / f"{old.sha256}.deb"
+            shutil.copyfile(old.package, old_package)
+            if _digest(old_package) != old.sha256:
+                raise ReleaseValidationError(
+                    "Previous Debian package changed during catalog preparation"
+                )
+        for digest, contents in predecessor.by_hash.items():
+            _write(dist / f"main/binary-{arch}/by-hash/SHA256" / digest, contents)
+        index += predecessor.packages
+        if len(index) > 64 * 1024:
+            raise ReleaseValidationError("The signed APT index exceeds the public catalog limit")
     release = (
         f"Origin: Branespace {channel}\nLabel: Branespace {channel}\nSuite: {channel}\n"
         f"Codename: {channel}\nArchitectures: {arch}\nComponents: main\nAcquire-By-Hash: yes\n"
@@ -284,6 +299,8 @@ def prepare_repository(
     channel: str = "staging",
     channel_pins: Path | None = None,
     expected_channel_pins_sha256: str | None = None,
+    apt_predecessor_repository: Path | None = None,
+    expected_apt_predecessor_sha256: str | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         raise ReleaseValidationError("Prepare the repository as an unprivileged Linux user")
@@ -296,6 +313,16 @@ def prepare_repository(
     approved_origin = channel_origin(
         channel, fingerprint, channel_pins, expected_channel_pins_sha256
     )
+    if (apt_predecessor_repository is not None or expected_apt_predecessor_sha256 is not None) and (
+        package_format != "deb"
+        or channel != "production"
+        or package_name != "branespace"
+        or apt_predecessor_repository is None
+        or re.fullmatch(r"[0-9a-f]{64}", expected_apt_predecessor_sha256 or "") is None
+    ):
+        raise ReleaseValidationError(
+            "Select the original production APT report and its digest together"
+        )
     if channel == "production" and package_name != "branespace":
         raise ReleaseValidationError(
             "Production requires the versioned branespace application package"
@@ -412,6 +439,16 @@ def prepare_repository(
                     "Application distribution differs from the selected feed"
                 )
         _verify_release(app, workspace, expected_application_sha256)
+        predecessor = None
+        if apt_predecessor_repository is not None:
+            predecessor = load_predecessor(
+                apt_predecessor_repository,
+                expected_apt_predecessor_sha256,
+                facts=facts,
+                channel=channel,
+                fingerprint=fingerprint,
+                work=workspace / "apt-predecessor",
+            )
 
         # Key access/signing follows both archive and full installed-release admission.
         def gpg(arguments: list[str], label: str) -> bytes:
@@ -450,7 +487,9 @@ def prepare_repository(
             raise ReleaseValidationError("Inspected package changed before signing")
         helper_receipt = {}
         if package_format == "deb":
-            catalog = _apt_catalog(root, captured, facts, issued, expires, channel=channel)
+            catalog = _apt_catalog(
+                root, captured, facts, issued, expires, channel=channel, predecessor=predecessor
+            )
             signed = catalog.with_name("InRelease")
             sign_args = ["--armor", "--clearsign", "--output", str(signed), str(catalog)]
         else:
@@ -547,6 +586,7 @@ def prepare_repository(
             "architecture": facts["architecture"],
             "compatibility_sha256": facts["compatibility_sha256"],
             "input_package_sha256": expected_package_sha256,
+            **({"apt_predecessor": predecessor.record()} if predecessor is not None else {}),
             **(
                 {"apt_hook_sha256": expected_apt_hook_sha256}
                 if package_format == "deb"
@@ -597,6 +637,12 @@ def main() -> int:
     )
     parser.add_argument("--expected-dnf4-helper-sha256")
     parser.add_argument("--expected-dnf4-library-sha256")
+    parser.add_argument(
+        "--apt-predecessor-repository",
+        type=Path,
+        help="Retain an earlier DEB from this independently pinned, signed repository and its sibling public tree.",
+    )
+    parser.add_argument("--expected-apt-predecessor-sha256")
     for name in ("expected-application-sha256", "expected-package-sha256", "fingerprint"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument(

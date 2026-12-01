@@ -10,6 +10,11 @@ from unittest.mock import patch
 from branespace.app.runtime.inspection.application_updates import Distribution
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_repository as repository
+from tools.web_shell.delivery.apt_predecessor import (
+    AptPredecessor,
+    HistoricalPackage,
+    load_predecessor,
+)
 from tools.web_shell.delivery.linux_coordinates import PackageCoordinates
 from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
 from tools.web_shell.delivery.linux_repository import channel_origin
@@ -68,6 +73,52 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
                     release.assert_not_called()
                 self.assertTrue((self.workspace / "failure.json").exists())
                 self.assertFalse((self.workspace / "public").exists())
+
+        old = self.root / "selected-old.json"
+        previous = PackageCoordinates("branespace", "0.1.0", 1)
+        current = PackageCoordinates("branespace", "0.1.0", 2)
+        current_facts = {**self.facts, "package_coordinates": current.record()}
+        selected = {
+            "package_coordinates": previous.record(),
+            "package": "branespace",
+            "architecture": "arm64",
+            "apt_distribution": "debian/13",
+            "channel": "production",
+            "fingerprint": "A" * 40,
+            "package_format": "deb",
+            "archive_payload_verified": True,
+            "release_admission_executed": True,
+        }
+        for change in (
+            {"package_coordinates": current.record()},
+            {"architecture": "x86_64"},
+            {"apt_distribution": "ubuntu/24.04"},
+            {"fingerprint": "B" * 40},
+            {"channel": "staging"},
+            {"package_format": "rpm"},
+            {"archive_payload_verified": False},
+        ):
+            with self.subTest(change=change):
+                body = json.dumps(selected | change).encode()
+                old.write_bytes(body)
+                with self.assertRaises(ReleaseValidationError):
+                    load_predecessor(
+                        old,
+                        hashlib.sha256(body).hexdigest(),
+                        facts=current_facts,
+                        channel="production",
+                        fingerprint="A" * 40,
+                        work=self.workspace,
+                    )
+        with self.assertRaises(ReleaseValidationError):
+            load_predecessor(
+                old,
+                "0" * 64,
+                facts=current_facts,
+                channel="production",
+                fingerprint="A" * 40,
+                work=self.workspace,
+            )
 
     def test_production_signers_require_distinct_independent_channel_pins(self):
         pins = self.root / "channel-keys.json"
@@ -331,6 +382,92 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             self.assertEqual(
                 hashlib.sha256((public / row["path"]).read_bytes()).hexdigest(), row["sha256"]
             )
+        # A previously fetched bootstrap can still request its exact version and both
+        # historical by-hash URLs when the current feed selects the newer revision.
+        pair = self.root / "paired"
+        pair.mkdir()
+        newer = self.root / "new.deb"
+        newer.write_bytes(b"second native package")
+        previous_root = self.root / "older"
+        previous_root.mkdir()
+        old_release = repository._apt_catalog(
+            previous_root,
+            artifact,
+            {
+                **self.facts,
+                "package_coordinates": PackageCoordinates("branespace", "0.1.0", 1).record(),
+            },
+            issued,
+            issued + timedelta(hours=2),
+            channel="production",
+        )
+        old_index = old_release.parent / "main/binary-arm64/Packages"
+
+        def capture_prior(index_path, artifacts):
+            by_hash = {
+                p.name: p.read_bytes() for p in (index_path.parent / "by-hash/SHA256").iterdir()
+            }
+            return AptPredecessor(artifacts, index_path.read_bytes(), by_hash)
+
+        old_package = HistoricalPackage(artifact, "0.1.0-1", digest)
+        previous = capture_prior(old_index, (old_package,))
+        next_release = repository._apt_catalog(
+            pair,
+            newer,
+            {
+                **self.facts,
+                "package_coordinates": PackageCoordinates("branespace", "0.1.0", 2).record(),
+            },
+            issued,
+            issued + timedelta(hours=2),
+            channel="production",
+            predecessor=previous,
+        )
+        next_index = next_release.parent / "main/binary-arm64/Packages"
+        self.assertTrue(next_index.read_bytes().endswith(previous.packages))
+        self.assertEqual(next_index.read_bytes().count(b"\n\n"), 2)
+        self.assertIn(b"Version: 0.1.0-2\n", next_index.read_bytes())
+        self.assertIn(b"Version: 0.1.0-1\n", next_index.read_bytes())
+        self.assertEqual(
+            gzip.decompress(next_index.with_suffix(".gz").read_bytes()), next_index.read_bytes()
+        )
+        self.assertEqual((pair / f"pool/{digest}.deb").read_bytes(), package_bytes)
+        for contents in (
+            previous.packages,
+            old_index.with_suffix(".gz").read_bytes(),
+            next_index.read_bytes(),
+            next_index.with_suffix(".gz").read_bytes(),
+        ):
+            hashed = next_index.parent / "by-hash/SHA256" / hashlib.sha256(contents).hexdigest()
+            self.assertEqual(hashed.read_bytes(), contents)
+        third = self.root / "third"
+        third.mkdir()
+        latest = self.root / "third.deb"
+        latest.write_bytes(b"third native package")
+        next_package = HistoricalPackage(
+            newer, "0.1.0-2", hashlib.sha256(newer.read_bytes()).hexdigest()
+        )
+        second = capture_prior(next_index, (next_package, old_package))
+        latest_release = repository._apt_catalog(
+            third,
+            latest,
+            self.facts
+            | {"package_coordinates": PackageCoordinates("branespace", "0.1.0", 3).record()},
+            issued,
+            issued + timedelta(hours=2),
+            channel="production",
+            predecessor=second,
+        )
+        index3 = latest_release.parent / "main/binary-arm64/Packages"
+        self.assertTrue(index3.read_bytes().endswith(next_index.read_bytes()))
+        self.assertEqual(index3.read_bytes().count(b"\n\n"), 3)
+        for pkg in (old_package, next_package):
+            self.assertEqual(
+                (third / f"pool/{pkg.sha256}.deb").read_bytes(), pkg.package.read_bytes()
+            )
+        self.assertEqual(len(tuple((index3.parent / "by-hash/SHA256").iterdir())), 6)
+        for digest, contents in second.by_hash.items():
+            self.assertEqual((index3.parent / "by-hash/SHA256" / digest).read_bytes(), contents)
         stable = public / "production/apt/debian/13/arm64"
         stable.mkdir(parents=True)
         catalog = repository._apt_catalog(
