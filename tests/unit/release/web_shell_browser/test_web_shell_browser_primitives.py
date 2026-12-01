@@ -375,6 +375,7 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
             ("POST", "/session/session-1/element/element-1/value", body),
             ("GET", "/session/session-1/element/element-1/attribute/aria-label", None),
             ("POST", "/session/session-1/alert/accept", body),
+            ("POST", "/session/session-1/window/rect", body),
         )
         for method, path, encoded_body in accepted:
             with self.subTest(method=method, path=path):
@@ -391,6 +392,9 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
             ("GET", "/status?private=1", None),
             ("GET", "/session/session-1/url", body),
             ("POST", "/session/session-1/refresh", None),
+            ("POST", "/session/session-1/window/rect", None),
+            ("GET", "/session/session-1/window/rect", None),
+            ("POST", "/session/session-1/window", body),
             ("GET", "/session/private%2Fsession/url", None),
             ("GET", "/session/session-1/element/element-1/attribute/private%2Fname", None),
         )

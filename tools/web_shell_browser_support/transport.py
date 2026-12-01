@@ -324,6 +324,7 @@ def _valid_command_route(method: str, path: str) -> bool:
         return (method == "GET" and parts[3:] == ["element", "active"]) or (method, *parts[3:]) in {
             ("POST", "execute", "sync"),
             ("POST", "execute", "async"),
+            ("POST", "window", "rect"),
             ("GET", "alert", "text"),
             ("POST", "alert", "text"),
             ("POST", "alert", "accept"),
