@@ -40,6 +40,7 @@ from tools.web_shell.distribution.desktop_app import (  # noqa: E402
     verify_app,
 )
 from tools.web_shell.distribution.desktop_runtime import payload_inventory  # noqa: E402
+from tools.web_shell.distribution.macos_payload_modes import distribution_modes  # noqa: E402
 from tools.web_shell.distribution.macos_python import (  # noqa: E402
     DeveloperID,
     native_images,
@@ -150,6 +151,7 @@ def prepare_package(
             raise ReleaseValidationError("app changed while capturing packaging inputs")
         inspect_app(copied, expected_digest=expected_digest, bundle_build=bundle_build)
         resources = copied / "Contents/Resources"
+        distribution_modes(copied, prepare=True)
         resources_before = payload_inventory(resources)
         verify_prepared_runtime(copied, signing=signing, workspace=workspace)
         # Local update trust comes from the selected signing owner, never from
@@ -163,13 +165,18 @@ def prepare_package(
                 copied / "Contents/MacOS" / name, workspace=workspace, label=f"launcher-{name}"
             )
         signing.sign(copied, workspace=workspace, label="app-seal")
+        # codesign creates its CodeResources file at 0600 even with a public umask.
+        # Make only this newly generated seal readable before checking it as shipped.
+        check_runtime_tree(copied)
+        distribution_modes(copied / "Contents/_CodeSignature", prepare=True)
         signing.verify_signature(
             copied, workspace=workspace, label="sealed-app", identifier=APP_ID, deep=True
         )
+        distribution_modes(copied)
         if payload_inventory(resources) != resources_before:
             raise ReleaseValidationError("app sealing changed prepared resources")
         environment = {"HOME": str(workspace), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C"}
-        verify_app(copied, environment=environment, workspace=workspace)
+        verify_app(copied, environment=environment, workspace=workspace, shared=True)
         image = workspace / "Branespace.dmg"
         run_step(
             [
@@ -231,7 +238,8 @@ def prepare_package(
         signing.verify_signature(
             copied, workspace=workspace, label="relocated-app", identifier=APP_ID, deep=True
         )
-        verify_app(copied, environment=environment, workspace=workspace)
+        distribution_modes(copied)
+        verify_app(copied, environment=environment, workspace=workspace, shared=True)
         if (
             payload_inventory(copied / "Contents/Resources") != resources_before
             or payload_inventory(app) != source_inventory

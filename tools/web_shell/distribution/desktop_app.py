@@ -38,6 +38,7 @@ from tools.web_shell.delivery.macos_installer import package_root_template  # no
 from tools.web_shell.delivery.macos_release import MacOSRelease, release_coordinates  # noqa: E402
 from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE  # noqa: E402
 from tools.web_shell.distribution.desktop_runtime import inspect_runtime_inventory  # noqa: E402
+from tools.web_shell.distribution.macos_payload_modes import installed_inventory  # noqa: E402
 from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
     PluginSource,
     capture_starter_plugins,
@@ -48,7 +49,9 @@ class AppBuildError(ValueError):
     """An app input or build step did not satisfy the packaging contract."""
 
 
-def check_prepared_starter_inventory(runtime: Path, resources: Path) -> None:
+def check_prepared_starter_inventory(
+    runtime: Path, resources: Path, *, shared: bool = False
+) -> None:
     """Keep an R&D prepared runtime paired with its exact starter requirements."""
     marker = runtime / "desktop-runtime.json"
     if not marker.exists() and not marker.is_symlink():
@@ -62,7 +65,10 @@ def check_prepared_starter_inventory(runtime: Path, resources: Path) -> None:
         or record.get("starter_inventory_sha256") != hashlib.sha256(inventory.contents).hexdigest()
     ):
         raise AppBuildError("Prepared runtime and starter-plugin inputs differ.")
-    if record.get("files") != inspect_runtime_inventory(runtime):
+    expected = record.get("files")
+    if shared and isinstance(expected, dict):
+        expected = installed_inventory(expected)
+    if expected != inspect_runtime_inventory(runtime):
         raise AppBuildError("Prepared runtime differs from its recorded file inventory.")
 
 
@@ -102,9 +108,11 @@ def _run(command: list[str], *, cwd: Path, environment: dict[str, str], timeout:
     return result.stdout
 
 
-def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> None:
+def verify_app(
+    app: Path, *, environment: dict[str, str], workspace: Path, shared: bool = False
+) -> None:
     resources = app / "Contents/Resources"
-    check_prepared_starter_inventory(resources / "runtime", resources)
+    check_prepared_starter_inventory(resources / "runtime", resources, shared=shared)
     interpreter = str(resources / "runtime/bin/python3.14")
     architecture = _run(
         [interpreter, "-I", "-B", "-c", "import platform; print(platform.machine())"],

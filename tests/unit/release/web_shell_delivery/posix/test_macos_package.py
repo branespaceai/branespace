@@ -12,7 +12,7 @@ from tests.unit.release.web_shell_delivery.posix.fixtures import coordinates
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import macos_package
 from tools.web_shell.delivery.macos_release import release_coordinates
-from tools.web_shell.distribution.desktop_app import AppBuildError
+from tools.web_shell.distribution.desktop_app import AppBuildError, check_prepared_starter_inventory
 from tools.web_shell.distribution.desktop_runtime import (
     payload_inventory,
     runtime_inventory,
@@ -178,6 +178,10 @@ class MacPackagePreparationTests(unittest.TestCase):
             }
         ).encode()
         self.write(self.resources / "distribution.json", distribution)
+        (self.resources / "starter-link").symlink_to("starter-plugins.json")
+        notice = self.resources / "notice"
+        self.write(notice, b"immutable notice")
+        notice.chmod(0o400)
         self.original = payload_inventory(self.app)
         image = self.prepare()
         prepared = image.parent
@@ -185,10 +189,30 @@ class MacPackagePreparationTests(unittest.TestCase):
         report = json.loads((prepared / "package.json").read_bytes())
         self.assertEqual(image.read_bytes(), b"inert image fixture")
         self.assertEqual(payload_inventory(self.app), self.original)
+        public = app / "Contents/Resources"
+        self.assertEqual((public / "starter-link").readlink(), Path("starter-plugins.json"))
+        for name, old in payload_inventory(self.resources).items():
+            path = public / name
+            if "mode" in old:
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), old["sha256"])
+                expected = 0o444 | (old["mode"] & 0o200) | (0o111 if old["mode"] & 0o111 else 0)
+                self.assertEqual(path.stat().st_mode & 0o777, expected)
+            elif "directory" in old:
+                self.assertEqual(path.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(app.stat().st_mode & 0o777, 0o755)
+        self.assertEqual((app / "Contents/MacOS/BranespaceCLI").stat().st_mode & 0o777, 0o755)
         self.assertEqual(
-            payload_inventory(app / "Contents/Resources"),
-            payload_inventory(self.resources),
+            (app / "Contents/_CodeSignature/CodeResources").stat().st_mode & 0o777, 0o644
         )
+        self.assertEqual(
+            (public / "runtime/desktop-runtime.json").read_bytes(), self.marker.read_bytes()
+        )
+        check_prepared_starter_inventory(public / "runtime", public, shared=True)
+        interpreter = public / "runtime/bin/python3.14"
+        interpreter.chmod(0o644)
+        with self.assertRaisesRegex(AppBuildError, "recorded file inventory"):
+            check_prepared_starter_inventory(public / "runtime", public, shared=True)
+        interpreter.chmod(0o755)
         self.assertEqual(
             plistlib.loads((app / "Contents/Info.plist").read_bytes())["BranespaceDeveloperTeamID"],
             self.signing.team_id,
