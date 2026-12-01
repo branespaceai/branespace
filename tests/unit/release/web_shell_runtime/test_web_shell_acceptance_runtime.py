@@ -96,6 +96,80 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             self.assertEqual(len(snapshot.files), len(ROLE_CONTRACTS))
             self.assertTrue(all(file.relative.endswith("/plugin.json") for file in snapshot.files))
 
+    def test_stable_capture_rejects_mismatched_lock_sections_and_pins(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            context = _context(Path(raw).resolve())
+            context.spec.runtime_pin = _COMMIT
+            context.source_pins["core"] = {"repository_id": "branespace", "commit": _COMMIT}
+            context.lock = {
+                "source_pins": dict(context.source_pins),
+                "release": {"version": "0.1.0"},
+                "catalogs": {},
+                "plugins": {},
+                "provider_sidecars": {},
+            }
+            repos = {
+                role: runtime.git_capture.ExactRepository(
+                    role, coord["repository_id"], Path(raw), _COMMIT
+                )
+                for role, coord in context.source_pins.items()
+            }
+            with (
+                patch.object(runtime.git_capture, "exact_clean_repositories", return_value=repos),
+                patch.object(
+                    runtime.git_capture,
+                    "capture_catalogs",
+                    return_value=runtime.git_capture.CatalogCapture({}, {}, {}),
+                ) as capture,
+                patch.object(runtime.git_capture, "_capture_plugin") as supplemental,
+            ):
+                for section in ("catalogs", "plugins", "provider_sidecars", "source_pins"):
+                    with (
+                        self.subTest(section=section),
+                        patch.dict(context.lock, {section: {"shifted": True}}),
+                        self.assertRaises(WebShellAcceptanceError),
+                    ):
+                        runtime._capture_runtime_catalog(context)
+                self.assertEqual(capture.call_count, 3)
+                supplemental.assert_not_called()
+
+    def test_stable_capture_refuses_changed_staged_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            context = _context(Path(raw).resolve())
+            context.spec.runtime_pin = _COMMIT
+            context.source_pins["core"] = {"repository_id": "branespace", "commit": _COMMIT}
+            context.lock = {
+                "source_pins": dict(context.source_pins),
+                "release": {"version": "0.1.0"},
+                "catalogs": {},
+                "plugins": {},
+                "provider_sidecars": {},
+            }
+            repos = {
+                role: runtime.git_capture.ExactRepository(
+                    role, coord["repository_id"], Path(raw), _COMMIT
+                )
+                for role, coord in context.source_pins.items()
+            }
+
+            def shifted(_repos, *, workspace, retained_files):
+                file = workspace / "core" / "core.models" / "plugin.json"
+                file.parent.mkdir(mode=0o700, parents=True)
+                file.parent.parent.chmod(0o700)
+                file.write_bytes(b"changed")
+                file.chmod(0o600)
+                retained_files[file] = runtime.git_capture.PinnedFile(b"from git", False)
+                return runtime.git_capture.CatalogCapture({}, {}, {})
+
+            with (
+                patch.object(runtime.git_capture, "exact_clean_repositories", return_value=repos),
+                patch.object(runtime.git_capture, "capture_catalogs", side_effect=shifted),
+                patch.object(runtime.git_capture, "_capture_plugin"),
+                self.assertRaises(WebShellAcceptanceError) as failure,
+            ):
+                runtime._capture_runtime_catalog(context)
+            self.assertIn("staged catalog differs from Git", str(failure.exception.__cause__))
+
     def test_relaunch_revalidates_catalog_and_requires_fresh_handoffs(self) -> None:
         snapshot = _snapshot()
         markers = iter(("A", "C"))

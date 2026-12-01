@@ -878,24 +878,41 @@ class LockCatalogDerivationTests(unittest.TestCase):
             "a" * 40,
         )
 
-        def capture(executable: bool, destination: Path):
+        def capture(executable: bool, destination: Path, *, retain: bool = False):
             def pinned(_repository, relative):
                 if relative.name == "plugin.json":
                     return lock_creation_git.PinnedFile(manifest, False)
                 return lock_creation_git.PinnedFile(b"runtime\n", executable)
 
             with patch.object(lock_creation_git, "read_pinned_file", side_effect=pinned):
-                return lock_creation_git._capture_plugin(
+                retained = {} if retain else None
+                result = lock_creation_git._capture_plugin(
                     repository,
                     source_root=lock_creation_git.PurePosixPath("."),
                     destination=destination,
                     expected_id="ai.branespace.test.provider",
+                    retained_files=retained,
                 )
+                if retain:
+                    self.assertEqual(
+                        retained,
+                        {
+                            destination / "plugin.json": lock_creation_git.PinnedFile(
+                                manifest, False
+                            ),
+                            destination / "runtime.py": lock_creation_git.PinnedFile(
+                                b"runtime\n", executable
+                            ),
+                        },
+                    )
+                    self.assertEqual((destination / "runtime.py").stat().st_mode & 0o777, 0o600)
+                return result
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             non_executable = capture(False, root / "non-executable")
-            executable = capture(True, root / "executable")
+            executable = capture(True, root / "executable", retain=True)
+            self.assertEqual(executable, capture(True, root / "ordinary"))
         self.assertEqual(
             non_executable.source_manifest_sha256,
             executable.source_manifest_sha256,

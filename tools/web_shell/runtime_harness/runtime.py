@@ -10,9 +10,15 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass, field, replace
+from pathlib import Path, PurePosixPath
 
+from branespace.app.services.onboarding.provider_catalog import (
+    LOCAL_RELEVANCE_PLUGIN_ID,
+    LOCAL_SCHEDULER_PLUGIN_ID,
+)
+from tools.compatibility.compatibility_bundle_inventory import BoundPrivateTree
+from tools.compatibility.compatibility_lock import MAX_RELEASE_FILES, CompatibilityLockError
 from tools.plugin_source_release.capture import capture_repositories
 from tools.plugin_source_release.model import (
     ROLE_CONTRACTS,
@@ -21,7 +27,11 @@ from tools.plugin_source_release.model import (
     PluginSourceRepository,
 )
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.source_coordinates import SourcePin
+from tools.release_foundation.source_coordinates import (
+    CORE_STEWARD_LAYOUT,
+    SourcePin,
+)
+from tools.release_lock_creation import git_capture
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.runtime_harness import runtime_launcher as _launcher
@@ -605,6 +615,19 @@ def _capture_runtime_catalog(context: AcceptanceContext) -> _RuntimeCatalogSnaps
         context.spec.repositories
     ) != set(_CONTEXT_ROLE_BY_RELEASE_ROLE.values()):
         raise WebShellAcceptanceError("installed Web Shell repository roles are incomplete")
+    release = context.lock.get("release")
+    if isinstance(release, dict) and release.get("version") == "0.1.0":
+        try:
+            return _capture_stable_runtime_catalog(context)
+        except (
+            ReleaseValidationError,
+            CompatibilityLockError,
+            PluginSourceReleaseError,
+            OSError,
+        ) as exc:
+            raise WebShellAcceptanceError(
+                "installed Web Shell stable catalog capture failed"
+            ) from exc
     repositories: list[PluginSourceRepository] = []
     for contract in ROLE_CONTRACTS:
         context_role = _CONTEXT_ROLE_BY_RELEASE_ROLE[contract.role]
@@ -653,6 +676,84 @@ def _capture_runtime_catalog(context: AcceptanceContext) -> _RuntimeCatalogSnaps
         ),
         plugin_ids=tuple(capture.contract.plugin_id for capture in captures),
         tree_digests=tuple(capture.catalog_tree_sha256 for capture in captures),
+        files=tuple(sorted(files, key=lambda file: file.relative)),
+    )
+
+
+def _capture_stable_runtime_catalog(context: AcceptanceContext) -> _RuntimeCatalogSnapshot:
+    projects = {"core": (_CORE_REPOSITORY_ROOT, context.spec.runtime_pin)}
+    for role, name in _CONTEXT_ROLE_BY_RELEASE_ROLE.items():
+        coordinate = SourcePin.parse(role, context.source_pins.get(role))
+        projects[role] = (
+            _canonical_plugin_repository(context.spec.repositories[name]),
+            coordinate.commit,
+        )
+    repositories = git_capture.exact_clean_repositories(projects)
+    pins = {role: repository.source_pin.as_dict() for role, repository in repositories.items()}
+    if pins != context.source_pins or pins != context.lock.get("source_pins"):
+        raise WebShellAcceptanceError("installed Web Shell stable repository coordinates changed")
+
+    supplemental = {
+        "scheduler.local": LOCAL_SCHEDULER_PLUGIN_ID,
+        "relevance.local_vector": LOCAL_RELEVANCE_PLUGIN_ID,
+    }
+    with tempfile.TemporaryDirectory(prefix="branespace-web-shell-catalog-") as temporary:
+        stage = Path(temporary).resolve()
+        retained: dict[Path, git_capture.PinnedFile] = {}
+        captured = git_capture.capture_catalogs(
+            repositories, workspace=stage, retained_files=retained
+        )
+        if (captured.catalogs, captured.plugins, captured.sidecars) != (
+            context.lock.get("catalogs"),
+            context.lock.get("plugins"),
+            context.lock.get("provider_sidecars"),
+        ):
+            raise WebShellAcceptanceError(
+                "installed Web Shell stable catalog differs from the compatibility lock"
+            )
+        # These local foundations come from the same exact plugin checkout as
+        # the locked Agentic Engine and Compaction, and are required by onboarding.
+        for directory, plugin_id in supplemental.items():
+            git_capture._capture_plugin(
+                replace(repositories["agentic_engine"], source_subpath=directory),
+                source_root=PurePosixPath("."),
+                destination=stage / "onboarding" / directory,
+                expected_id=plugin_id,
+                retained_files=retained,
+            )
+        with BoundPrivateTree.open(stage, max_files=MAX_RELEASE_FILES) as tree:
+            snapshot = tree.snapshot()
+            if snapshot.file_bytes() != {
+                path.relative_to(stage).as_posix(): source.contents
+                for path, source in retained.items()
+            }:
+                raise WebShellAcceptanceError("installed Web Shell staged catalog differs from Git")
+            files = [
+                CapturedFile(
+                    path.relative_to(stage).as_posix().split("/", 1)[1],
+                    0o755 if source.executable else 0o644,
+                    source.contents,
+                )
+                for path, source in retained.items()
+            ]
+            tree.assert_current(snapshot)
+    if len({file.relative for file in files}) != len(files):
+        raise WebShellAcceptanceError("installed Web Shell catalog paths collide")
+    if git_capture.exact_clean_repositories(projects) != repositories:
+        raise WebShellAcceptanceError(
+            "installed Web Shell stable repositories changed during capture"
+        )
+    return _RuntimeCatalogSnapshot(
+        coordinates=tuple(
+            (role, r.root, r.repository_id, r.commit, r.source_subpath)
+            for role, r in repositories.items()
+        ),
+        plugin_ids=(
+            *(plugin_id for _directory, plugin_id in CORE_STEWARD_LAYOUT),
+            *(record["plugin_id"] for record in captured.plugins.values()),
+            *supplemental.values(),
+        ),
+        tree_digests=tuple(captured.catalogs[role]["tree_sha256"] for role in repositories),
         files=tuple(sorted(files, key=lambda file: file.relative)),
     )
 

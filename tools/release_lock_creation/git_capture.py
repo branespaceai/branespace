@@ -217,6 +217,7 @@ def capture_catalogs(
     repositories: Mapping[str, ExactRepository],
     *,
     workspace: Path,
+    retained_files: dict[Path, PinnedFile] | None = None,
 ) -> CatalogCapture:
     """Stage the exact manifest whitelists and derive all locked coordinates."""
 
@@ -231,6 +232,9 @@ def capture_catalogs(
         "spatial_local_lexical",
     }:
         raise ReleaseValidationError("release source repository inventory is invalid")
+    if retained_files:
+        raise ReleaseValidationError("retained catalog output must be empty")
+    pending_files = {} if retained_files is not None else None
     captures: dict[str, PluginCapture] = {}
     catalog_roots: dict[str, Path] = {}
     for role in CATALOG_PATHS:
@@ -244,6 +248,7 @@ def capture_catalogs(
             source_root=PurePosixPath("plugins") / directory,
             destination=catalog_roots["core"] / directory,
             expected_id=expected_id,
+            retained_files=pending_files,
         )
         _add_capture(captures, capture)
     external = (
@@ -273,6 +278,7 @@ def capture_catalogs(
             source_root=source_root,
             destination=(catalog_roots[role] / EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role][0]),
             expected_id=expected_id,
+            retained_files=pending_files,
         )
         _add_capture(captures, capture)
     agentic = repositories["agentic_engine"]
@@ -284,6 +290,7 @@ def capture_catalogs(
             source_root=PurePosixPath("."),
             destination=catalog_roots["agentic_engine"] / COMPACTION_PROJECT,
             expected_id=COMPACTION_PLUGIN_ID,
+            retained_files=pending_files,
         ),
     )
     if set(captures) != {
@@ -308,11 +315,14 @@ def capture_catalogs(
     except CompatibilityLockError as exc:
         raise ReleaseValidationError("release catalog digest derivation failed") from exc
     plugins = _locked_plugins(captures)
-    return CatalogCapture(
+    result = CatalogCapture(
         catalogs=catalogs,
         plugins=plugins,
         sidecars=_derive_sidecars(captures, plugins),
     )
+    if retained_files is not None and pending_files is not None:
+        retained_files.update(pending_files)
+    return result
 
 
 def read_pinned_file(repository: ExactRepository, relative: PurePosixPath) -> PinnedFile:
@@ -385,6 +395,7 @@ def _capture_plugin(
     source_root: PurePosixPath,
     destination: Path,
     expected_id: str,
+    retained_files: dict[Path, PinnedFile] | None = None,
 ) -> PluginCapture:
     manifest_source = read_pinned_file(repository, source_root / "plugin.json")
     manifest_mapping = _strict_json_object(manifest_source.contents)
@@ -403,6 +414,7 @@ def _capture_plugin(
     if any(destination.iterdir()):
         raise ReleaseValidationError("release catalog destination is not empty")
     os.chmod(destination, 0o700)
+    pending_files: dict[Path, PinnedFile] = {}
     runtime_files: list[RuntimeArtifactFile] = []
     for relative_text in declared:
         relative = _safe_relative(PurePosixPath(relative_text))
@@ -412,6 +424,10 @@ def _capture_plugin(
             else read_pinned_file(repository, source_root / relative)
         )
         target = destination.joinpath(*relative.parts)
+        if retained_files is not None:
+            if target in retained_files:
+                raise ReleaseValidationError("retained catalog file path is duplicated")
+            pending_files[target] = source
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(target.parent, 0o700)
         try:
@@ -444,7 +460,7 @@ def _capture_plugin(
         )
     except RuntimeArtifactValidationError as exc:
         raise ReleaseValidationError("plugin runtime artifact revision is invalid") from exc
-    return PluginCapture(
+    capture = PluginCapture(
         plugin_id=manifest.id,
         version=manifest.version,
         source_manifest_sha256=_digest(manifest_source.contents),
@@ -452,6 +468,9 @@ def _capture_plugin(
         runtime_artifact_revision=runtime_revision,
         manifest=manifest,
     )
+    if retained_files is not None:
+        retained_files.update(pending_files)
+    return capture
 
 
 def _locked_plugins(captures: Mapping[str, PluginCapture]) -> dict[str, object]:

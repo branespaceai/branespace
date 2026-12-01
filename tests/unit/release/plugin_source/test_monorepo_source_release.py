@@ -91,9 +91,12 @@ class MonorepoSourceReleaseTests(unittest.TestCase):
                 self.assertEqual(binding["repository_id"], "branespace_plugins")
                 self.assertNotIn(f"sources/{role}/memory/plugin.json", files)
 
-    def test_runtime_harness_consumes_locked_monorepo_project_paths(self):
+    def test_historical_runtime_harness_consumes_locked_monorepo_project_paths(self):
         with tempfile.TemporaryDirectory() as raw:
             fixture, mono, lock = monorepo_fixture(Path(raw))
+            # This archive projects just the seven external sources. The stable
+            # installed harness also consumes Core stewards and Context Compaction.
+            lock = {**lock, "release": {**lock["release"], "version": "0.1.0rc1"}}
             context = SimpleNamespace(
                 source_pins=lock["source_pins"],
                 lock=lock,
