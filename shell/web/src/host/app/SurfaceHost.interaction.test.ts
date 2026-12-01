@@ -218,6 +218,33 @@ describe("Shell application surface composition", () => {
     expect((captured.workspaceProps?.utilityRequest as {command:string}).command).toBe("toggle-spatial");
   });
 
+  test("a Settings menu Enter is consumed once and leaves the next dialog activation available", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const trigger = button(host, "Open System menu");
+    trigger.focus();
+    key(trigger, "Enter");
+    await waitFor(() => trigger.getAttribute("aria-expanded") === "true");
+    const settings = openSubmenu("Settings");
+    const action = [...settings.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find(item => item.textContent?.trim() === "All settings")!;
+    action.focus();
+    const opening = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    action.dispatchEvent(opening);
+    expect(opening.defaultPrevented).toBe(true);
+    const dialog = document.querySelector<HTMLElement>('.system-modal[role="dialog"]')!;
+    const close = button(dialog, "Close system settings");
+    await waitFor(() => document.activeElement === close);
+
+    const next = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    close.dispatchEvent(next);
+    expect(next.defaultPrevented).toBe(false);
+    close.click();
+    await waitFor(() => document.activeElement === trigger);
+    expect(document.querySelector('.system-modal[data-expanded]')).toBeNull();
+  });
+
   test("opens Notification Center first in System and restores keyboard focus without effects", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     const host = document.createElement("div"); document.body.append(host);

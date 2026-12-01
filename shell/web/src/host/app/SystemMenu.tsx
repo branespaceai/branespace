@@ -18,6 +18,15 @@ const SETTINGS_SECTIONS: readonly { section: SystemSection; label: string }[] = 
   { section: "managed-hosts", label: "Managed Hosts" },
 ];
 
+// Kobalte selects menu items on keydown. Consume that Enter's browser default
+// before it can activate the control that the selection has just focused.
+function consumeMenuEnter(event: KeyboardEvent): void {
+  if (event.key === "Enter" && event.target instanceof HTMLElement &&
+      event.target.getAttribute("role") === "menuitem") {
+    event.preventDefault();
+  }
+}
+
 export function SystemMenu(props: {
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -73,7 +82,7 @@ export function SystemMenu(props: {
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <DropdownMenu.Content class="br-popup br-menu system-menu__content" aria-label="System options"
-        onCloseAutoFocus={props.onCloseAutoFocus}>
+        onKeyDown={consumeMenuEnter} onCloseAutoFocus={props.onCloseAutoFocus}>
         <DropdownMenu.Item class="br-menu-item" textValue="Notification Center" aria-haspopup="dialog" onSelect={props.onOpenNotifications}>
           <span>Notification Center</span>{unreadBadge()}
         </DropdownMenu.Item>
@@ -139,7 +148,7 @@ function SystemSubmenu(props: { label: string; detail?: string; children: JSX.El
       <span>{props.label}</span><span class="system-menu__submenu-hint">{props.detail}<Icon name="right" /></span>
     </DropdownMenu.SubTrigger>
     <DropdownMenu.Portal>
-      <DropdownMenu.SubContent class="br-popup br-menu system-menu__content" aria-label={props.label}>
+      <DropdownMenu.SubContent class="br-popup br-menu system-menu__content" aria-label={props.label} onKeyDown={consumeMenuEnter}>
         {props.children}
       </DropdownMenu.SubContent>
     </DropdownMenu.Portal>
