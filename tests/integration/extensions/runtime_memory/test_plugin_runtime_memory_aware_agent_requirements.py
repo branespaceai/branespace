@@ -33,7 +33,7 @@ from branespace.kernel.services.capabilities.registry import CapabilityRegistrat
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
-from tests.support.agents.requirement_runtime import installed_requirement_runtime
+from tests.support.agents.runs.requirement_runtime import installed_requirement_runtime
 
 PLUGIN_ID = "ai.example.agent"
 MODEL_ONLY_PROVIDER_ID = "ai.example.agent.default"

@@ -28,7 +28,7 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
-from tests.support.agents.requirement_runtime import installed_requirement_runtime
+from tests.support.agents.runs.requirement_runtime import installed_requirement_runtime
 
 PLUGIN_ID = "ai.example.agent"
 PROVIDER_ID = "ai.example.agent.default"
