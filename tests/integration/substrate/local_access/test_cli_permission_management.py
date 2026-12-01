@@ -7,6 +7,7 @@ from pathlib import Path
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.permissions import RiskClass
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.cli import (
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
@@ -14,7 +15,6 @@ from tests.support.substrate.cli import (
     permission_grants_and_event_types,
     write_manifest,
 )
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class BranespaceCliTests(LocalCliTestCase):
@@ -62,6 +62,7 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             self.run_cli(["init", "--home", str(app_home)])
+            _, initial_event_types = permission_grants_and_event_types(app_home)
             command = [
                 "permission-grants",
                 "grant",
@@ -90,12 +91,12 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("already_granted: yes", second_stdout)
             grants, event_types = permission_grants_and_event_types(app_home)
             self.assertEqual(len(grants), 1)
-            self.assertEqual(event_types, ("kernel.permission.granted",))
+            self.assertEqual(event_types, (*initial_event_types, "kernel.permission.granted"))
 
     def test_permission_grants_grant_permission_gate_tuple_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -137,6 +138,7 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             self.run_cli(["init", "--home", str(app_home)])
+            _, initial_event_types = permission_grants_and_event_types(app_home)
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -158,7 +160,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("risk_class is not supported", stderr)
             grants, event_types = permission_grants_and_event_types(app_home)
             self.assertEqual(grants, ())
-            self.assertEqual(event_types, ())
+            self.assertEqual(event_types, initial_event_types)
 
     def test_permission_grants_grant_reports_missing_database_without_creating_home(
         self,
@@ -183,8 +185,10 @@ class BranespaceCliTests(LocalCliTestCase):
 
             self.assertEqual(code, 1)
             self.assertEqual(stdout, "")
-            self.assertIn("Branespace home is not initialized", stderr)
-            self.assertIn("app_home does not exist", stderr)
+            self.assertEqual(
+                stderr,
+                f"Permission persistence is unavailable. app_home does not exist: {app_home}\n",
+            )
             self.assertFalse(app_home.exists())
 
     def test_permission_grants_revoke_marks_grant_revoked(self) -> None:
@@ -249,6 +253,7 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             self.run_cli(["init", "--home", str(app_home)])
+            _, initial_event_types = permission_grants_and_event_types(app_home)
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -272,12 +277,13 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("already_revoked: yes", stdout)
             grants, event_types = permission_grants_and_event_types(app_home)
             self.assertEqual(grants, ())
-            self.assertEqual(event_types, ())
+            self.assertEqual(event_types, initial_event_types)
 
     def test_permission_grants_grant_reactivates_revoked_tuple(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             self.run_cli(["init", "--home", str(app_home)])
+            _, initial_event_types = permission_grants_and_event_types(app_home)
             grant_command = [
                 "permission-grants",
                 "grant",
@@ -319,6 +325,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(
                 event_types,
                 (
+                    *initial_event_types,
                     "kernel.permission.granted",
                     "kernel.permission.revoked",
                     "kernel.permission.granted",
@@ -328,7 +335,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_permission_decisions_inspect_reports_allowed_probe_decision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -370,7 +377,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_permission_decisions_inspect_reports_denied_broker_decision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -407,7 +414,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -424,10 +431,11 @@ class BranespaceCliTests(LocalCliTestCase):
                 ]
             )
 
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Permission decision: unavailable", stdout)
-            self.assertIn("reason: database unavailable (database missing)", stdout)
+            self.assertEqual((code, stdout), (1, ""))
+            self.assertEqual(
+                stderr,
+                "Branespace storage recovery required: Core storage binding has not been initialized.\n",
+            )
             self.assertFalse(database_path(app_home).exists())
 
     def test_permission_decisions_inspect_reports_unavailable_runtime_failure(self) -> None:
