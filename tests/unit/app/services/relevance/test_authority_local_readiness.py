@@ -232,12 +232,12 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
         with (
             patch(
                 "branespace.app.services.governance.connection_context.queries."
-                "resolve_activated_connection_type",
+                "resolve_activated_connection_type_in_session",
                 return_value=SimpleNamespace(plugin_id=_SOURCE_PLUGIN_ID),
             ),
             patch(
                 "branespace.app.services.governance.connection_context.queries."
-                "resolve_global_default_connection",
+                "resolve_global_default_connection_in_session",
                 return_value=default,
             ),
         ):

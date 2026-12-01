@@ -450,9 +450,9 @@ class HttpSecretRouteTests(unittest.TestCase):
             )
             with patch(
                 "branespace.app.services.governance.connections.lifecycle.default_credentials."
-                "resolve_global_default_connection",
+                "resolve_global_default_connection_in_session",
                 side_effect=connection_api.ConnectionQueryError("private database detail"),
-            ):
+            ) as default_read:
                 query_unavailable = client.get(
                     "/api/v1/connections/default-credential-status",
                     headers=AUTHORIZATION,
@@ -461,9 +461,10 @@ class HttpSecretRouteTests(unittest.TestCase):
                         "requirement_name": "api_key",
                     },
                 )
+            default_read.assert_called_once()
             with patch(
                 "branespace.data_layer.sqlite.extensions.plugins.store."
-                "SQLitePluginLifecycleStore.list_records",
+                "SQLitePluginLifecycleStore.current_activation_facts",
                 side_effect=PluginLifecycleReadError("private lifecycle detail"),
             ):
                 contract_query_unavailable = client.get(

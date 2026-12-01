@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -44,9 +45,7 @@ from branespace.kernel.domain.governance.remote_channels import (
     CHANNEL_LOCAL_ACTOR,
     ChannelRouteConfiguration,
 )
-from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.secrets.recording_vault import RecordingReadWriteVault
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _PLUGIN = "ai.example.credentialchannel"
@@ -152,6 +151,7 @@ class ChannelTransportCredentialTests(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         root = Path(cls.folder.name)
         cls.home = initialized_home(root)
+        cls.storage_provider = sqlite_storage_provider(cls.home)
         cls.sources = root / "plugins"
         cls.sources.mkdir()
         repository = Path(__file__).resolve().parents[3]
@@ -181,7 +181,7 @@ class ChannelTransportCredentialTests(unittest.TestCase):
             _guard=_GUARD,
         )
         connection = create_connection(
-            storage_provider=sqlite_storage_provider(cls.home),
+            storage_provider=cls.storage_provider,
             home=cls.home,
             plugin_source_roots=(cls.sources,),
             connection_type_id=_TYPE,
@@ -191,7 +191,7 @@ class ChannelTransportCredentialTests(unittest.TestCase):
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         set_global_default_connection(
-            storage_provider=sqlite_storage_provider(cls.home),
+            storage_provider=cls.storage_provider,
             home=cls.home,
             connection_type_id=_TYPE,
             connection_id=connection.connection_id,
@@ -213,15 +213,7 @@ class ChannelTransportCredentialTests(unittest.TestCase):
 
     def setUp(self):
         self.log.unlink(missing_ok=True)
-        vault = RecordingReadWriteVault()
-        vault.store_secret(SecretRef("env", "FIXTURE_CHANNEL"), SecretValue(_SECRET))
-        registry = patch(
-            "branespace.app.services.governance.capabilities.invocations.queries."
-            "default_secret_vault_registry",
-            return_value=vault,
-        )
-        registry.start()
-        self.addCleanup(registry.stop)
+        self.enterContext(patch.dict(os.environ, {"FIXTURE_CHANNEL": _SECRET}))
 
     def probes(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -252,7 +244,10 @@ class ChannelTransportCredentialTests(unittest.TestCase):
     def test_canonical_send_resolves_credentials_inside_dispatch_custody(self):
         provider = self.calls.require_current(CHANNEL_RECEIVE_CAPABILITY)
         route_id, session_id = str(uuid4()), str(uuid4())
-        with _channel_records(self.home) as (service, tx), tx.transaction() as scope:
+        with (
+            _channel_records(self.storage_provider, readonly=False) as (service, tx),
+            tx.transaction() as scope,
+        ):
             source = service.events.append(
                 event_type="fixture.output",
                 source="fixture",
