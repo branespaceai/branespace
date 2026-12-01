@@ -25,6 +25,7 @@ from tests.unit.release.four_role.test_four_role_acceptance import (
 )
 from tools.four_role_acceptance_support import base as live_base
 from tools.four_role_acceptance_support import cli as live_cli
+from tools.four_role_acceptance_support import http_surface
 from tools.four_role_acceptance_support.base import (
     SEED_MOVE_TYPES,
     WORKFLOW_MOVE_TYPES,
@@ -424,6 +425,26 @@ sys.stdout.flush()
         self.assertEqual(result.status, 409)
         self.assertEqual(result.body, {"error": "denied"})
         self.assertEqual(result.headers["cache-control"], "no-store")
+        http_surface._require_initial_start_status(live_base.HttpResult(200, {}, {}))
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "returned an invalid status"):
+            http_surface._require_initial_start_status(live_base.HttpResult(999, {}, {}))
+        for body, expected in (
+            (result.body, "unreported"),
+            ({"state": "outcome_unknown", "detail": "private fixture"}, "outcome_unknown"),
+            ({"state": "private fixture"}, "unreported"),
+            ({"state": ["private fixture"]}, "unreported"),
+        ):
+            with (
+                self.subTest(expected=expected),
+                self.assertRaises(FourRoleAcceptanceError) as caught,
+            ):
+                http_surface._require_initial_start_status(
+                    live_base.HttpResult(409, body, result.headers)
+                )
+            self.assertEqual(
+                str(caught.exception),
+                f"HTTP sequential start returned status 409 (state={expected}).",
+            )
 
     def test_http_transport_rejects_non_numeric_or_credentialed_authorities(
         self,

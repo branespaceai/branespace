@@ -28,6 +28,7 @@ from tools.four_role_acceptance_support.base import (
     WORKFLOW_MOVE_TYPES,
     AcceptanceConfig,
     FourRoleAcceptanceError,
+    HttpResult,
     HttpSession,
     RunIdentity,
     available_loopback_port,
@@ -260,8 +261,7 @@ def invoke_sequential_http(
             timeout=HTTP_TIMEOUT_SECONDS,
         )
         require_no_store(first)
-        if first.status != 200:
-            raise FourRoleAcceptanceError("HTTP sequential start returned the wrong status.")
+        _require_initial_start_status(first)
         receipt = assert_successful_sequential_result(
             required_mapping(first.body, "HTTP sequential start"),
             expected_move_types=WORKFLOW_MOVE_TYPES,
@@ -304,6 +304,27 @@ def invoke_sequential_http(
             session.authority_token,
             challenge_token,
         )
+
+
+def _require_initial_start_status(result: HttpResult) -> None:
+    if type(result.status) is not int or not 100 <= result.status <= 599:
+        raise FourRoleAcceptanceError("HTTP sequential start returned an invalid status.")
+    if result.status == 200:
+        return
+
+    from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+        AgentRunSequentialCommandResultState,
+    )
+
+    state = result.body.get("state") if type(result.body) is dict else None
+    public_state = (
+        state
+        if type(state) is str and state in AgentRunSequentialCommandResultState
+        else "unreported"
+    )
+    raise FourRoleAcceptanceError(
+        f"HTTP sequential start returned status {result.status} (state={public_state})."
+    )
 
 
 def assert_runtime_matches_lock(
