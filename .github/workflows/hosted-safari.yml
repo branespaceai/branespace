@@ -1,0 +1,25 @@
+name: Private hosted Safari qualification preflight
+on:
+  push:
+    branches:
+      - codex/rd-hosted-safari-spatial-20261201
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: xcode-27
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Observe the isolated GUI login and one actual Safari session
+        run: /usr/bin/python3 -I -B diagnostics/preflight.py "$RUNNER_TEMP/hosted-safari-preflight.json"
+      - name: Retain the content-free observation
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hosted-safari-preflight
+          path: ${{ runner.temp }}/hosted-safari-preflight.json
+          if-no-files-found: error
+          retention-days: 2
