@@ -200,6 +200,10 @@
   "test_http_permission_grants",
 ]
 "tests.integration.relevance.federation" = ["test_stale_query_admission"]
+"tests.system.agents.runs.dynamic_callbacks" = [
+  "test_durability",
+  "test_lifecycle",
+]
 "tests.unit.agents.run_contracts" = [
   "test_sequential_computer_executions",
   "test_sequential_computer_operation_approvals",
