@@ -221,6 +221,7 @@ def _procedures_fixture(
     }:
         command = "{installed_python} -I -B scripts/verify.py --installed-core"
     return {
+        "release_version": "0.1.0rc1",
         "procedures": {
             gate_id: {
                 "procedure_id": f"branespace.release.gate.{gate_id}.v1",
