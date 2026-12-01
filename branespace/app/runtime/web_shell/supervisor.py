@@ -110,6 +110,8 @@ from .processes import (
     WebShellRuntimeAlreadyActiveError as WebShellRuntimeAlreadyActiveError,
 )
 
+# Installed Open waits for a new Core to import and compose its full server before READY.
+_INSTALLED_CORE_INITIAL_READY_TIMEOUT_SECONDS = 60.0
 WEB_SHELL_CHILD_RESTART_LIMIT = 3
 
 
@@ -887,7 +889,7 @@ def start_web_shell(
         ready = receive_core_ready_v2_frame(
             core_ready_read,
             shell_origin=shell_origin,
-            timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
+            timeout_seconds=_INSTALLED_CORE_INITIAL_READY_TIMEOUT_SECONDS,
         )
         if ready.core_origin != expected_core_origin:
             raise WebShellLaunchError("Core ready origin differs from its reserved listener.")
