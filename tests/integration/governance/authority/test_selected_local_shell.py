@@ -1,29 +1,21 @@
 """Actual local browser authority and readiness on retained native Core stores."""
 
-import hmac
 import json
 import os
-import secrets
 import select
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from httpx import Response
 
 from branespace.app.runtime.inspection.status import local_status_service
 from branespace.app.runtime.inspection.storage import require_selected_core_ready
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
-from branespace.app.server.features.governance.local_access.composition import (
-    AppBrowserBindingEndpoint,
-)
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.activity import (
     selected_agent_activity_reader,
 )
@@ -33,86 +25,30 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAgentActivity,
 )
 from branespace.app.services.governance.local_access.browser_bindings import (
-    BrowserBindingAuthorityCoordinator,
-    BrowserBindingAuthorityGate,
     contracts,
     decode_canonical_base64url,
-    encode_canonical_base64url,
-)
-from branespace.app.services.governance.local_access.http_command_authority import (
-    LocalHttpCommandAuthorityVerifier,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter import (
-    InMemoryWebShellPresenterRegistry,
-    WebShellPresenterBootstrap,
     WebShellPresenterUnavailableError,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_sessions import (
     WebShellPresenterVerificationUnavailableError,
 )
 from branespace.app.services.onboarding.storage import OnboardingStorage
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.kernel.domain.governance.http_command_authority import BINDING_CREDENTIAL_SCHEMA
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.agents.runs.lifecycle import test_managed_turn_admission as managed_fixture
-from tests.integration.governance.authority import (
-    test_local_shell_browser_binding_coordinator as crypto_fixture,
-)
 from tests.integration.substrate.persistence import test_personal_turn_storage as turn_fixture
 from tests.integration.substrate.restore.native import fixture as postgres_fixture
+from tests.support.http.selected_shell import OrdinaryBrowserRequests, SelectedShellAuthority, sign
 
 ORIGIN = "http://127.0.0.1:49152"
 API = "/api/v2/shell/browser-bindings"
 INSTALLATION = "10000000-0000-4000-8000-000000000001"
 
 
-class ShellOwner:
+class ShellOwner(SelectedShellAuthority):
     def __init__(self, home, store, conversations):
-        self.token = secrets.token_urlsafe(32)
-        self.generation = str(uuid4())
-        self.scope = f"app_home:{home}"
-        self.gate = BrowserBindingAuthorityGate(
-            store=store, installation_id=INSTALLATION, shell_origin=ORIGIN
-        )
-        handoff = secrets.token_urlsafe(32)
-        self.registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=self.generation,
-            shell_origin=ORIGIN,
-            actor_id="local.node.operator",
-            authority_scope=self.scope,
-            handoff_code=handoff,
-            binding_authority_validator=self.gate.allows,
-        )
-        self.presenter = self.registry.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=handoff),
-            shell_origin=ORIGIN,
-            actor_id="local.node.operator",
-            authority_scope=self.scope,
-            host_generation_id=self.generation,
-        )
-        self.coordinator = BrowserBindingAuthorityCoordinator(
-            installation_id=INSTALLATION,
-            shell_origin=ORIGIN,
-            authority_scope=self.scope,
-            authority_token=self.token,
-            host_generation_id=self.generation,
-            supervisor_lifetime_id=str(uuid4()),
-            store=store,
-            presenter_registry=self.registry,
-            authority_gate=self.gate,
-        )
-        self.app = create_asgi_app(
-            services=HttpServices(
-                status_service=local_status_service(home, storage_provider=conversations),
-                local_http_command_authority_verifier=LocalHttpCommandAuthorityVerifier(
-                    expected_token=self.token,
-                    authority_scope=self.scope,
-                ),
-                browser_binding_endpoint=AppBrowserBindingEndpoint(self.coordinator),
-            )
-        )
+        super().__init__(home, store, conversations, origin=ORIGIN, installation_id=INSTALLATION)
         self.client = TestClient(self.app)
 
     def __enter__(self):
@@ -224,25 +160,8 @@ class RestartedShellOwner:
             self.process.communicate()
 
 
-class SelectedShellWorkflow:
+class SelectedShellWorkflow(OrdinaryBrowserRequests):
     args = turn_fixture.PersonalTurnContract.args
-
-    def initialize_shell(self, *, selected=True):
-        self.home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())) / "home")
-        if selected:
-            initialize_selected_core(self.home)
-            selected = select_core_storage(self.home)
-            self.storage = selected.conversation_storage()
-            self.store_factory = selected.browser_binding_storage
-        self.key = ec.generate_private_key(ec.SECP256R1())
-        self.public = encode_canonical_base64url(
-            self.key.public_key().public_bytes(
-                serialization.Encoding.DER,
-                serialization.PublicFormat.SubjectPublicKeyInfo,
-            )
-        )
-        self.binding_id = str(uuid4())
-        self.page = str(uuid4())
 
     def owner(self):
         return ShellOwner(self.home, self.store_factory(), self.storage)
@@ -261,53 +180,8 @@ class SelectedShellWorkflow:
             )
         return value
 
-    def register(self, owner):
-        challenge = owner.post(
-            "/registration-challenges",
-            contracts.REGISTRATION_CHALLENGE_REQUEST_SCHEMA,
-            binding_id=self.binding_id,
-            registration_request_id=str(uuid4()),
-            launch_presenter_session_id=owner.presenter.presenter_session_id,
-            credential_schema=BINDING_CREDENTIAL_SCHEMA,
-            public_spki_base64url=self.public,
-        )
-        self.assertEqual(challenge.status_code, 201, challenge.text)
-        value = challenge.json()
-        signing_input = decode_canonical_base64url(value["signing_input_base64url"])
-        key = decode_canonical_base64url(owner.presenter.presenter_session_key)
-        proof = owner.post(
-            "/registrations",
-            contracts.REGISTRATION_PROOF_SCHEMA,
-            challenge_id=value["challenge_id"],
-            binding_id=self.binding_id,
-            launch_presenter_session_id=owner.presenter.presenter_session_id,
-            ecdsa_signature_base64url=crypto_fixture._sign(self.key, signing_input),
-            launch_presenter_mac="hmac-sha256:" + hmac.digest(key, signing_input, "sha256").hex(),
-        )
-        self.assertEqual(proof.status_code, 201, proof.text)
-        self.assertEqual(proof.headers["cache-control"], "no-store")
-
     def renew(self, owner):
-        challenge = owner.post(
-            f"/{self.binding_id}/renewal-challenges",
-            contracts.RENEWAL_CHALLENGE_REQUEST_SCHEMA,
-            authenticated=False,
-            binding_id=self.binding_id,
-            page_instance_id=self.page,
-            renewal_request_id=str(uuid4()),
-        )
-        self.assertEqual(challenge.status_code, 201, challenge.text)
-        value = challenge.json()
-        proof = owner.post(
-            f"/{self.binding_id}/renewals",
-            contracts.RENEWAL_PROOF_SCHEMA,
-            authenticated=False,
-            challenge_id=value["challenge_id"],
-            binding_id=self.binding_id,
-            ecdsa_signature_base64url=crypto_fixture._sign(
-                self.key, decode_canonical_base64url(value["signing_input_base64url"])
-            ),
-        )
+        proof = self.renewal_response(owner)
         self.assertEqual(proof.status_code, 201, proof.text)
         self.assertEqual(proof.json()["authority_generation"]["authority_token"], owner.token)
         return proof.json()["authority_generation"]
@@ -330,7 +204,7 @@ class SelectedShellWorkflow:
             contracts.REVOCATION_PROOF_SCHEMA,
             challenge_id=value["challenge_id"],
             binding_id=self.binding_id,
-            ecdsa_signature_base64url=crypto_fixture._sign(
+            ecdsa_signature_base64url=sign(
                 self.key, decode_canonical_base64url(value["signing_input_base64url"])
             ),
         )

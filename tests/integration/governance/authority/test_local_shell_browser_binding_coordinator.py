@@ -11,9 +11,8 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from branespace.app.services.governance.local_access.browser_bindings import (
     BrowserAuthorityGeneration,
@@ -49,6 +48,7 @@ from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import
     BINDING_CREDENTIAL_SCHEMA,
     SQLiteLocalShellBrowserBindingStore,
 )
+from tests.support.http.selected_shell import sign as _sign
 
 INSTALLATION_ID = "10000000-0000-4000-8000-000000000001"
 HOST_GENERATION_ID = "10000000-0000-4000-8000-000000000002"
@@ -982,12 +982,6 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
                 ),
             )
         )
-
-
-def _sign(private_key: ec.EllipticCurvePrivateKey, signing_input: bytes) -> str:
-    signature = private_key.sign(signing_input, ec.ECDSA(hashes.SHA256()))
-    r, s = decode_dss_signature(signature)
-    return encode_canonical_base64url(r.to_bytes(32, "big") + s.to_bytes(32, "big"))
 
 
 if __name__ == "__main__":

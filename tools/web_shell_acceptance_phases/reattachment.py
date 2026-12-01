@@ -11,6 +11,7 @@ from tools.web_shell.acceptance.phase_contracts import (
     phase_evidence,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.first_stable_review import matches_release_contract
 from tools.web_shell.runtime_harness.binding_requests import (
     PAIRING_REQUESTS,
     RENEWAL_REQUESTS,
@@ -25,6 +26,9 @@ from tools.web_shell.runtime_harness.browser import (
     webdriver_script,
 )
 from tools.web_shell.runtime_harness.http import HttpObservation, request
+from tools.web_shell.runtime_harness.installed_binding_check import (
+    require_installed_binding_denials,
+)
 from tools.web_shell.runtime_harness.runtime import (
     InstalledWebShell,
     TrustedLaunch,
@@ -46,9 +50,19 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
         or webcrypto_unit_digest == generation_unit_digest
     ):
         raise WebShellAcceptanceError("reattachment source-unit conformance digest was invalid")
+    first_stable = matches_release_contract(
+        context.lock, context.captures["integration_contract"].sha256
+    )
+    if first_stable:
+        endpoint_observations = require_installed_binding_denials(context)
+    else:
+        endpoint_observations = {
+            "consumed_challenge_rejected": True,
+            "invalid_proof_rejected": True,
+        }
     with safari_phase(context) as browser:
         _ordinary_reload_and_key_loss(context, browser)
-        _proof_negatives(context, browser)
+        _proof_negatives(context, browser, browser_proofs=not first_stable)
         _genuine_storage_unavailability(context, browser)
         _same_home_restart(context, browser)
         session_evidence = browser.evidence()
@@ -58,8 +72,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
         {
             "binding_preserved_on_reload": True,
             "binding_preserved_on_same_home_restart": True,
-            "consumed_challenge_rejected": True,
-            "invalid_proof_rejected": True,
+            **endpoint_observations,
             "wrong_origin_rejected": True,
             "lost_key_requires_pairing": True,
             "unavailable_storage_blocks_pairing_and_renewal": True,
@@ -87,7 +100,9 @@ def _ordinary_reload_and_key_loss(context: AcceptanceContext, browser: BrowserPh
         browser.require_storage_postcondition(record_required=False)
 
 
-def _proof_negatives(context: AcceptanceContext, browser: BrowserPhase) -> None:
+def _proof_negatives(
+    context: AcceptanceContext, browser: BrowserPhase, *, browser_proofs: bool = True
+) -> None:
     with installed_web_shell(context) as product, _visited_origin(browser, product) as launch:
         _open_paired(browser, launch)
         browser.require_storage_postcondition(record_required=True)
@@ -99,6 +114,8 @@ def _proof_negatives(context: AcceptanceContext, browser: BrowserPhase) -> None:
             headers={"Origin": "http://127.0.0.1:1", "Content-Type": "application/json"},
         )
         _require_wrong_origin(wrong_origin)
+        if not browser_proofs:
+            return
         refusal_script = (
             Path(__file__).parents[1] / "web_shell/runtime_harness/binding_refusal.js"
         ).read_text(encoding="utf-8")

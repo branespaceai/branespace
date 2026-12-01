@@ -166,7 +166,11 @@ class ReattachmentRowTests(unittest.TestCase):
             patch.object(reattachment, "_genuine_storage_unavailability"),
             patch.object(reattachment, "_same_home_restart"),
         ):
-            evidence = reattachment.run(SimpleNamespace())
+            evidence = reattachment.run(
+                SimpleNamespace(
+                    lock={}, captures={"integration_contract": SimpleNamespace(sha256=_DIGEST)}
+                )
+            )
 
         observations = {item["observation_id"]: item["value"] for item in evidence["observations"]}
         self.assertTrue(observations["reattachment.consumed_challenge_rejected"])
@@ -177,6 +181,74 @@ class ReattachmentRowTests(unittest.TestCase):
             _DIGEST,
         )
         self.assertNotIn("webcrypto_unavailable", evidence["webdriver_sessions"][0])
+
+    def test_first_stable_runs_installed_denials_and_preserves_every_safari_case(self) -> None:
+        browser = _FakeBrowser()
+        context = SimpleNamespace(
+            lock={
+                "release": {"product": "branespace", "channel": "stable", "version": "0.1.0"},
+                "operator_documents": {
+                    "web_shell_integration": {
+                        "bundle_path": "docs/release/0.1.0-web-shell-integration-v2.md",
+                        "sha256": _DIGEST,
+                    }
+                },
+            },
+            captures={"integration_contract": SimpleNamespace(sha256=_DIGEST)},
+        )
+        receipt = {
+            "installed_verifier_denial_http_status": 401,
+            "installed_preconsumed_http_status": 409,
+        }
+        with (
+            patch.object(
+                reattachment, "require_webcrypto_unavailable_conformance", return_value=_DIGEST
+            ),
+            patch.object(
+                reattachment,
+                "require_same_origin_generation_conformance",
+                return_value="sha256:" + "b" * 64,
+            ),
+            patch.object(
+                reattachment, "require_installed_binding_denials", return_value=receipt
+            ) as endpoint,
+            patch.object(reattachment, "safari_phase", return_value=nullcontext(browser)),
+            patch.object(reattachment, "_ordinary_reload_and_key_loss") as ordinary,
+            patch.object(reattachment, "_proof_negatives") as origin,
+            patch.object(reattachment, "_genuine_storage_unavailability") as storage,
+            patch.object(reattachment, "_same_home_restart") as restart,
+        ):
+            result = reattachment.run(context)
+            endpoint.assert_called_once_with(context)
+            ordinary.assert_called_once_with(context, browser)
+            origin.assert_called_once_with(context, browser, browser_proofs=False)
+            storage.assert_called_once_with(context, browser)
+            restart.assert_called_once_with(context, browser)
+            observations = {
+                item["observation_id"]: item["value"] for item in result["observations"]
+            }
+            self.assertEqual(observations["reattachment.installed_preconsumed_http_status"], 409)
+            self.assertNotIn("reattachment.invalid_proof_rejected", observations)
+            endpoint.side_effect = WebShellAcceptanceError("worker failed")
+            with self.assertRaisesRegex(WebShellAcceptanceError, "worker failed"):
+                reattachment.run(context)
+            self.assertEqual(ordinary.call_count, 1)
+
+    def test_first_stable_retains_the_original_wrong_origin_http_check(self) -> None:
+        browser = _FakeBrowser()
+        browser.require_storage_postcondition = Mock()
+        with (
+            patch.object(
+                reattachment, "installed_web_shell", return_value=nullcontext(_FakeProduct())
+            ),
+            patch.object(reattachment, "_open_paired"),
+            patch.object(reattachment, "request") as http_request,
+            patch.object(reattachment, "_require_wrong_origin") as require_wrong_origin,
+        ):
+            reattachment._proof_negatives(SimpleNamespace(), browser, browser_proofs=False)
+            require_wrong_origin.assert_called_once_with(http_request.return_value)
+            browser.driver.execute_async_script.assert_not_called()
+        self.assertEqual(browser.cleared, 1)
 
     def test_caller_asserted_webcrypto_unit_pass_cannot_replace_digest(self) -> None:
         with (
