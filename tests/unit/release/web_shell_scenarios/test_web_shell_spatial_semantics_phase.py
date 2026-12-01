@@ -397,7 +397,6 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
                 return_value=nullcontext(workspace),
             ),
             patch.object(phase, "safari_phase", side_effect=safari) as safari_mock,
-            patch.object(phase, "happy_scenario", side_effect=lambda **kwargs: kwargs),
             patch.object(phase, "ProductUi", side_effect=product_uis),
             patch.object(phase, "AgenticUi", return_value=second_ui),
             patch.object(phase, "SpatialSemanticsProbe", return_value=provider_probe),

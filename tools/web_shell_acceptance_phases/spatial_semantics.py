@@ -5,14 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import suppress
 
+from tools.web_shell.acceptance.accessibility_fixture import complete_semantic_turn
 from tools.web_shell.acceptance.agentic_ui import AgenticUi
 from tools.web_shell.acceptance.live_activity_ollama import (
     ScriptedOllama,
-    happy_scenario,
     scripted_ollama,
 )
 from tools.web_shell.acceptance.onboarding_system_ui import ProductUi, close_system, open_system
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext, phase_evidence
+from tools.web_shell.acceptance.semantic_ollama import SemanticScenario
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
     accessibility_review_coordinates,
@@ -56,7 +57,10 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
     model_id, model_digest = _locked_inference_coordinate(context)
     with (
         scripted_ollama(
-            model_id=model_id, model_digest=model_digest, model_lock=context.lock
+            model_id=model_id,
+            model_digest=model_digest,
+            model_lock=context.lock,
+            semantic_turns=True,
         ) as peer,
         installed_web_shell_workspace(context) as workspace,
         safari_phase(context) as browser,
@@ -70,8 +74,8 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
         )
         if profile.model_id != model_id or profile.endpoint_kind != "scripted_loopback":
             raise WebShellAcceptanceError("Spatial installed profile was invalid")
-        for scenario in _SCENARIO_NAMES:
-            peer.enqueue(happy_scenario(model_id=model_id, name=scenario))
+        for index, scenario in enumerate(_SCENARIO_NAMES):
+            peer.enqueue(SemanticScenario(scenario, f"{_GOAL_PREFIX} {index}"))
 
         first_session: Mapping[str, object]
         with workspace.launch() as product:
@@ -213,14 +217,7 @@ def _complete_turn(
     scenario: str,
     suffix: int,
 ) -> None:
-    ui.set_goal(f"{_GOAL_PREFIX} {suffix}")
-    previous = ui.submit()
-    peer.wait_held(scenario)
-    peer.release(scenario)
-    peer.wait_completed(scenario)
-    if ui.wait_terminal(previous_turn_count=previous) != "completed":
-        raise WebShellAcceptanceError("Spatial fixture turn did not complete")
-    ui.latest_output()
+    complete_semantic_turn(ui, peer, SemanticScenario(scenario, f"{_GOAL_PREFIX} {suffix}"))
 
 
 def _disable_spatial_provider(ui: ProductUi) -> None:

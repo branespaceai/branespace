@@ -322,7 +322,7 @@ class AccessibilityPhaseCompositionTests(unittest.TestCase):
             result = accessibility_phase.run(context)
 
         prepare_fixture.assert_called_once()
-        self.assertEqual(prepare_fixture.call_args.kwargs, {"model_id": "locked-model"})
+        self.assertEqual(prepare_fixture.call_args.kwargs, {})
         run_probe.assert_called_once_with(browser, motion_mode="ordinary_motion")
         self.assertEqual(result["webdriver_sessions"], [direct_session])
         self.assertEqual(result["signed_review_sessions"], list(review.signed_review_sessions))

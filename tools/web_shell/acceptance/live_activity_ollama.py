@@ -17,6 +17,12 @@ from typing import ClassVar
 
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_MAX_INPUT_COUNT
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.semantic_ollama import (
+    SEMANTIC_CONTEXT_LENGTH,
+    SemanticScenario,
+    semantic_model_response,
+    semantic_request_role,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 
 SCRIPTED_CONTEXT_LENGTH = 8192
@@ -72,7 +78,9 @@ class OllamaObservation:
 
 @dataclass(slots=True, repr=False)
 class _ScenarioState:
-    scenario: StreamScenario
+    scenario: StreamScenario | SemanticScenario
+    claimed_roles: set[str] = field(default_factory=set)
+    delivered_roles: set[str] = field(default_factory=set)
     started: threading.Event = field(default_factory=threading.Event, repr=False)
     held: threading.Event = field(default_factory=threading.Event, repr=False)
     release: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -85,7 +93,12 @@ class _OllamaServer(ThreadingHTTPServer):
     allow_reuse_address: ClassVar[bool] = False
 
     def __init__(
-        self, *, model_id: str, model_digest: str, model_lock: Mapping[str, object] | None
+        self,
+        *,
+        model_id: str,
+        model_digest: str,
+        model_lock: Mapping[str, object] | None,
+        semantic_turns: bool,
     ) -> None:
         normalized_model_id = _model_id(model_id)
         normalized_model_digest = _model_digest(model_digest)
@@ -131,6 +144,7 @@ class _OllamaServer(ThreadingHTTPServer):
         else:
             raise WebShellAcceptanceError("Ollama fixture listener is unavailable")
         self.model_id = normalized_model_id
+        self.semantic_turns = semantic_turns
         self.lock = threading.Lock()
         self.scenarios: deque[_ScenarioState] = deque()
         self.by_name: dict[str, _ScenarioState] = {}
@@ -142,14 +156,50 @@ class _OllamaServer(ThreadingHTTPServer):
         self.invalid_request_count = 0
         self.unexpected_generate_count = 0
 
-    def enqueue(self, scenario: StreamScenario) -> _ScenarioState:
+    def enqueue(self, scenario: StreamScenario | SemanticScenario) -> _ScenarioState:
         with self.lock:
-            if len(self.scenarios) >= MAX_SCENARIOS or scenario.name in self.by_name:
+            queued_count = len(self.by_name) if self.semantic_turns else len(self.scenarios)
+            if (
+                queued_count >= MAX_SCENARIOS
+                or scenario.name in self.by_name
+                or isinstance(scenario, SemanticScenario) != self.semantic_turns
+            ):
                 raise WebShellAcceptanceError("Ollama scenario inventory is invalid")
             state = _ScenarioState(scenario)
-            self.scenarios.append(state)
+            if isinstance(scenario, StreamScenario):
+                self.scenarios.append(state)
+            elif any(s.scenario.goal == scenario.goal for s in self.by_name.values()):
+                raise WebShellAcceptanceError("duplicate semantic fixture goal")
             self.by_name[scenario.name] = state
             return state
+
+    def context_length(self, model: str) -> int:
+        if self.semantic_turns and model == self.model_id:
+            return SEMANTIC_CONTEXT_LENGTH
+        return SCRIPTED_CONTEXT_LENGTH
+
+    def claim_semantic_role(self, request: dict) -> tuple[_ScenarioState, str] | None:
+        role = semantic_request_role(request, self.model_id)
+        if role is None:
+            return None
+        with self.lock:
+            self.generate_request_count += 1
+            matches = [
+                state for state in self.by_name.values() if state.scenario.goal in request["prompt"]
+            ]
+            if len(matches) != 1 or role in matches[0].claimed_roles:
+                return None
+            state = matches[0]
+            state.claimed_roles.add(role)
+            state.started.set()
+            return state, role
+
+    def delivered_semantic_role(self, state: _ScenarioState, role: str) -> None:
+        with self.lock:
+            state.delivered_roles.add(role)
+            if state.delivered_roles == {"agent", "memory"}:
+                self.completed_names.append(state.scenario.name)
+                state.completed.set()
 
     def take_scenario(self) -> _ScenarioState | None:
         with self.lock:
@@ -216,7 +266,7 @@ class _OllamaHandler(BaseHTTPRequestHandler):
             capabilities = []
             info = {
                 "general.architecture": "scripted",
-                "scripted.context_length": SCRIPTED_CONTEXT_LENGTH,
+                "scripted.context_length": self.server.context_length(model),
             }
             if model == self.server.model_id:
                 capabilities.append("completion")
@@ -227,6 +277,20 @@ class _OllamaHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/embed":
             self._embed(request)
+            return
+        if self.path == "/api/generate" and self.server.semantic_turns:
+            selection = self.server.claim_semantic_role(request)
+            if selection is None:
+                self._reject()
+                return
+            state, role = selection
+            try:
+                self._json(semantic_model_response(self.server.model_id, state.scenario, role))
+            except OSError:
+                with self.server.lock:
+                    self.server.invalid_request_count += 1
+                return
+            self.server.delivered_semantic_role(state, role)
             return
         if self.path != "/api/generate" or not _valid_generate_request(
             request,
@@ -268,17 +332,16 @@ class _OllamaHandler(BaseHTTPRequestHandler):
 
     def _embed(self, request: dict[str, object]) -> None:
         inputs = request.get("input")
+        limit = self.server.context_length(self.server.embedding_id)
         if (
             set(request) != {"model", "input", "truncate", "options"}
             or request["model"] != self.server.embedding_id
             or request["truncate"] is not False
-            or request["options"] != {"num_ctx": SCRIPTED_CONTEXT_LENGTH}
+            or request["options"] != {"num_ctx": limit}
             or type(inputs) is not list
             or not 1 <= len(inputs) <= MODEL_EMBED_MAX_INPUT_COUNT
             or any(
-                type(text) is not str
-                or not text
-                or len(text.encode("utf-8")) > SCRIPTED_CONTEXT_LENGTH
+                type(text) is not str or not text or len(text.encode("utf-8")) > limit
                 for text in inputs
             )
         ):
@@ -357,7 +420,7 @@ class ScriptedOllama:
             raise WebShellAcceptanceError("Ollama fixture listener is invalid")
         return f"http://127.0.0.1:{port}"
 
-    def enqueue(self, scenario: StreamScenario) -> None:
+    def enqueue(self, scenario: StreamScenario | SemanticScenario) -> None:
         self._require_open()
         self._server.enqueue(scenario)
 
@@ -451,9 +514,18 @@ class ScriptedOllama:
 
 @contextmanager
 def scripted_ollama(
-    *, model_id: str, model_digest: str, model_lock: Mapping[str, object] | None = None
+    *,
+    model_id: str,
+    model_digest: str,
+    model_lock: Mapping[str, object] | None = None,
+    semantic_turns: bool = False,
 ) -> Iterator[ScriptedOllama]:
-    server = _OllamaServer(model_id=model_id, model_digest=model_digest, model_lock=model_lock)
+    server = _OllamaServer(
+        model_id=model_id,
+        model_digest=model_digest,
+        model_lock=model_lock,
+        semantic_turns=semantic_turns,
+    )
     thread = threading.Thread(
         target=server.serve_forever,
         kwargs={"poll_interval": 0.05},

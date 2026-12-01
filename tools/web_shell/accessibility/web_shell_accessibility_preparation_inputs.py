@@ -153,7 +153,10 @@ def _run_review_probes(
     model_id, model_digest = _locked_inference_coordinate(context)
     with (
         scripted_ollama(
-            model_id=model_id, model_digest=model_digest, model_lock=context.lock
+            model_id=model_id,
+            model_digest=model_digest,
+            model_lock=context.lock,
+            semantic_turns=True,
         ) as peer,
         installed_web_shell_workspace(context) as workspace,
     ):
@@ -166,7 +169,6 @@ def _run_review_probes(
             context,
             workspace=workspace,
             peer=peer,
-            model_id=model_id,
         )
         modes = (
             ("ordinary_motion", ordinary_output),
@@ -199,7 +201,6 @@ def _prepare_review_state(
     *,
     workspace: InstalledWebShellWorkspace,
     peer: ScriptedOllama,
-    model_id: str,
 ) -> tuple[str, str]:
     with safari_phase(context) as browser, workspace.launch() as product:
         product_ui = ProductUi(browser)
@@ -210,11 +211,7 @@ def _prepare_review_state(
             ui.wait_session()
             ui.wait_authority_required()
             ui.authorize()
-            session_ids = prepare_accessibility_semantic_fixture(
-                ui,
-                peer,
-                model_id=model_id,
-            )
+            session_ids = prepare_accessibility_semantic_fixture(ui, peer)
             ordinary_session_id, reduced_session_id = session_ids[-2:]
             if (
                 ui.session_id() != reduced_session_id

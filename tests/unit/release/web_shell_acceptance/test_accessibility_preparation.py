@@ -18,8 +18,10 @@ from tests.unit.release.web_shell_acceptance.test_accessibility_review import (
 )
 from tools.web_shell.acceptance.accessibility_fixture import (
     ACCESSIBILITY_FIXTURE_SCENARIOS,
+    complete_semantic_turn,
 )
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext
+from tools.web_shell.acceptance.semantic_ollama import SemanticScenario
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.web_shell_accessibility_preparation import (
     COORDINATES_FILENAME,
@@ -302,6 +304,26 @@ class AccessibilityPreparationTests(unittest.TestCase):
         self.assertIs(deliver.call_args_list[0].args[0], first_launch)
         self.assertIs(deliver.call_args_list[1].args[0], second_launch)
 
+    def test_semantic_session_requires_a_fresh_completed_turn_and_its_own_answer(self) -> None:
+        turn = SemanticScenario("example", "Synthetic common subject")
+        for initial, terminal, answer, reason in (
+            (("completed",), "completed", turn.output, "not fresh"),
+            ((), "failed", turn.output, "did not complete"),
+            ((), "completed", "another answer", "did not match"),
+        ):
+            with self.subTest(initial=initial, terminal=terminal, reason=reason):
+                ui = MagicMock()
+                ui.transcript.return_value = SimpleNamespace(states=initial)
+                ui.wait_terminal.return_value = terminal
+                ui.latest_output.return_value = answer
+                peer = MagicMock()
+                with self.assertRaisesRegex(WebShellAcceptanceError, reason):
+                    complete_semantic_turn(ui, peer, turn)
+                if initial:
+                    ui.submit.assert_not_called()
+                if terminal == "failed":
+                    peer.wait_completed.assert_not_called()
+
     def test_review_fixture_exceeds_decoration_cap_and_returns_distinct_focuses(self) -> None:
         peer = MagicMock()
         workspace = MagicMock()
@@ -325,6 +347,11 @@ class AccessibilityPreparationTests(unittest.TestCase):
         ui.transcript.return_value = SimpleNamespace(states=())
         ui.submit.return_value = 0
         ui.wait_terminal.return_value = "completed"
+        ui.latest_output.side_effect = lambda: next(
+            call.args[0].output
+            for call in peer.enqueue.call_args_list
+            if call.args[0].goal == ui.set_goal.call_args.args[0]
+        )
 
         with (
             patch(
@@ -339,16 +366,11 @@ class AccessibilityPreparationTests(unittest.TestCase):
                 "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs.AgenticUi",
                 return_value=ui,
             ),
-            patch(
-                "tools.web_shell.acceptance.accessibility_fixture.happy_scenario",
-                side_effect=lambda **values: values["name"],
-            ),
         ):
             sessions = _prepare_review_state(
                 _context(),
                 workspace=workspace,
                 peer=peer,
-                model_id="locked-model",
             )
 
         self.assertEqual(sessions, ("review-session-7", "review-session-8"))

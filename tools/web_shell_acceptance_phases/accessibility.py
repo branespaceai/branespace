@@ -46,7 +46,10 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
     model_id, model_digest = _locked_inference_coordinate(context)
     with (
         scripted_ollama(
-            model_id=model_id, model_digest=model_digest, model_lock=context.lock
+            model_id=model_id,
+            model_digest=model_digest,
+            model_lock=context.lock,
+            semantic_turns=True,
         ) as peer,
         installed_web_shell_workspace(context) as workspace,
         safari_phase(context) as browser,
@@ -65,11 +68,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                 ui.wait_session()
                 ui.wait_authority_required()
                 ui.authorize()
-                prepare_accessibility_semantic_fixture(
-                    ui,
-                    peer,
-                    model_id=model_id,
-                )
+                prepare_accessibility_semantic_fixture(ui, peer)
                 motion_mode = "reduced_motion" if browser.reduced_motion else "ordinary_motion"
                 direct_observations = run_fixed_accessibility_probe(
                     browser,

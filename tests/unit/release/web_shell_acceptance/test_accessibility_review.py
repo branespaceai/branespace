@@ -606,7 +606,7 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
             b"signature",
             expected_coordinates=coordinates,
         )
-        prepare_fixture.assert_called_once_with(ui, peer, model_id="locked-model")
+        prepare_fixture.assert_called_once_with(ui, peer)
         probe.assert_called_once_with(browser, motion_mode="ordinary_motion")
         self.assertEqual(evidence["webdriver_sessions"], [_session(b"gate direct", reduced=False)])
         self.assertEqual(evidence["signed_review_sessions"], list(signed_sessions))
