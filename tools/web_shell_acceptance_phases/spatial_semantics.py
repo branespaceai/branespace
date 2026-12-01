@@ -55,7 +55,9 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
 
     model_id, model_digest = _locked_inference_coordinate(context)
     with (
-        scripted_ollama(model_id=model_id, model_digest=model_digest) as peer,
+        scripted_ollama(
+            model_id=model_id, model_digest=model_digest, model_lock=context.lock
+        ) as peer,
         installed_web_shell_workspace(context) as workspace,
         safari_phase(context) as browser,
     ):

@@ -9,15 +9,17 @@ import secrets
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
+from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_MAX_INPUT_COUNT
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 
+SCRIPTED_CONTEXT_LENGTH = 8192
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_SCENARIOS = 32
 SCENARIO_WAIT_SECONDS = 30.0
@@ -82,9 +84,38 @@ class _OllamaServer(ThreadingHTTPServer):
     block_on_close: ClassVar[bool] = True
     allow_reuse_address: ClassVar[bool] = False
 
-    def __init__(self, *, model_id: str, model_digest: str) -> None:
+    def __init__(
+        self, *, model_id: str, model_digest: str, model_lock: Mapping[str, object] | None
+    ) -> None:
         normalized_model_id = _model_id(model_id)
         normalized_model_digest = _model_digest(model_digest)
+        embedding_id, embedding_digest, dimensions = normalized_model_id, normalized_model_digest, 8
+        if model_lock is not None:
+            models = model_lock.get("models")
+            inference = models.get("inference") if type(models) is dict else None
+            embedding = models.get("embedding_source") if type(models) is dict else None
+            if (
+                type(inference) is not dict
+                or type(embedding) is not dict
+                or inference.get("model_id") != normalized_model_id
+                or inference.get("manifest_sha256") != f"sha256:{normalized_model_digest}"
+                or inference.get("capability_name") != "model.infer"
+                or embedding.get("capability_name") != "model.embed"
+                or embedding.get("provider_id") != "ai.branespace.provider.ollama.embedding"
+                or type(embedding.get("manifest_sha256")) is not str
+                or not embedding["manifest_sha256"].startswith("sha256:")
+                or type(embedding.get("dimensions")) is not int
+                or not 1 <= embedding["dimensions"] <= 8192
+            ):
+                raise WebShellAcceptanceError("Ollama fixture model selections are invalid")
+            embedding_id = _model_id(embedding.get("model_id"))
+            embedding_digest = _model_digest(embedding["manifest_sha256"][7:])
+            dimensions = embedding["dimensions"]
+            if embedding_id == normalized_model_id and embedding_digest != normalized_model_digest:
+                raise WebShellAcceptanceError("Ollama fixture model revisions conflict")
+        self.embedding_id = embedding_id
+        self.embedding_dimensions = dimensions
+        self.models = {normalized_model_id: normalized_model_digest, embedding_id: embedding_digest}
         start = secrets.randbelow(MAX_SCRIPTED_PORT - MIN_SCRIPTED_PORT + 1)
         for offset in range(PORT_BIND_ATTEMPTS):
             port = MIN_SCRIPTED_PORT + (
@@ -100,7 +131,6 @@ class _OllamaServer(ThreadingHTTPServer):
         else:
             raise WebShellAcceptanceError("Ollama fixture listener is unavailable")
         self.model_id = normalized_model_id
-        self.model_digest = normalized_model_digest
         self.lock = threading.Lock()
         self.scenarios: deque[_ScenarioState] = deque()
         self.by_name: dict[str, _ScenarioState] = {}
@@ -145,10 +175,16 @@ class _OllamaHandler(BaseHTTPRequestHandler):
     server: _OllamaServer
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path != "/api/tags" or self.headers.get("Content-Length") not in {
-            None,
-            "0",
-        }:
+        if (
+            self.headers.get("Content-Length") not in {None, "0"}
+            or self.headers.get("Transfer-Encoding") is not None
+        ):
+            self._reject()
+            return
+        if self.path == "/api/ps":
+            self._json({"models": []})
+            return
+        if self.path != "/api/tags":
             self._reject()
             return
         with self.server.lock:
@@ -156,11 +192,8 @@ class _OllamaHandler(BaseHTTPRequestHandler):
         self._json(
             {
                 "models": [
-                    {
-                        "name": self.server.model_id,
-                        "model": self.server.model_id,
-                        "digest": self.server.model_digest,
-                    }
+                    {"name": name, "model": name, "digest": digest}
+                    for name, digest in self.server.models.items()
                 ]
             }
         )
@@ -170,20 +203,30 @@ class _OllamaHandler(BaseHTTPRequestHandler):
         if request is None:
             return
         if self.path == "/api/show":
-            if request != {"model": self.server.model_id}:
+            model = request.get("model")
+            if (
+                set(request) != {"model"}
+                or type(model) is not str
+                or model not in self.server.models
+            ):
                 self._reject()
                 return
             with self.server.lock:
                 self.server.show_request_count += 1
-            self._json(
-                {
-                    "capabilities": ["completion", "embedding"],
-                    "model_info": {
-                        "general.architecture": "granite",
-                        "granite.embedding_length": 8,
-                    },
-                }
-            )
+            capabilities = []
+            info = {
+                "general.architecture": "scripted",
+                "scripted.context_length": SCRIPTED_CONTEXT_LENGTH,
+            }
+            if model == self.server.model_id:
+                capabilities.append("completion")
+            if model == self.server.embedding_id:
+                capabilities.append("embedding")
+                info["scripted.embedding_length"] = self.server.embedding_dimensions
+            self._json({"capabilities": capabilities, "model_info": info})
+            return
+        if self.path == "/api/embed":
+            self._embed(request)
             return
         if self.path != "/api/generate" or not _valid_generate_request(
             request,
@@ -222,6 +265,34 @@ class _OllamaHandler(BaseHTTPRequestHandler):
                     self.server.client_disconnect_count += 1
         finally:
             self.server.complete(state)
+
+    def _embed(self, request: dict[str, object]) -> None:
+        inputs = request.get("input")
+        if (
+            set(request) != {"model", "input", "truncate", "options"}
+            or request["model"] != self.server.embedding_id
+            or request["truncate"] is not False
+            or request["options"] != {"num_ctx": SCRIPTED_CONTEXT_LENGTH}
+            or type(inputs) is not list
+            or not 1 <= len(inputs) <= MODEL_EMBED_MAX_INPUT_COUNT
+            or any(
+                type(text) is not str
+                or not text
+                or len(text.encode("utf-8")) > SCRIPTED_CONTEXT_LENGTH
+                for text in inputs
+            )
+        ):
+            self._reject()
+            return
+        vectors = []
+        for text in inputs:
+            # A deterministic unit vector exercises the provider's real packing
+            # contract without retaining any text or consuming a chat scenario.
+            vector = [0] * self.server.embedding_dimensions
+            coordinate = int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:4], "big")
+            vector[coordinate % len(vector)] = 1
+            vectors.append(vector)
+        self._json({"model": self.server.embedding_id, "embeddings": vectors})
 
     def _request_json(self) -> dict[str, object] | None:
         lengths = self.headers.get_all("Content-Length") or []
@@ -379,8 +450,10 @@ class ScriptedOllama:
 
 
 @contextmanager
-def scripted_ollama(*, model_id: str, model_digest: str) -> Iterator[ScriptedOllama]:
-    server = _OllamaServer(model_id=model_id, model_digest=model_digest)
+def scripted_ollama(
+    *, model_id: str, model_digest: str, model_lock: Mapping[str, object] | None = None
+) -> Iterator[ScriptedOllama]:
+    server = _OllamaServer(model_id=model_id, model_digest=model_digest, model_lock=model_lock)
     thread = threading.Thread(
         target=server.serve_forever,
         kwargs={"poll_interval": 0.05},
@@ -480,7 +553,7 @@ def _valid_generate_request(value: dict[str, object], *, model_id: str) -> bool:
         and type(prompt) is str
         and 0 < len(prompt.encode("utf-8")) <= 512 * 1024
         and value.get("stream") is True
-        and value.get("think") is False
+        and value.get("think", False) is False
         and set(value) <= {"model", "prompt", "stream", "think", "options"}
         and (
             options is None

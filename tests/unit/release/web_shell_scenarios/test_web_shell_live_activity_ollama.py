@@ -20,6 +20,103 @@ MODEL_DIGEST = "a" * 64
 
 
 class ScriptedOllamaTests(unittest.TestCase):
+    def test_metadata_and_vectors_use_the_exact_locked_model_pair(self) -> None:
+        for embedding_id, embedding_digest in (
+            ("embedding:fixture", "b" * 64),
+            (MODEL_ID, MODEL_DIGEST),
+        ):
+            lock = {
+                "models": {
+                    "inference": {
+                        "capability_name": "model.infer",
+                        "model_id": MODEL_ID,
+                        "manifest_sha256": "sha256:" + MODEL_DIGEST,
+                    },
+                    "embedding_source": {
+                        "capability_name": "model.embed",
+                        "model_id": embedding_id,
+                        "manifest_sha256": "sha256:" + embedding_digest,
+                        "dimensions": 32,
+                        "provider_id": "ai.branespace.provider.ollama.embedding",
+                    },
+                }
+            }
+            with (
+                self.subTest(embedding=embedding_id),
+                scripted_ollama(
+                    model_id=MODEL_ID, model_digest=MODEL_DIGEST, model_lock=lock
+                ) as peer,
+            ):
+                rows = _json_request(peer.base_url, "GET", "/api/tags")["models"]
+                self.assertEqual(
+                    {row["name"]: row["digest"] for row in rows},
+                    {MODEL_ID: MODEL_DIGEST, embedding_id: embedding_digest},
+                )
+                self.assertEqual(_json_request(peer.base_url, "GET", "/api/ps"), {"models": []})
+                shown = _json_request(peer.base_url, "POST", "/api/show", {"model": embedding_id})
+                self.assertEqual(
+                    shown["capabilities"],
+                    ["completion", "embedding"] if embedding_id == MODEL_ID else ["embedding"],
+                )
+                self.assertEqual(
+                    _json_request(peer.base_url, "POST", "/api/show", {"model": MODEL_ID})[
+                        "capabilities"
+                    ],
+                    ["completion", "embedding"] if embedding_id == MODEL_ID else ["completion"],
+                )
+                info = shown["model_info"]
+                architecture = info["general.architecture"]
+                self.assertEqual(info[f"{architecture}.embedding_length"], 32)
+                response = _json_request(
+                    peer.base_url,
+                    "POST",
+                    "/api/embed",
+                    {
+                        "model": embedding_id,
+                        "input": ["synthetic one", "synthetic two", "synthetic one"],
+                        "truncate": False,
+                        "options": {"num_ctx": info[f"{architecture}.context_length"]},
+                    },
+                )
+                self.assertEqual(response["model"], embedding_id)
+                vectors = response["embeddings"]
+                self.assertEqual(len(vectors), 3)
+                self.assertEqual(vectors[0], vectors[2])
+                self.assertTrue(
+                    all(len(v) == 32 and sum(value**2 for value in v) == 1 for v in vectors)
+                )
+                self.assertEqual(peer.observation().generate_request_count, 0)
+        lock["models"]["embedding_source"]["manifest_sha256"] = "sha256:" + "b" * 64
+        with (
+            self.assertRaisesRegex(WebShellAcceptanceError, "revisions conflict"),
+            scripted_ollama(model_id=MODEL_ID, model_digest=MODEL_DIGEST, model_lock=lock),
+        ):
+            self.fail("conflicting revisions must fail before binding")
+
+    def test_embedding_request_outside_selected_model_is_refused(self) -> None:
+        with scripted_ollama(model_id=MODEL_ID, model_digest=MODEL_DIGEST) as peer:
+            for change in (
+                {"model": "unknown"},
+                {"truncate": True},
+                {"options": {"num_ctx": 1}},
+                {"input": []},
+                {"extra": True},
+            ):
+                request = {
+                    "model": MODEL_ID,
+                    "input": ["fixture"],
+                    "truncate": False,
+                    "options": {"num_ctx": 8192},
+                    **change,
+                }
+                with self.subTest(change=change):
+                    self.assertEqual(
+                        _raw_request(peer.base_url, "/api/embed", json.dumps(request).encode())[0],
+                        400,
+                    )
+            with self.assertRaises(WebShellAcceptanceError):
+                peer.observation()
+
     def test_metadata_and_held_stream_are_exact_bounded_and_content_private(self) -> None:
         result: list[bytes] = []
         failure: list[BaseException] = []

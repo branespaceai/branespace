@@ -323,13 +323,14 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         review = _review()
         coordinates = {"coordinate": _DIGEST_A}
         context = SimpleNamespace(
+            lock={},
             captures={
                 "accessibility_review": SimpleNamespace(contents=b"review"),
                 "accessibility_review_signature": SimpleNamespace(
                     contents=b"signature",
                     sha256=review.signature_sha256,
                 ),
-            }
+            },
         )
         browser = SimpleNamespace(reduced_motion=reduced_motion)
         peer = Mock(base_url="http://127.0.0.1:1")
@@ -469,13 +470,14 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
 
     def test_review_failure_prevents_safari_and_workspace_entry(self) -> None:
         context = SimpleNamespace(
+            lock={},
             captures={
                 "accessibility_review": SimpleNamespace(contents=b"review"),
                 "accessibility_review_signature": SimpleNamespace(
                     contents=b"signature",
                     sha256=_DIGEST_A,
                 ),
-            }
+            },
         )
         safari = Mock()
         workspace = Mock()

@@ -206,13 +206,14 @@ class AccessibilityPhaseCompositionTests(unittest.TestCase):
             reviewer_key_fingerprint="sha256:" + ("1" * 64),
         )
         context = SimpleNamespace(
+            lock={},
             captures={
                 "accessibility_review": SimpleNamespace(contents=b"review"),
                 "accessibility_review_signature": SimpleNamespace(
                     contents=b"signature",
                     sha256=review.signature_sha256,
                 ),
-            }
+            },
         )
         peer = Mock(base_url="http://127.0.0.1:1")
         peer.observation.return_value = SimpleNamespace(
