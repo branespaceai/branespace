@@ -22,6 +22,7 @@ gesture_labels=[]
 _tablet_observed=set()
 _focus_attempts={}
 _physical_states=set()
+_unreached=set()
 
 def run(*argv, timeout=7):
     return subprocess.run(argv, check=True, text=True, capture_output=True, timeout=timeout).stdout
@@ -144,7 +145,13 @@ def pointer_reaches(wid,point):
 
 def submit_normal_control(wid,title,label,point):
     if guest_tablet.available():
-        return submit_tablet_control(wid,title,label,point)
+        if submit_tablet_control(wid,title,label,point):return True
+        # The guest releases or cancels an unarmed physical press before this
+        # point. The normal XWayland path independently requires the named,
+        # mapped and enabled Tk widget to receive a real focused key/press.
+        if (title,label) in gesture_labels:return False
+        import active_seat
+        active_seat.ensure()
     # The window manager and Tk must agree on the real user's focused control
     # before any activating key is sent. Tab only moves the visible focus.
     if try_focus(wid):
@@ -188,7 +195,12 @@ def submit_tablet_control(wid,title,label,point):
     state=_geometry.button_state(title,label,point)
     if not state or not state[0]:return False
     if (title,label)!=('Branespace','Set up Branespace') and submit_focused_key(wid,title,label,point):return True
-    if not state[2] or state[3] is None:return False
+    physical=_geometry.pointer_state(title,label,point)
+    if label not in _unreached:
+        print('NATIVE_SEAT_POINTER',repr(label),'button',state,'target',point,'physical',physical,
+              'in-client-chain',wid in pointer_target.current(),flush=True)
+        _unreached.add(label)
+    if state[3] is None:return False
     requested=point
     observation=None
     for _ in range(3):
@@ -197,7 +209,12 @@ def submit_tablet_control(wid,title,label,point):
         if not observation:return False
         x,y,under,focused=observation
         if under and wid in pointer_target.current():break
-        if abs(x-point[0])+abs(y-point[1])>250 or (x,y)==point:return False
+        if abs(x-point[0])+abs(y-point[1])>250 or (x,y)==point:
+            if (label,'offset') not in _unreached:
+                _unreached.add((label,'offset'))
+                print('NATIVE_INPUT_POINTER_OFFSET',repr(label),'requested',requested,'observed',observation,
+                      'in-client-chain',wid in pointer_target.current(),flush=True)
+            return False
         requested=(requested[0]+point[0]-x,requested[1]+point[1]-y)
     else:return False
     if label not in _tablet_observed:

@@ -36,6 +36,8 @@ def control(method,suffix,data=None,timeout=5):
 def expose_desktop():
     import guest_tablet
     if guest_tablet.available():
+        import active_seat
+        active_seat.ensure()
         handles=control('GET','/window/handles')
         # Firefox may have opened a second top-level window for the paired Shell.
         # Minimize each window owned by this one test WebDriver session.

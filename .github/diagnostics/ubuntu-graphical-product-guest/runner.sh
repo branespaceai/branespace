@@ -62,7 +62,7 @@ find "$stage/archives" -maxdepth 1 -type f -name '*.deb' ! -name 'branespace_*' 
 (cd "$seed/ubuntu-dependencies" && find . -type f -name '*.deb' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
 cat "$seed/ubuntu-dependencies/SHA256SUMS"
 cp "$product/guest_install.sh" "$seed/"
-cp "$product"/{guest.sh,autostart.sh,browser_flow.py,browser_apis.py,native_controls.py,native_observer.py,process_observer.py,tk_geometry.py,installed_cli_probe.py,pointer_target.py,guest_tablet.py} "$seed/"
+cp "$product"/{guest.sh,autostart.sh,browser_flow.py,browser_apis.py,native_controls.py,native_observer.py,process_observer.py,tk_geometry.py,installed_cli_probe.py,pointer_target.py,guest_tablet.py,active_seat.py} "$seed/"
 cp .github/diagnostics/ubuntu-desktop-guest/user-data "$seed/"
 cp .github/diagnostics/distro-guest/{meta-data,network-config} "$seed/"
 truncate -s 10G "$stage/scratch.raw"
