@@ -3,7 +3,6 @@ from __future__ import annotations
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
@@ -34,6 +33,7 @@ from branespace.kernel.services.capabilities.registry import CapabilityRegistrat
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
+from tests.support.agents.requirement_runtime import installed_requirement_runtime
 
 PLUGIN_ID = "ai.example.agent"
 MODEL_ONLY_PROVIDER_ID = "ai.example.agent.default"
@@ -189,7 +189,18 @@ class AgentRunMemoryAwareRuntimeRequirementTests(unittest.TestCase):
         )
         self.assertEqual(loaded[1].required_capabilities, (MODEL_INFER_CAPABILITY_NAME,))
 
-        snapshot = load_runtime_snapshot(register=register)
+        manifest = activated_manifest(
+            requires=(MODEL_INFER_CAPABILITY_NAME,),
+            runtime_artifact_revision=RUNTIME_ARTIFACT_REVISION,
+            declared_runtime_artifacts=(RUNTIME_ARTIFACT.path,),
+        ).manifest
+        snapshot = self.enterContext(
+            installed_requirement_runtime(
+                manifest,
+                model_provider=MODEL_ONLY_PROVIDER_ID,
+                memory_provider=MEMORY_AWARE_PROVIDER_ID,
+            )
+        )
 
         self.assertEqual(snapshot.agent_run_model_requirements, loaded[8])
         self.assertEqual(snapshot.agent_run_memory_aware_requirements, loaded[12])
@@ -383,59 +394,6 @@ def load_contribution(
         return runtime_loading.load_runtime_contribution(
             activated,
             app_home=Path("/unused"),
-        )
-
-
-def load_runtime_snapshot(
-    *,
-    register: Callable[[RuntimeRegistrationContext], None],
-):
-    activated = activated_manifest(
-        requires=(MODEL_INFER_CAPABILITY_NAME,),
-        runtime_artifact_revision=RUNTIME_ARTIFACT_REVISION,
-        declared_runtime_artifacts=(RUNTIME_ARTIFACT.path,),
-    )
-    discovery = SimpleNamespace(
-        records=(SimpleNamespace(manifest=activated.manifest),),
-        errors=(),
-        conflicts=(),
-    )
-
-    def run_entrypoint(entrypoint, *, manifest_path, context, **kwargs):
-        register(context)
-        return object()
-
-    stage = runtime_artifact_stage()
-    with (
-        patch.object(runtime_loading, "discover_source_plugins", return_value=discovery),
-        patch.object(runtime_loading, "lifecycle_records_for_home", return_value=((), None)),
-        patch.object(runtime_loading, "activation_statuses_for_home", return_value=({}, None)),
-        patch.object(runtime_loading, "discover_activation_manifest_candidates", return_value=()),
-        patch.object(
-            runtime_loading,
-            "currently_activated_plugin_manifests",
-            return_value=(activated,),
-        ),
-        patch.object(runtime_loading, "run_runtime_entrypoint", side_effect=run_entrypoint),
-        patch.object(
-            runtime_loading,
-            "snapshot_plugin_runtime_artifact_stage",
-            return_value=stage,
-        ),
-        patch.object(
-            runtime_loading,
-            "verify_plugin_runtime_artifact_stage",
-            return_value=stage,
-        ),
-        patch.object(
-            contribution_materialization,
-            "runtime_handler_origin_error",
-            return_value=None,
-        ),
-    ):
-        return runtime_loading.load_plugin_runtime_providers(
-            home=Path("/unused"),
-            plugin_source_roots=(Path("/fixture/plugins"),),
         )
 
 

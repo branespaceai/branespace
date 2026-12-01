@@ -150,13 +150,22 @@ class PresetStorageLifetimeTests(TestCase):
 
     def test_onboarding_read_materializes_before_closing_owner(self):
         result = object()
+        observation = object()
 
-        def inspect(**kwargs):
+        def acquire(provider):
             self.close.assert_not_called()
-            self.assertIs(kwargs["selected_provider"], self.provider)
+            self.assertIs(provider, self.provider)
+            return observation
+
+        def project(**kwargs):
+            self.close.assert_called_once()
+            self.assertIs(kwargs["observation"], observation)
             return result
 
-        with patch.object(onboarding_queries, "_inspect_onboarding", side_effect=inspect):
+        with (
+            patch.object(onboarding_queries, "acquire_onboarding_observation", side_effect=acquire),
+            patch.object(onboarding_queries, "project_onboarding_observation", side_effect=project),
+        ):
             actual = onboarding_queries.inspect_onboarding(
                 home=Path("/unused"), plugin_source_roots=()
             )

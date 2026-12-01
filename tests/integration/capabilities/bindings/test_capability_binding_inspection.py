@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage import selection
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
@@ -266,7 +266,9 @@ class SelectedCapabilityBindingContract:
             self.source_root, CONTEXT_COMPOSER_PLUGIN_ID, CONTEXT_COMPOSER_PROVIDER_ID
         )
         install_enable_activate_plugin(self.home, CONTEXT_COMPOSER_PLUGIN_ID, self.source_root)
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(
+            selection.select_core_storage(self.home)
+        ).conversation_storage()
 
     def inspect_binding(self):
         return inspect_capability_bindings(
@@ -348,11 +350,12 @@ class SelectedCapabilityBindingContract:
         self.prepare_binding()
         before = self.event_head()
         with patch.object(
-            binding_queries,
+            selection,
             "select_core_storage",
             side_effect=CoreStorageUnavailable("private connection detail must not be presented"),
-        ):
+        ) as select:
             result = self.inspect_binding()
+        select.assert_called_once_with(self.home)
         self.assertFalse(result.binding_available)
         self.assertEqual(result.database_error, "Core storage unavailable")
         self.assertNotIn("private connection detail", repr(result))
@@ -373,7 +376,7 @@ class PostgreSQLSelectedCapabilityBindingTests(
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
+    selection.initialize_selected_core(app_home)
     return app_home
 
 

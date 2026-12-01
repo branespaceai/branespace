@@ -3,8 +3,6 @@ from __future__ import annotations
 import unittest
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError
-from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import (
@@ -29,6 +27,8 @@ from branespace.kernel.services.capabilities.registry import CapabilityRegistrat
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from tests.support.agents.requirement_runtime import installed_requirement_runtime
 
 PLUGIN_ID = "ai.example.agent"
 PROVIDER_ID = "ai.example.agent.default"
@@ -232,7 +232,12 @@ class AgentRunModelRequirementTests(unittest.TestCase):
         self.assertEqual(len(loaded[8]), 1)
         self.assertEqual(loaded[8][0].digest, EXPECTED_REQUIREMENT_DIGEST)
 
-        snapshot = load_runtime_snapshot(register=register)
+        manifest = activated_manifest(
+            provides=((AGENT_RUN_CAPABILITY_NAME, "high"),), requires=(MODEL_INFER_CAPABILITY_NAME,)
+        ).manifest
+        snapshot = self.enterContext(
+            installed_requirement_runtime(manifest, model_provider=PROVIDER_ID)
+        )
 
         self.assertEqual(snapshot.agent_run_model_requirements, loaded[8])
         self.assertEqual(
@@ -244,7 +249,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
             (
                 ActivatedPluginManifestDigest(
                     plugin_id=PLUGIN_ID,
-                    manifest_digest=MANIFEST_DIGEST,
+                    manifest_digest=manifest_contract_digest(manifest),
                 ),
             ),
         )
@@ -510,41 +515,6 @@ def load_contribution(
 
     with patch.object(runtime_loading, "run_runtime_entrypoint", side_effect=run_entrypoint):
         return runtime_loading.load_runtime_contribution(activated)
-
-
-def load_runtime_snapshot(
-    *,
-    register: Callable[[RuntimeRegistrationContext], None],
-):
-    activated = activated_manifest(
-        provides=((AGENT_RUN_CAPABILITY_NAME, "high"),),
-        requires=(MODEL_INFER_CAPABILITY_NAME,),
-    )
-    discovery = SimpleNamespace(
-        records=(SimpleNamespace(manifest=activated.manifest),),
-        errors=(),
-        conflicts=(),
-    )
-
-    def run_entrypoint(entrypoint, *, manifest_path, context):
-        register(context)
-
-    with (
-        patch.object(runtime_loading, "discover_source_plugins", return_value=discovery),
-        patch.object(runtime_loading, "lifecycle_records_for_home", return_value=((), None)),
-        patch.object(runtime_loading, "activation_statuses_for_home", return_value=({}, None)),
-        patch.object(runtime_loading, "discover_activation_manifest_candidates", return_value=()),
-        patch.object(
-            runtime_loading,
-            "currently_activated_plugin_manifests",
-            return_value=(activated,),
-        ),
-        patch.object(runtime_loading, "run_runtime_entrypoint", side_effect=run_entrypoint),
-    ):
-        return runtime_loading.load_plugin_runtime_providers(
-            home=Path("/unused"),
-            plugin_source_roots=(Path("/fixture/plugins"),),
-        )
 
 
 def activated_manifest(
