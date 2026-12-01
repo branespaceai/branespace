@@ -73,11 +73,15 @@ def _ui(driver: _Driver) -> AgenticUi:
 
 
 class AgenticUiTests(unittest.TestCase):
-    def test_goal_uses_one_browser_edit_and_reads_back_the_exact_draft_without_submitting(self) -> None:
+    def test_goal_uses_one_browser_edit_and_reads_back_the_exact_draft_without_submitting(
+        self,
+    ) -> None:
         driver = _Driver()
         ui, field = _ui(driver), _Element("goal")
         driver.elements[f"{ACTIVE} .agentic-field--goal textarea:not([readonly])"] = (field,)
-        ascii_goal = "Reply with exactly this identifier and nothing else: BRANE-" + "0123456789abcdef" * 2
+        ascii_goal = (
+            "Reply with exactly this identifier and nothing else: BRANE-" + "0123456789abcdef" * 2
+        )
         self.assertEqual(len(ascii_goal), 91)
         for value in (ascii_goal, "Příliš — e\u0301 — 👩‍💻"):
             with self.subTest(value_length=len(value)):
