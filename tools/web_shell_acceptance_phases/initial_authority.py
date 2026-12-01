@@ -34,6 +34,7 @@ from tools.web_shell.runtime_harness.runtime import (
 
 _HANDOFF_EXPIRY_SECONDS = 301.0
 
+
 def run(context: AcceptanceContext) -> Mapping[str, object]:
     shutdown_count = 0
     with safari_phase(context) as browser:

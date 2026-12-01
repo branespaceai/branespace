@@ -32,14 +32,19 @@ _SESSION_QUERY = re.compile(
     r"session=[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 )
 
+
 def webdriver_script(source: str) -> str:
     """Encode these fixed, semicolon-delimited probe programs as single-line W3C text."""
     return " ".join(
-        line.strip() for line in source.splitlines() if line.strip() and not line.lstrip().startswith("//")
+        line.strip()
+        for line in source.splitlines()
+        if line.strip() and not line.lstrip().startswith("//")
     )
 
 
-_STORAGE_SCRIPT = webdriver_script(Path(__file__).with_name("binding_observation.js").read_text(encoding="utf-8"))
+_STORAGE_SCRIPT = webdriver_script(
+    Path(__file__).with_name("binding_observation.js").read_text(encoding="utf-8")
+)
 
 _PREFLIGHT_SCRIPT = "".join(
     (
@@ -123,14 +128,24 @@ class StorageObservation:
 
     def ancillary_storage_empty(self) -> bool:
         return (
-            self.local_count == self.session_count == self.cache_count == self.service_worker_count == 0
+            self.local_count
+            == self.session_count
+            == self.cache_count
+            == self.service_worker_count
+            == 0
             and self.cookie_empty
         )
 
     def require_no_binding_stores(self, *, unavailable_fixture: bool) -> None:
         expected = (1, 1, 3, 0) if unavailable_fixture else (0, 0, None, -1)
         if (
-            (self.database_count, self.named_database_count, self.named_database_version, self.store_count) != expected
+            (
+                self.database_count,
+                self.named_database_count,
+                self.named_database_version,
+                self.store_count,
+            )
+            != expected
             or self.stores_exact
             or (self.active_count, self.pending_count, self.hold_count) != (-1, -1, -1)
             or self.record_exact
@@ -153,9 +168,7 @@ class StorageObservation:
             and self.ancillary_storage_empty()
         )
         record = (
-            self.record_exact
-            and self.key_valid
-            and _valid_digest(self.binding_digest)
+            self.record_exact and self.key_valid and _valid_digest(self.binding_digest)
             if record_required
             else not self.record_exact and not self.key_valid and self.binding_digest is None
         )

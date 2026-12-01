@@ -92,15 +92,19 @@ def _proof_negatives(context: AcceptanceContext, browser: BrowserPhase) -> None:
         _open_paired(browser, launch)
         browser.require_storage_postcondition(record_required=True)
         wrong_origin = request(
-            launch.origin, "POST", "/api/v2/shell/browser-bindings/registration-challenges",
-            body=b"{}", headers={"Origin": "http://127.0.0.1:1", "Content-Type": "application/json"},
+            launch.origin,
+            "POST",
+            "/api/v2/shell/browser-bindings/registration-challenges",
+            body=b"{}",
+            headers={"Origin": "http://127.0.0.1:1", "Content-Type": "application/json"},
         )
         _require_wrong_origin(wrong_origin)
         refusal_script = (
             Path(__file__).parents[1] / "web_shell/runtime_harness/binding_refusal.js"
         ).read_text(encoding="utf-8")
         refused = browser.driver.execute_async_script(
-            webdriver_script(refusal_script), timeout_seconds=BROWSER_COMMAND_SECONDS,
+            webdriver_script(refusal_script),
+            timeout_seconds=BROWSER_COMMAND_SECONDS,
         )
         if refused is not True:
             raise WebShellAcceptanceError("installed browser-binding proof refusal failed")
@@ -109,10 +113,18 @@ def _proof_negatives(context: AcceptanceContext, browser: BrowserPhase) -> None:
 def _require_wrong_origin(response: HttpObservation) -> None:
     response.require_no_store()
     body = response.json_object()
-    if response.status != 403 or body.get("retryable") is not False or body != {
-        "schema": "shell.browser_binding.error.v2", "version": 2, "code": "origin_mismatch",
-        "message": "The trusted Shell origin is required.", "retryable": False,
-    }:
+    if (
+        response.status != 403
+        or body.get("retryable") is not False
+        or body
+        != {
+            "schema": "shell.browser_binding.error.v2",
+            "version": 2,
+            "code": "origin_mismatch",
+            "message": "The trusted Shell origin is required.",
+            "retryable": False,
+        }
+    ):
         raise WebShellAcceptanceError("installed browser-binding origin refusal was invalid")
 
 
@@ -144,7 +156,9 @@ def _same_home_restart(context: AcceptanceContext, browser: BrowserPhase) -> Non
         workspace.require_quiescent()
         with workspace.launch() as second:
             if second.launch.origin != origin:
-                raise WebShellAcceptanceError("installed Shell changed its stable origin on restart")
+                raise WebShellAcceptanceError(
+                    "installed Shell changed its stable origin on restart"
+                )
             browser.driver.navigate(second.launch.plain_url(path="/developer"))
             _require_renewed(browser, second.launch, before.binding_digest)
             cleanup.close()

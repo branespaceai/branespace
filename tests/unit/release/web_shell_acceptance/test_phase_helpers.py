@@ -33,8 +33,10 @@ class StorageObservationTests(unittest.TestCase):
         phase.clear_origin_storage()
         refusal = Path(browser.__file__).with_name("binding_refusal.js").read_text(encoding="utf-8")
         for script in (
-            browser._STORAGE_SCRIPT, browser._CLEAR_STORAGE_SCRIPT,
-            binding_requests._REQUESTS_SCRIPT, browser.webdriver_script(refusal),
+            browser._STORAGE_SCRIPT,
+            browser._CLEAR_STORAGE_SCRIPT,
+            binding_requests._REQUESTS_SCRIPT,
+            browser.webdriver_script(refusal),
         ):
             self.assertEqual(_validate_bounded_text(script, label="script"), script)
         self.assertTrue(phase.evidence()["origin_storage_postcondition_empty"])
@@ -64,12 +66,18 @@ class StorageObservationTests(unittest.TestCase):
             observed.require_only_allowed_binding(record_required=True)
 
         phase = browser.BrowserPhase(
-            driver=Mock(), session_id_sha256=_DIGEST, reduced_motion=False, _preflight_empty=True,
+            driver=Mock(),
+            session_id_sha256=_DIGEST,
+            reduced_motion=False,
+            _preflight_empty=True,
         )
         for malformed in (
-            observed, replace(_storage(True), record_exact=False), replace(_storage(True), key_valid=False),
+            observed,
+            replace(_storage(True), record_exact=False),
+            replace(_storage(True), key_valid=False),
             replace(_storage(False), named_database_version=3, store_count=0),
-            replace(_storage(False), store_count=4), replace(_storage(False), pending_count=1),
+            replace(_storage(False), store_count=4),
+            replace(_storage(False), pending_count=1),
         ):
             phase._postcondition_empty = True
             with (
@@ -89,9 +97,15 @@ class StorageObservationTests(unittest.TestCase):
             observed.require_only_allowed_binding(record_required=True)
 
         for change in (
-            {"active_count": 1}, {"record_exact": True}, {"key_valid": True},
-            {"binding_digest": _DIGEST}, {"pending_count": 1}, {"hold_count": 1},
-            {"database_count": 2}, {"stores_exact": False}, {"named_database_version": 1},
+            {"active_count": 1},
+            {"record_exact": True},
+            {"key_valid": True},
+            {"binding_digest": _DIGEST},
+            {"pending_count": 1},
+            {"hold_count": 1},
+            {"database_count": 2},
+            {"stores_exact": False},
+            {"named_database_version": 1},
         ):
             with self.subTest(field=next(iter(change))), self.assertRaises(WebShellAcceptanceError):
                 replace(observed, **change).require_only_allowed_binding(record_required=False)
@@ -103,8 +117,13 @@ class StorageObservationTests(unittest.TestCase):
             reduced_motion=False,
         )
         unavailable = replace(
-            _storage(False), named_database_version=3, store_count=0, stores_exact=False,
-            active_count=-1, pending_count=-1, hold_count=-1,
+            _storage(False),
+            named_database_version=3,
+            store_count=0,
+            stores_exact=False,
+            active_count=-1,
+            pending_count=-1,
+            hold_count=-1,
         )
         with patch.object(browser.BrowserPhase, "storage", return_value=unavailable):
             phase.require_storage_genuinely_unavailable()
@@ -112,7 +131,9 @@ class StorageObservationTests(unittest.TestCase):
             with (
                 self.subTest(store_count=store_count),
                 patch.object(
-                    browser.BrowserPhase, "storage", return_value=replace(unavailable, store_count=store_count),
+                    browser.BrowserPhase,
+                    "storage",
+                    return_value=replace(unavailable, store_count=store_count),
                 ),
                 self.assertRaises(WebShellAcceptanceError),
             ):
@@ -605,10 +626,22 @@ class _CleanupDriver:
         del timeout_seconds, arguments
         if script == browser._STORAGE_SCRIPT:
             return {
-                "databaseCount": 0, "namedDatabaseCount": 0, "namedDatabaseVersion": None, "storeCount": -1,
-                "storesExact": False, "activeCount": -1, "pendingCount": -1, "holdCount": -1,
-                "recordExact": False, "keyValid": False, "bindingDigest": None, "localCount": 0,
-                "sessionCount": 0, "cookieEmpty": True, "cacheCount": 0, "serviceWorkerCount": 0,
+                "databaseCount": 0,
+                "namedDatabaseCount": 0,
+                "namedDatabaseVersion": None,
+                "storeCount": -1,
+                "storesExact": False,
+                "activeCount": -1,
+                "pendingCount": -1,
+                "holdCount": -1,
+                "recordExact": False,
+                "keyValid": False,
+                "bindingDigest": None,
+                "localCount": 0,
+                "sessionCount": 0,
+                "cookieEmpty": True,
+                "cacheCount": 0,
+                "serviceWorkerCount": 0,
             }
         if script == browser._CLEAR_STORAGE_SCRIPT:
             return True

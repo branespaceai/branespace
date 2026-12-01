@@ -82,12 +82,20 @@ class InitialAuthorityRowTests(unittest.TestCase):
     def test_bootstrap_order_rejects_reordered_or_replayed_requests(self) -> None:
         browser = _FakeBrowser()
         expected = [
-            "handoff", "presenter", "registration-challenges", "registrations", "renewal-challenges", "renewals",
+            "handoff",
+            "presenter",
+            "registration-challenges",
+            "registrations",
+            "renewal-challenges",
+            "renewals",
         ]
         browser.driver.execute_script.return_value = expected
         initial_authority._require_bootstrap_order(browser)
         for observed in (
-            expected[:-1], ["presenter", "handoff", *expected[2:]], [*expected, "renewals"], [*expected, "unexpected"],
+            expected[:-1],
+            ["presenter", "handoff", *expected[2:]],
+            [*expected, "renewals"],
+            [*expected, "unexpected"],
         ):
             browser.driver.execute_script.return_value = observed
             with (
@@ -204,7 +212,9 @@ class ReattachmentRowTests(unittest.TestCase):
 
     def test_renewal_refuses_a_replaced_or_unobserved_binding(self) -> None:
         browser = _FakeBrowser()
-        browser.require_storage_postcondition = Mock(return_value=SimpleNamespace(binding_digest=_DIGEST))
+        browser.require_storage_postcondition = Mock(
+            return_value=SimpleNamespace(binding_digest=_DIGEST)
+        )
         launch = _FakeProduct().launch
         with (
             patch.object(reattachment, "require_authority_state"),
@@ -213,16 +223,28 @@ class ReattachmentRowTests(unittest.TestCase):
         ):
             reattachment._require_renewed(browser, launch, _DIGEST)
             for before in (None, "sha256:" + "b" * 64):
-                with self.subTest(before=before is None), self.assertRaisesRegex(WebShellAcceptanceError, "changed"):
+                with (
+                    self.subTest(before=before is None),
+                    self.assertRaisesRegex(WebShellAcceptanceError, "changed"),
+                ):
                     reattachment._require_renewed(browser, launch, before)
             requests.assert_called_with(browser, ("renewal-challenges", "renewals"))
 
     def test_wrong_origin_rejection_requires_exact_credential_free_error(self) -> None:
-        body = {"schema": "shell.browser_binding.error.v2", "version": 2, "code": "origin_mismatch",
-                "message": "The trusted Shell origin is required.", "retryable": False}
+        body = {
+            "schema": "shell.browser_binding.error.v2",
+            "version": 2,
+            "code": "origin_mismatch",
+            "message": "The trusted Shell origin is required.",
+            "retryable": False,
+        }
         headers = (("Cache-Control", "no-store"),)
         reattachment._require_wrong_origin(HttpObservation(403, headers, json.dumps(body).encode()))
-        for extra in ({"message": "private-response-value"}, {"authority_token": "fixture"}, {"retryable": 0}):
+        for extra in (
+            {"message": "private-response-value"},
+            {"authority_token": "fixture"},
+            {"retryable": 0},
+        ):
             with self.subTest(extra=next(iter(extra))), self.assertRaises(WebShellAcceptanceError):
                 reattachment._require_wrong_origin(
                     HttpObservation(403, headers, json.dumps({**body, **extra}).encode())
@@ -233,8 +255,11 @@ class ReattachmentRowTests(unittest.TestCase):
         browser.require_storage_postcondition = Mock()
         browser.driver.execute_async_script.return_value = {"passed": True}
         with (
-            patch.object(reattachment, "installed_web_shell", return_value=nullcontext(_FakeProduct())),
-            patch.object(reattachment, "_open_paired"), patch.object(reattachment, "request"),
+            patch.object(
+                reattachment, "installed_web_shell", return_value=nullcontext(_FakeProduct())
+            ),
+            patch.object(reattachment, "_open_paired"),
+            patch.object(reattachment, "request"),
             patch.object(reattachment, "_require_wrong_origin"),
             self.assertRaisesRegex(WebShellAcceptanceError, "proof refusal failed"),
         ):

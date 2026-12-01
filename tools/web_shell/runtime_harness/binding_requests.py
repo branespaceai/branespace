@@ -8,8 +8,12 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcc
 from tools.web_shell.runtime_harness.browser import BrowserPhase, webdriver_script
 
 PAIRING_REQUESTS = (
-    "handoff", "presenter", "registration-challenges", "registrations",
-    "renewal-challenges", "renewals",
+    "handoff",
+    "presenter",
+    "registration-challenges",
+    "registrations",
+    "renewal-challenges",
+    "renewals",
 )
 RENEWAL_REQUESTS = ("renewal-challenges", "renewals")
 
