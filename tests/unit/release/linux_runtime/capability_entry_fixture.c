@@ -47,4 +47,3 @@ long fixture_syscall(long number, ...) {
         if (caps[i].permitted || caps[i].inheritable || caps[i].effective) return -1;
     return setenv("TEST_CAPSET_OBSERVED", "1", 1);
 }
-
