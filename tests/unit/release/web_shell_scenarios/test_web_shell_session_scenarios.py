@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 import unittest
+import zlib
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -252,6 +253,15 @@ class HistoryAttachmentScenarioTests(unittest.TestCase):
                 self.assertTrue(image.is_file())
                 self.assertTrue(unsupported.is_file())
                 value = drift_image.read_bytes()
+                # Reject an already-unreadable image masquerading as a stored digest failure.
+                self.assertNotEqual(value, image.read_bytes())
+                self.assertTrue(value.startswith(b"\x89PNG\r\n\x1a\n"))
+                index = value.index(b"IDAT")
+                length = int.from_bytes(value[index - 4 : index], "big")
+                chunk = value[index : index + 4 + length]
+                checksum = value[index + len(chunk) : index + len(chunk) + 4]
+                self.assertEqual(zlib.crc32(chunk), int.from_bytes(checksum, "big"))
+                self.assertEqual(zlib.decompress(chunk[4:]), b"\x00\xff\xff")
                 object_id = hashlib.sha256(value).hexdigest()
                 target = home / "objects" / "sha256" / object_id[:2] / object_id
                 target.parent.mkdir(parents=True)
