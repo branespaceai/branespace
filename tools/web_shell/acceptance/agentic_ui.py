@@ -513,15 +513,15 @@ class AgenticUi:
             raise WebShellAcceptanceError("Agentic attachment expectation was invalid")
         expected = f"{display_name} · {media_type} · {_human_file_size(content_size_bytes)}"
         exact_metadata = any(
-            self.driver.element_attribute(element, "title") == expected
-            for element in self.driver.find_css_all(f"{_ACTIVE} .agentic-attachment-item")
+            self.driver.element_attribute(item, "data-ui-tooltip") == expected
+            for item in self.driver.find_css_all(f"{_ACTIVE} .agentic-attachment-item")
         )
-        exclusion = self._optional(f"{_ACTIVE} .agentic-attachment-remove")
-        return (
-            exact_metadata
-            and exclusion is not None
-            and "before sending" in (self.driver.element_attribute(exclusion, "title") or "")
-            and "remains stored" in (self.driver.element_attribute(exclusion, "title") or "")
+        remove_label = f"Remove {display_name} before sending"
+        remove_disclosure = f"{remove_label}. The imported file remains stored in Branespace."
+        return exact_metadata and any(
+            self.driver.element_attribute(button, "aria-label") == remove_label
+            and self.driver.element_attribute(button, "data-ui-tooltip") == remove_disclosure
+            for button in self.driver.find_css_all(f"{_ACTIVE} .agentic-attachment-remove")
         )
 
     def navigate_away_and_back(self) -> None:

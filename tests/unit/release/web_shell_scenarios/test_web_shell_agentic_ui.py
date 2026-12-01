@@ -531,8 +531,9 @@ class AgenticUiTests(unittest.TestCase):
             ),
             item: "current.png 68 bytes",
         }
-        driver.attributes[(item, "title")] = "current.png · image/png · 68 bytes"
-        driver.attributes[(exclusion, "title")] = (
+        driver.attributes[(item, "data-ui-tooltip")] = "current.png · image/png · 68 bytes"
+        driver.attributes[(exclusion, "aria-label")] = "Remove current.png before sending"
+        driver.attributes[(exclusion, "data-ui-tooltip")] = (
             "Remove current.png before sending. The imported file remains stored in Branespace."
         )
         ui = _ui(driver)
@@ -551,14 +552,26 @@ class AgenticUiTests(unittest.TestCase):
             "Leaf model is active", "Leaf model is missing"
         )
         self.assertFalse(ui.history_revoke_separation_visible())
-        self.assertTrue(
-            ui.attachment_contract_visible(
-                display_name="current.png",
-                media_type="image/png",
-                content_size_bytes=68,
-                destination="the local Ollama provider",
-            )
-        )
+        expected = {
+            "display_name": "current.png",
+            "media_type": "image/png",
+            "content_size_bytes": 68,
+            "destination": "the local Ollama provider",
+        }
+        self.assertTrue(ui.attachment_contract_visible(**expected))
+        for control, attribute in (
+            (item, "data-ui-tooltip"),
+            (exclusion, "data-ui-tooltip"),
+            (exclusion, "aria-label"),
+        ):
+            with self.subTest(control=control, attribute=attribute):
+                original = driver.attributes[(control, attribute)]
+                driver.attributes[(control, "title")] = original
+                driver.attributes[(control, attribute)] = original.replace(
+                    "current.png", "other.png"
+                )
+                self.assertFalse(ui.attachment_contract_visible(**expected))
+                driver.attributes[(control, attribute)] = original
 
 
 if __name__ == "__main__":
