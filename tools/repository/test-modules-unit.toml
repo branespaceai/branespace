@@ -327,6 +327,7 @@
 "tests.unit.release.web_shell_acceptance.test_accessibility_probe_spatial" = "unit"
 "tests.unit.release.web_shell_acceptance.test_accessibility_review" = "unit"
 "tests.unit.release.web_shell_acceptance.test_authority_rows" = "unit"
+"tests.unit.release.web_shell_acceptance.test_installed_binding_receipt" = "unit"
 "tests.unit.release.web_shell_acceptance.test_onboarding_system_rows" = "unit"
 "tests.unit.release.web_shell_acceptance.test_phase_helpers" = "unit"
 "tests.unit.release.web_shell_browser.test_firefox" = "unit"
