@@ -18,7 +18,7 @@ from native_controls import wait_control,dismiss_main,window
 import native_observer,native_controls,installed_cli_probe
 import process_observer
 home=pathlib.Path.home()
-assert os.getuid()>0 and os.environ.get("XDG_SESSION_TYPE")=="x11"
+assert os.getuid()>0 and os.environ.get("XDG_SESSION_TYPE") in {"x11", "wayland"}
 session=None
 owned=[]
 base='http://127.0.0.1:4448'
@@ -33,6 +33,10 @@ def request(method,path,obj=None,timeout=5):
         raise RuntimeError(("WebDriver",error.code,code)) from None
 def control(method,suffix,data=None,timeout=5):
     return request(method,'/session/'+session+suffix,data,timeout)
+def expose_desktop():
+    import guest_tablet
+    if guest_tablet.available():
+        control('POST','/window/minimize',{},timeout=7)
 def evaluate(script,*args):
     return control('POST','/execute/sync',{'script':script,'args':list(args)})
 def open_process(argv):
@@ -163,6 +167,7 @@ try:
     assert caps['moz:headless'] is False
     print("PRODUCT_ACTUAL_BROWSER",json.dumps({k:caps.get(k) for k in ('browserVersion','moz:geckodriverVersion','moz:headless')}),flush=True)
     routes={'setup':'desktop icon and Tk','stop':'Tk confirmation','reopen':'desktop icon and Tk'}
+    expose_desktop()
     launch()
     try:
         wait_control('Branespace','Welcome to Branespace',timeout=58)
@@ -195,12 +200,15 @@ try:
         owned.append(installed_cli_probe.invoke_open(routes['setup']))
         confirm_active('same configured home after intentional recovery',False)
     native_observer.snapshot('first_pair_established')
-    public_origin=evaluate("return location.origin")
+    # Read-only WebDriver requests can race the real page/desktop transition.
+    # Bound retries to observing the local page, after the completed action.
+    public_origin=wait_for(lambda:evaluate("return /^https?:$/.test(location.protocol) && ['127.0.0.1','localhost','[::1]'].includes(location.hostname) ? location.origin : ''"),'paired local origin readback',32)
     assert public_origin.startswith(("http://127.0.0.1:","http://localhost:","http://[::1]:"))
     first=public_binding()
     db_path=test_home/'data/branespace.sqlite3'
     volume_identity=(db_path.stat().st_dev,db_path.stat().st_ino)
     print("BROWSER_BINDING_BEFORE_REOPEN count=%d registered_events=%d identity=%s"%first,flush=True)
+    expose_desktop()
     n_before=native_controls.gestures
     try:
         wait_control('Branespace','Stop Branespace',press=True,timeout=32)
@@ -232,6 +240,7 @@ try:
         if belongs:control("DELETE","/window")
     wait_for(installed_cli_probe.prepared_and_settled,'original foreground exited and packaged status prepared',105)
     native_observer.snapshot('stopped_first_shell')
+    expose_desktop()
     n_before=native_controls.gestures
     try:
         wait_control('Branespace','Open Branespace',timeout=35)

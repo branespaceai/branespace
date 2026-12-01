@@ -1,14 +1,25 @@
 """Drive literal visible Tk controls on the ordinary user's real X11 desktop."""
 import csv, io, os, pathlib, re, subprocess, tempfile, time
 import pointer_target
+import guest_tablet
+# Tk uses X11, including through the real GNOME Wayland session's XWayland
+# server. Select that display only for this process's inspection of Tk windows.
+_old_backend = os.environ.get("GDK_BACKEND")
+os.environ["GDK_BACKEND"] = "x11"
 import gi
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
 from gi.repository import Gdk, GdkX11
+_display = Gdk.Display.get_default()
+if _old_backend is None:
+    os.environ.pop("GDK_BACKEND")
+else:
+    os.environ["GDK_BACKEND"] = _old_backend
 from tk_geometry import InstalledGeometry
 _geometry=InstalledGeometry()
 gestures=0
 gesture_labels=[]
+_tablet_observed=set()
 
 def run(*argv, timeout=7):
     return subprocess.run(argv, check=True, text=True, capture_output=True, timeout=timeout).stdout
@@ -44,8 +55,9 @@ def window(title):
     return matches[0] if len(matches)==1 else None
 
 def words(wid):
-    display=Gdk.Display.get_default()
-    win=GdkX11.X11Window.foreign_new_for_display(display,wid)
+    if not isinstance(_display, GdkX11.X11Display):
+        raise RuntimeError("The X11 display carrying the installed Tk window is unavailable")
+    win=GdkX11.X11Window.foreign_new_for_display(_display,wid)
     width,height=win.get_width(),win.get_height()
     if width<40 or height<35:return []
     pic=Gdk.pixbuf_get_from_window(win,0,0,width,height)
@@ -129,6 +141,8 @@ def pointer_reaches(wid,point):
     return wid in pointer_target.current()
 
 def submit_normal_control(wid,title,label,point):
+    if guest_tablet.available():
+        return submit_tablet_control(wid,title,label,point)
     # The window manager and Tk must agree on the real user's focused control
     # before any activating key is sent. Tab only moves the visible focus.
     if try_focus(wid):
@@ -166,6 +180,55 @@ def submit_normal_control(wid,title,label,point):
     if not armed:return False
     print('PHYSICAL_XTEST_TK_PRESSED_RELEASE',repr(label),flush=True)
     return True
+
+def submit_tablet_control(wid,title,label,point):
+    if not guest_tablet.available() or (title,label) not in guest_tablet.LABELS:return False
+    state=_geometry.button_state(title,label,point)
+    if not state or not state[0] or not state[2] or state[3] is None:return False
+    requested=point
+    observation=None
+    for _ in range(3):
+        guest_tablet.send(title,label,"move",requested)
+        observation=_geometry.pointer_state(title,label,point)
+        if not observation:return False
+        x,y,under,focused=observation
+        if under and wid in pointer_target.current():break
+        if abs(x-point[0])+abs(y-point[1])>250 or (x,y)==point:return False
+        requested=(requested[0]+point[0]-x,requested[1]+point[1]-y)
+    else:return False
+    if label not in _tablet_observed:
+        _tablet_observed.add(label)
+        print('NATIVE_HID_TARGET',repr(label),'tk-target',point,'physical',observation[:2],
+              'object-under-pointer',observation[2],'window-focused',observation[3],flush=True)
+    state=_geometry.button_state(title,label,point)
+    if not state or not state[0] or not state[2]:return False
+    if (title,label)==('Branespace','Open Branespace') and observation[3]:
+        for _ in range(12):
+            state=_geometry.button_state(title,label,point)
+            physical=_geometry.pointer_state(title,label,point)
+            if not state or not state[0] or not physical or not physical[3]:break
+            if state[1]:
+                final=_geometry.button_state(title,label,point)
+                if not final or not (final[0] and final[1]):break
+                mark_gesture(title,label)
+                guest_tablet.send(title,label,'activate',requested)
+                print('VIRTUAL_USB_TK_FOCUSED_SPACE',repr(label),flush=True)
+                return True
+            guest_tablet.send(title,label,'tab',requested)
+            time.sleep(.1)
+    guest_tablet.send(title,label,"down",requested)
+    armed=False
+    try:
+        until=time.monotonic()+1.5
+        while time.monotonic()<until:
+            state=_geometry.button_state(title,label,point)
+            if state and state[0] and state[2] and state[3] and wid in pointer_target.current():
+                armed=True;mark_gesture(title,label);break
+            time.sleep(.04)
+    finally:
+        guest_tablet.send(title,label,"up" if armed else "cancel",requested)
+    if armed:print('VIRTUAL_USB_TK_PRESSED_RELEASE',repr(label),flush=True)
+    return armed
 
 def mark_gesture(title,label):
     global gestures

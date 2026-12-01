@@ -2,28 +2,33 @@ name: Exercise the signed Ubuntu package in GNOME (R&D)
 on:
   push:
     branches:
-      - codex/rd-centos-stream-guest-20261130
+      - codex/rd-ubuntu-resolute-package-20261201
     paths:
-      - .github/diagnostics/ubuntu-graphical-guest-retry.request
+      - .github/diagnostics/ubuntu-graphical-product-guest/selected-feed.json
 permissions:
   contents: read
   actions: read
 jobs:
   whole-desktop:
     runs-on: ubuntu-24.04
-    timeout-minutes: 17
+    timeout-minutes: 21
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          sparse-checkout: |
+            .github/diagnostics/ubuntu-graphical-product-guest
+            .github/diagnostics/ubuntu-installed-package
+            .github/diagnostics/ubuntu-desktop-guest
+            .github/diagnostics/distro-guest
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         with:
           python-version: "3.14.8"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: "46495275305"
-          artifact-ids: "15414965385"
+          run-id: "46548782141"
+          artifact-ids: "15440781557"
           digest-mismatch: error
           path: ${{ runner.temp }}/graphical-apt
       - name: Install signed Ubuntu virtualization and image-inspection tools
@@ -32,9 +37,9 @@ jobs:
           sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
       - name: Install and open the real desktop, choose storage, pair, stop and reopen
         env:
-          EXPECTED_GUI_FEED_SHA: 9f41d4158d787905395088727bc80f50b4f4d3775d842bf9e8984b5486416120
+          EXPECTED_GUI_FEED_SHA: 2960487528e091b0b7391b777b449a0b7b3a2c72b6a590208c2ff6aaa9a4e014
         run: |
           set -euo pipefail
-          feed=$(find "$RUNNER_TEMP/graphical-apt" -type f -name ubuntu-noble-graphical-feed.tgz)
+          feed=$(find "$RUNNER_TEMP/graphical-apt" -type f -name feed.tar.gz)
           test -f "$feed"
           bash .github/diagnostics/ubuntu-graphical-product-guest/runner.sh "$feed" "$EXPECTED_GUI_FEED_SHA"

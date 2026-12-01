@@ -45,6 +45,23 @@ class InstalledGeometry:
             except (TclError,ValueError,OSError):continue
         return sorted(set(out))
 
+    def pointer_state(self,title,label,point):
+        match=self.matches.get((title,label,point))
+        if not match:return None
+        interp,button=match
+        def read(*query):return self.root.tk.call('send',interp,self.root.tk.call('list',*query))
+        try:
+            if not self.owner(int(read('pid'))) or not int(read('winfo','viewable',button)):return None
+            window=str(read('winfo','toplevel',button))
+            if str(read('wm','title',window))!=title or str(read(button,'cget','-text')).strip().rstrip('…')!=label:return None
+            current=str(read('focus','-displayof',button))
+            raw=read('winfo','pointerxy',button)
+            x,y=map(int,self.root.tk.splitlist(raw))
+            under=str(read('winfo','containing','-displayof',button,x,y))==button
+            focused=bool(current and str(read('winfo','toplevel',current))==window)
+            return x,y,under,focused
+        except (TclError,ValueError,OSError):return None
+
     def button_state(self,title,label,point):
         pair=self.matches.get((title,label,point))
         if pair is None:return None
