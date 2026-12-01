@@ -27,6 +27,7 @@ from tools.web_shell.runtime_harness.browser import BrowserPhase, safari_phase
 from tools.web_shell.runtime_harness.runtime import installed_web_shell_workspace
 from tools.web_shell.spatial_probe.conversation_permissions import authorize_conversation_relevance
 from tools.web_shell.spatial_probe.spatial_semantics_probe import SpatialSemanticsProbe
+from tools.web_shell_browser_support.web_shell_browser import SafariWebDriver
 
 _SPATIAL_PLUGIN_ID = "ai.branespace.relevance.local_vector"
 _SCENARIO_NAMES = (
@@ -146,12 +147,29 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
     )
 
 
+def _prepare_desktop_reader_window(driver: SafariWebDriver) -> None:
+    def viewport_width() -> int:
+        width = driver.execute_script("return window.innerWidth;")
+        if type(width) is not int or width <= 0:
+            raise WebShellAcceptanceError("Safari did not report a valid viewport width")
+        return width
+
+    # The desktop Related reader first appears at 1040 CSS pixels.
+    if viewport_width() < 1040:
+        driver.set_window_size(width=1440, height=900)
+        if viewport_width() < 1040:
+            raise WebShellAcceptanceError(
+                "Spatial desktop reader requires a 1040 CSS pixel viewport"
+            )
+
+
 def _exercise_current_spatial_product(
     browser: BrowserPhase,
     peer: ScriptedOllama,
     *,
     first_stable_ordinary: bool = False,
 ) -> dict[str, object]:
+    _prepare_desktop_reader_window(browser.driver)
     ui = AgenticUi(browser)
     ui.wait_ready()
     ui.wait_session()

@@ -163,6 +163,9 @@ class SafariWebDriver:
     def current_url(self) -> str:
         return self.client.current_url()
 
+    def set_window_size(self, *, width: int, height: int) -> None:
+        self.client.set_window_size(width=width, height=height)
+
     def refresh(self) -> None:
         self.client.refresh()
 

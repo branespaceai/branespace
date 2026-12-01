@@ -104,6 +104,28 @@ def _review() -> ValidatedAccessibilityReview:
 
 
 class SpatialBrowserScriptTests(unittest.TestCase):
+    def test_desktop_reader_checks_the_real_viewport_before_model_work(self) -> None:
+        for widths, resize, accepted in (
+            ([1440], False, True),
+            ([1040], False, True),
+            ([800, 1280], True, True),
+            ([800, 1024], True, False),
+            ([True], False, False),
+        ):
+            with self.subTest(widths=widths):
+                driver = Mock()
+                driver.execute_script.side_effect = widths
+                if accepted:
+                    phase._prepare_desktop_reader_window(driver)
+                else:
+                    with self.assertRaises(WebShellAcceptanceError):
+                        phase._prepare_desktop_reader_window(driver)
+                if resize:
+                    driver.set_window_size.assert_called_once_with(width=1440, height=900)
+                else:
+                    driver.set_window_size.assert_not_called()
+                self.assertEqual(driver.execute_script.call_count, len(widths))
+
     def test_every_embedded_script_parses_as_a_function_body(self) -> None:
         node = shutil.which("node")
         if node is None:

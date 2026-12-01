@@ -317,6 +317,24 @@ class WebDriverClient:
             raise WebShellBrowserError("WebDriver current URL response is malformed") from None
         return safe_url
 
+    def set_window_size(self, *, width: int, height: int) -> None:
+        session_id = self._require_session()
+        if any(type(size) is not int or not 1 <= size < 2**31 for size in (width, height)):
+            raise WebShellBrowserError("WebDriver window size is invalid")
+        rectangle = self._request(
+            "window size",
+            method="POST",
+            path=f"/session/{session_id}/window/rect",
+            payload={"width": width, "height": height},
+            poison_on_failure=True,
+        )
+        if not isinstance(rectangle, dict) or not all(
+            type(rectangle.get(key)) in (int, float) and lower <= rectangle[key] < 2**31
+            for key, lower in (("x", -(2**31)), ("y", -(2**31)), ("width", 1), ("height", 1))
+        ):
+            self._poisoned = True
+            raise WebShellBrowserError("WebDriver returned a malformed window rectangle")
+
     def refresh(self) -> None:
         session_id = self._require_session()
         result = self._request(

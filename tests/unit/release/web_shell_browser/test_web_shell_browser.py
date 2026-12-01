@@ -225,6 +225,25 @@ class SafariRuntimeCoordinateTests(unittest.TestCase):
 
 
 class WebDriverProtocolTests(unittest.TestCase):
+    def test_window_size_uses_the_session_rectangle_and_validates_geometry(self) -> None:
+        client = browser.WebDriverClient(port=4444, expected_safari_version="27.0.1")
+        client._session_id = "session-1"
+        with patch.object(protocol, "_run_http_exchange") as exchange:
+            for value in (True, -1, 0, 2**31):
+                with self.subTest(value=value), self.assertRaises(browser.WebShellBrowserError):
+                    client.set_window_size(width=value, height=900)
+            exchange.assert_not_called()
+            exchange.return_value = _exchange({"x": -2, "y": 0, "width": 1200, "height": 800})
+            client.set_window_size(width=1440, height=900)
+            self.assertEqual(exchange.call_args.kwargs["method"], "POST")
+            self.assertEqual(exchange.call_args.kwargs["path"], "/session/session-1/window/rect")
+            self.assertEqual(
+                json.loads(exchange.call_args.kwargs["body"]), {"width": 1440, "height": 900}
+            )
+            exchange.return_value = _exchange({"x": 0, "y": 0, "width": True, "height": 900})
+            with self.assertRaisesRegex(browser.WebShellBrowserError, "rectangle"):
+                client.set_window_size(width=1440, height=900)
+
     def test_session_navigation_query_click_script_and_delete_are_exact(self) -> None:
         responses = iter(
             (
