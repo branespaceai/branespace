@@ -93,7 +93,8 @@ class ProductLaunchLocationTests(unittest.TestCase):
 
 class ControlledRegistryTests(unittest.TestCase):
     def test_explicit_discovery_and_catalog_are_exact_and_counted(self) -> None:
-        fixture = ControlledRegistry()
+        plugin = "ai.branespace.example"
+        fixture = ControlledRegistry(detail_plugin_id=plugin)
         with fixture:
             self.assertEqual(fixture.counts().discovery, 0)
             discovery = _get_json(fixture.origin + "/.well-known/branespace-registry.json")
@@ -108,7 +109,19 @@ class ControlledRegistryTests(unittest.TestCase):
             serialized = json.dumps(catalog, sort_keys=True)
             self.assertIn("https://github.com/branespaceai/branespace", serialized)
             self.assertNotIn("ivansivak", serialized)
-            fixture.require_counts(discovery=1, catalog=1)
+            fixture.require_counts(discovery=1, catalog=1, plugin_detail=0)
+            for count, query in enumerate(
+                (
+                    f"q={plugin}&page=2&pageSize=50",
+                    f"q={plugin}&pageSize=12",
+                    "q=other&pageSize=50",
+                ),
+                start=2,
+            ):
+                _get_json(fixture.origin + "/api/registry/v1/plugins?" + query)
+                fixture.require_counts(discovery=1, catalog=count, plugin_detail=0)
+            _get_json(fixture.origin + f"/api/registry/v1/plugins?q={plugin}&page=1&pageSize=50")
+            fixture.require_counts(discovery=1, catalog=5, plugin_detail=1)
 
         self.assertFalse(fixture._thread.is_alive())
 
@@ -567,7 +580,9 @@ class PhaseOrchestrationTests(unittest.TestCase):
             workspace.require_quiescent.assert_called_once_with()
 
     def test_system_relaunches_one_home_and_emits_closed_counts(self) -> None:
-        registry = _RegistryContext(RegistryCounts(discovery=3, catalog=1, unexpected=0))
+        registry = _RegistryContext(
+            RegistryCounts(discovery=4, catalog=2, unexpected=0, plugin_detail=1)
+        )
         workspace = _WorkspaceContext()
         browsers = (_BrowserContext("d"), _BrowserContext("c"))
         initial = InitialSystemObservation(
@@ -605,9 +620,15 @@ class PhaseOrchestrationTests(unittest.TestCase):
         self.assertEqual(evidence["phase_id"], "system")
         observations = {item["observation_id"]: item["value"] for item in evidence["observations"]}
         self.assertEqual(observations["system.profile_family_count"], 3)
-        registry.require_counts.assert_called_once_with(discovery=3, catalog=1)
-        self.assertEqual(observations["system.registry_discovery_request_count"], 3)
-        self.assertEqual(observations["system.registry_catalog_request_count"], 1)
+        self.assertEqual(
+            [entry.kwargs for entry in registry.require_counts.call_args_list],
+            [
+                {"discovery": 3, "catalog": 1, "plugin_detail": 0},
+                {"discovery": 4, "catalog": 2, "plugin_detail": 1},
+            ],
+        )
+        self.assertEqual(observations["system.registry_discovery_request_count"], 4)
+        self.assertEqual(observations["system.registry_catalog_request_count"], 2)
         self.assertIs(observations["system.remote_catalog_acquisition_absent"], True)
         self.assertEqual(observations["system.orphan_child_count"], 0)
         self.assertEqual(workspace.launch.call_count, 2)

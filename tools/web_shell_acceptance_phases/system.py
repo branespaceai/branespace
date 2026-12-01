@@ -57,7 +57,7 @@ class RestartedSystemObservation:
 def run(context: AcceptanceContext) -> Mapping[str, object]:
     sessions: list[Mapping[str, object]] = []
     with (
-        ControlledRegistry() as registry,
+        ControlledRegistry(detail_plugin_id=_LIFECYCLE_PLUGIN_ID) as registry,
         installed_web_shell_workspace(context) as workspace,
     ):
         with (
@@ -83,6 +83,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             finally:
                 sessions.append(ui.finish_session())
         first_cleanup = workspace.require_quiescent()
+        registry.require_counts(discovery=3, catalog=1, plugin_detail=0)
 
         with (
             workspace.launch(development_registry_url=registry.origin) as product,
@@ -95,7 +96,8 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             finally:
                 sessions.append(ui.finish_session())
         second_cleanup = workspace.require_quiescent()
-        registry_counts = registry.require_counts(discovery=3, catalog=1)
+        # Opening the installed plugin queries the saved source for its exact catalog detail.
+        registry_counts = registry.require_counts(discovery=4, catalog=2, plugin_detail=1)
 
     return phase_evidence(
         "system",

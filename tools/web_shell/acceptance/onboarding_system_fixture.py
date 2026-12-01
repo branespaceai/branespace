@@ -28,6 +28,7 @@ class RegistryCounts:
     discovery: int
     catalog: int
     unexpected: int
+    plugin_detail: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,10 +164,12 @@ class _ControlledRegistryServer(ThreadingHTTPServer):
 class ControlledRegistry:
     """One anonymous loopback registry whose only authority is inert metadata."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, detail_plugin_id: str | None = None) -> None:
         self._lock = threading.Lock()
         self._discovery_count = 0
         self._catalog_count = 0
+        self._detail_plugin_id = detail_plugin_id
+        self._plugin_detail_count = 0
         self._unexpected_count = 0
         self._closed = False
         self._close_lock = threading.Lock()
@@ -216,6 +219,7 @@ class ControlledRegistry:
                 discovery=self._discovery_count,
                 catalog=self._catalog_count,
                 unexpected=self._unexpected_count,
+                plugin_detail=self._plugin_detail_count,
             )
 
     def require_counts(
@@ -224,12 +228,14 @@ class ControlledRegistry:
         discovery: int | None = None,
         catalog: int | None = None,
         unexpected: int = 0,
+        plugin_detail: int | None = None,
     ) -> RegistryCounts:
         observed = self.counts()
         if (
             (discovery is not None and observed.discovery != discovery)
             or (catalog is not None and observed.catalog != catalog)
             or observed.unexpected != unexpected
+            or (plugin_detail is not None and observed.plugin_detail != plugin_detail)
             or observed.discovery + observed.catalog + observed.unexpected > _MAX_REQUESTS
         ):
             raise WebShellAcceptanceError("controlled registry request boundary changed")
@@ -329,7 +335,15 @@ class ControlledRegistry:
                 self._increment("unexpected")
                 self._empty(handler, 400)
                 return
-            self._increment("catalog")
+            with self._lock:
+                self._catalog_count += 1
+                if (
+                    self._detail_plugin_id is not None
+                    and query.get("q") == [self._detail_plugin_id]
+                    and page == 1
+                    and page_size == 50
+                ):
+                    self._plugin_detail_count += 1
             self._json(handler, self._catalog(page=page, page_size=page_size))
             return
         self._increment("unexpected")
@@ -343,8 +357,6 @@ class ControlledRegistry:
         with self._lock:
             if kind == "discovery":
                 self._discovery_count += 1
-            elif kind == "catalog":
-                self._catalog_count += 1
             else:
                 self._unexpected_count += 1
 
