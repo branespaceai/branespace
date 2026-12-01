@@ -20,19 +20,21 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
             return (start + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
 
         owner = object.__new__(module.FunctionToolOperationApprovals)
+        observation = SimpleNamespace(scope=object(), session=SimpleNamespace())
         owner._journal = SimpleNamespace(
             _now=lambda: timestamp(clock[0]),
             _monotonic_time=lambda: clock[1],
-            _transaction=lambda: nullcontext(SimpleNamespace(scope=object())),
+            _storage=SimpleNamespace(read=lambda name: nullcontext(observation)),
         )
         rendering = "unchanged exact review"
         approval = SimpleNamespace(
+            remote=False,
             payload={
                 "approval_id": str(uuid4()),
                 "deadline": timestamp(120),
                 "call_ordinal": 1,
                 "trusted_rendering_digest": module._rendering_digest(rendering),
-            }
+            },
         )
         owner._pending = SimpleNamespace(
             review=SimpleNamespace(approval=approval, rendering=rendering),
@@ -42,7 +44,13 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
         owner._presenter = object()
         owner._resolve_presenter = lambda **_: owner._presenter
         owner._readback = lambda _: None
-        owner._read_approval = lambda _: approval
+
+        def read_approval(approval_id, *, phase):
+            self.assertEqual(approval_id, approval.payload["approval_id"])
+            self.assertIs(phase, observation)
+            return approval
+
+        owner._read_approval = read_approval
         owner._closed = Event()
         owner._busy = False
         owner._require_history = lambda _, **kwargs: (object(), None, None, None)
@@ -69,6 +77,8 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
 
             owner._check = lambda: None
             owner._presenter_origin = "local.http"
+            owner._presenter_id = str(uuid4())
+            owner._remote = None
             owner._presenters = SimpleNamespace(
                 apply_verified_tool_operation_proof=rejected_decision
             )
@@ -78,11 +88,11 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
                     "schema_version": 1,
                     "target_kind": "tool_operation",
                     "decision": "approve",
+                    "presenter_session_id": owner._presenter_id,
+                    "approval_id": approval.payload["approval_id"],
                     **{
                         key: str(uuid4())
                         for key in (
-                            "presenter_session_id",
-                            "approval_id",
                             "challenge_id",
                             "presenter_nonce",
                         )
