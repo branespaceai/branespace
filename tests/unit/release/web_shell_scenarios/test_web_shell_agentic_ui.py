@@ -222,11 +222,21 @@ class AgenticUiTests(unittest.TestCase):
         driver.elements[STATE] = (last,)
         driver.attributes[(last, "data-state")] = "completed"
         with patch.object(driver, "click", create=True) as click:
-            with self.assertRaisesRegex(WebShellAcceptanceError, "reviewed failure"):
-                ui.resume_empty_queue_after_failure()
-            driver.attributes[(last, "data-state")] = "failed"
-            with self.assertRaisesRegex(WebShellAcceptanceError, "empty queue"):
-                ui.resume_empty_queue_after_failure()
+            for expected, observed in (
+                ("failed", "completed"),
+                ("cancelled", "failed"),
+                ("outcome_unknown", "outcome_unknown"),
+            ):
+                driver.attributes[(last, "data-state")] = observed
+                with (
+                    self.subTest(expected=expected, observed=observed),
+                    self.assertRaisesRegex(WebShellAcceptanceError, "reviewed queue stop"),
+                ):
+                    ui.resume_empty_queue(after=expected)
+            for expected in ("cancelled", "failed"):
+                driver.attributes[(last, "data-state")] = expected
+                with self.assertRaisesRegex(WebShellAcceptanceError, "empty queue"):
+                    ui.resume_empty_queue(after=expected)
             click.assert_not_called()
             del driver.elements[f"{panel} ol > li"]
 
@@ -235,8 +245,11 @@ class AgenticUiTests(unittest.TestCase):
                 driver.elements[f"{panel}[data-paused='false']"] = (_Element("empty"),)
 
             click.side_effect = resume_only
-            ui.resume_empty_queue_after_failure()
-            click.assert_called_once_with(resume)
+            for expected in ("cancelled", "failed"):
+                driver.attributes[(last, "data-state")] = expected
+                ui.resume_empty_queue(after=expected)
+                click.assert_called_once_with(resume)
+                click.reset_mock()
 
     def test_selects_one_enabled_builtin_conversation_and_waits_for_a_fresh_ready_session(
         self,

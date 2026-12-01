@@ -87,6 +87,7 @@ def _exercise_durable_sessions(
     if ui.wait_terminal(previous_turn_count=cancellation_count) != "cancelled":
         raise WebShellAcceptanceError("Agentic cancellation did not settle as cancelled")
 
+    ui.resume_empty_queue(after="cancelled")
     before_restart = ui.transcript()
     ui.set_goal(
         f"Remain active long enough for hard-restart acceptance. Fixture {secrets.token_hex(16)}."

@@ -98,6 +98,7 @@ class DurableSessionScenarioTests(unittest.TestCase):
         self.assertEqual(ui.stop_active_turn.call_count, 1)
         ui.reload_running_turn_at_computer_review.assert_called_once_with(SESSION_ID)
         ui.wait_terminal.assert_called_once_with(previous_turn_count=2)
+        ui.resume_empty_queue.assert_called_once_with(after="cancelled")
         self.assertEqual(ui.install_lost_turn_response_fault.call_count, 1)
         hard_restart.assert_called_once_with(SESSION_ID)
         self.assertEqual(observations["ambiguous_mutation_attempt_count"], 1)
@@ -226,7 +227,7 @@ class HistoryAttachmentScenarioTests(unittest.TestCase):
 
         self.assertEqual(ui.authorize.call_count, 3)
         self.assertEqual(ui.submit.call_count, 7)
-        ui.resume_empty_queue_after_failure.assert_called_once_with()
+        ui.resume_empty_queue.assert_called_once_with(after="failed")
         ui.set_transcript_artifact_context.assert_called_once_with(
             display_name="image.png",
             include=False,

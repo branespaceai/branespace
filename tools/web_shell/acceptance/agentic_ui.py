@@ -304,11 +304,11 @@ class AgenticUi:
         self.driver.click(button)
         return before
 
-    def resume_empty_queue_after_failure(self) -> None:
+    def resume_empty_queue(self, *, after: str) -> None:
         session = self.session_id()
         states = self._turn_states()
-        if not states or states[-1] != "failed":
-            raise WebShellAcceptanceError("The latest turn was not the reviewed failure")
+        if after not in {"failed", "cancelled"} or not states or states[-1] != after:
+            raise WebShellAcceptanceError("The latest turn did not match the reviewed queue stop")
         panel = f"{_ACTIVE} .agentic-queue[aria-label='Pending prompts']"
         paused = f"{panel}[data-paused='true']:not([hidden])"
         button = self._control(f"{paused} .agentic-queue__notice button", text="Resume queue")
