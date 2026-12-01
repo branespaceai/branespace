@@ -105,7 +105,7 @@ assert verification["repository_sha256"] == producer["repository_sha256"]
 assert verification["ephemeral_fingerprint"] == producer["fingerprint"]
 assert verification["gpgv"] and verification["both_rpm_signatures"]
 assert verification["exact_helper_required"] and verification["helper_members"] == 5
-assert verification["revision"] == 1
+assert verification["revision"] == "1"
 assert set(verification["rpm_sha256"].values()) == set(producer["packages"].values())
 receipt = {
     "phase": "consumer",
