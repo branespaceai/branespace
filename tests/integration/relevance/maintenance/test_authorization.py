@@ -52,6 +52,7 @@ from tests.unit.relevance.test_host_projection_maintenance_authority import _sco
 class _AuthorizationOnlyService(RelevanceHostProjectionMaintenanceService):
     def __init__(self, home: Path) -> None:
         self._app_home = home
+        self._native_vector_layouts = None
         self._database_sessions = SQLiteDatabaseSessionFactory(database_path(home))
         self._job_custody = RelevanceHostProjectionJobCustody(
             home,
@@ -168,8 +169,7 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
         self.assertIs(self._job(available.job_id).state, JobState.QUEUED)
 
     def test_reconcile_without_active_grants_never_opens_catalogs(self) -> None:
-        service = object.__new__(RelevanceHostProjectionMaintenanceService)
-        service._active_authority_scopes = lambda: ()
+        service = _AuthorizationOnlyService(self.home)
         service._planner = SimpleNamespace(
             source_catalogs=lambda: (_ for _ in ()).throw(
                 AssertionError("empty authority must stop before catalogs")

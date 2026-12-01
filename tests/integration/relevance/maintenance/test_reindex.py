@@ -432,14 +432,23 @@ class ReindexTests(unittest.TestCase):
 
     def test_unknown_effect_is_visible_and_blocks_reindex(self):
         self.grant()
-        started = self.client.post(
+        response = self.client.post(
             ROOT + "/reindex", headers=AUTHORIZATION, json=self.request(self.inspect())
-        ).json()
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        started = response.json()
         worker = _MaintenanceHarness(home=self.home, current_revision=1)
         worker.fail_next_execute = True
-        worker.run_once()
+        attempted = worker.run_once()
+        self.assertEqual((attempted.job_id, attempted.state), (started["job_id"], "retry"))
         worker.unknown_on_recovery = True
-        worker.run_once()
+        recovered = worker.run_once()
+        self.assertEqual(
+            (recovered.job_id, recovered.state), (started["job_id"], "outcome_unknown")
+        )
+        self.assertEqual(
+            [request["phase"] for request in worker.requests], ["execute", "recover_receipt"]
+        )
         frozen = self.inspect()
         self.assertEqual(frozen["state"], "outcome_unknown")
         self.assertFalse(frozen["can_reindex"])

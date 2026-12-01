@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import tempfile
@@ -26,6 +27,10 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
+from branespace.app.services.extensions.runtime.loading.runtime_loading import (
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.extensions.runtime.mounted.mount import mount_plugin_runtime
 from branespace.app.services.feedback import LocalFeedbackCommands
 from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
 from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationLaneState
@@ -38,9 +43,6 @@ from branespace.app.services.relevance.sources.query_access import RelevanceQuer
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-)
-from branespace.data_layer.sqlite.extensions.configuration.composition import (
-    SQLitePluginConfigurationProvider,
 )
 from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,
@@ -345,17 +347,14 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
         catalog = self.home / "plugins"
         plugin = catalog / "core.conversations"
         shutil.copytree(Path(__file__).resolve().parents[4] / "plugins/core.conversations", plugin)
-        # This fixture deliberately owns an unbound concrete SQLite database.
-        # Lifecycle configuration must use that owner, not select another home.
-        configuration = SQLitePluginConfigurationProvider(database_path(self.home))
         arguments = dict(
             home=self.home,
             plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
             plugin_source_roots=(catalog,),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-        install_plugin(**arguments, storage_provider=configuration)
-        enable_plugin(**arguments, storage_provider=configuration)
+        install_plugin(**arguments)
+        enable_plugin(**arguments)
         self.assertTrue(activate_plugin(**arguments).activated)
 
         # Keep lifecycle/source discovery real. The ready provider response is
@@ -370,87 +369,91 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
             contract_id="relevance.query.v1",
             contract_digest="sha256:" + "c" * 64,
         )
-        service = object.__new__(ProductionRelevanceQueryService)
-        service._app_home = self.home
-        service._projection_storage = RelevanceProjectionStorage(
-            self.home,
-            storage_provider=sqlite_storage_provider(self.home),
-        )
-        service._storage_provider = service._projection_storage.provider
-        service._storage_history = service._projection_storage.history
-        service._storage_principal = service._projection_storage.principal
-        service._plugin_source_roots = (catalog,)
-        service._discover_source_route = lambda source, **_: SimpleNamespace(
-            source=source, active_grant=object(), resolution=SimpleNamespace(sealed_route=route)
-        )
-        service.presentation_coordinate = Mock(return_value="sha256:" + "d" * 64)
-        service.query = Mock(
-            return_value=SimpleNamespace(
-                source_refresh_pending=False,
-                lanes=(
-                    SimpleNamespace(
-                        source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
-                        state=RelevanceCoordinationLaneState.RESPONSE_ACCEPTED,
-                        response=SimpleNamespace(claims=()),
-                    ),
-                ),
+
+        def open_generation():
+            loading = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(catalog,))
+            mounted = mount_plugin_runtime(
+                home=self.home, source_roots=(catalog,), loading_result=loading
             )
-        )
-        endpoint = AppRelevanceMessageNeighborhoodEndpoint(
-            app_home=self.home, query_service=service
-        )
-        services = replace(
-            _route_app(None).state.services, spatial_semantic_neighborhood_endpoint=endpoint
-        )
+            self.addCleanup(lambda: asyncio.run(mounted.stop()))
+            service = ProductionRelevanceQueryService(
+                app_home=self.home, plugin_source_roots=(catalog,), mounted_runtime=mounted
+            )
+            self.addCleanup(service._settlement_recovery.stop)
+            service._discover_source_route = lambda source, **_: SimpleNamespace(
+                source=source, active_grant=object(), resolution=SimpleNamespace(sealed_route=route)
+            )
+            service.presentation_coordinate = Mock(return_value="sha256:" + "d" * 64)
+            service.query = Mock(
+                return_value=SimpleNamespace(
+                    source_refresh_pending=False,
+                    lanes=(
+                        SimpleNamespace(
+                            source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+                            state=RelevanceCoordinationLaneState.RESPONSE_ACCEPTED,
+                            response=SimpleNamespace(claims=()),
+                        ),
+                    ),
+                )
+            )
+            endpoint = AppRelevanceMessageNeighborhoodEndpoint(
+                app_home=self.home, query_service=service
+            )
+            services = replace(
+                _route_app(None).state.services, spatial_semantic_neighborhood_endpoint=endpoint
+            )
+            return service, self.enterContext(TestClient(create_asgi_app(services=services)))
+
         request = dict(
             headers={"Authorization": "Bearer relevance-test"},
             json={"focus_session_id": self.focus, "page_size": 24},
         )
         path = "/api/v1/spatial-semantic-neighborhoods/paged-query"
-        with TestClient(create_asgi_app(services=services)) as client:
-            self.assertEqual(client.post(path, **request).status_code, 200)
-            service.query.reset_mock()
-            service.presentation_coordinate.reset_mock()
-            manifest_path = plugin / "plugin.json"
-            manifest = json.loads(manifest_path.read_text())
-            manifest["name"] += " changed release"
-            manifest_path.write_text(json.dumps(manifest))
-            self.assertIsNone(service.inspect_source(MESSAGE_SOURCE_PLUGIN_ID))
-            response = client.post(path, **request)
-            self.assertEqual(response.status_code, 503)
-            self.assertEqual(response.json(), {"detail": "relevance.source_unavailable"})
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            service.query.assert_not_called()
-            service.presentation_coordinate.assert_not_called()
+        service, client = open_generation()
+        first = client.post(path, **request)
+        self.assertEqual(first.status_code, 200, first.text)
+        original = service.inspect_source(MESSAGE_SOURCE_PLUGIN_ID).source.source_manifest_digest
+        manifest_path = plugin / "plugin.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["name"] += " changed release"
+        manifest_path.write_text(json.dumps(manifest))
+        # The running generation keeps its mounted release. A fresh mount
+        # cannot dispatch the edited release until its activation is recorded.
+        self.assertEqual(
+            service.inspect_source(MESSAGE_SOURCE_PLUGIN_ID).source.source_manifest_digest, original
+        )
+        service, client = open_generation()
+        self.assertIsNone(service.inspect_source(MESSAGE_SOURCE_PLUGIN_ID))
+        response = client.post(path, **request)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": "relevance.source_unavailable"})
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        service.query.assert_not_called()
+        service.presentation_coordinate.assert_not_called()
 
-            # Explicit normal activation restores eligibility; reads never repair
-            # release identities or grant authority themselves.
-            repair = activate_plugin(
-                home=self.home,
-                plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
-                plugin_source_roots=(catalog,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            self.assertTrue(repair.activated)
-            self.assertIsNotNone(service.inspect_source(MESSAGE_SOURCE_PLUGIN_ID))
-            response = client.post(path, **request)
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()["state"], "empty")
-            service.query.assert_called_once()
+        repair = activate_plugin(**arguments)
+        self.assertTrue(repair.activated)
+        service, client = open_generation()
+        changed = service.inspect_source(MESSAGE_SOURCE_PLUGIN_ID).source.source_manifest_digest
+        self.assertNotEqual(changed, original)
+        response = client.post(path, **request)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["state"], "empty")
+        service.query.assert_called_once()
 
-            # Unreadable catalogs and unresolved provider routes must not be
-            # misclassified as a missing exact source release.
-            for inspection in (
-                {"side_effect": RelevancePreparationUnavailable("catalog unavailable")},
-                {"return_value": SimpleNamespace(resolution=None)},
+        # Unreadable catalogs and unresolved provider routes must not be
+        # misclassified as a missing exact source release.
+        for inspection in (
+            {"side_effect": RelevancePreparationUnavailable("catalog unavailable")},
+            {"return_value": SimpleNamespace(active_grant=None, resolution=None)},
+        ):
+            with (
+                self.subTest(inspection=tuple(inspection)),
+                patch.object(service, "inspect_source", **inspection),
             ):
-                with (
-                    self.subTest(inspection=tuple(inspection)),
-                    patch.object(service, "inspect_source", **inspection),
-                ):
-                    response = client.post(path, **request)
-                    self.assertEqual(response.status_code, 503)
-                    self.assertEqual(
-                        response.json(),
-                        {"detail": "Spatial semantic-neighborhood provider is unavailable."},
-                    )
+                response = client.post(path, **request)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(
+                    response.json(),
+                    {"detail": "Spatial semantic-neighborhood provider is unavailable."},
+                )

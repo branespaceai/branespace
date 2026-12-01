@@ -28,7 +28,7 @@ class EmbeddingClaimOwnerTests(unittest.TestCase):
     def test_one_complete_claim_matches_ordinary_effect_and_removes_sibling_acquisitions(self):
         results = {}
         for owned in (False, True):
-            with self.subTest(owned=owned), self.worker() as (case, service, _):
+            with self.worker() as (case, service, _), self.subTest(owned=owned):
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
                 acquire, claim = ConnectionOwner.lease, worker_protocol.claim_inputs
                 validate = embedding_handoff._require_claim_plan
