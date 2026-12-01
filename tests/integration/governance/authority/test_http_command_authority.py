@@ -1,20 +1,25 @@
 from __future__ import annotations
 
 import hmac
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
     bearer_token_from_authorization_header,
     generate_local_http_command_authority_token,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityValidationError,
 )
+from tests.support.architecture.http_routes import registered_http_mutating_route_path_methods
+from tests.support.architecture.paths import HTTP_SURFACE_ROOT, http_route_source_paths
 
 
 def _http_route_entries(app: object) -> list[tuple[str, set[str]]]:
@@ -33,6 +38,24 @@ def _http_route_entries(app: object) -> list[tuple[str, set[str]]]:
             if isinstance(included_path, str) and included_methods is not None:
                 entries.append((included_path, set(included_methods)))
     return entries
+
+
+def _declared_local_mutations() -> set[tuple[str, str]]:
+    # The architecture suite independently allowlists every declaration. Compare
+    # the composed local server against them, including its nested onboarding router.
+    mutations = set()
+    for source in http_route_source_paths():
+        relative = source.relative_to(HTTP_SURFACE_ROOT)
+        if relative.is_relative_to("features/governance/managed_access") or relative.is_relative_to(
+            "features/governance/storage_setup"
+        ):
+            # These have separate server entry points.
+            continue
+        for path, method in registered_http_mutating_route_path_methods(source):
+            if relative == Path("features/onboarding/runtime_setup_routes.py"):
+                path = f"/api/v1/onboarding{path}"
+            mutations.add((path, method.upper()))
+    return mutations
 
 
 class LocalHttpCommandAuthorityTests(unittest.TestCase):
@@ -154,41 +177,36 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
     def test_sequential_route_handles_non_ascii_authority_inputs_without_disclosure(
         self,
     ) -> None:
-        import tempfile
-        from pathlib import Path
-
-        from fastapi.testclient import TestClient
-
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = Path(tmpdir) / ".branespace"
+            initialize_selected_core(app_home)
             with patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ):
-                client = TestClient(create_server_app(app_home=app_home))
+                app = create_server_app(app_home=app_home)
 
-            non_ascii_authorization = "Bearer private-żądanie"
-            non_ascii_idempotency_key = "żądanie-1"
-            denied = client.post(
-                "/api/v1/agent-runs/sequential",
-                headers=[
-                    (
-                        b"Authorization",
-                        non_ascii_authorization.encode("utf-8"),
-                    )
-                ],
-                content=b"PRIVATE_NOT_JSON",
-            )
-            distinct = client.post(
-                "/api/v1/agent-runs/sequential",
-                headers=[
-                    (b"Authorization", b"Bearer local-secret"),
-                    (b"Idempotency-Key", non_ascii_idempotency_key.encode("utf-8")),
-                ],
-                content=b"PRIVATE_NOT_JSON",
-            )
+            with TestClient(app) as client:
+                non_ascii_authorization = "Bearer private-żądanie"
+                non_ascii_idempotency_key = "żądanie-1"
+                denied = client.post(
+                    "/api/v1/agent-runs/sequential",
+                    headers=[
+                        (
+                            b"Authorization",
+                            non_ascii_authorization.encode("utf-8"),
+                        )
+                    ],
+                    content=b"PRIVATE_NOT_JSON",
+                )
+                distinct = client.post(
+                    "/api/v1/agent-runs/sequential",
+                    headers=[
+                        (b"Authorization", b"Bearer local-secret"),
+                        (b"Idempotency-Key", non_ascii_idempotency_key.encode("utf-8")),
+                    ],
+                    content=b"PRIVATE_NOT_JSON",
+                )
 
         self.assertEqual(denied.status_code, 401, denied.text)
         self.assertEqual(denied.headers["cache-control"], "no-store")
@@ -214,24 +232,19 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
     def test_server_composes_authority_verifier_with_explicit_mutating_routes(
         self,
     ) -> None:
-        with self.subTest("server authority verifier"):
-            import tempfile
-            from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            initialize_selected_core(app_home)
+            with patch(
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
+                return_value="local-secret",
+            ):
+                app = create_server_app(app_home=app_home)
 
-            from fastapi.testclient import TestClient
-
-            with tempfile.TemporaryDirectory() as tmpdir:
-                app_home = ensure_home(Path(tmpdir) / ".branespace")
-                initialize_database(app_home)
-                with patch(
-                    "branespace.app.server.application.main.generate_local_http_command_authority_token",
-                    return_value="local-secret",
-                ):
-                    app = create_server_app(app_home=app_home)
-
+            with TestClient(app) as client:
                 verifier = app.state.services.local_http_command_authority_verifier
                 decision = verifier.verify(authorization_header="Bearer local-secret")
-                status_response = TestClient(app).get("/api/v1/status")
+                status_response = client.get("/api/v1/status")
 
         self.assertTrue(decision.allowed)
         self.assertEqual(decision.authority_scope, f"app_home:{app_home}")
@@ -287,7 +300,17 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
             path_mutating_methods = methods & mutating_methods
             if path_mutating_methods:
                 observed_mutating_routes.setdefault(path, set()).update(path_mutating_methods)
-        self.assertEqual(observed_mutating_routes, expected_mutating_routes)
+        for path, methods in expected_mutating_routes.items():
+            with self.subTest(path=path):
+                self.assertEqual(observed_mutating_routes.get(path), methods)
+        self.assertEqual(
+            {
+                (path, method)
+                for path, methods in observed_mutating_routes.items()
+                for method in methods
+            },
+            _declared_local_mutations(),
+        )
 
 
 if __name__ == "__main__":

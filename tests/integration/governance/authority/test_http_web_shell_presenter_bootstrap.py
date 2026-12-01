@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import (
     create_server_app,
     shell_authority_handoff_launch_url,
@@ -357,6 +358,7 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
     def test_trusted_launch_real_server_bootstrap_and_reload_reattachment(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            initialize_selected_core(app_home)
             with _patched_server_secrets():
                 app = create_server_app(
                     app_home=app_home,
@@ -489,6 +491,7 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
     def test_restart_configuration_mints_no_launch_until_explicit_issue(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            initialize_selected_core(app_home)
             with _patched_server_secrets():
                 app = create_server_app(
                     app_home=app_home,
@@ -570,15 +573,15 @@ def app_for_presenter_command(command: object | None):
 def _patched_server_secrets() -> Iterator[None]:
     with (
         patch(
-            "branespace.app.server.application.main.generate_local_http_command_authority_token",
+            "branespace.app.server.application.main._generate_http_command_authority_secret",
             return_value="local-secret",
         ),
         patch(
-            "branespace.app.server.application.main.generate_shell_authority_handoff_code",
+            "branespace.app.server.application.main._generate_shell_handoff_secret",
             return_value="handoff-secret",
         ),
         patch(
-            "branespace.app.server.application.main.generate_web_shell_presenter_handoff_code",
+            "branespace.app.server.application.main._generate_web_shell_presenter_handoff_secret",
             return_value=PRESENTER_HANDOFF_CODE,
         ),
     ):

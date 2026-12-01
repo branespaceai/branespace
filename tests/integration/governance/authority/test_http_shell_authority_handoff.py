@@ -4,15 +4,14 @@ import inspect
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
-from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import (
     create_server_app,
+    load_and_mount_plugin_runtime,
     run_server,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -41,30 +40,6 @@ class StubShellAuthorityHandoffCommand:
     def redeem(self, *, handoff_code: str) -> ShellAuthorityHandoffProjection:
         self.received_codes.append(handoff_code)
         return self.projection
-
-
-class StubRuntimeInspection:
-    plugin_results: tuple[object, ...] = ()
-
-
-class StubMountedRuntime:
-    def __init__(self) -> None:
-        self.runtime_inspection = StubRuntimeInspection()
-        self.loading_result = None
-        self.computer_resources = SimpleNamespace(host_generation_id=str(uuid4()))
-        self.started = False
-
-    async def start(self) -> None:
-        self.started = True
-
-    async def stop(self) -> None:
-        pass
-
-
-class StubMemoryRevectorizationWakeWorker:
-    def submit_wake(self, *, job_id: str) -> None:
-        del job_id
-        raise AssertionError("unexpected Memory revectorization wake")
 
 
 class HttpShellAuthorityHandoffTests(unittest.TestCase):
@@ -287,8 +262,11 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            client = TestClient(create_server_app_with_patched_generators(app_home=app_home))
-            with patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")):
+            app = create_server_app_with_patched_generators(app_home=app_home)
+            with (
+                TestClient(app) as client,
+                patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")),
+            ):
                 response = client.post(
                     "/api/v1/shell/authority-handoff",
                     json={"handoff_code": "handoff-secret"},
@@ -303,21 +281,20 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
     def test_create_server_app_redeems_valid_handoff_code_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            client = TestClient(
-                create_server_app_with_patched_generators(
-                    app_home=app_home,
-                    enable_local_shell_authority_handoff=True,
-                )
+            app = create_server_app_with_patched_generators(
+                app_home=app_home,
+                enable_local_shell_authority_handoff=True,
             )
 
-            first = client.post(
-                "/api/v1/shell/authority-handoff",
-                json={"handoff_code": "handoff-secret"},
-            )
-            second = client.post(
-                "/api/v1/shell/authority-handoff",
-                json={"handoff_code": "handoff-secret"},
-            )
+            with TestClient(app) as client:
+                first = client.post(
+                    "/api/v1/shell/authority-handoff",
+                    json={"handoff_code": "handoff-secret"},
+                )
+                second = client.post(
+                    "/api/v1/shell/authority-handoff",
+                    json={"handoff_code": "handoff-secret"},
+                )
 
             self.assertEqual(first.status_code, 200)
             self.assertEqual(first.headers["cache-control"], "no-store")
@@ -339,13 +316,14 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            client = TestClient(
-                create_server_app_with_patched_generators(
-                    app_home=app_home,
-                    enable_local_shell_authority_handoff=True,
-                )
+            app = create_server_app_with_patched_generators(
+                app_home=app_home,
+                enable_local_shell_authority_handoff=True,
             )
-            with patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")):
+            with (
+                TestClient(app) as client,
+                patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")),
+            ):
                 response = client.post(
                     "/api/v1/shell/authority-handoff",
                     json={"handoff_code": "wrong-secret"},
@@ -361,14 +339,13 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
     def test_status_does_not_expose_handoff_code_or_authority_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            client = TestClient(
-                create_server_app_with_patched_generators(
-                    app_home=app_home,
-                    enable_local_shell_authority_handoff=True,
-                )
+            app = create_server_app_with_patched_generators(
+                app_home=app_home,
+                enable_local_shell_authority_handoff=True,
             )
 
-            response = client.get("/api/v1/status")
+            with TestClient(app) as client:
+                response = client.get("/api/v1/status")
 
             self.assertEqual(response.status_code, 200)
             self.assertNotIn("handoff-secret", response.text)
@@ -388,10 +365,10 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 frame = frame.f_back
             return tuple(values)
 
-        def fake_load_and_mount_plugin_runtime(**_kwargs: object) -> StubMountedRuntime:
+        def observe_runtime_load(**kwargs):
             events.append("runtime_load")
             runtime_load_stack_strings.extend(stack_string_values())
-            return StubMountedRuntime()
+            return load_and_mount_plugin_runtime(**kwargs)
 
         def generate_authority_token() -> str:
             events.append("generate_authority_token")
@@ -408,22 +385,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             with (
                 patch(
                     "branespace.app.server.application.main.load_and_mount_plugin_runtime",
-                    side_effect=fake_load_and_mount_plugin_runtime,
-                ),
-                patch(
-                    "branespace.app.server.application.main.MemoryRevectorizationWakeWorker",
-                    return_value=StubMemoryRevectorizationWakeWorker(),
-                ),
-                patch("branespace.app.server.application.main.AppMemoryManagerEndpoint"),
-                patch(
-                    "branespace.app.server.application.main.create_production_relevance_composition",
-                    return_value=None,
-                ),
-                patch(
-                    "branespace.app.server.application.main.ProductionSequentialHttpChallengeOwnerFactory"
-                ),
-                patch(
-                    "branespace.app.server.application.main.ProductionSequentialHttpResponseConstructionChallengeOwnerFactory"
+                    side_effect=observe_runtime_load,
                 ),
                 patch(
                     "branespace.app.server.application.main._generate_http_command_authority_secret",
@@ -439,10 +401,11 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                     enable_local_shell_authority_handoff=True,
                 )
 
-            response = TestClient(app).post(
-                "/api/v1/shell/authority-handoff",
-                json={"handoff_code": "handoff-secret"},
-            )
+            with TestClient(app) as client:
+                response = client.post(
+                    "/api/v1/shell/authority-handoff",
+                    json={"handoff_code": "handoff-secret"},
+                )
 
         self.assertEqual(
             events,
@@ -480,6 +443,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 port=8765,
                 plugin_source_roots=(plugin_source_root,),
                 shell_launch_url="http://127.0.0.1:5173/#old",
+                storage_setup=False,
             )
 
     def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(

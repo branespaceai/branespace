@@ -26,7 +26,10 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import (
+    conversation_storage_scope,
+    initialize_selected_core,
+)
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.agents.runs.sequential.preparation.initial import cli_approval
 from branespace.app.services.agents.runs.sequential.preparation.initial.cli_approval import (
@@ -38,11 +41,9 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
 from branespace.app.services.models.inference.authority_commands import (
     grant_model_inference_authority,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
-    initialize_database,
 )
 
 _CORE_ROOT = Path(__file__).resolve().parents[5]
@@ -62,6 +63,8 @@ class _LocalModel(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/api/tags":
             self._reply({"models": [{"name": _MODEL_ID, "model": _MODEL_ID, "digest": "d" * 64}]})
+        elif self.path == "/api/ps":
+            self._reply({"models": []})
         else:
             self.send_error(404)
 
@@ -77,7 +80,8 @@ class _LocalModel(BaseHTTPRequestHandler):
                     "model_info": {
                         "general.architecture": "granite",
                         "granite.embedding_length": 768,
-                        "granite.context_length": 8192,
+                        # The conversation profile retains its protected instructions.
+                        "granite.context_length": 32_768,
                     },
                 }
             )
@@ -182,8 +186,8 @@ class NativeLinuxAgentLifecycleTests(unittest.TestCase):
         self.addCleanup(model.server_close)
         self.addCleanup(model.shutdown)
         with tempfile.TemporaryDirectory() as temporary:
-            home = ensure_home(Path(temporary) / "home")
-            initialize_database(home)
+            home = Path(temporary) / "home"
+            initialize_selected_core(home)
             roots = (_CORE_ROOT / "plugins", catalog)
             app = _app(home, roots)
             with TestClient(app) as client:
@@ -232,16 +236,17 @@ class NativeLinuxAgentLifecycleTests(unittest.TestCase):
                 )
                 self.assertEqual(preset["availability"], "available", preset)
 
-                grant = grant_model_inference_authority(
-                    storage_provider=select_core_storage(home).conversation_storage(),
-                    home=home,
-                    caller_plugin_id="ai.branespace.core.agentic_engine",
-                    provider_id=preset["model_provider_id"],
-                    model_id=preset["model_id"],
-                    command_origin="local.cli",
-                    plugin_source_roots=roots,
-                    actor_id="native-test-operator",
-                )
+                with conversation_storage_scope(home) as storage_provider:
+                    grant = grant_model_inference_authority(
+                        storage_provider=storage_provider,
+                        home=home,
+                        caller_plugin_id="ai.branespace.core.agentic_engine",
+                        provider_id=preset["model_provider_id"],
+                        model_id=preset["model_id"],
+                        command_origin="local.cli",
+                        plugin_source_roots=roots,
+                        actor_id="native-test-operator",
+                    )
                 self.assertEqual(grant.status, "active")
                 agent_provider = (
                     "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
@@ -334,14 +339,29 @@ class NativeLinuxAgentLifecycleTests(unittest.TestCase):
                 )
                 self.assertEqual(inspected.status_code, 200, inspected.text)
                 self.assertFalse(inspected.json()["conjunction_active"], inspected.text)
+                compaction = next(
+                    item
+                    for item in inspected.json()["required_grants"]
+                    if item["kind"] == "context_compaction"
+                )
                 granted = client.put(
-                    "/api/v1/agent-runs/model-authority", headers=_AUTH, json=selection
+                    "/api/v1/agent-runs/model-authority",
+                    headers=_AUTH,
+                    json=selection
+                    | {"expected_compaction_scope_digest": compaction["authority_scope_digest"]},
                 )
                 self.assertEqual(granted.status_code, 200, granted.text)
                 self.assertTrue(granted.json()["conjunction_active"], granted.text)
                 self.assertEqual(
                     {item["kind"] for item in granted.json()["required_grants"]},
-                    {"leaf_model", "conversation_history", "memory_retention", "memory_embedding"},
+                    {
+                        "leaf_model",
+                        "conversation_history",
+                        "memory_retention",
+                        "memory_embedding",
+                        "context_compaction",
+                        "compaction_summary",
+                    },
                 )
                 presenter_headers = _presenter_headers(app)
                 created = client.post(
@@ -408,6 +428,8 @@ class NativeLinuxAgentLifecycleTests(unittest.TestCase):
 
     def _model_authority_selection(self, preset, companion):
         return {
+            "preset_id": preset["preset_id"],
+            "expected_preset_revision": preset["revision"],
             "agent_provider_id": preset["agent_provider_id"],
             "expected_agent_provider_plugin_id": preset["agent_provider_plugin_id"],
             "model_provider_id": preset["model_provider_id"],
@@ -476,7 +498,7 @@ class NativeLinuxAgentLifecycleTests(unittest.TestCase):
 
 def _app(home, roots):
     with patch(
-        "branespace.app.server.application.main.generate_local_http_command_authority_token",
+        "branespace.app.server.application.main._generate_http_command_authority_secret",
         return_value="synthetic-linux-authority",
     ):
         return create_server_app(
