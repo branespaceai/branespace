@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch, sentinel
 
+from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
 from branespace.app.services.extensions.runtime import OnboardingRuntimeExpansionError
 from branespace.app.services.models.embedding_presets import (
     ModelEmbeddingTargetPresetCommandOutcomeUnknown,
@@ -51,18 +52,26 @@ class OnboardingCommandTests(unittest.TestCase):
                 self.assertNotIn("fixture-only-key", repr(plan))
 
     def test_new_cloud_inference_does_not_advertise_embedding_support(self) -> None:
-        for key in ("google", "anthropic"):
-            with self.subTest(provider=key), self.assertRaises(OnboardingCommandError):
-                compile_onboarding_plan(
-                    inference_provider_key=key,
-                    inference_model_id="account-model",
-                    inference_settings={},
-                    inference_secret_values={"api_key": "fixture-only-key"},
-                    embedding_provider_key=key,
-                    embedding_model_id="invented-embedding-model",
-                    embedding_settings={},
-                    embedding_secret_values={"api_key": "fixture-only-key"},
-                )
+        def plan_for(key):
+            return compile_onboarding_plan(
+                inference_provider_key=key,
+                inference_model_id="account-model",
+                inference_settings={},
+                inference_secret_values={"api_key": "fixture-only-key"},
+                embedding_provider_key=key,
+                embedding_model_id="account-embedding-model",
+                embedding_settings={},
+                embedding_secret_values={"api_key": "fixture-only-key"},
+            )
+
+        with self.assertRaises(OnboardingCommandError):
+            plan_for("anthropic")
+        gemini = plan_for("google")
+        self.assertEqual(
+            gemini.embedding_preset.embedding_provider_id, "ai.branespace.provider.gemini.embedding"
+        )
+        self.assertEqual(len(gemini.connections), 1)
+        self.assertNotIn("fixture-only-key", repr(gemini))
 
     def test_activation_failure_identifies_exact_plugin_for_review(self) -> None:
         plugin_id = "example.semantic_source"
@@ -105,8 +114,10 @@ class OnboardingCommandTests(unittest.TestCase):
 
         self.assertEqual(plan.schema_version, 1)
         self.assertEqual(
-            plan.required_plugin_ids[:15],
+            plan.required_plugin_ids,
             (
+                "ai.branespace.core.context_assembly",
+                "ai.branespace.context.compaction",
                 "ai.branespace.core.conversations",
                 "ai.branespace.core.artifacts",
                 "ai.branespace.core.models",
@@ -120,8 +131,10 @@ class OnboardingCommandTests(unittest.TestCase):
                 "ai.branespace.core.agentic_engine",
                 "ai.branespace.memory.local_vector",
                 "ai.branespace.scheduler.local",
-                "ai.branespace.provider.computer.local_macos",
+                resolve_local_computer_platform().plugin_id,
                 "ai.branespace.relevance.local_vector",
+                "ai.branespace.provider.openai",
+                "ai.branespace.provider.ollama",
             ),
         )
         self.assertEqual(
@@ -271,12 +284,14 @@ class OnboardingCommandTests(unittest.TestCase):
             )
 
         preflight.assert_called_once()
-        self.assertEqual(reconcile_source.call_count, 9)
-        self.assertEqual(ensure_enabled.call_count, 8)
-        self.assertEqual(ensure_activated.call_count, 8)
+        self.assertEqual(reconcile_source.call_count, 10)
+        self.assertEqual(ensure_enabled.call_count, 9)
+        self.assertEqual(ensure_activated.call_count, 9)
+        computer = resolve_local_computer_platform().plugin_id
         self.assertEqual(
             lifecycle_calls,
             [
+                ("source", "ai.branespace.core.context_assembly"),
                 ("source", "ai.branespace.core.artifacts"),
                 ("source", "ai.branespace.core.models"),
                 ("source", "ai.branespace.core.agent_runtime"),
@@ -286,19 +301,21 @@ class OnboardingCommandTests(unittest.TestCase):
                 ("source", "ai.branespace.core.spatial_semantics"),
                 ("source", "ai.branespace.core.domain_records"),
                 ("source", "ai.branespace.core.relevance"),
+                ("enable", "ai.branespace.context.compaction"),
                 ("enable", "ai.branespace.core.conversations"),
                 ("enable", "ai.branespace.core.agentic_engine"),
                 ("enable", "ai.branespace.memory.local_vector"),
                 ("enable", "ai.branespace.scheduler.local"),
-                ("enable", "ai.branespace.provider.computer.local_macos"),
+                ("enable", computer),
                 ("enable", "ai.branespace.relevance.local_vector"),
                 ("enable", "ai.branespace.provider.openai"),
                 ("enable", "ai.branespace.provider.ollama"),
+                ("activate", "ai.branespace.context.compaction"),
                 ("activate", "ai.branespace.core.conversations"),
                 ("activate", "ai.branespace.core.agentic_engine"),
                 ("activate", "ai.branespace.memory.local_vector"),
                 ("activate", "ai.branespace.scheduler.local"),
-                ("activate", "ai.branespace.provider.computer.local_macos"),
+                ("activate", computer),
                 ("activate", "ai.branespace.relevance.local_vector"),
                 ("activate", "ai.branespace.provider.openai"),
                 ("activate", "ai.branespace.provider.ollama"),
@@ -310,8 +327,9 @@ class OnboardingCommandTests(unittest.TestCase):
         self.assertEqual(result.inference_preset_id, "preset_test")
         self.assertEqual(result.embedding_preset_id, "embed_preset_test")
         self.assertEqual(
-            result.completed_steps[:18],
+            result.completed_steps[:20],
             (
+                "source:ai.branespace.core.context_assembly",
                 "source:ai.branespace.core.artifacts",
                 "plugin:ai.branespace.core.models:disabled",
                 "source:ai.branespace.core.models",
@@ -322,11 +340,12 @@ class OnboardingCommandTests(unittest.TestCase):
                 "source:ai.branespace.core.spatial_semantics",
                 "source:ai.branespace.core.domain_records",
                 "source:ai.branespace.core.relevance",
+                "plugin:ai.branespace.context.compaction:enabled",
                 "plugin:ai.branespace.core.conversations:enabled",
                 "plugin:ai.branespace.core.agentic_engine:enabled",
                 "plugin:ai.branespace.memory.local_vector:enabled",
                 "plugin:ai.branespace.scheduler.local:enabled",
-                "plugin:ai.branespace.provider.computer.local_macos:enabled",
+                f"plugin:{computer}:enabled",
                 "plugin:ai.branespace.relevance.local_vector:enabled",
                 "plugin:ai.branespace.provider.openai:enabled",
                 "plugin:ai.branespace.provider.ollama:enabled",
@@ -566,6 +585,7 @@ class OnboardingCommandTests(unittest.TestCase):
         self.assertEqual(
             raised.exception.completed_steps,
             (
+                "source:ai.branespace.core.context_assembly",
                 "source:ai.branespace.core.artifacts",
                 "source:ai.branespace.core.models",
                 "source:ai.branespace.core.agent_runtime",
@@ -575,15 +595,16 @@ class OnboardingCommandTests(unittest.TestCase):
                 "source:ai.branespace.core.spatial_semantics",
                 "source:ai.branespace.core.domain_records",
                 "source:ai.branespace.core.relevance",
+                "plugin:ai.branespace.context.compaction:enabled",
                 "plugin:ai.branespace.core.conversations:enabled",
                 "plugin:ai.branespace.core.agentic_engine:enabled",
                 "plugin:ai.branespace.memory.local_vector:enabled",
                 "plugin:ai.branespace.scheduler.local:enabled",
-                "plugin:ai.branespace.provider.computer.local_macos:enabled",
+                f"plugin:{resolve_local_computer_platform().plugin_id}:enabled",
                 "plugin:ai.branespace.relevance.local_vector:enabled",
                 "plugin:ai.branespace.provider.openai:enabled",
                 "plugin:ai.branespace.provider.ollama:enabled",
-                "plugin:ai.branespace.core.conversations:activated",
+                "plugin:ai.branespace.context.compaction:activated",
             ),
         )
         self.assertEqual(

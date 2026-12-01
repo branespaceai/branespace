@@ -30,6 +30,7 @@ from branespace.kernel.domain.memory.memory_management import (
     MemoryItemForgetRequest,
     MemoryItemsQueryRequest,
 )
+from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner, MemoryForgetAction
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
@@ -74,6 +75,8 @@ class MemoryManagerServiceTests(unittest.TestCase):
         self.assertEqual(response.items[0]["text"], "private retained text")
         self.assertEqual(len(calls), 1)
         self.assertTrue(operation.revoked)
+        self.assertIsNone(operation.corpus_binding.owner)
+        self.assertIsNone(operation.corpus_binding.action)
         self.assertEqual(
             operation.prepared_provider_id,
             "ai.branespace.memory.local_vector.items_query",
@@ -112,6 +115,10 @@ class MemoryManagerServiceTests(unittest.TestCase):
 
         self.assertTrue(operation.revoked)
         self.assertEqual(
+            operation.corpus_binding.owner, MemoryCorpusOwner("ai.branespace.memory.local_vector", "scope-1")
+        )
+        self.assertEqual(operation.corpus_binding.action, MemoryForgetAction(action_id, "memory-1", 1))
+        self.assertEqual(
             operation.prepared_provider_id,
             "ai.branespace.memory.local_vector.item_forget",
         )
@@ -119,8 +126,10 @@ class MemoryManagerServiceTests(unittest.TestCase):
     def test_forget_handler_failure_after_known_commit_is_outcome_unknown(self) -> None:
         action_id = str(uuid.uuid4())
         operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.WRITE))
+        called = []
 
-        def handler(_request, context):
+        def handler(request, context):
+            called.append(request.action_id)
             context.provider_database.with_transaction(lambda _session: None)
             raise RuntimeError("sentinel-private-handler-detail")
 
@@ -132,6 +141,7 @@ class MemoryManagerServiceTests(unittest.TestCase):
             service.forget(_forget_request(action_id))
 
         self.assertTrue(operation.revoked)
+        self.assertEqual(called, [action_id])
         self.assertNotIn("sentinel-private-handler-detail", str(raised.exception))
 
     def test_forget_invalid_response_after_known_commit_is_outcome_unknown(self) -> None:
@@ -303,6 +313,7 @@ class MemoryManagerServiceTests(unittest.TestCase):
                         (),
                     )
                 self.assertEqual(operation.prepared_provider_id, "example.memory.items_query")
+                self.assertEqual(operation.corpus_binding.plugin_id, "example.memory")
 
     def test_legacy_query_refuses_ambiguous_provider_ownership(self):
         with (
@@ -370,6 +381,7 @@ class _Operation:
         self.provider_context = MemoryProviderDatabaseContext(lambda work: work(object()))
         self.revoked = False
         self.prepared_provider_id: str | None = None
+        self.corpus_binding = None
 
     @property
     def snapshot(self) -> MemoryProviderDatabaseOperationSnapshot | None:
@@ -416,9 +428,21 @@ class _PatchedInvocation:
     def __enter__(self):
         module = "branespace.app.services.memory.management.service"
 
-        def prepare(**kwargs):
-            self._operation.prepared_provider_id = kwargs["provider_id"]
-            return object()
+        def prepare(*, mounted_runtime, provider_id, capability_name, operation_binding_digest, **_):
+            registry = mounted_runtime.loading_result.active_capabilities
+            provider, = (
+                item for item in registry.descriptors_for(capability_name) if item.provider_id == provider_id
+            )
+            self._operation.prepared_provider_id = provider_id
+            return SimpleNamespace(binding=SimpleNamespace(
+                provider_plugin_id=provider.provider_plugin_id,
+                capability_name=provider.capability_name,
+                operation_binding_digest=operation_binding_digest,
+            ))
+
+        def open_database(_prepared, *, corpus_binding):
+            self._operation.corpus_binding = corpus_binding
+            return self._operation
 
         self._patches = (
             patch(
@@ -430,7 +454,7 @@ class _PatchedInvocation:
                 side_effect=self._revalidate_side_effect,
             ),
             patch(f"{module}._prepare_memory_provider_database", side_effect=prepare),
-            patch(f"{module}._open_memory_provider_database", return_value=self._operation),
+            patch(f"{module}._open_memory_provider_database", side_effect=open_database),
         )
         for active_patch in self._patches:
             active_patch.start()

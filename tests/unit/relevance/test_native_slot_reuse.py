@@ -1,6 +1,5 @@
-"""Two-slot allocation predicates against real SQL; not proof of native custody."""
+"""PostgreSQL two-slot allocation predicates in a local SQL fixture."""
 
-import importlib
 import sqlite3
 import unittest
 from contextlib import ExitStack, contextmanager
@@ -8,16 +7,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.data_layer.postgresql.models import native_vector_provisioning as provisioning
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
 
 
 class NativeSlotReuseTests(unittest.TestCase):
     @contextmanager
-    def arrange(self, engine, *, state="invalidated", inflight=None, outcome=None, proof=None):
-        module = importlib.import_module(
-            f"branespace.data_layer.{engine}.models.native_vector_provisioning"
-        )
-        prefix = "Oracle" if engine == "oracle" else "PostgreSQL"
+    def arrange(self, *, state="invalidated", inflight=None, outcome=None, proof=None):
         with ExitStack() as stack:
             db = sqlite3.connect(":memory:")
             stack.callback(db.close)
@@ -61,26 +57,18 @@ class NativeSlotReuseTests(unittest.TestCase):
                     )
 
             def execute(statement, values=()):
-                return db.execute(statement.replace("%s", "?").replace(":1", "?"), values)
+                return db.execute(statement.replace("%s", "?"), values)
 
             connection = SimpleNamespace(execute=execute)
-            stack.enter_context(patch.object(module, "binding", return_value=None))
+            stack.enter_context(patch.object(provisioning, "binding", return_value=None))
             stack.enter_context(
                 patch.object(
-                    module,
-                    prefix + "VectorArtifacts",
+                    provisioning,
+                    "PostgreSQLVectorArtifacts",
                     return_value=SimpleNamespace(coordinates=lambda _: (scope,)),
                 )
             )
-            if engine == "oracle":
-                stack.enter_context(
-                    patch.object(
-                        module,
-                        "read_rows",
-                        side_effect=lambda _, sql, values: execute(sql, values).fetchall(),
-                    )
-                )
-            provisioner = object.__new__(getattr(module, prefix + "NativeVectorLayoutProvisioner"))
+            provisioner = object.__new__(provisioning.PostgreSQLNativeVectorLayoutProvisioner)
             yield SimpleNamespace(
                 db=db,
                 private=private,
@@ -90,35 +78,25 @@ class NativeSlotReuseTests(unittest.TestCase):
             )
 
     def test_settled_unpublished_generation_releases_its_slot(self):
-        for engine in ("oracle", "postgresql"):
-            with self.subTest(engine=engine), self.arrange(engine) as case:
-                self.assertEqual(case.choose(), 1)
-                # Invalidation between preparation and FINALIZE is safe too.
-                case.db.execute(
-                    "DELETE FROM relevance_native_vector_steps WHERE job_id=? AND step='index'",
-                    (case.private,),
-                )
-                self.assertEqual(case.choose(), 1)
+        with self.arrange() as case:
+            self.assertEqual(case.choose(), 1)
+            # Invalidation between preparation and FINALIZE is safe too.
+            case.db.execute(
+                "DELETE FROM relevance_native_vector_steps WHERE job_id=? AND step='index'",
+                (case.private,),
+            )
+            self.assertEqual(case.choose(), 1)
 
     def test_exact_no_dispatch_terminal_proof_releases_slot_without_erasing_tombstone(self):
-        for engine in ("oracle", "postgresql"):
-            with (
-                self.subTest(engine=engine),
-                self.arrange(
-                    engine,
-                    inflight=str(uuid4()),
-                    outcome="not_committed",
-                    proof="sha256:" + "b" * 64,
-                ) as case,
-            ):
-                before = tuple(
-                    case.db.execute("SELECT * FROM relevance_host_projection_coordination")
-                )
-                self.assertEqual(case.choose(), 1)
-                self.assertEqual(
-                    tuple(case.db.execute("SELECT * FROM relevance_host_projection_coordination")),
-                    before,
-                )
+        with self.arrange(
+            inflight=str(uuid4()), outcome="not_committed", proof="sha256:" + "b" * 64
+        ) as case:
+            before = tuple(case.db.execute("SELECT * FROM relevance_host_projection_coordination"))
+            self.assertEqual(case.choose(), 1)
+            self.assertEqual(
+                tuple(case.db.execute("SELECT * FROM relevance_host_projection_coordination")),
+                before,
+            )
 
     def test_current_unfinished_and_unknown_operations_keep_custody(self):
         controls = [
@@ -130,37 +108,34 @@ class NativeSlotReuseTests(unittest.TestCase):
             dict(outcome="outcome_unknown", inflight=str(uuid4()), proof="sha256:" + "c" * 64),
             dict(outcome="not_committed", inflight=str(uuid4())),
         ]
-        for engine in ("oracle", "postgresql"):
-            for control in controls:
-                with (
-                    self.subTest(engine=engine, control=control),
-                    self.arrange(engine, **control) as case,
-                    self.assertRaises(NativeVectorLayoutUnavailable),
-                ):
-                    case.choose()
+        for control in controls:
+            with (
+                self.subTest(control=control),
+                self.arrange(**control) as case,
+                self.assertRaises(NativeVectorLayoutUnavailable),
+            ):
+                case.choose()
 
     def test_missing_preparation_or_unsettled_native_effect_keeps_custody(self):
-        for engine in ("oracle", "postgresql"):
-            for step in ("table", "grant", "index"):
-                for missing in (False, True) if step != "index" else (False,):
-                    with (
-                        self.subTest(engine=engine, step=step, missing=missing),
-                        self.arrange(engine) as case,
-                    ):
-                        sql = (
-                            "DELETE FROM relevance_native_vector_steps"
-                            if missing
-                            else "UPDATE relevance_native_vector_steps SET completion_event_id=NULL"
-                        )
-                        case.db.execute(sql + " WHERE job_id=? AND step=?", (case.private, step))
-                        with self.assertRaises(NativeVectorLayoutUnavailable):
-                            case.choose()
+        for step in ("table", "grant", "index"):
+            for missing in (False, True) if step != "index" else (False,):
+                with (
+                    self.subTest(step=step, missing=missing),
+                    self.arrange() as case,
+                ):
+                    sql = (
+                        "DELETE FROM relevance_native_vector_steps"
+                        if missing
+                        else "UPDATE relevance_native_vector_steps SET completion_event_id=NULL"
+                    )
+                    case.db.execute(sql + " WHERE job_id=? AND step=?", (case.private, step))
+                    with self.assertRaises(NativeVectorLayoutUnavailable):
+                        case.choose()
 
     def test_completed_explicit_retirement_remains_eligible(self):
-        for engine in ("oracle", "postgresql"):
-            with self.subTest(engine=engine), self.arrange(engine, state="outcome_unknown") as case:
-                case.db.execute(
-                    "INSERT INTO relevance_native_binding_retirements VALUES(?,?)",
-                    (case.private, str(uuid4())),
-                )
-                self.assertEqual(case.choose(), 1)
+        with self.arrange(state="outcome_unknown") as case:
+            case.db.execute(
+                "INSERT INTO relevance_native_binding_retirements VALUES(?,?)",
+                (case.private, str(uuid4())),
+            )
+            self.assertEqual(case.choose(), 1)

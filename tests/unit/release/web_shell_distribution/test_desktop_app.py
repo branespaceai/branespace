@@ -624,7 +624,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
             "def handle(request,context): return None\n"
         )
         self.runtime.write_text(
-            f"#!{sys.executable}\n"
+            f"#!{sys.executable} -B\n"
             "import os,sys,tempfile\nfrom pathlib import Path\n"
             f"sys.path.insert(0,{source_root!r})\n"
             "from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker\n"

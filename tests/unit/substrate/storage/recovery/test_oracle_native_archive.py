@@ -13,6 +13,17 @@ from unittest.mock import MagicMock, Mock, patch
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
+_VIEWS_BEFORE_MESSAGE_EMBEDDING_SPACES = (
+    "RELEVANCE_VECTOR_INDEX_METADATA",
+    "MEMORY_VECTOR_INDEX_METADATA",
+    "PLUGIN_RECORD_OBJECT_METADATA",
+    "RELEVANCE_VECTOR_MEMBERS",
+    "RELEVANCE_MESSAGE_VECTORS",
+    "RELEVANCE_RECORD_VECTORS",
+    "RELEVANCE_MESSAGE_LEXICAL_TERMS",
+    "RELEVANCE_RECORD_LEXICAL_TERMS",
+)
+
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleNotificationCatalogTests(unittest.TestCase):
@@ -28,6 +39,13 @@ class OracleNotificationCatalogTests(unittest.TestCase):
             .read_text(encoding="utf-8")
         )
         self.assertEqual(profile["migration_digest"], manifest_digest())
+        # Migration 0054 installs this view with its owner table. The partial
+        # catalog used for the column checks below has no such table.
+        with self.assertRaisesRegex(CoreStorageUnavailable, "unsupported view inventory"):
+            self.read(
+                self.columns,
+                views=(*_VIEWS_BEFORE_MESSAGE_EMBEDDING_SPACES, "MESSAGE_EMBEDDING_INDEXES"),
+            )
 
     def setUp(self):
         from branespace.data_layer.oracle.database import catalog
@@ -53,12 +71,18 @@ class OracleNotificationCatalogTests(unittest.TestCase):
             )
         ]
 
-    def read(self, columns, *, table="NOTIFICATION_ATTENTION"):
+    def read(
+        self,
+        columns,
+        *,
+        table="NOTIFICATION_ATTENTION",
+        views=_VIEWS_BEFORE_MESSAGE_EMBEDDING_SPACES,
+    ):
         def rows(_connection, query):
             if "FROM user_views" in query:
                 return [
                     dict(view_name=name, text="synthetic", bequeath="DEFINER", read_only="Y")
-                    for name in self.catalog._VIEWS
+                    for name in views
                 ]
             if "FROM user_tables" in query:
                 return [

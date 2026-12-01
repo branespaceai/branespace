@@ -119,20 +119,24 @@ class IdentityHelperGrowthTests(unittest.TestCase):
                 for count in (1, 10, 100, 1000):
                     self._grow(session, registry, local, count - previous)
                     previous = count
-                    for name, action, expected, rows in (
-                        ("local", session.local_identity.read, local, 10),
-                        ("scope", lambda: session.ownership.require_private_scope(scope), None, 8),
-                    ):
-                        with self.subTest(helper=name, resources_and_other_spaces=count):
-                            steps, returned_rows = self._measure(
-                                session._connection, action, expected
-                            )
-                            self.assertEqual(returned_rows, rows)
-                            work[name].append(steps)
-        for name, limit in (("local", 2000), ("scope", 1200)):
+                    # The profiling callbacks retire a lease from further writes.
+                    with provider.session(readonly=True) as reader:
+                        for name, action, expected in (
+                            ("local", reader.local_identity.read, local),
+                            ("scope", lambda: reader.ownership.require_private_scope(scope), None),
+                        ):
+                            with self.subTest(helper=name, resources_and_other_spaces=count):
+                                steps, returned_rows = self._measure(
+                                    reader._connection, action, expected
+                                )
+                                # Both public helpers validate the local identity graph here.
+                                self.assertEqual(returned_rows, 10)
+                                work[name].append(steps)
+        self.assertEqual(work["scope"], work["local"])
+        for name in ("local", "scope"):
             with self.subTest(helper=name, vm_steps=work[name]):
                 self.assertEqual(len(work[name]), 4)
-                self.assertLessEqual(max(work[name]), limit)
+                self.assertLessEqual(max(work[name]), 2000)
                 self.assertLessEqual(max(work[name]) - min(work[name]), 64)
 
 
@@ -242,11 +246,9 @@ class IdentityScopeIndexTests(unittest.TestCase):
                     item for item in migrations if item.name.endswith("identity_space_index")
                 )
                 self.assertEqual(len(selected), 1)
-                self.assertIs(selected[0], migrations[-1])
                 self.assertEqual(selected[0].version.split(".", 1)[0], version)
-                self.assertTrue(
-                    any(item.name.endswith("schema_current") for item in migrations[:-1])
-                )
+                prior = migrations[: migrations.index(selected[0])]
+                self.assertTrue(any(item.name.endswith("schema_current") for item in prior))
                 source = selected[0].sql if dialect == "sqlite" else selected[0].source
                 self.assertEqual(source.count("CREATE INDEX " + _INDEX), 1)
                 if dialect == "sqlserver":

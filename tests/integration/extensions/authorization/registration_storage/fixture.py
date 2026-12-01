@@ -1,9 +1,11 @@
 """Disposable stores and an inert connection-owning plugin; no credentials."""
 
 import json
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
@@ -14,14 +16,53 @@ from branespace.app.services.governance.authorizations.registration.plugins impo
     registration_from_declaration,
     validate_plugin_registration_declarations,
 )
+from branespace.data_layer.common.authorization_journal.ceremony.acquisition import current
 from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.services.connections.oauth._operation_records.events import (
+    OPERATION_RESERVED_EVENT,
+)
 from tests.integration.extensions.authorization.registration.test_plugin_registrations import (
     fixture_manifest,
 )
 from tests.integration.substrate.persistence import test_conversation_storage as storage
 from tests.integration.substrate.persistence import test_runtime_storage as runtime
 
-__all__ = ("RegistrationFixture", "prepare_native_selected_store", "runtime", "storage")
+__all__ = (
+    "RegistrationFixture",
+    "missing_operation_reservation",
+    "prepare_native_selected_store",
+    "runtime",
+    "storage",
+)
+
+
+@contextmanager
+def missing_operation_reservation(removed):
+    """Withhold the selected operation's sole reservation witness from the final decoder."""
+    decode = current.decode_current_records
+
+    def omit(records, **kwargs):
+        rows = tuple(records)
+        operation_id = kwargs["parameters"]["operation_id"]
+        (operation,) = (
+            row for row in rows if row["record_role"] == "p1" and row["record_key"] == operation_id
+        )
+        event_id = operation["p1_reservation_event_id"]
+        (witness,) = (
+            row
+            for row in rows
+            if row["record_role"] in ("event", "tail") and row["record_key"] == event_id
+        )
+        if (
+            witness["record_role"] != "event"
+            or witness["event_event_type"] != OPERATION_RESERVED_EVENT
+        ):
+            raise AssertionError("Expected the operation reservation to precede the current tail")
+        removed.append("reservation")
+        return decode(tuple(row for row in rows if row is not witness), **kwargs)
+
+    with patch.object(current, "decode_current_records", omit):
+        yield
 
 
 class RegistrationFixture:

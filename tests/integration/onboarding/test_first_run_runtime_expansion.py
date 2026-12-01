@@ -374,10 +374,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = ensure_home(Path(directory) / ".branespace")
             initialize_database(home)
-            source_roots = (
-                Path("plugins").resolve(),
-                Path("../branespace_plugins").resolve(),
-            )
+            source_roots = (CORE_PLUGIN_SOURCE_ROOT, EXTERNAL_PLUGIN_SOURCE_ROOT)
             with patch(
                 "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
@@ -423,16 +420,22 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     headers=AUTHORIZATION,
                 )
                 self.assertEqual(models.status_code, 200, models.text)
+                cards = json.loads(
+                    (
+                        EXTERNAL_PLUGIN_SOURCE_ROOT
+                        / "provider.openai/openai_provider/model_cards.json"
+                    ).read_bytes()
+                )
+                expected_ids = {
+                    name
+                    for model_id, card in cards.items()
+                    if card["responses"] and "text" in card["inputs"] and "text" in card["outputs"]
+                    for name in (model_id, *card["aliases"])
+                }
+                self.assertIn(openai["suggested_model_ids"][0], expected_ids)
                 self.assertEqual(
                     [option["model_id"] for option in models.json()["options"]],
-                    [
-                        "gpt-5.5",
-                        "gpt-5.6",
-                        "gpt-5.6-luna",
-                        "gpt-5.6-sol",
-                        "gpt-5.6-terra",
-                        "gpt-6-sol",
-                    ],
+                    sorted(expected_ids),
                 )
                 self.assertNotIn("test-only-secret", models.text)
 

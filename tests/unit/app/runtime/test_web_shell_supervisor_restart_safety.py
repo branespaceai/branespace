@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import socket
 import tempfile
 import threading
@@ -447,7 +448,9 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
 
 class WebShellStorageSetupTransitionTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        # These transitions bind the real installed-runtime control endpoint.
+        socket_parent = "/tmp" if os.name == "posix" else None
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=socket_parent))).resolve()
         self.spec = _spec(root)
         (self.spec.app_home / "config" / "supervisor-fixture").unlink()
         materialized_root = root / "materialized"

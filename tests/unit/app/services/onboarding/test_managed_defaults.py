@@ -885,6 +885,8 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
         current = SimpleNamespace(
             preset_id=managed_preset_id,
             display_name="My local research agent",
+            compaction_provider_id="ai.branespace.context.compaction.default",
+            compaction_provider_plugin_id="ai.branespace.context.compaction",
             agent_provider_id=(
                 "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
             ),

@@ -72,7 +72,8 @@ class WebShellControlTests(unittest.TestCase):
             self.assertFalse(home.exists())
 
     def test_private_socket_round_trip_is_exact_and_secret_redacted(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        # A caller's TMPDIR may already exceed the Unix socket address limit.
+        with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
             home = Path(temporary) / "home"
             listener = bind_installed_runtime_control(home)
             self.assertEqual(stat.S_IMODE(listener.path.stat().st_mode), 0o600)

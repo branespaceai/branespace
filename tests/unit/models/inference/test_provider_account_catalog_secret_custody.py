@@ -3,7 +3,6 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from threading import RLock
 from typing import Any
 from unittest.mock import patch
 
@@ -11,8 +10,8 @@ from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
     ModelProviderAccountCatalogResolverReference,
-    MountedPluginRuntime,
     ProviderHandlerReference,
+    load_and_mount_plugin_runtime,
 )
 from branespace.app.services.models.provider_account_catalog import (
     list_model_provider_account_catalog_from_mounted_runtime,
@@ -56,13 +55,9 @@ class ProviderAccountCatalogSecretCustodyTests(unittest.TestCase):
             }
 
         selected = _selected_catalog_provider(resolve)
-        runtime_snapshot = object()
-        mounted = object.__new__(MountedPluginRuntime)
-        mounted._loading_result = runtime_snapshot
-        mounted._generation_lock = RLock()
-
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
+            mounted = load_and_mount_plugin_runtime(home=app_home, plugin_source_roots=())
             before = durable_snapshot(app_home)
 
             def build_context(**kwargs: Any) -> RecordingCatalogContext:
@@ -71,11 +66,6 @@ class ProviderAccountCatalogSecretCustodyTests(unittest.TestCase):
                 return context
 
             with (
-                patch.object(
-                    MountedPluginRuntime,
-                    "loading_result_for_host",
-                    return_value=runtime_snapshot,
-                ),
                 patch.object(
                     catalog_queries,
                     "_select_catalog_provider",
@@ -86,6 +76,11 @@ class ProviderAccountCatalogSecretCustodyTests(unittest.TestCase):
                     "ProviderAccountCatalogContext",
                     side_effect=build_context,
                 ),
+                patch.object(
+                    catalog_queries,
+                    "provider_payload_contains_revealed_secret",
+                    wraps=catalog_queries.provider_payload_contains_revealed_secret,
+                ) as inspect_payload,
             ):
                 result = list_model_provider_account_catalog_from_mounted_runtime(
                     home=app_home,
@@ -106,6 +101,9 @@ class ProviderAccountCatalogSecretCustodyTests(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertNotIn(_CANARY.encode(), persisted_bytes)
         self.assertNotIn(_CANARY, repr(result))
+        inspect_payload.assert_called_once()
+        self.assertEqual(inspect_payload.call_args.args[0]["models"][0]["model_id"], _CANARY)
+        self.assertEqual(inspect_payload.call_args.kwargs["revealed_secret_values"], {_CANARY})
         self.assertEqual(len(contexts), 1)
         self.assertTrue(contexts[0].invalidated)
 

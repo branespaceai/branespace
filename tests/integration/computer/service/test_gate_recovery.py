@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownState,
@@ -27,10 +28,13 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.computer_executions import SQLiteComputerExecutionStore
+from branespace.data_layer.sqlite.database import manager as sqlite_database
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
+)
+from branespace.data_layer.sqlite.governance.command_idempotency.store import (
+    SQLiteCommandIdempotencyRegistry,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -60,7 +64,8 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
     def test_sqlite_full_before_t1_commit_dispatches_no_provider_effect(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
+            original_events = self._events(app_home)
             fixture = _fixture()
             self._persist_approved_challenge(app_home=app_home, fixture=fixture)
             self._install_real_full_disk_trigger(app_home)
@@ -78,22 +83,11 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
             )
             harness.last_service = service
 
-            original_session = SQLiteConversationStorageProvider.session
-
-            @contextmanager
-            def connect_with_full_disk_limit(provider, **options):
-                with original_session(provider, **options) as session:
-                    self._limit_connection_growth(session._connection, additional_pages=1)
-                    yield session
-
             with (
                 harness.installed(),
                 patch.object(lifecycle, "persist_t1", side_effect=persistence.persist_t1),
-                patch.object(
-                    SQLiteConversationStorageProvider,
-                    "session",
-                    connect_with_full_disk_limit,
-                ),
+                self._limit_new_writers(additional_pages=1),
+                self._require_full_at(SQLiteCommandIdempotencyRegistry, "reserve"),
             ):
                 result = service.execute_supervised(fixture.command)
 
@@ -111,7 +105,7 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
                 self.assertEqual(store.get_challenge(CHALLENGE_ID), fixture.approved_challenge)
                 self.assertIsNone(store.get_authority(AUTHORITY_ID))
                 self.assertIsNone(store.get_operation(OPERATION_ID))
-                self.assertEqual(SQLiteEventStore(connection).list_events(), ())
+                self.assertEqual(SQLiteEventStore(connection).list_events(), original_events)
                 self.assertEqual(
                     connection.execute("SELECT COUNT(*) FROM command_idempotency").fetchone()[0],
                     0,
@@ -126,7 +120,8 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
     def test_sqlite_full_during_t2_preserves_intent_and_never_retries_effect(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
+            original_events = self._events(app_home)
             fixture = _fixture()
             self._persist_approved_challenge(app_home=app_home, fixture=fixture)
             self._install_terminal_event_full_disk_trigger(app_home)
@@ -144,25 +139,14 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
             )
             harness.last_service = service
 
-            original_session = SQLiteConversationStorageProvider.session
-
-            @contextmanager
-            def connect_with_terminal_write_headroom(provider, **options):
-                with original_session(provider, **options) as session:
-                    self._limit_connection_growth(session._connection, additional_pages=16)
-                    yield session
-
             with (
                 harness.installed(),
                 patch.object(lifecycle, "persist_t1", side_effect=persistence.persist_t1),
                 patch.object(lifecycle, "confirm_t1", side_effect=persistence.confirm_t1),
                 patch.object(lifecycle, "persist_t2", side_effect=persistence.persist_t2) as t2,
                 patch.object(lifecycle, "confirm_t2", side_effect=persistence.confirm_t2),
-                patch.object(
-                    SQLiteConversationStorageProvider,
-                    "session",
-                    connect_with_terminal_write_headroom,
-                ),
+                self._limit_new_writers(additional_pages=16),
+                self._require_full_at(SQLiteEventStore, "append"),
             ):
                 result = service.execute_supervised(fixture.command)
 
@@ -185,9 +169,10 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
                 assert inspection is not None
                 self.assertFalse(inspection.terminal_present)
                 self.assertIsNotNone(inspection.quarantine)
+                events = SQLiteEventStore(connection).list_events()
+                self.assertEqual(events[:-1], original_events)
                 self.assertEqual(
-                    tuple(event.event_type for event in SQLiteEventStore(connection).list_events()),
-                    (COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,),
+                    events[-1].event_type, COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE
                 )
                 idempotency = connection.execute(
                     "SELECT state, invocation_id FROM command_idempotency"
@@ -238,12 +223,6 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
                 END
                 """
             )
-            current_pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
-            accepted_limit = int(
-                connection.execute(f"PRAGMA max_page_count = {current_pages + 1}").fetchone()[0]
-            )
-            if accepted_limit != current_pages + 1:
-                raise AssertionError("SQLite refused the deterministic full-disk limit")
 
     @staticmethod
     def _install_terminal_event_full_disk_trigger(app_home: Path) -> None:
@@ -261,19 +240,43 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
             )
 
     @staticmethod
-    def _limit_connection_growth(
-        connection: sqlite3.Connection,
-        *,
-        additional_pages: int,
-    ) -> None:
-        current_pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
-        expected_limit = current_pages + additional_pages
-        accepted_limit = int(
-            connection.execute(f"PRAGMA max_page_count = {expected_limit}").fetchone()[0]
-        )
-        if accepted_limit != expected_limit:
-            connection.close()
-            raise AssertionError("SQLite refused the deterministic full-disk limit")
+    def _events(app_home: Path):
+        with closing(connect_existing_database(database_path(app_home))) as connection:
+            return SQLiteEventStore(connection).list_events()
+
+    @contextmanager
+    def _require_full_at(self, store_type, method):
+        original = getattr(store_type, method)
+        errors = []
+
+        def observe(*args, **kwargs):
+            try:
+                return original(*args, **kwargs)
+            except sqlite3.Error as error:
+                errors.append(error.sqlite_errorcode)
+                raise
+
+        with patch.object(store_type, method, observe):
+            yield
+        self.assertEqual(errors, [sqlite3.SQLITE_FULL])
+
+    @contextmanager
+    def _limit_new_writers(self, *, additional_pages: int):
+        def limited_connection(path, **options):
+            connection = connect_existing_database(path, **options)
+            try:
+                # Set the real limit before application transaction guards acquire the connection.
+                current = connection.execute("PRAGMA page_count").fetchone()[0]
+                limit = current + additional_pages
+                accepted = connection.execute(f"PRAGMA max_page_count = {limit}").fetchone()[0]
+                self.assertEqual(accepted, limit)
+            except BaseException:
+                connection.close()
+                raise
+            return connection
+
+        with patch.object(sqlite_database, "connect_existing_database", limited_connection):
+            yield
 
 
 class DirectSupervisedComputerExecutionServiceTests(unittest.TestCase):

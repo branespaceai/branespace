@@ -917,7 +917,8 @@ def _wait_for_http_ready(
     port: int,
     process: multiprocessing.Process,
 ) -> None:
-    deadline = time.monotonic() + 6.0
+    # Cold interpreter import and real storage admission precede the measured shutdown.
+    deadline = time.monotonic() + 30.0
     url = f"http://127.0.0.1:{port}/ready"
     while time.monotonic() < deadline:
         if not process.is_alive():

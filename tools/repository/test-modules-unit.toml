@@ -434,6 +434,7 @@
 "tests.unit.relevance.test_native_empty_base" = "unit"
 "tests.unit.relevance.test_native_slot_reuse" = "unit"
 "tests.unit.relevance.test_native_text_tombstones" = "unit"
+"tests.unit.relevance.test_oracle_native_space" = "unit"
 "tests.unit.relevance.test_projection_inheritance" = "unit"
 "tests.unit.spatial.test_spatial_semantic_neighborhood_foreground" = "unit"
 "tests.unit.spatial.test_spatial_semantic_neighborhood_queries_v2" = "unit"
