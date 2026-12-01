@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.context_assembly",
+  "summary": "Defines how authorized material is assembled into model context.",
+  "description": "Core contract library for assembling bounded conversation context. It defines the shared request and result shapes used by participating implementations. It is not a model provider or a memory implementation and grants no access to conversation data by installation."
+}

@@ -1,0 +1,9 @@
+{
+  "edge_sha256": "02aaed8823a4e4bae8f672c620c9356bddebd68651d5bfd141ed9e6576d5f03c",
+  "version": "152.0.4191.66",
+  "source": "https://msedgedriver.microsoft.com/152.0.4191.66/edgedriver_win64.zip",
+  "archive_bytes": 12571254,
+  "archive_sha256": "d936237d87cd9da995903c248a591956c93f984de7b65dcc06a4afc1643b1c25",
+  "driver_bytes": 23040384,
+  "driver_sha256": "9e9b1f048d2cc781deee084e6cb6e9f2f3417a33ed45d96cf7c34be4eb23077b"
+}

@@ -1,0 +1,16 @@
+{
+  "core": "7090bd59cf6956125ba3679070330ab82a862c18",
+  "files": {
+    "chocolatey/windows-inputs.zip": "a040473ea382c11bbea1aa0b11a06b297c6cfd2b4b301673399bddb20d5e8d63",
+    "client_build.py": "ce3d51d298fa099c2ed3aa61f3132c9a4c9e9f1346be64ab43b39305541d223a",
+    "core-source.zip": "a09f0a0f76f9fedd0fb988745d0f394e35ad691eced4636efbfedafabc63d27b",
+    "direct/windows-inputs.zip": "6f430d6429d2c11e5f49d6bcb6bfd0f95bf0cb7e354854203db31640ab94fe55",
+    "pack_bridge.py": "0f1d28f37dbe46583e2f3fd19e13fd145ac07e9d0af6e5bc9db8ea6c8a98a839",
+    "prepare_native_guest.py": "cb646d48156297d285d7670063363e6b9775679c00db07ff4b5c723d7c646cb4",
+    "provider-protocol.zip": "e3eda38a99b2f137b4c4d054a624c024e823c246f7ed670c4116b1c0e874e1c5",
+    "source-inventory.json": "c759d60efc3aeccaf0ecf1740ba77a49310825e8eb9dc12fc2f3c3d0d8352b61",
+    "source-pair.json": "ca612f339149a457d0eb025a0387e66b6bca319d522b67197dde55e7bf10e7fd",
+    "source_capsule.py": "fe6ace04cef738fc8848520d211edd09db2dfa80a07dd7aea3033b5be4b620dd"
+  },
+  "plugins": "acfb2b91762cb536f21ee5b95687e2b001a0cb2a"
+}

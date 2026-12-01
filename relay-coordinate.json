@@ -1,0 +1,9 @@
+{
+  "source": "https://aka.ms/TunnelsCliDownload/linux-x64",
+  "allowed_final_hosts": ["tunnelsassetsprod.blob.core.windows.net"],
+  "sha256": "723d6aebdc226064aef321258fb17c8a2770c9cc2bd05004c0fb83e72b302c3f",
+  "bytes": 59311833,
+  "ssh_port": 46627,
+  "novnc_port": 6087,
+  "vnc_port": 5937
+}

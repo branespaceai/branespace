@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.conversations",
+  "summary": "Defines durable conversations, messages and their shared contracts.",
+  "description": "Core contract library for conversation and message identities, events and projections. It supports the conversation infrastructure used by the Shell and plugins. Choose a model provider and run profile separately to generate responses."
+}

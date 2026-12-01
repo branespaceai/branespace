@@ -1,0 +1,27 @@
+name: Windows client hardware and disk feasibility
+on:
+  push:
+    branches: [codex/rd-windows11-x64-capacity-20261130]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify runner and free the unused stock SDKs
+        run: /usr/bin/python3 -I -B capacity.py
+      - name: Install only Ubuntu-signed virtual hardware tools
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 qemu-utils ovmf swtpm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm-group.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          sudo chmod 0666 /dev/kvm
+      - name: Boot a blank guest and inspect KVM, Microsoft firmware and TPM 2.0
+        run: /usr/bin/python3 -I -B firmware.py

@@ -1,0 +1,2400 @@
+{
+  "id": "ai.branespace.core.agent_runtime",
+  "name": "Core Agent Runtime",
+  "version": "0.1.15",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "agent.run.conversation_artifacts.v1",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.conversation_artifacts.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.conversation_artifacts.v1\n\n- Effect: one ordinary durable conversation turn performs one bound model attempt and may return zero to four bounded artifact drafts beside its required text response.\n- Profiles: the exact admitted profile is either `agent.run.single_move.conversation_artifacts.model_only.v1` or `agent.run.single_move.conversation_artifacts.contextual.v1`; both use bounded completed-turn text history and only the contextual variant admits exact current-turn artifact inputs.\n- Provider membrane: input is the existing plain or contextual Agent Run request; provider success is exact `agent.run.artifact_provider_result.v1`, containing only text output and bounded display name, media type, and canonical base64 bytes.\n- Publication: the provider gains no storage, filesystem, relation, event, identifier, path, or publication authority. Core validates and decodes the complete result, stores exact bytes, and atomically publishes the artifact graphs with durable turn completion.\n- Authority: the only provider effect is the already bound, separately authorized model attempt. Artifact byte construction is pure operation-local computation.\n- Failure: malformed metadata, non-canonical base64, limit violation, model failure, cancellation, or publication failure produces no partial successful turn and no retry or fallback.\n- Later use: an output artifact is not text history or ambient authority. The trusted Shell may propose bounded generated versions as exact next-turn contextual inputs; Core seals and revalidates the accepted selectors and the persistent context-egress grant before model custody.\n- Exclusions: no ambient filesystem, host path, computer execution, browser-owned durable truth, unbounded attachment, artifact deletion, format-safety claim, malware-safety claim, or general tool protocol is admitted."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.conversation_artifacts.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "artifact"
+                    },
+                    "artifact_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "media_type": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 127
+                    },
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16777216
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
+                    },
+                    "data": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "artifact_id",
+                    "media_type",
+                    "display_name",
+                    "size_bytes",
+                    "sha256",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 8
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.artifact_provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "artifacts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    },
+                    "media_type": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 127
+                    },
+                    "content_base64": {
+                      "type": "string",
+                      "maxLength": 1048576
+                    }
+                  },
+                  "required": [
+                    "display_name",
+                    "media_type",
+                    "content_base64"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4
+              }
+            },
+            "required": [
+              "schema_version",
+              "output",
+              "artifacts"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.trusted_host.v1",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.trusted_host.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.trusted_host.v1\n\n- Effect: one trusted local agent strategy executes one synchronous, sequential, non-resumable Run and returns one validated provider result; Core owns durable Job, Run, and Move truth.\n- Provider membrane: input is exact `agent.run.request.v1`; provider success is exact `agent.run.provider_result.v1`; neither value contains provider selection, binding, authority, lifecycle, durable ids, routing, retry, tool, or cost controls.\n- Binding: before execution the host seals one agent provider, one different-plugin leaf `model.infer.v1` provider/model, disabled or one exact correlated Memory recall/observe pair, and one exact trusted-host computer resource; request data, settings, registry order, and provider code cannot select or replace them.\n- Strategy: the plugin owns task decomposition, transient transcript, semantic verification, and callback order; callbacks are synchronous, operation-affine, non-reentrant, at most one active at a time, and create zero or more sequential Moves with no Core semantic Move-count ceiling.\n- Memory: disabled mode binds and invokes no Memory; in engine-owned callback order, bound mode permits at most one Recall over the original input and host-owned post-terminal Observe under the same Memory plugin, scope, policy, limits, packages, sidecars, pins, and grants; Memory content is never a computer-output destination.\n- Computer: execution occurs only through the bound ADR-122 trusted-host contract and one finite, expiring, revocable, principal/resource-bound Run delegation with exact approved predicates, allowance reservation, serialized revocation, and shared physical-resource quarantine; no generic invocation or provider-selected routing exists.\n- Authority: every model, Memory, and computer effect is host-mediated under the exact binding, active generation, contract package, runtime sidecar, grant, policy, and currentness checks; a callback exposes no registry, provider implementation, secret, raw database, or generic host service.\n- Worker: the dynamic handler runs in one clean-exec, host-custodied per-Run child from the exact activated artifact; it is trusted same-user code with `plugin_code_containment=none`, not a sandbox, and it may not import Core or another plugin runtime module.\n- Success: provider return freezes callbacks; Core accepts success only after strict provider-result validation, no active Move, exact protocol close, normal worker exit, proven reaping, durable terminalization, and strict readback, then synthesizes the separate public `agent.run.sequential.response.v1`.\n- Failure and cancellation: denial, invalid protocol or output, binding or authority loss, provider failure, cancellation, or unproven custody produces no successful response; restart never recreates the worker, redispatches a role, resumes the Run, or recovers transient output.\n- Disclosure: delivered Memory, model, and computer content remains transient and may flow only through the accepted bound-model/initiating-local-result paths; Core does not persist request, transcript, callback content, computer output, or provider result and does not claim content classification or redaction.\n- Exclusions: no plugin caller, child agent, parallel Move, provider fallback, provider-selected recursion, checkpoint, rebinding, background session, PTY, artifact return, secret injection, hostile-plugin containment, or direct Memory/model/computer implementation import is admitted."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.contextual_trusted_host.v1",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.contextual_trusted_host.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.contextual_trusted_host.v1\n\n- Effect: one trusted local agent strategy executes one synchronous, sequential, non-resumable Run over text and exact current-turn artifact inputs and returns one validated provider result; Core owns durable Job, Run, and Move truth.\n- Provider membrane: input is exact `agent.run.request.sequential_contextual.v1`; provider success is exact `agent.run.provider_result.v1`; neither value contains provider selection, binding, authority, lifecycle, durable ids, routing, retry, tool, or cost controls.\n- Binding: before execution the host seals one agent provider, one different-plugin leaf `model.infer.contextual.v1` provider/model, disabled or one exact correlated Memory recall/observe pair, and one exact trusted-host computer resource; request data, settings, registry order, and provider code cannot select or replace them.\n- Artifact custody: Core includes only the exact accepted current-turn artifacts in every bound model callback. The strategy receives opaque text handles and cannot inspect, replace, add, persist, or route artifact bytes independently of the bound contextual model provider.\n- Strategy: the plugin owns task decomposition, transient transcript, semantic verification, and callback order; callbacks are synchronous, operation-affine, non-reentrant, at most one active at a time, and create zero or more sequential Moves with no Core semantic Move-count ceiling.\n- Memory: disabled mode binds and invokes no Memory; in engine-owned callback order, bound mode permits at most one Recall over the original text input and host-owned post-terminal Observe under the same Memory plugin, scope, policy, limits, packages, sidecars, pins, and grants; artifact bytes never flow to Memory.\n- Computer: execution occurs only through the bound ADR-122 trusted-host contract and one finite, expiring, revocable, principal/resource-bound Run delegation with exact approved predicates, allowance reservation, serialized revocation, and shared physical-resource quarantine; no generic invocation or provider-selected routing exists.\n- Authority: every model, Memory, and computer effect is host-mediated under the exact binding, active generation, contract package, runtime sidecar, grant, policy, and currentness checks; a callback exposes no registry, provider implementation, secret, raw database, or generic host service.\n- Worker: the dynamic handler runs in one clean-exec, host-custodied per-Run child from the exact activated artifact; it is trusted same-user code with `plugin_code_containment=none`, not a sandbox, and it may not import Core or another plugin runtime module.\n- Success: provider return freezes callbacks; Core accepts success only after strict provider-result validation, no active Move, exact protocol close, normal worker exit, proven reaping, durable terminalization, and strict readback, then synthesizes the separate public `agent.run.sequential.response.v1`.\n- Failure and cancellation: denial, invalid protocol or output, binding or authority loss, provider failure, cancellation, or unproven custody produces no successful response; restart never recreates the worker, redispatches a role, resumes the Run, or recovers transient output.\n- Disclosure: accepted artifact bytes and delivered Memory, model, and computer content remain operation-custodied and may flow only through their authorized destinations; Core does not persist transcript, callback content, computer output, or provider result and does not claim content classification or redaction.\n- Exclusions: no plugin caller, child agent, parallel Move, provider fallback, provider-selected recursion, checkpoint, rebinding, background session, PTY, artifact return, secret injection, hostile-plugin containment, or direct Memory/model/computer implementation import is admitted."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_contextual.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "artifact"
+                    },
+                    "artifact_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36
+                    },
+                    "artifact_version_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36
+                    },
+                    "content_object_id": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64
+                    },
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    },
+                    "media_type": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 127
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16777216
+                    },
+                    "encoding": {
+                      "type": "string",
+                      "const": "base64"
+                    },
+                    "data": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "artifact_id",
+                    "artifact_version_id",
+                    "content_object_id",
+                    "display_name",
+                    "media_type",
+                    "size_bytes",
+                    "encoding",
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 8
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "attachments",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.response.transform.public_text.v1",
+        "capability_name": "agent.run.sequential.response.transform",
+        "semantic_profile": {
+          "profile_id": "agent.run.sequential.response.transform.semantics.public_text.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.sequential.response.transform.semantics.public_text.v1\n\n- Effect: synchronously replace one immutable `agent.run.sequential.public_text_subject.v1` candidate with one independently validated value of that same subject contract.\n- Cardinality: one host-selected provider is invoked once for one required stage; it receives only the current subject and returns only its replacement.\n- Configuration: the first contract has fixed empty configuration outside the request and response; no caller or provider field can alter it.\n- Authority: the contract grants receipt of the current subject and return of a replacement only. It grants no callback, continuation, routing, provider selection, model, Memory, network, computer, filesystem, secret, storage, or other nested effect.\n- Custody: input and output are transient operation custody. The provider cannot persist through the contract, select a successor, gate or sink, mutate producer truth, or release content.\n- Failure: exception, invalid output, identity or authority drift, custody loss, and uncertainty fail the required stage with no retry, fallback, substitution, partial result, or raw-input release.\n- Runtime: execution is local, synchronous, trusted same-user code with `containment=none`; the protocol does not prevent ambient operating-system access outside it."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.sequential.response.transform.request.public_text.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4096
+              }
+            },
+            "required": [
+              "schema_version",
+              "blocks"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.sequential.response.transform.response.public_text.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "blocks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4096
+              }
+            },
+            "required": [
+              "schema_version",
+              "blocks"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.conversation_tools_trusted_host.v4",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.conversation_tools_trusted_host.v4",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.conversation_tools_trusted_host.v4\n\n- Effect: one trusted local Agentic Engine executes one synchronous, sequential, non-resumable durable conversation Run and may use two independently bound native provider roles: image generation and Web search.\n- Provider membrane: input is exact `agent.run.request.sequential_conversation.v2`; provider success is exact `agent.run.provider_result.v1`; neither value selects a provider, model, route, grant, Move, retry, or persistence destination.\n- Conversation input: the current submitted turn is the sole operative goal; selected earlier conversation sources, Memory, workspace custody, available roles, and tool evidence are context only and cannot independently repeat or continue work.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals the existing exact model, optional Memory, and computer roles plus optional exact `agent.run.image_generation_provider` -> `image.generate.v2` and `agent.run.web_search_provider` -> `web.search.v1` roles. An absent role is unavailable and has no fallback.\n- Native tools: the Engine alone decides whether a role is causally necessary and supplies only a bounded prompt/display name or query. Core exposes no provider registry, generic capability invoker, model tool array, provider id, or service locator.\n- Image custody: validated raster bytes remain Run-scoped in Core; only display name, media type, byte count, and digest reach the Engine. Bytes publish only with proven successful Run settlement through the existing all-or-none conversation artifact transaction.\n- Search evidence: the Engine receives only a bounded answer and one through eight ordered source title/URL records as untrusted evidence. URLs grant no fetch, browser, computer, execution, persistence, citation, or truth authority.\n- Authority and lifecycle: every bound role requires its own current exact grant and creates one just-in-time sequential Move. Provider dispatch ambiguity is `outcome_unknown`; neither Core nor the Engine automatically retries.\n- Exclusions: no generic provider tool, arbitrary function call, hidden model tool, provider-selected routing, direct provider import, audio/video generation, file search, browser automation, parallel tool execution, or durable citation graph is admitted."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_conversation.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "branespace.conversation_turn.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "turn_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "preset_id": {
+                        "type": "string",
+                        "minLength": 39,
+                        "maxLength": 39,
+                        "unpadded": true
+                      },
+                      "preset_revision": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "accepted_event_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "claimed_generation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "turn_id",
+                      "conversation_id",
+                      "preset_id",
+                      "preset_revision",
+                      "conversation_authority_agent_provider_id",
+                      "conversation_authority_agent_provider_plugin_id",
+                      "accepted_event_id",
+                      "claimed_generation_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.conversation_context.v2": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 2
+                      },
+                      "message_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "coverage_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "message_count",
+                      "coverage_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.operation_workspace.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "output_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "maxItems": 8
+                      },
+                      "output_limits": {
+                        "type": "object",
+                        "properties": {
+                          "max_files": {
+                            "type": "integer",
+                            "const": 4
+                          },
+                          "max_file_bytes": {
+                            "type": "integer",
+                            "const": 786432
+                          },
+                          "max_aggregate_bytes": {
+                            "type": "integer",
+                            "const": 2097152
+                          }
+                        },
+                        "required": [
+                          "max_files",
+                          "max_file_bytes",
+                          "max_aggregate_bytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "working_directory",
+                      "input_directory",
+                      "output_directory",
+                      "input_files",
+                      "output_limits"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "branespace.conversation_turn.v1",
+                  "branespace.conversation_context.v2",
+                  "branespace.operation_workspace.v1"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v5",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.conversation_contextual_tools_trusted_host.v5\n\n- Effect: one trusted local Agentic Engine executes one synchronous, sequential, non-resumable durable conversation Run over text and exact current-turn artifacts and may use two independently bound native provider roles: image generation and Web search.\n- Provider membrane: input is exact `agent.run.request.sequential_conversation_contextual.v3`; provider success is exact `agent.run.provider_result.v1`; neither value selects a provider, model, route, grant, Move, retry, or persistence destination.\n- Conversation input: the current submitted turn is the sole operative goal; selected earlier conversation sources, accepted artifacts, Memory, workspace custody, available roles, and tool evidence are context only and cannot independently repeat or continue work.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Artifact custody: the request commits the exact durable accepted-turn identity but carries no artifact bytes. Core privately revalidates and retains only that accepted turn's exact artifacts, copies them into the operation workspace, and includes them in every bound contextual model callback. The Engine receives opaque model-layout handles and cannot independently inspect, replace, add, persist, or route artifact bytes.\n- Binding: Core seals the existing exact contextual model, optional Memory, and computer roles plus optional exact `agent.run.image_generation_provider` -> `image.generate.v2` and `agent.run.web_search_provider` -> `web.search.v1` roles. An absent role is unavailable and has no fallback.\n- Native tools: the Engine alone decides whether a role is causally necessary and supplies only a bounded prompt/display name or query. Core exposes no provider registry, generic capability invoker, model tool array, provider id, or service locator.\n- Image custody: validated raster bytes remain Run-scoped in Core; only display name, media type, byte count, and digest reach the Engine. Bytes publish only with proven successful Run settlement through the existing all-or-none conversation artifact transaction.\n- Search evidence: the Engine receives only a bounded answer and one through eight ordered source title/URL records as untrusted evidence. URLs grant no fetch, browser, computer, execution, persistence, citation, or truth authority.\n- Authority and lifecycle: every bound role requires its own current exact grant and creates one just-in-time sequential Move. Provider dispatch ambiguity is `outcome_unknown`; neither Core nor the Engine automatically retries.\n- Exclusions: no generic provider tool, arbitrary function call, hidden model tool, provider-selected routing, direct provider import, audio/video generation, file search, browser automation, parallel tool execution, or durable citation graph is admitted."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_conversation_contextual.v3",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "branespace.conversation_turn.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "turn_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "preset_id": {
+                        "type": "string",
+                        "minLength": 39,
+                        "maxLength": 39,
+                        "unpadded": true
+                      },
+                      "preset_revision": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "accepted_event_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "claimed_generation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "turn_id",
+                      "conversation_id",
+                      "preset_id",
+                      "preset_revision",
+                      "conversation_authority_agent_provider_id",
+                      "conversation_authority_agent_provider_plugin_id",
+                      "accepted_event_id",
+                      "claimed_generation_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.conversation_context.v2": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 2
+                      },
+                      "message_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "coverage_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "message_count",
+                      "coverage_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.operation_workspace.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "output_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "maxItems": 8
+                      },
+                      "output_limits": {
+                        "type": "object",
+                        "properties": {
+                          "max_files": {
+                            "type": "integer",
+                            "const": 4
+                          },
+                          "max_file_bytes": {
+                            "type": "integer",
+                            "const": 786432
+                          },
+                          "max_aggregate_bytes": {
+                            "type": "integer",
+                            "const": 2097152
+                          }
+                        },
+                        "required": [
+                          "max_files",
+                          "max_file_bytes",
+                          "max_aggregate_bytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "working_directory",
+                      "input_directory",
+                      "output_directory",
+                      "input_files",
+                      "output_limits"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "branespace.conversation_turn.v1",
+                  "branespace.conversation_context.v2",
+                  "branespace.operation_workspace.v1"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.conversation_function_tools_trusted_host.v1",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.conversation_function_tools_trusted_host.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.conversation_function_tools_trusted_host.v1\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the request uses `agent.run.request.sequential_conversation.v2`. Provider success uses `agent.run.provider_result.v1`. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.tools.v1 with text-only input. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_conversation.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "branespace.conversation_turn.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "turn_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "preset_id": {
+                        "type": "string",
+                        "minLength": 39,
+                        "maxLength": 39,
+                        "unpadded": true
+                      },
+                      "preset_revision": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "accepted_event_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "claimed_generation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "turn_id",
+                      "conversation_id",
+                      "preset_id",
+                      "preset_revision",
+                      "conversation_authority_agent_provider_id",
+                      "conversation_authority_agent_provider_plugin_id",
+                      "accepted_event_id",
+                      "claimed_generation_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.conversation_context.v2": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 2
+                      },
+                      "message_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "coverage_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "message_count",
+                      "coverage_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.operation_workspace.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "output_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "maxItems": 8
+                      },
+                      "output_limits": {
+                        "type": "object",
+                        "properties": {
+                          "max_files": {
+                            "type": "integer",
+                            "const": 4
+                          },
+                          "max_file_bytes": {
+                            "type": "integer",
+                            "const": 786432
+                          },
+                          "max_aggregate_bytes": {
+                            "type": "integer",
+                            "const": 2097152
+                          }
+                        },
+                        "required": [
+                          "max_files",
+                          "max_file_bytes",
+                          "max_aggregate_bytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "working_directory",
+                      "input_directory",
+                      "output_directory",
+                      "input_files",
+                      "output_limits"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "branespace.conversation_turn.v1",
+                  "branespace.conversation_context.v2",
+                  "branespace.operation_workspace.v1"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v1\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the request uses `agent.run.request.sequential_conversation_contextual.v3`. Provider success uses `agent.run.provider_result.v1`. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v1 with Core-private accepted artifact custody. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_conversation_contextual.v3",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "branespace.conversation_turn.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "turn_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "preset_id": {
+                        "type": "string",
+                        "minLength": 39,
+                        "maxLength": 39,
+                        "unpadded": true
+                      },
+                      "preset_revision": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "accepted_event_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "claimed_generation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "turn_id",
+                      "conversation_id",
+                      "preset_id",
+                      "preset_revision",
+                      "conversation_authority_agent_provider_id",
+                      "conversation_authority_agent_provider_plugin_id",
+                      "accepted_event_id",
+                      "claimed_generation_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.conversation_context.v2": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 2
+                      },
+                      "message_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "coverage_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "message_count",
+                      "coverage_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.operation_workspace.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "output_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "maxItems": 8
+                      },
+                      "output_limits": {
+                        "type": "object",
+                        "properties": {
+                          "max_files": {
+                            "type": "integer",
+                            "const": 4
+                          },
+                          "max_file_bytes": {
+                            "type": "integer",
+                            "const": 786432
+                          },
+                          "max_aggregate_bytes": {
+                            "type": "integer",
+                            "const": 2097152
+                          }
+                        },
+                        "required": [
+                          "max_files",
+                          "max_file_bytes",
+                          "max_aggregate_bytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "working_directory",
+                      "input_directory",
+                      "output_directory",
+                      "input_files",
+                      "output_limits"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "branespace.conversation_turn.v1",
+                  "branespace.conversation_context.v2",
+                  "branespace.operation_workspace.v1"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v2",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v2\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the request uses `agent.run.request.sequential_conversation_contextual.v4`. Provider success uses `agent.run.provider_result.v1`. Core retains accepted artifact bytes. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v2 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "branespace.conversation_turn.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "turn_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "preset_id": {
+                        "type": "string",
+                        "minLength": 39,
+                        "maxLength": 39,
+                        "unpadded": true
+                      },
+                      "preset_revision": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "accepted_event_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "claimed_generation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "turn_id",
+                      "conversation_id",
+                      "preset_id",
+                      "preset_revision",
+                      "conversation_authority_agent_provider_id",
+                      "conversation_authority_agent_provider_plugin_id",
+                      "accepted_event_id",
+                      "claimed_generation_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.conversation_context.v2": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 2
+                      },
+                      "message_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "coverage_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "message_count",
+                      "coverage_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.operation_workspace.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "output_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "maxItems": 8
+                      },
+                      "output_limits": {
+                        "type": "object",
+                        "properties": {
+                          "max_files": {
+                            "type": "integer",
+                            "const": 4
+                          },
+                          "max_file_bytes": {
+                            "type": "integer",
+                            "const": 786432
+                          },
+                          "max_aggregate_bytes": {
+                            "type": "integer",
+                            "const": 2097152
+                          }
+                        },
+                        "required": [
+                          "max_files",
+                          "max_file_bytes",
+                          "max_aggregate_bytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "working_directory",
+                      "input_directory",
+                      "output_directory",
+                      "input_files",
+                      "output_limits"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "branespace.conversation_turn.v1",
+                  "branespace.conversation_context.v2",
+                  "branespace.operation_workspace.v1"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: the request uses `agent.run.request.sequential_conversation_contextual.v4`. Provider success uses `agent.run.provider_result.v1`. Core retains accepted artifact bytes. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v3 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Instructions: the exact installed Engine explicitly seals bounded authored instructions separately from the ordered context layout for planning and finalization. Core preserves origin and custody without inferring trust from text, positions, or handle types. History, Memory, skills, workspace facts, tool evidence, and the current goal remain contextual input. Provider-native instruction mapping is required; no legacy flattening fallback is admitted.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "branespace.conversation_turn.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "turn_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "preset_id": {
+                        "type": "string",
+                        "minLength": 39,
+                        "maxLength": 39,
+                        "unpadded": true
+                      },
+                      "preset_revision": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "accepted_event_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "claimed_generation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "turn_id",
+                      "conversation_id",
+                      "preset_id",
+                      "preset_revision",
+                      "conversation_authority_agent_provider_id",
+                      "conversation_authority_agent_provider_plugin_id",
+                      "accepted_event_id",
+                      "claimed_generation_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.conversation_context.v2": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 2
+                      },
+                      "message_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "coverage_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "message_count",
+                      "coverage_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.operation_workspace.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "output_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "maxItems": 8
+                      },
+                      "output_limits": {
+                        "type": "object",
+                        "properties": {
+                          "max_files": {
+                            "type": "integer",
+                            "const": 4
+                          },
+                          "max_file_bytes": {
+                            "type": "integer",
+                            "const": 786432
+                          },
+                          "max_aggregate_bytes": {
+                            "type": "integer",
+                            "const": 2097152
+                          }
+                        },
+                        "required": [
+                          "max_files",
+                          "max_file_bytes",
+                          "max_aggregate_bytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "working_directory",
+                      "input_directory",
+                      "output_directory",
+                      "input_files",
+                      "output_limits"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "branespace.conversation_turn.v1",
+                  "branespace.conversation_context.v2",
+                  "branespace.operation_workspace.v1"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v4",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run retaining exact Job, Run, Move, worker, currentness and uncertainty ownership.\n- Input and output: the request uses `agent.run.request.sequential_conversation_contextual.v4`. Provider success uses `agent.run.provider_result.v1`. Only the current submitted turn is operative. Goal, history, Memory, skills, artifacts, workspace and observations remain context.\n- `branespace.conversation_context.v2` contains exactly `schema_version` equal to 2, `message_count` from 0 through 9223372036854775807 and `coverage_digest` with the `sha256:` prefix followed by 64 lowercase hexadecimal digits. Core retains the ordered conversation sources and checks their count and digest. The Engine places every opaque handle from `conversation_history_handles` exactly once in the bound model layout. Core resolves the original sources there under the saved profile's current model disclosure authority.\n- Model: exclusively model.infer.contextual_tools.v4 with model.infer.response.tools.v2, exact provider/model compatibility, separate egress authority, required explicit Engine instructions and unchanged private accepted-artifact custody. Zero-artifact requests remain in this contract.\n- Catalogue: the host seals one ordered union of the saved finite function-tool definitions and available exact Run-bound computer, image, Web, artifact-acquisition and skill-read roles. Saved bindings retain their identities. Native aliases are host presentation bindings, never synthetic saved tools, independent providers or new grants. The catalogue digest commits both the saved binding set and Agent Run binding.\n- Proposals: exactly one saved-tool proposal retains opaque custody handles, or one typed native operation proposal retains its unchanged arguments and host correlation until consumed by its exact existing callback. No unrelated callback can consume a pending proposal. Assistant output is final text, never an Engine-private effect-action envelope.\n- Execution: Engine strategy chooses and invokes proposals; Core dispatches only through the existing exact selected owner. Providerless critical tool-use authority applies only to existing saved tools. Computer, image, Web, acquisition and skill owners retain their exact contracts, permissions, approvals, per-owner limits, provenance, byte custody and failure semantics. No duplicate journal or generic invoker is added.\n- Exchange: the host correlates all model-facing callable proposals and owner-confirmed results in one ordered untrusted exchange. Fresh source/model disclosure and settlement readback precede release; Engine text cannot fabricate owner evidence. Image/artifact bytes remain in existing private custody. Native known failures remain terminal; uncertain effects stop without settlement fabrication or replay.\n- Strategy: Memory, response construction, computer predicates and stopping preferences remain independently owned. Skills remain inert Run-bound guidance. Expanded representation limits confer no extra effects and do not replace per-owner invocation budgets or captured/current model-round policy.\n- Compatibility: no implicit Profile migration, copied grant, model fallback, effect-grammar fallback, provider-selected routing, ambient registry, parallel effects or durable continuation.\n"
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "branespace.conversation_turn.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "turn_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "preset_id": {
+                        "type": "string",
+                        "minLength": 39,
+                        "maxLength": 39,
+                        "unpadded": true
+                      },
+                      "preset_revision": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "accepted_event_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "claimed_generation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "turn_id",
+                      "conversation_id",
+                      "preset_id",
+                      "preset_revision",
+                      "conversation_authority_agent_provider_id",
+                      "conversation_authority_agent_provider_plugin_id",
+                      "accepted_event_id",
+                      "claimed_generation_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.conversation_context.v2": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 2
+                      },
+                      "message_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "coverage_digest": {
+                        "type": "string",
+                        "minLength": 71,
+                        "maxLength": 71
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "message_count",
+                      "coverage_digest"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.operation_workspace.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "output_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "maxItems": 8
+                      },
+                      "output_limits": {
+                        "type": "object",
+                        "properties": {
+                          "max_files": {
+                            "type": "integer",
+                            "const": 4
+                          },
+                          "max_file_bytes": {
+                            "type": "integer",
+                            "const": 786432
+                          },
+                          "max_aggregate_bytes": {
+                            "type": "integer",
+                            "const": 2097152
+                          }
+                        },
+                        "required": [
+                          "max_files",
+                          "max_file_bytes",
+                          "max_aggregate_bytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "working_directory",
+                      "input_directory",
+                      "output_directory",
+                      "input_files",
+                      "output_limits"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "branespace.conversation_turn.v1",
+                  "branespace.conversation_context.v2",
+                  "branespace.operation_workspace.v1"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [
+    "core.agent.computer_artifact_approval"
+  ],
+  "relation_types": [
+    "core.move.attempted_model_inference",
+    "agent.run.computer_artifact_acquisition.v1"
+  ],
+  "event_types": [
+    "kernel.agent.move.model_inference.intent_recorded",
+    "kernel.agent.move.memory_selection.recorded",
+    "kernel.agent.run.failure_closed",
+    "kernel.agent.computer_artifact.approval.transitioned",
+    "kernel.agent.run.computer_artifact_acquisition.intent_recorded",
+    "kernel.agent.run.computer_artifact_acquisition.terminal_recorded"
+  ],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

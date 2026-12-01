@@ -1,0 +1,24 @@
+{
+  "id": "ai.branespace.core.artifacts",
+  "name": "Core Artifacts",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [
+    "core.artifact",
+    "core.artifact.version"
+  ],
+  "relation_types": [
+    "core.artifact.has_version",
+    "core.artifact.has_content_object"
+  ],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

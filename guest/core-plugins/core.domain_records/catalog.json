@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.domain_records",
+  "summary": "Defines shared contracts for application records such as CRM and ERP data.",
+  "description": "Core contract library for plugin-owned record types, forms and lifecycle operations. Application plugins supply the actual fields and behavior. Installing this library alone does not add a CRM, ERP or external database connection."
+}

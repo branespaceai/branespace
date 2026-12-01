@@ -1,0 +1,71 @@
+{
+  "id": "ai.branespace.core.context_assembly",
+  "name": "Core Context Assembly",
+  "version": "0.2.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [],
+    "requires": [],
+    "contracts": [
+      {
+        "contract_id": "context.compact.v1",
+        "capability_name": "context.compact",
+        "semantic_profile": {
+          "profile_id": "context.compact.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# context.compact.semantics.v1\n\n- A selected plugin chooses reductions over host-issued ordered context handles.\n- The host binds the exact model, connection, capacity facts, module settings, and authority.\n- Policy defaults belong to the plugin; known smaller effective model limits prevail.\n- Every measurement accounts for the complete native request and reserves its output.\n- Summary inference is a separate authorized, journaled child; it cannot recurse into compaction.\n- Sources remain canonical. Accepted generations preserve complete ordered source coverage.\n- Protected input and outstanding tool exchanges cannot be summarized or replayed.\n- A completed reduction is published atomically in the selected database.\n- Typed content-free progress is host-owned and independently readable.\n- Changed authority or model binding invalidates preparation; no implicit reroute or retry.\n- The exact Profile selects compact or recent mode. Recent mode retains a configured token suffix using local source size before remote measurement, never summarizes, and records omitted canonical prefix spans. Protected current intent, instructions and unresolved exchanges remain intact. Final coverage includes explicit omissions; no source is silently lost.\n- Numerical policy changes invalidate preparation and cache currentness without changing unchanged recipient, retention and source-access consent. Summary evidence identifies its parent Run or routing attempt.\n"
+        },
+        "request_schema": {
+          "schema_id": "context.compact.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "units": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 0
+              }
+            },
+            "required": [
+              "units"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "context.compact.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "units": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 0
+              }
+            },
+            "required": [
+              "units"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ]
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

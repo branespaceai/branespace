@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.memory",
+  "summary": "Defines the observation, recall and management contracts for memory plugins.",
+  "description": "Core contract library that lets agent engines work with interchangeable memory implementations. It does not store or extract memories itself. Install a memory provider, such as Local Vector Memory, and select its model and embedding bindings in a profile."
+}

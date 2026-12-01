@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.models",
+  "summary": "Defines inference and embedding contracts for model providers.",
+  "description": "Core contract library for model requests, responses and embeddings. Install an implemented provider such as Ollama or OpenAI to use a model. Account connections, selected models and their permissions are configured separately."
+}

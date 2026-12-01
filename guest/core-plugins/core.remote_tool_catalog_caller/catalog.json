@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.remote_tool_catalog_caller",
+  "summary": "Defines the host caller used to review remote tool catalogs.",
+  "description": "Core contract declaration used by the host when reading a remote tool catalog with exact authorization. It does not define an MCP connection or communicate with a server. For MCP, use MCP Connections and MCP Gateway; OAuth sign-in also uses Core Connection Authorization."
+}

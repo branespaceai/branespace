@@ -1,0 +1,31 @@
+{
+  "id": "ai.branespace.core.remote_tool_catalog_caller",
+  "name": "Core Remote Tool Catalog Caller",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "contracts": [],
+    "provides": [],
+    "requires": ["mcp.catalog.read"],
+    "contract_requirements": [
+      {
+        "name": "mcp.catalog.read",
+        "accepts": [
+          {
+            "steward_plugin_id": "ai.branespace.core.tools",
+            "contract_id": "mcp.catalog.read.v1",
+            "contract_digest": "sha256:0efca1873d7576b60d48c596e94d5aa4dddae99cde9d8e9ef401c7341f45bff7"
+          }
+        ]
+      }
+    ]
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

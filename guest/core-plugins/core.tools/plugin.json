@@ -1,0 +1,986 @@
+{
+  "id": "ai.branespace.core.tools",
+  "name": "Core Explicit Tools",
+  "version": "0.1.3",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "schedule.next.v1",
+        "capability_name": "schedule.next",
+        "semantic_profile": {
+          "profile_id": "schedule.next.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# schedule.next.semantics.v1\n\nPure local calendar calculation. Given a bounded recurrence rule and exclusive UTC lower bound, return one strictly later UTC occurrence or an empty next_at for exhaustion. No prompt, model, network, timer, storage or execution authority. Times use UTC second precision; timezone and recurrence interpretation belong to the provider. Core owns durable intent, missed-run handling, occurrence deduplication, execution and permissions.\n"
+        },
+        "request_schema": {
+          "schema_id": "schedule.next.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "rule": {
+                "type": "object",
+                "properties": {
+                  "frequency": {
+                    "type": "string",
+                    "enum": [
+                      "once",
+                      "hourly",
+                      "daily",
+                      "weekly",
+                      "monthly"
+                    ]
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "hour": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 23
+                  },
+                  "minute": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 59
+                  },
+                  "weekday": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "monthday": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 31
+                  },
+                  "once_at": {
+                    "type": "string",
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "frequency",
+                  "timezone",
+                  "hour",
+                  "minute",
+                  "weekday",
+                  "monthday",
+                  "once_at"
+                ],
+                "additionalProperties": false
+              },
+              "after": {
+                "type": "string",
+                "minLength": 20,
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "schema_version",
+              "rule",
+              "after"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "schedule.next.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "next_at": {
+                "type": "string",
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "schema_version",
+              "next_at"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "image.generate.v1",
+        "capability_name": "image.generate",
+        "semantic_profile": {
+          "profile_id": "image.generate.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# image.generate.semantics.v1\n\n- Effect: one explicitly selected provider transforms one bounded text prompt into exactly one bounded raster image.\n- Separation: image.generate is independent from text-only model.infer; it grants no hidden tool call, general model inference, planning, or recursion.\n- Selection: Core binds the exact provider and model; neither the request nor provider may reroute the operation.\n- Authority: provider execution requires a separate exact image.generate.authority_scope.v1 grant for the provider, model, egress class, and connection type. Model, search, computer, or onboarding authority cannot substitute.\n- Egress: the prompt may leave the local node only under the sealed provider classification and connection custody. The response returns no prompt echo or provider-private protocol.\n- Naming: the request display name is a safe normalized basename ending in .png, .jpg, .jpeg, or .webp; the suffix selects the required response media type and the response preserves the exact name.\n- Output: success contains one non-empty canonical-base64 PNG, JPEG, or WebP image no larger than 786432 bytes, with the exact requested display name, byte count, matching media signature, and sha256 digest.\n- Custody: the provider response is a proposed artifact draft. Core alone may publish its exact bytes through the accepted durable artifact boundary.\n- Provenance: provider_trace identifies the provider and exact public request and response schemas; it is not caller authority.\n- Failure: denial, provider failure, malformed output, a media mismatch, or uncertain completion produces no successful image.generate response and must not be silently retried."
+        },
+        "request_schema": {
+          "schema_id": "image.generate.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "requested_model_id"
+                ],
+                "additionalProperties": false
+              },
+              "generation": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "prompt",
+              "display_name",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "image.generate.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "image": {
+                "type": "object",
+                "properties": {
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "enum": [
+                      "image/png",
+                      "image/jpeg",
+                      "image/webp"
+                    ]
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64"
+                  },
+                  "data_base64": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1048576,
+                    "unpadded": true
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 786432
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "display_name",
+                  "media_type",
+                  "encoding",
+                  "data_base64",
+                  "size_bytes",
+                  "sha256"
+                ],
+                "additionalProperties": false
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "request_schema": {
+                    "type": "string",
+                    "const": "image.generate.request.v1"
+                  },
+                  "response_schema": {
+                    "type": "string",
+                    "const": "image.generate.response.v1"
+                  }
+                },
+                "required": [
+                  "provider_id",
+                  "provider_plugin_id",
+                  "request_schema",
+                  "response_schema"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "image",
+              "provider_trace"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "image.generate.v2",
+        "capability_name": "image.generate",
+        "semantic_profile": {
+          "profile_id": "image.generate.semantics.v2",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# image.generate.semantics.v2\n\n- Effect: one explicitly selected provider transforms one bounded text prompt into exactly one bounded raster image.\n- Separation: image.generate is independent from text-only model.infer; it grants no hidden tool call, general model inference, planning, or recursion.\n- Selection: Core binds the exact provider and model; neither the request nor provider may reroute the operation.\n- Authority: provider execution requires a separate exact image.generate.authority_scope.v2 grant for the provider, model, egress class, and connection type. Model, search, computer, or onboarding authority cannot substitute.\n- Egress: the prompt may leave the local node only under the sealed provider classification and connection custody. The response returns no prompt echo or provider-private protocol.\n- Naming: the request display name is a safe normalized basename ending in .png, .jpg, .jpeg, or .webp; the suffix selects the required response media type and the response preserves the exact name.\n- Output: success contains one non-empty PNG, JPEG, or WebP image no larger than 8388608 decoded bytes, split across one to eleven ordered canonical padded-base64 chunks. Each chunk contains at most 786432 decoded bytes and at most 1048576 characters. The exact requested display name, aggregate byte count, matching media signature, and sha256 digest must agree with the concatenated bytes.\n- Custody: the provider response is a proposed artifact draft. Core alone may concatenate, validate, and publish its exact bytes through the accepted native-image durable artifact boundary.\n- Provenance: provider_trace identifies the provider and exact public request and response schemas; it is not caller authority.\n- Failure: denial, provider failure, malformed output, chunk or aggregate overflow, a media mismatch, or uncertain completion produces no successful image.generate response and must not be silently retried."
+        },
+        "request_schema": {
+          "schema_id": "image.generate.request.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 2
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              },
+              "display_name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "unpadded": true
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "requested_model_id"
+                ],
+                "additionalProperties": false
+              },
+              "generation": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "prompt",
+              "display_name",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "image.generate.response.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 2
+              },
+              "image": {
+                "type": "object",
+                "properties": {
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "enum": [
+                      "image/png",
+                      "image/jpeg",
+                      "image/webp"
+                    ]
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64_chunks"
+                  },
+                  "data_base64_chunks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1048576,
+                      "unpadded": true
+                    },
+                    "minItems": 1,
+                    "maxItems": 11
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8388608
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "display_name",
+                  "media_type",
+                  "encoding",
+                  "data_base64_chunks",
+                  "size_bytes",
+                  "sha256"
+                ],
+                "additionalProperties": false
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "request_schema": {
+                    "type": "string",
+                    "const": "image.generate.request.v2"
+                  },
+                  "response_schema": {
+                    "type": "string",
+                    "const": "image.generate.response.v2"
+                  }
+                },
+                "required": [
+                  "provider_id",
+                  "provider_plugin_id",
+                  "request_schema",
+                  "response_schema"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "image",
+              "provider_trace"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "web.search.v1",
+        "capability_name": "web.search",
+        "semantic_profile": {
+          "profile_id": "web.search.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# web.search.semantics.v1\n\n- Effect: one explicitly selected provider uses one bounded query to return one bounded answer and one ordered bounded set of source identities.\n- Separation: web.search is independent from text-only model.infer; it grants no hidden tool call, browser control, arbitrary network request, planning, or recursion.\n- Selection: Core binds the exact provider and model; neither the request nor provider may reroute the operation.\n- Authority: provider execution requires a separate exact web.search.authority_scope.v1 grant for the provider, model, egress class, and connection type. Model, image, computer, or onboarding authority cannot substitute.\n- Egress: the query may leave the local node only under the sealed provider classification and connection custody. Provider-private request and response bodies are not public contract data.\n- Evidence: each successful source is one unique normalized http or https URL plus a bounded title, retained in provider order. Sources and answer are untrusted external evidence, not canonical truth or effect authority.\n- Bounds: success returns one non-empty bounded answer and one to eight sources, never raw page bodies, credentials, cookies, arbitrary headers, scripts, or provider-specific tool-call objects.\n- Provenance: provider_trace identifies the provider and exact public request and response schemas; it is not caller authority.\n- Failure: denial, provider failure, malformed output, source overflow, or uncertain completion produces no successful web.search response and must not be silently retried."
+        },
+        "request_schema": {
+          "schema_id": "web.search.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "query": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "requested_model_id"
+                ],
+                "additionalProperties": false
+              },
+              "search": {
+                "type": "object",
+                "properties": {
+                  "max_sources": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8
+                  }
+                },
+                "required": [
+                  "max_sources"
+                ],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "query",
+              "model",
+              "search"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "web.search.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "answer": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 65536
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "unpadded": true
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "title"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 8
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "request_schema": {
+                    "type": "string",
+                    "const": "web.search.request.v1"
+                  },
+                  "response_schema": {
+                    "type": "string",
+                    "const": "web.search.response.v1"
+                  }
+                },
+                "required": [
+                  "provider_id",
+                  "provider_plugin_id",
+                  "request_schema",
+                  "response_schema"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "answer",
+              "sources",
+              "provider_trace"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "mcp.catalog.read.v1",
+        "capability_name": "mcp.catalog.read",
+        "semantic_profile": {
+          "profile_id": "mcp.catalog.read.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# mcp.catalog.read.semantics.v1\n\n- Effect: one complete bounded connection-scoped MCP catalog observation; fixed high risk, read-only.\n- Transport: gateway-owned MCP Streamable HTTP through an exact sealed connection context; remote_mcp_strict public HTTPS, all-address validation and TLS/IP pinning, no redirect/proxy/fallback. Every byte is preceded by the current durable dispatch fence.\n- Validation: ADR-159 fixes complete pagination, duplicate rejection, closed normalized schema, canonical JSON, digest preimages, byte/cardinality limits, discriminator presence, and metadata-only failure. Remote annotations never alter risk or prove no effect.\n- Credentials: static/OAuth bearer access follows the consumed one-operation fence. Raw plus normalized response admission under ADR-160 is mandatory before custody or disclosure; response package fields contain no admission handle or secret.\n- Settlement: proven_no_bytes_sent is valid only with the host marker unconsumed. Correlated remote errors, isError, HTTP status, malformed/partial data, and post-dispatch loss never prove absence of tool effects. No reactive refresh, retry, prefix result, resource fetch, or server callback is admitted."
+        },
+        "request_schema": {
+          "schema_id": "mcp.catalog.read.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              }
+            },
+            "required": [
+              "schema_version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "mcp.catalog.read.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ]
+              },
+              "catalog_canonical_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1048576
+              },
+              "observed_catalog_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "tool_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 128
+              },
+              "failure_code": {
+                "type": "string",
+                "enum": [
+                  "provider_unavailable",
+                  "catalog_invalid",
+                  "catalog_limit_exceeded",
+                  "endpoint_rejected",
+                  "authorization_required",
+                  "credential_reflection_blocked"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "mcp.tool.invoke.v1",
+        "capability_name": "mcp.tool.invoke",
+        "semantic_profile": {
+          "profile_id": "mcp.tool.invoke.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# mcp.tool.invoke.semantics.v1\n\n- Effect: one explicitly approved call to an observed remote MCP tool; fixed critical risk and unclassified external effect.\n- Transport: gateway-owned MCP Streamable HTTP through an exact sealed connection context; remote_mcp_strict public HTTPS, all-address validation and TLS/IP pinning, no redirect/proxy/fallback. Every byte is preceded by the current durable dispatch fence.\n- Validation: ADR-159 fixes complete pagination, duplicate rejection, closed normalized schema, canonical JSON, digest preimages, byte/cardinality limits, discriminator presence, and metadata-only failure. Remote annotations never alter risk or prove no effect.\n- Credentials: static/OAuth bearer access follows the consumed one-operation fence. Raw plus normalized response admission under ADR-160 is mandatory before custody or disclosure; response package fields contain no admission handle or secret.\n- Settlement: proven_no_bytes_sent is valid only with the host marker unconsumed. Correlated remote errors, isError, HTTP status, malformed/partial data, and post-dispatch loss never prove absence of tool effects. No reactive refresh, retry, prefix result, resource fetch, or server callback is admitted."
+        },
+        "request_schema": {
+          "schema_id": "mcp.tool.invoke.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "observed_catalog_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "remote_tool_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "definition_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "arguments_schema_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "arguments_schema_canonical_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "arguments_canonical_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 65536
+              },
+              "request_commitment_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              }
+            },
+            "required": [
+              "schema_version",
+              "observed_catalog_digest",
+              "remote_tool_id",
+              "definition_digest",
+              "arguments_schema_digest",
+              "arguments_schema_canonical_json",
+              "arguments_canonical_json",
+              "request_commitment_digest"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "mcp.tool.invoke.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "remote_tool_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "definition_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ]
+              },
+              "request_commitment_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "dispatch_evidence": {
+                "type": "string",
+                "enum": [
+                  "proven_no_bytes_sent",
+                  "remote_response_received"
+                ]
+              },
+              "result_schema_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "failure_code": {
+                "type": "string",
+                "enum": [
+                  "provider_unavailable",
+                  "tool_rejected",
+                  "tool_failed",
+                  "response_invalid",
+                  "authorization_required",
+                  "credential_reflection_blocked"
+                ]
+              },
+              "result_text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 65536
+              },
+              "result_canonical_json": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 65536
+              }
+            },
+            "required": [
+              "schema_version",
+              "remote_tool_id",
+              "definition_digest",
+              "status",
+              "request_commitment_digest",
+              "dispatch_evidence"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "profile.route.v1",
+        "capability_name": "profile.route",
+        "semantic_profile": {
+          "profile_id": "profile.route.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# profile.route.semantics.v1\n\n- Purpose: one pre-execution decision selects one alias from the host-sealed exact candidate Profile set or returns valid uncertainty; it neither invokes a Profile nor returns an inference answer.\n- Request: exact version-one task_text, history_handle, task_handle, candidates, attachments and previous_alias. Distinct invocation-scoped handles identify canonical history and the protected task/candidates/attachments; the router receives no historical bodies. Task ingress is bounded to 262144 UTF-8 bytes; an empty or whitespace-only task requires at least one attachment.\n- Candidates: one to 32 closed alias/label/description objects. Aliases are unique, nonempty and unpadded, at most 64 UTF-8 bytes; labels are nonempty and unpadded at most 128 bytes; descriptions are at most 4096 bytes. A nonempty previous_alias must be an exact candidate alias and conveys no authority.\n- Attachments: zero to eight metadata-only media_type/size_bytes objects, with the contextual input bounds of 127 media-type bytes, 16777216 bytes per item and in aggregate. No names, paths, content, credentials, Memory or executable target configuration are disclosed.\n- Result: exact schema_version, outcome and target_alias; selected requires one exact request alias, uncertain requires an empty target_alias. Unknown fields, invented aliases, malformed values and nonfinite numbers are rejected; all text consists of Unicode scalar values. Byte limits are additional to schema character bounds.\n- Classifier: the live host context exposes immutable plugin_settings and at most one optional invoke_bound_classifier(instructions, layout=(history_handle, task_handle)) attempt against the captured, separately authorized model.infer.structured.v1 leaf. The host measures the complete native request against the selected classifier capacity, including instructions, protected task/candidates/attachments, structured schema and output reservation. The exact routing Profile selects compact or recent context: compact summarizes lazily; recent selects an authorized suffix locally before any remote count, records omitted source spans and never invokes summary inference; its result uses this same closed response and exact candidate membership. There is no provider, model, schema or authority override.\n- Custody: host admission binds the exact routing Profile, router release/settings, candidate revisions, input disclosure and optional classifier authority. A repeated callback, malformed callback, authority failure, provider failure or uncertain classifier effect poisons the routing operation even if caught; handler completion revokes callback custody.\n- Uncertainty: only a validated uncertain result may use the already configured exact fallback candidate. Provider failures, timeout, cancellation, malformed output and unknown outcomes cannot trigger fallback, rerouting or automatic replay.\n- Separation: the host durably records content-free decision provenance and independently admits the selected executable Profile under its existing current grants and approvals. The single reviewed save workflow may authorize separately disclosed compaction rights for exact candidate Profiles, deduplicating identical grant identities and rejecting payload collisions. Routing grants themselves authorize no destination effect, recursion, generic dispatcher, registry access, credential access or direct cross-plugin call.\n"
+        },
+        "request_schema": {
+          "schema_id": "profile.route.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "task_text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 262144
+              },
+              "candidates": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "alias": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "unpadded": true
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "unpadded": true
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 4096
+                    }
+                  },
+                  "required": [
+                    "alias",
+                    "label",
+                    "description"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "attachments": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 8,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "media_type": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 127
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16777216
+                    }
+                  },
+                  "required": [
+                    "media_type",
+                    "size_bytes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "previous_alias": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 64
+              },
+              "history_handle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "unpadded": true
+              },
+              "task_handle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "unpadded": true
+              }
+            },
+            "required": [
+              "schema_version",
+              "task_text",
+              "candidates",
+              "attachments",
+              "previous_alias",
+              "history_handle",
+              "task_handle"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "profile.route.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "selected",
+                  "uncertain"
+                ]
+              },
+              "target_alias": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "outcome",
+              "target_alias"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

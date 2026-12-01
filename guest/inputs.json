@@ -1,0 +1,33 @@
+{
+  "core_source": "7090bd59cf6956125ba3679070330ab82a862c18",
+  "kit_files": {
+    "browser_features.py": "ee36b583f68efe69091db873d6373e6f0dfda6f6864e39b780ab9673a01da08d",
+    "core-contract-files.json": "bf1fd09a7a0d4d283af3bed70054a93d8c4664ea1b46e2058a0bdb795660b2dc",
+    "desktop_session.py": "caf75d6ca161b1d018a4b4d55bed8ee0f9e69514c6666e2636a599c86857e6d1",
+    "edge_observation.py": "1a04d4a04a625bc1f6f9e16e25751cf95199231f4b7f38d5eadfd9f521d7161c",
+    "edge_shell.mjs": "d20d8f88c82605198a3dda7c587cb82588ee1b21e34f588ad8bfe6f755725aff",
+    "inbox-edge-driver.json": "5e8aac7fa5940b140ae8f729050c3e6c5a07e2dc6fedc5f545c5936aad24ffa2",
+    "installed_client.py": "889d063b5550d0b00c68cdf9faed1eefcabca36967b2f851960647ac24ca2627",
+    "installed_wizard_witness.py": "abdcf30e1c888820c66fa2880ab3e77a9fd3c9a5854cba685135a3767e6ee15e",
+    "observe_installed.py": "8b40cc48db655e1eb7b35eb67b2238ddc8d9ea8102a478d535ef2234a71295c4",
+    "operator_session.py": "571e877359dff699035e65d96a0a2272dc0d397cd6272f705ed178a9bc16864f",
+    "prepare_session.py": "0500e717b68ba25b8380d9712166cf9fc5e5c149b85557087f1a4447641ef7f5",
+    "prepared-tuple.json": "07a4345bb3b37bdc68de8eacdd2b01d0537b6adf4337316f36513f8bc5f829b2",
+    "probe_installed_onboarding.py": "3ea242b90cdf3cea972867850497972aea4a0836735da22febe7de4c06b32a3f",
+    "qualified_runtime.py": "9807d5b72290db8039171aee283e2ad6438210dacd16ee93c9675829cb15dbcd",
+    "safe_preapproval.py": "45e6142b7960e7e49fd65e927b88b3103f34b286c8d27a5bf865aac618babc1a",
+    "selected-application.json": "927e7dce579941bc3a45e10b700e16253d5a6028f296195be769b53398ac0e66",
+    "serving/preparationHeader.mjs": "5c85829d11f1e876405979d041103f02d70ce38e1bf8a98519a5b2683086f20f",
+    "serving/server.mjs": "fcd9d0ce5000a23a49fab99dc0439e4beba167f12eedb36fd8890d3bbcf5b88b",
+    "wheel-files.json": "b0c9cd0f094649c6be2fcf501eed07fc75e77079cf7b9d8e0a4a0cc71f7ffe54",
+    "windows-server-extra.txt": "ef6d926140a36e01e27938df3f81e49a8305a2667fcbf8db59f3658a7d58fcbe",
+    "windows_test_model.py": "ae14c9236b366a911a8a89ebad1957247321d905188bea80882cb7896a84b524"
+  },
+  "node_exe_sha256": "b3094d0b49f9ad602262a9921551737bb97637c05dd357a06ae98188d7290aa3",
+  "node_sha256": "edaca9bd58ec8e92037dac4e877d52f6b8f430b81c18b57e264b4e2fb111cd56",
+  "node_url": "https://nodejs.org/dist/v24.16.0/node-v24.16.0-win-x64.zip",
+  "python_sha256": "4873947a8afc037846b180312b83c744a4146a851cfd316a75c3125a4d8299da",
+  "python_url": "https://www.python.org/ftp/python/3.14.8/python-3.14.8-amd64.zip",
+  "shell_sha256": "45f636efa8b202e05656d97ef09d5a83d10d55142376c4144054487a8524cabc",
+  "wheel_sha256": "26ebd6c50d338d98faf07c2a30a76af95d15a0a17354de53c43e604573b57196"
+}

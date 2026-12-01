@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "plugin_id": "ai.branespace.core.artifacts",
+  "summary": "Defines contracts for files and artifacts attached to your work.",
+  "description": "Core contract library for artifact identity, content and related operations. It gives participating plugins a common way to refer to files. It does not generate files or provide a model or computer execution runtime."
+}
