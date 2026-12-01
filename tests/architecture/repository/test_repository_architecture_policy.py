@@ -51,11 +51,17 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
         manifest = load_test_tier_manifest()
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
         inventory = load_test_inventory(structure.assignments)
-        validate_test_id_inventory(
+        lanes = validate_test_id_inventory(
             manifest,
             structure,
             inventory.test_ids,
         )
+        focused = set(lanes["first-stable-focused"])
+        remaining = set(lanes["first-stable-remaining"])
+        self.assertTrue(focused.isdisjoint(remaining))
+        self.assertEqual(focused | remaining, set(lanes["extended"]))
+        self.assertTrue(focused <= set(lanes["integration"]))
+        self.assertTrue(set(lanes["system"]) <= remaining)
         self.assertEqual(
             structure.fast_support,
             {
@@ -223,6 +229,45 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
         self.assertFalse(operational_lane_sets[0] & operational_lane_sets[2])
         self.assertFalse(operational_lane_sets[1] & operational_lane_sets[2])
         self.assertEqual(set().union(*operational_lane_sets), set(synthetic_ids))
+
+        selected_module = "tests.integration.synthetic.test_integration"
+        focus_id, system_id = synthetic_ids[2], synthetic_ids[4]
+        split_manifest = replace(
+            synthetic_manifest,
+            schema_version=4,
+            first_stable_modules=(selected_module,),
+            lanes=synthetic_manifest.lanes
+            + (
+                ("first-stable-focused", expectation(focus_id)),
+                ("first-stable-remaining", expectation(system_id)),
+            ),
+        )
+        split = validate_test_id_inventory(split_manifest, synthetic_structure, synthetic_ids)
+        self.assertEqual(split["first-stable-focused"], (focus_id,))
+        self.assertEqual(split["first-stable-remaining"], (system_id,))
+        for modules in (
+            (),
+            (selected_module, selected_module),
+            ("tests.integration.synthetic.test_missing",),
+            ("tests.unit.synthetic.test_unit",),
+            ("tests.system.synthetic.test_system",),
+            ("tests.integration.synthetic.test_live",),
+        ):
+            with self.subTest(modules=modules), self.assertRaises(TestTierManifestError):
+                validate_test_id_inventory(
+                    replace(split_manifest, first_stable_modules=modules),
+                    synthetic_structure,
+                    synthetic_ids,
+                )
+        for name in ("first-stable-focused", "first-stable-remaining"):
+            crossed = tuple(
+                (key, expectation(synthetic_ids[0]) if key == name else value)
+                for key, value in split_manifest.lanes
+            )
+            with self.subTest(name=name), self.assertRaisesRegex(TestTierManifestError, name):
+                validate_test_id_inventory(
+                    replace(split_manifest, lanes=crossed), synthetic_structure, synthetic_ids
+                )
 
         with self.assertRaises(TestTierManifestError):
             validate_test_id_inventory(

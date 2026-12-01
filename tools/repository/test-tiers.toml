@@ -1,7 +1,37 @@
-schema_version = 3
+schema_version = 4
 test_count = 33738
 test_id_sha256 = "d16ae1781c2d5682a4932c8dc65aea5334daae37afec445a4a6513cfa0234396"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
+# The blocking integration selection uses complete modules so class and worker fixtures stay intact.
+first_stable_modules = [
+  "tests.integration.agents.function_tool_preparation.submissions.test_submission_currentness",  # Submission authority at both writer boundaries.
+  "tests.integration.agents.runs.invocation.test_conversation_history_egress_authority",  # History disclosure scope, revocation and callback admission.
+  "tests.integration.agents.runs.sequential.admission.test_selected_preparation",  # Standard pending presenter, cancellation and lost approval acknowledgment.
+  "tests.integration.agents.runs.sequential.computer.test_operation_approval_ceremony",  # Bound action approval and one-use consent.
+  "tests.integration.agents.runs.sequential.computer.test_web_operation_approval",  # Approval presented and consumed through the web surface.
+  "tests.integration.agents.runs.sequential.execution.test_cancellation_race_classification",  # Terminal and uncertain cancellation outcomes.
+  "tests.integration.agents.runs.sequential.http.test_commands",  # Sequential HTTP owner and no-owner cancellation races.
+  "tests.integration.agents.runs.sequential.storage.test_sqlite_cancellation_receipt",  # Real SQLite reader contention, single Stop and durable receipt.
+  "tests.integration.agents.session_workers.test_basic_history_admission",  # Basic profile history selection before model invocation.
+  "tests.integration.agents.session_workers.test_content_publication",  # Concurrent session output publication/deletion.
+  "tests.integration.agents.sessions.test_http_sequential_presenter_preflight",  # Session presenter authority before HTTP execution.
+  "tests.integration.extensions.authorization.catalog.test_oauth_mcp",  # OAuth expiry, refresh and selected MCP recipient.
+  "tests.integration.extensions.authorization.lifecycle.test_direct_invocation_journal",  # Durable direct OAuth invocation and lost-result custody.
+  "tests.integration.extensions.mcp_gateway.transport.test_bearer_custody",  # MCP bearer custody at real transport and result boundaries.
+  "tests.integration.extensions.registry_sources.test_registry_acquisition",  # Signed Registry download, platform denial and cold installed receipt.
+  "tests.integration.governance.authority.test_local_shell_browser_binding_coordinator",  # Single-use renewal, consumption on denial and pending-key recovery.
+  "tests.integration.governance.authority.test_selected_local_shell",  # HTTP registration, restart, renewal and revocation on selected storage.
+  "tests.integration.memory.recall.test_memory_recall_revalidation",  # Recall admission and release identity before invocation.
+  "tests.integration.models.providers.test_first_party_provider_snapshot_interoperability",  # Provider mount, ingress contracts and denial without a connection.
+  "tests.integration.onboarding.test_first_run_runtime_expansion",  # Onboarding with the selected first-party Plugins checkout.
+  "tests.integration.relevance.context.test_embedding_claim_owner",  # Embedding claim ownership during selected-provider failures.
+  "tests.integration.relevance.context.test_message_workflow",  # Public relevance workflow and persisted messages.
+  "tests.integration.relevance.maintenance.test_reindex",  # Reindex outcomes after an uncertain external result.
+  "tests.integration.relevance.query_currentness.test_page_snapshot",  # Snapshot cleanup failures must withhold both query pages.
+  "tests.integration.substrate.restore.sqlite.test_personal_browser_recovery",  # Restored Personal storage, browser pairing and renewal.
+  "tests.integration.substrate.restore.sqlite.test_steering_backup",  # Stopped-node backup and steering history.
+]
+
 module_files = [
   "test-modules-architecture.toml",
   "test-modules-contract.toml",
@@ -42,6 +72,14 @@ test_id_sha256 = "5a5c54adbd6dc2bd9d2a0576d3b4295b93ced6249c36d22485ce5bb0bf7311
 [lanes.live]
 test_count = 1
 test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"
+
+[lanes.first-stable-focused]
+test_count = 254
+test_id_sha256 = "3e2d2dd36cc409565ae473665a668df430b8d2a45adeb8ced2b1d84acf2204bc"
+
+[lanes.first-stable-remaining]
+test_count = 25434
+test_id_sha256 = "9328e8aa12423faa380096002fd3bca2dc4469fcd2757859dfd624f2e5ba3083"
 
 [fast_support]
 "tests.support.capabilities.capability_contract_fixture" = "contract"

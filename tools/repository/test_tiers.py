@@ -30,6 +30,11 @@ LaneName = Literal[
     "extended",
     "live",
 ]
+FirstStableLane = Literal["first-stable-focused", "first-stable-remaining"]
+FIRST_STABLE_LANES: Final[tuple[FirstStableLane, ...]] = (
+    "first-stable-focused",
+    "first-stable-remaining",
+)
 
 CATEGORIES: Final[tuple[TestCategory, ...]] = (
     "unit",
@@ -88,6 +93,7 @@ class TestTierManifest:
     lanes: tuple[tuple[str, LaneExpectation], ...]
     fast_support: tuple[tuple[str, str], ...]
     modules: tuple[tuple[str, str], ...]
+    first_stable_modules: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,12 +114,18 @@ def load_test_tier_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> TestTierManif
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, tomllib.TOMLDecodeError, UnicodeError) as exc:
         raise TestTierManifestError(f"cannot load test tier manifest {path}: {exc}") from exc
-    if not isinstance(raw, dict) or set(raw) != EXPECTED_TOP_LEVEL_FIELDS:
-        found = sorted(raw) if isinstance(raw, dict) else type(raw).__name__
+    fields = EXPECTED_TOP_LEVEL_FIELDS
+    if raw.get("schema_version") == 4:
+        fields = fields | {"first_stable_modules"}
+    if set(raw) != fields:
         raise TestTierManifestError(
-            "test tier manifest must contain exactly "
-            f"{sorted(EXPECTED_TOP_LEVEL_FIELDS)}; found {found}"
+            f"test tier manifest must contain exactly {sorted(fields)}; found {sorted(raw)}"
         )
+    first_stable_modules = raw.get("first_stable_modules", [])
+    if not isinstance(first_stable_modules, list) or not all(
+        isinstance(module, str) for module in first_stable_modules
+    ):
+        raise TestTierManifestError("first_stable_modules must be a list of module names")
     fast_support = raw["fast_support"]
     lanes = raw["lanes"]
     modules = _load_module_assignments(path.parent, raw["module_files"])
@@ -149,6 +161,7 @@ def load_test_tier_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> TestTierManif
         lanes=tuple(lane_expectations),
         fast_support=tuple(fast_support.items()),
         modules=tuple(modules.items()),
+        first_stable_modules=tuple(first_stable_modules),
     )
 
 
@@ -329,17 +342,45 @@ def partition_test_ids(
             continue
         categories[category].append(test_id)
     fast = categories["unit"] + categories["contract"] + categories["architecture"]
-    extended = categories["integration"] + categories["system"]
-    return {
+    extended = tuple(sorted(categories["integration"] + categories["system"]))
+    result = {
         "unit": tuple(categories["unit"]),
         "contract": tuple(categories["contract"]),
         "architecture": tuple(categories["architecture"]),
         "fast": tuple(sorted(fast)),
         "integration": tuple(categories["integration"]),
         "system": tuple(categories["system"]),
-        "extended": tuple(sorted(extended)),
+        "extended": extended,
         "live": tuple(live),
     }
+    if manifest.schema_version == 4:
+        result.update(_first_stable_partition(manifest, structure, extended))
+    return result
+
+
+def _first_stable_partition(
+    manifest: TestTierManifest, structure: TestTierStructure, extended: Sequence[str]
+) -> dict[str, tuple[str, ...]]:
+    """Keep complete registered integration modules together, including class fixtures."""
+    focus = set(manifest.first_stable_modules)
+    if not focus or tuple(sorted(focus)) != manifest.first_stable_modules:
+        raise TestTierManifestError("first_stable_modules must be nonempty, sorted and unique")
+    if any(structure.assignments.get(module) != "integration" for module in focus):
+        raise TestTierManifestError("first-stable focus requires registered integration modules")
+    focused, remaining = [], []
+    seen = set()
+    for identifier in extended:
+        module = _test_module_name(identifier, structure.assignments)
+        if module in focus:
+            focused.append(identifier)
+            seen.add(module)
+        else:
+            remaining.append(identifier)
+    if seen != focus:
+        raise TestTierManifestError(
+            f"first-stable modules have no non-live cases: {sorted(focus - seen)}"
+        )
+    return {"first-stable-focused": tuple(focused), "first-stable-remaining": tuple(remaining)}
 
 
 def _test_module_name(
@@ -399,20 +440,23 @@ def run_validation(manifest_path: Path = DEFAULT_MANIFEST_PATH) -> None:
         )
     print(f"fast: {len(lanes['fast'])} tests, sha256:{test_id_digest(lanes['fast'])}")
     print(f"extended: {len(lanes['extended'])} tests, sha256:{test_id_digest(lanes['extended'])}")
+    for name in FIRST_STABLE_LANES:
+        if name in lanes:
+            print(f"{name}: {len(lanes[name])} tests, sha256:{test_id_digest(lanes[name])}")
     print(f"live: {len(lanes['live'])} test, sha256:{test_id_digest(lanes['live'])}")
     print(f"all: {len(inventory.test_ids)} tests, sha256:{test_id_digest(inventory.test_ids)}")
 
 
 def run_lane(
-    lane: LaneName,
+    lane: LaneName | FirstStableLane,
     *,
     verbosity: int,
     manifest_path: Path = DEFAULT_MANIFEST_PATH,
     parallel: bool = False,
 ) -> bool:
     if parallel:
-        if lane not in {"fast", "extended"}:
-            raise TestTierManifestError("parallel execution is limited to the two non-live lanes")
+        if lane not in ("fast", "extended", *FIRST_STABLE_LANES):
+            raise TestTierManifestError("parallel execution requires a non-live release lane")
         import os
 
         _install_import_roots()
@@ -424,22 +468,37 @@ def run_lane(
             )
     manifest = load_test_tier_manifest(manifest_path)
     structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-    module_names = _module_names_for_lane(lane, structure, manifest)
+    base_lane = "extended" if lane in FIRST_STABLE_LANES else lane
+    module_names = _module_names_for_lane(base_lane, structure, manifest)
     inventory = load_test_inventory(module_names)
     selected_ids = _selected_lane_ids(
-        lane=lane,
+        lane=base_lane,
         manifest=manifest,
         inventory=inventory,
     )
     _validate_declared_lane(
-        lane=lane,
+        lane=base_lane,
         test_ids=selected_ids,
-        expectation=dict(manifest.lanes)[lane],
+        expectation=dict(manifest.lanes)[base_lane],
     )
+    suites = inventory.module_suites
+    if lane in FIRST_STABLE_LANES:
+        if manifest.schema_version != 4:
+            raise TestTierManifestError("no first-stable selection in this manifest version")
+        parts = _first_stable_partition(manifest, structure, selected_ids)
+        for name, ids in parts.items():
+            _validate_declared_lane(lane=name, test_ids=ids, expectation=dict(manifest.lanes)[name])
+        selected_ids = parts[lane]
+        focus = set(manifest.first_stable_modules)
+        suites = {
+            module: suite
+            for module, suite in suites.items()
+            if (module in focus) == (lane == "first-stable-focused")
+        }
     if not selected_ids:
         raise TestTierManifestError(f"lane {lane!r} selects no tests")
     print(
-        f"Running {lane}: {len(module_names)} module(s), {len(selected_ids)} test(s), "
+        f"Running {lane}: {len(suites)} module(s), {len(selected_ids)} test(s), "
         f"sha256:{test_id_digest(selected_ids)}",
         flush=True,
     )
@@ -451,22 +510,22 @@ def run_lane(
         )
 
         return run_selection(
-            inventory.module_suites,
+            suites,
             selected_ids,
             verbosity,
             min(MAX_WORKERS, os.process_cpu_count() or 1),
             eligible=isolated_modules(structure.assignments),
         )
-    suite = _filtered_combined_suite(
-        module_suites=inventory.module_suites, included_ids=frozenset(selected_ids)
-    )
+    suite = _filtered_combined_suite(module_suites=suites, included_ids=frozenset(selected_ids))
     result = unittest.TextTestRunner(verbosity=verbosity).run(suite)
     return result.wasSuccessful()
 
 
 def _validate_scalar_fields(manifest: TestTierManifest) -> None:
-    if type(manifest.schema_version) is not int or manifest.schema_version != 3:
-        raise TestTierManifestError("schema_version must be integer 3")
+    if type(manifest.schema_version) is not int or manifest.schema_version not in (3, 4):
+        raise TestTierManifestError("schema_version must be integer 3 or 4")
+    if manifest.schema_version == 3 and manifest.first_stable_modules:
+        raise TestTierManifestError("first-stable modules require manifest version 4")
     if type(manifest.test_count) is not int or manifest.test_count <= 0:
         raise TestTierManifestError("test_count must be a positive integer")
     if (
@@ -477,9 +536,10 @@ def _validate_scalar_fields(manifest: TestTierManifest) -> None:
     if not isinstance(manifest.live_test_id, str) or not manifest.live_test_id.strip():
         raise TestTierManifestError("live_test_id must be a non-empty string")
     lane_names = tuple(lane_name for lane_name, _expectation in manifest.lanes)
-    if lane_names != LANES:
+    all_lanes = (*LANES, *FIRST_STABLE_LANES) if manifest.schema_version == 4 else LANES
+    if lane_names != all_lanes:
         raise TestTierManifestError(
-            f"lane declarations must appear exactly in order {list(LANES)}; "
+            f"lane declarations must appear exactly in order {list(all_lanes)}; "
             f"found {list(lane_names)}"
         )
     for lane_name, expectation in manifest.lanes:
@@ -602,7 +662,7 @@ def _validate_declared_lane_inventory(
     lanes: dict[str, tuple[str, ...]],
 ) -> None:
     expectations = dict(manifest.lanes)
-    for lane in LANES:
+    for lane in expectations:
         _validate_declared_lane(
             lane=lane,
             test_ids=lanes[lane],
@@ -702,10 +762,16 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("validate", help="load all modules and validate the exact inventory")
     run_parser = subparsers.add_parser("run", help="run one explicit tier or lane")
     run_parser.add_argument("lane", choices=LANES)
-    run_parser.add_argument("-v", "--verbose", action="count", default=0)
-    run_parser.add_argument(
-        "--parallel", action="store_true", help="run reviewed non-live modules concurrently"
-    )
+    commands = [run_parser]
+    for lane in FIRST_STABLE_LANES:
+        command = subparsers.add_parser(lane, help=f"run the {lane} extended test selection")
+        command.set_defaults(lane=lane)
+        commands.append(command)
+    for command in commands:
+        command.add_argument("-v", "--verbose", action="count", default=0)
+        command.add_argument(
+            "--parallel", action="store_true", help="run reviewed non-live modules concurrently"
+        )
     return parser
 
 

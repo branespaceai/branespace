@@ -59,7 +59,7 @@ class NonLiveWorkerTests(unittest.TestCase):
         with patch.object(
             tiers, "load_test_tier_manifest", side_effect=AssertionError("discovery")
         ):
-            with self.assertRaisesRegex(tiers.TestTierManifestError, "two non-live"):
+            with self.assertRaisesRegex(tiers.TestTierManifestError, "non-live release lane"):
                 tiers.run_lane("live", verbosity=1, parallel=True)
             with tempfile.TemporaryDirectory() as tmp:
                 environment = workers.worker_environment(Path(tmp).resolve() / "child")
@@ -74,23 +74,29 @@ class NonLiveWorkerTests(unittest.TestCase):
                     self.assertRaisesRegex(tiers.TestTierManifestError, "closed test"),
                 ):
                     tiers.run_lane("extended", verbosity=1, parallel=True)
-                entry = subprocess.run(
-                    [
-                        sys.executable,
-                        "-B",
-                        str(Path(tiers.__file__)),
-                        "run",
-                        "extended",
-                        "--parallel",
-                    ],
-                    env={**environment, "UNDECLARED": "fixture"},
-                    cwd=Path(tmp),
-                    capture_output=True,
-                    timeout=15,
-                    check=False,
-                )
-                self.assertEqual(entry.returncode, 2, entry.stderr.decode())
-                self.assertIn(b"require the closed test environment", entry.stderr)
+                for command in (
+                    ("run", "extended"),
+                    ("first-stable-focused",),
+                    ("first-stable-remaining",),
+                ):
+                    with self.subTest(command=command):
+                        entry = subprocess.run(
+                            [
+                                sys.executable,
+                                "-B",
+                                str(Path(tiers.__file__)),
+                                *command,
+                                "-v",
+                                "--parallel",
+                            ],
+                            env={**environment, "UNDECLARED": "fixture"},
+                            cwd=Path(tmp),
+                            capture_output=True,
+                            timeout=15,
+                            check=False,
+                        )
+                        self.assertEqual(entry.returncode, 2, entry.stderr.decode())
+                        self.assertIn(b"require the closed test environment", entry.stderr)
 
     def test_worker_homes_are_private_disjoint_and_remove_controller_authority(self):
         with (
