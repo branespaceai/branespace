@@ -1,10 +1,12 @@
 {
-  "core": "98228132fb50baa2061b337fc3a110c341c577d6",
+  "core": "f430cc1386c125ae5238e155a05450961831a7ba",
   "hostMapSha256": "8c996590447594a2a26a7840c947f8c5078d64dac353f28cb63bc70e74f85856",
-  "plugins": "c73677b736b98bcb35c188d082a51eeaca6b25bc",
-  "publicBundleSha256": "d7d56d704d9ada2def52c58a0d1190fc5e86adcb7e70ff300e9d83caccfcee00",
-  "tufRootSha256": "5a0a7bc37dc151032183ef4faa6ca304b60ec3b3281f76b704964a4cd66b76a1",
+  "plugins": "acfb2b91762cb536f21ee5b95687e2b001a0cb2a",
+  "publicBundleSha256": "1b96a907c5a2cbb9015b0a96ae73503cecd3eeb01b1618b9ca26a558fcf57d0a",
+  "registryCore": "d258cdb5aecf38c0e9a53bfb53a0a93396513c29",
+  "releaseWeb": "7ce9fc9fd306c707aed0c3e7311f4d3a4b1873b8",
+  "tufRootSha256": "06830cf551df21de6364905707258342f819d155287cd41c1e4fd8eb32c8cfcc",
   "verifiedInstalledWheelFiles": 4178,
-  "web": "7129fdaecf409b42cfa18a9a6fe37d1a6ee6c9ea",
-  "wheelSha256": "6fd855a84836b23b76fb0b281a6f84452bdbf239bd1dda38ff81ab893af4543c"
+  "web": "7ce9fc9fd306c707aed0c3e7311f4d3a4b1873b8",
+  "wheelSha256": "b5ec8bb54d96ca81b71e8f05ccfea578d04e67a0bf8763c15b55b4409991c46c"
 }
