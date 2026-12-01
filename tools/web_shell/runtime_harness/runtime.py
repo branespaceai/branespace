@@ -54,6 +54,8 @@ from tools.web_shell.runtime_harness.runtime_processes import (
 )
 from tools.web_shell.runtime_harness.runtime_setup import (
     PreparedOllamaAgenticProfile,
+    initialize_installed_home,
+    installed_workspace_directory,
     prepare_ollama_agentic_profile,
 )
 from tools.web_shell.runtime_harness.runtime_setup import (
@@ -301,7 +303,7 @@ class InstalledWebShellWorkspace:
     @classmethod
     def create(cls, context: AcceptanceContext) -> InstalledWebShellWorkspace:
         catalog = _capture_runtime_catalog(context)
-        temporary = tempfile.TemporaryDirectory(prefix="branespace-web-shell-phase-", delete=False)
+        temporary = installed_workspace_directory()
         root = Path(temporary.name).resolve()
         home = root / "home"
         catalog_root = root / "catalog"
@@ -541,6 +543,13 @@ def _start_installed_web_shell(
     python = context.installed_python
     if python is None:
         raise WebShellAcceptanceError("fresh installed Core custody is unavailable")
+    environment = _closed_environment(
+        workspace.root, development_registry_url=development_registry_url
+    )
+    if workspace._last_origin is None and workspace._prepared_profile is None:
+        initialize_installed_home(
+            python, workspace.home, private_root=workspace.root, environment=environment
+        )
     options = (
         "--shell-artifact",
         str(context.spec.shell_archive),
@@ -581,9 +590,7 @@ def _start_installed_web_shell(
                     close_fds=True,
                     pass_fds=(write_descriptor,),
                     cwd="/",
-                    env=_closed_environment(
-                        workspace.root, development_registry_url=development_registry_url
-                    ),
+                    env=environment,
                     start_new_session=True,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,

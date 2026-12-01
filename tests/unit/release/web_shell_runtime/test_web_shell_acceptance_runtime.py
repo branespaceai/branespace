@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import base64
+import os
 import signal
+import stat
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+from branespace.app.runtime.web_shell.control import installed_runtime_control_path
 from tools.plugin_source_release.model import ROLE_CONTRACTS, CapturedFile
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.runtime_harness import runtime
@@ -238,6 +241,21 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         self.assertFalse(root.exists())
 
     def test_launch_failure_removes_private_workspace_and_repr_is_path_free(self) -> None:
+        if os.name == "posix":
+            with tempfile.TemporaryDirectory() as raw:
+                too_long = Path(raw).resolve() / ("temporary" * 12)
+                too_long.mkdir(mode=0o700)
+                with patch.object(tempfile, "tempdir", str(too_long)):
+                    directory = runtime.installed_workspace_directory()
+                try:
+                    root = Path(directory.name)
+                    self.assertEqual(root.parent, Path("/tmp").resolve())
+                    self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+                    self.assertEqual(root.stat().st_uid, os.getuid())
+                    self.assertTrue(installed_runtime_control_path(root / "home").is_absolute())
+                    self.assertEqual(list(too_long.iterdir()), [])
+                finally:
+                    directory.cleanup()
         retained: dict[str, Path] = {}
         with (
             patch.object(runtime, "_capture_runtime_catalog", return_value=_snapshot()),
@@ -692,10 +710,12 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             root=Path("/private/root"),
             catalog_root=Path("/private/catalog"),
             _last_origin=None,
+            _prepared_profile=None,
             home=Path("/private/home"),
             _retain_unresolved_launcher=Mock(),
         )
         with (
+            patch.object(runtime, "initialize_installed_home") as initialize,
             patch.object(runtime.subprocess, "Popen", return_value=process),
             patch.object(runtime, "_closed_environment", return_value={}),
             patch.object(runtime, "_read_launch_line", return_value=_launch().url()),
@@ -711,6 +731,9 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                 workspace,  # type: ignore[arg-type]
                 development_registry_url=None,
             )
+        initialize.assert_called_once_with(
+            context.installed_python, workspace.home, private_root=workspace.root, environment={}
+        )
         self.assertEqual(capture.call_count, 2)
         stop.assert_not_called()
         workspace._retain_unresolved_launcher.assert_called_once_with(process)
@@ -766,11 +789,13 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             root=Path("/private/root"),
             catalog_root=Path("/private/catalog"),
             _last_origin=None,
+            _prepared_profile=Mock(),
             home=Path("/private/home"),
             _record_settlement=Mock(),
             _retain_launcher=Mock(),
         )
         with (
+            patch.object(runtime, "initialize_installed_home") as initialize,
             patch.object(runtime.subprocess, "Popen", return_value=process),
             patch.object(runtime, "_closed_environment", return_value={}),
             patch.object(
@@ -788,6 +813,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                 workspace,  # type: ignore[arg-type]
                 development_registry_url=None,
             )
+        initialize.assert_not_called()
         stop.assert_called_once_with(process)
         settle.assert_called_once_with(children)
         finish.assert_called_once_with(process, leader=_leader())

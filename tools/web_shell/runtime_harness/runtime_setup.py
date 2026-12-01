@@ -5,11 +5,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from branespace.app.runtime.web_shell.control import (
+    WebShellControlError,
+    installed_runtime_control_path,
+)
 from branespace.app.services.agents.sequential_presets.managed_standard_identity import (
     standard_sequential_preset_id,
 )
@@ -40,6 +46,40 @@ _PRESET_ID = re.compile(r"preset_[0-9a-f]{32}")
 _EMBEDDING_PRESET_ID = re.compile(r"embed_preset_[0-9a-f]{32}")
 _CONNECTION_STEP = re.compile(r"connection:conn_[0-9a-f]{32}")
 _MEMORY_STEP = re.compile(r"memory_settings:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+
+
+def installed_workspace_directory() -> tempfile.TemporaryDirectory[str]:
+    """Keep the real installed control endpoint within its native address limit."""
+
+    temporary = tempfile.TemporaryDirectory(prefix="ws-", delete=False)
+    try:
+        installed_runtime_control_path(Path(temporary.name).resolve() / "home")
+        return temporary
+    except WebShellControlError:
+        temporary.cleanup()
+    # The outer gate scopes TMPDIR beneath its own private home. On Darwin that
+    # parent can already exceed the native socket budget before we create a home.
+    system_temp = Path("/tmp").resolve(strict=True)
+    info = system_temp.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or not info.st_mode & stat.S_ISVTX:
+        raise WebShellAcceptanceError("installed Web Shell requires a trusted short temporary root")
+    temporary = tempfile.TemporaryDirectory(prefix="ws-", dir=system_temp, delete=False)
+    try:
+        installed_runtime_control_path(Path(temporary.name) / "home")
+    except BaseException:
+        temporary.cleanup()
+        raise
+    return temporary
+
+
+def initialize_installed_home(
+    python: Path, home: Path, *, private_root: Path, environment: Mapping[str, str]
+) -> None:
+    """Prepare private storage for a presenter that expects a running Core."""
+
+    _run_cli(
+        python, ("init", "--home", str(home)), private_root=private_root, environment=environment
+    )
 
 
 def closed_environment(
@@ -115,12 +155,7 @@ def prepare_ollama_agentic_profile(
         if scripted_ollama_base_url is None
         else _scripted_ollama_url(scripted_ollama_base_url)
     )
-    _run_cli(
-        python,
-        ("init", "--home", str(home)),
-        private_root=private_root,
-        environment=environment,
-    )
+    initialize_installed_home(python, home, private_root=private_root, environment=environment)
     applied = _run_cli(
         python,
         (
@@ -351,5 +386,7 @@ def _quoted_value(line: str, *, prefix: str) -> str:
 __all__ = (
     "PreparedOllamaAgenticProfile",
     "closed_environment",
+    "initialize_installed_home",
+    "installed_workspace_directory",
     "prepare_ollama_agentic_profile",
 )
