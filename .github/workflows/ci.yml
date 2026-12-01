@@ -1,0 +1,39 @@
+name: Native Ubuntu x86-64 launcher check
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  native-launcher:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Check out the selected launcher source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: e9fd62afa8fab2d7fc730ae91cfe3040a1599b8b
+          persist-credentials: false
+
+      - name: Install ordinary CI Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.14.5'
+
+      - name: Verify the native compiler and run the complete module
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e9fd62afa8fab2d7fc730ae91cfe3040a1599b8b
+          test "$(uname -m)" = x86_64
+          test "$(id -u)" -ne 0
+          source /etc/os-release
+          test "$ID/$VERSION_ID" = ubuntu/24.04
+          git rev-parse HEAD
+          printf '%s\n' "$PRETTY_NAME"
+          uname -smr
+          lscpu | grep -E '^(Architecture|Vendor ID|Model name):'
+          id -u
+          python --version
+          cc -dumpmachine
+          python -B -m unittest -v tests.unit.release.linux_runtime.test_launcher
