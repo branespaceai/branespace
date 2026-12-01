@@ -1,4 +1,4 @@
-name: Private hosted Safari qualification preflight
+name: Private hosted Safari Spatial cold check
 on:
   push:
     branches:
@@ -6,20 +6,64 @@ on:
 permissions:
   contents: read
 jobs:
-  preflight:
+  stage:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    outputs:
+      asset: ${{ steps.retain.outputs.artifact-id }}
+    steps:
+      - name: Read and verify the one unpublished test asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/hosted-spatial-input.tar"
+          gh api /repos/branespaceai/branespace/releases/assets/817490364 --header 'Accept: application/octet-stream' > "$p"
+          test "$(stat -c %s "$p")" = 201349120
+          printf '%s  %s\n' 7072f65ec57d8e5c85b6ba4f51bd60a7b442d4bd469c9eebd2ac095197b032ea "$p" | sha256sum --strict -c -
+      - id: retain
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: temporary-hosted-safari-input
+          path: ${{ runner.temp }}/hosted-spatial-input.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  spatial:
+    needs: stage
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
     runs-on: xcode-27
-    timeout-minutes: 5
+    timeout-minutes: 12
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Observe the isolated GUI login and one actual Safari session
-        run: /usr/bin/python3 -I -B diagnostics/preflight.py "$RUNNER_TEMP/hosted-safari-preflight.json"
-      - name: Retain the content-free observation
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.stage.outputs.asset }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/spatial-input
+      - name: Measure this runner and select an available wider display
+        run: |
+          set -euo pipefail
+          test "$(/usr/bin/uname -m)" = arm64
+          test "$(/usr/bin/sw_vers -buildVersion)" = 26A434
+          test "$(/usr/bin/sw_vers -productVersion)" = 27.0.1
+          mkdir "$RUNNER_TEMP/spatial-return"
+          /usr/bin/swift diagnostics/display.swift > "$RUNNER_TEMP/spatial-return/display.json"
+          /usr/bin/sudo -n /usr/bin/safaridriver --enable
+      - name: Run the one two-session Spatial check and preserve its original result
+        run: /usr/bin/python3 -I -B diagnostics/prepare.py "$RUNNER_TEMP/spatial-input/hosted-spatial-input.tar" "$RUNNER_TEMP/spatial-return/spatial.json"
+      - name: Preserve only native measurements and sanitized product observations
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: hosted-safari-preflight
-          path: ${{ runner.temp }}/hosted-safari-preflight.json
+          name: hosted-spatial-native-result
+          path: ${{ runner.temp }}/spatial-return
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 3
