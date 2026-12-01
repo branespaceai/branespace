@@ -126,7 +126,7 @@ class LinuxLauncherTests(unittest.TestCase):
 
     def test_only_inherited_desktop_wake_capability_is_released_before_python(self):
         source = Path(__file__).resolve().parents[4] / "tools/web_shell/linux/Branespace.c"
-        fixture = Path(__file__).with_name("capability_entry_fixture.c")
+        fixture = Path(__file__).resolve().parents[3] / "support/release/linux_capability_entry.c"
         self.build_test_launcher(
             lambda command: (
                 [
