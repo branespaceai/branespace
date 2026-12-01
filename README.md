@@ -28,12 +28,12 @@ From agents and harnesses to memory architectures, open or closed model provider
 
 ## Install
 
-Choose your package manager below. On a fresh Linux installation, run the Linux bootstrap once to configure the signed repository for your distribution and CPU and install Branespace. The APT and DNF commands use that repository. [Installation guide](https://docs.branespace.ai/source-installation) · [Supported releases](https://github.com/branespaceai/branespace/releases)
+On Apple silicon, download the disk image and open it in Finder. For other installation options, choose your package manager below. On a fresh Linux system, run the Linux bootstrap once to configure the signed APT or DNF repository and install Branespace. [Get Branespace](https://branespace.ai/get-started) · [Installation guide](https://docs.branespace.ai/source-installation)
 
 | Platform | Package manager | Install |
 | --- | --- | --- |
 | macOS | Homebrew 7.0.10 or later | `brew install --cask branespaceai/tap/branespace` |
-| Windows | Chocolatey | Save the [signed 0.1.0 package](https://branespace.ai/downloads/windows/production/0.1.0/x86_64/1/chocolatey/branespace.0.1.0.1.nupkg) in an empty folder. Open administrator PowerShell there and run `choco install branespace --source .`. |
+| Windows | Chocolatey | Download the signed package into an empty folder. From administrator PowerShell in that folder, run `choco install branespace --source .`. [Windows downloads](https://branespace.ai/get-started) |
 | Ubuntu | APT | `sudo apt install branespace` |
 | Red Hat Enterprise Linux or CentOS Stream | DNF | `sudo dnf install branespace` |
 
