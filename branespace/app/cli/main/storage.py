@@ -30,6 +30,9 @@ def invocation_storage_arguments(selected, *, include_memory=False):
 
 
 class _UnavailableStorage:
+    def runtime_catalog_facts(self, *, expected_history=None):
+        raise PluginConfigurationStorageError("Core storage binding has not been initialized.")
+
     def runtime_session(self, *, readonly=False):
         raise PluginConfigurationStorageError("Core storage binding has not been initialized.")
 

@@ -435,9 +435,28 @@ class BranespaceCliTests(LocalCliTestCase):
             preserved.rename(database)
             self.assertEqual(permission_grants_and_event_types(initialized), before)
 
+    def _assert_absent_home_inspection(
+        self, command: str, action: str, *expected_lines: str
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir) / "absent"
+            code, stdout, stderr = self._inspect_probe(command, action, home)
+            self.assertEqual((code, stderr), (0, ""))
+            self.assertFalse(home.exists())
+            for line in (
+                "reason: database unavailable (Core storage binding has not been initialized.)",
+                "selected_provider_id: none",
+                "permission_allowed: none",
+                *expected_lines,
+            ):
+                self.assertIn(line, stdout.splitlines())
+
     def test_capability_admissions_inspect_reports_missing_database_unavailable(
         self,
     ) -> None:
+        self._assert_absent_home_inspection(
+            "capability-admissions", "inspect", "Capability admission: unavailable"
+        )
         self._assert_missing_storage_recovery("capability-admissions", "inspect")
 
     def test_capability_admissions_inspect_rejects_invalid_input(self) -> None:
@@ -560,6 +579,14 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_capability_invocations_preflight_reports_missing_database_unavailable(
         self,
     ) -> None:
+        self._assert_absent_home_inspection(
+            "capability-invocations",
+            "preflight",
+            "Capability invocation preflight: unavailable",
+            "admission_state: unavailable",
+            "handler_ready: unknown",
+            "provider_handler_count: 0",
+        )
         self._assert_missing_storage_recovery("capability-invocations", "preflight")
 
     def test_capability_invocations_preflight_rejects_invalid_input(self) -> None:
