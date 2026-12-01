@@ -98,17 +98,22 @@ def _browser_fragment_cases(context: AcceptanceContext, browser: BrowserPhase) -
             ),
         )
         with _visited_origin(browser, product):
+            # A fragment-only navigation leaves the current document running.
+            between_launches = launch.plain_url(path="/missing.js")
             for fragment in invalid_fragments:
+                browser.driver.navigate(between_launches)
                 browser.driver.navigate(f"{launch.plain_url(path='/developer')}#{fragment}")
                 require_authority_state(browser, ready=False)
                 require_scrubbed_url(browser, origin=launch.origin)
 
+            browser.driver.navigate(between_launches)
             browser.driver.navigate(launch.url(path="/developer"))
             require_authority_state(browser, ready=True)
             require_scrubbed_url(browser, origin=launch.origin)
             _require_bootstrap_order(browser)
             browser.require_storage_postcondition(record_required=True)
 
+            browser.driver.navigate(between_launches)
             browser.driver.navigate(launch.url(path="/developer"))
             require_authority_state(browser, ready=False)
             require_scrubbed_url(browser, origin=launch.origin)

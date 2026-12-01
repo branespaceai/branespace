@@ -6,6 +6,7 @@ import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.runtime_harness import http
@@ -26,6 +27,22 @@ _ORIGIN = "http://127.0.0.1:8766"
 
 
 class InitialAuthorityRowTests(unittest.TestCase):
+    def test_each_initial_launch_opens_a_new_document(self) -> None:
+        browser = Mock()
+        with (
+            patch.object(
+                initial_authority, "installed_web_shell", return_value=_FakeProductContext()
+            ),
+            patch.object(initial_authority, "require_authority_state"),
+            patch.object(initial_authority, "require_scrubbed_url"),
+            patch.object(initial_authority, "_require_bootstrap_order"),
+        ):
+            refused = initial_authority._browser_fragment_cases(Mock(), browser)
+
+        paths = [urlsplit(call.args[0]).path for call in browser.driver.navigate.call_args_list]
+        self.assertEqual(paths, ["/missing.js", "/developer"] * (refused + 2))
+        browser.clear_origin_storage.assert_called_once_with()
+
     def test_row_builds_only_derived_closed_evidence(self) -> None:
         browser = _FakeBrowser()
         product = _FakeProduct()
