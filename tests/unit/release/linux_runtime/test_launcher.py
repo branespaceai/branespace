@@ -1,6 +1,7 @@
 """Native Linux entry and custody checks, with a disposable interpreter fixture."""
 
 import os
+import platform
 import select
 import shutil
 import signal
@@ -10,8 +11,10 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.web_shell.linux.launcher import install_launcher
+from tools.web_shell.native.commands import run_step
 
 
 @unittest.skipUnless(sys.platform == "linux", "Run the native command on Linux")
@@ -54,6 +57,17 @@ class LinuxLauncherTests(unittest.TestCase):
             **kwargs,
         )
 
+    def build_test_launcher(self, amend_command):
+        payload = self.root / "fixture-launcher"
+        payload.mkdir(mode=0o700)
+
+        def run_fixture_build(command, **kwargs):
+            return run_step(amend_command(command), **kwargs)
+
+        with patch("tools.web_shell.linux.launcher.run_step", side_effect=run_fixture_build):
+            install_launcher(payload, workspace=self.root)
+        shutil.copyfile(payload / "bin/branespace", self.launcher)
+
     def test_arguments_working_directory_and_terminal_streams_survive_exec(self):
         args = ("space argument", "", "line\nbreak", "quote'\"", "$(touch never)", "--")
         result = self.run_launcher(*args)
@@ -64,6 +78,35 @@ class LinuxLauncherTests(unittest.TestCase):
         )
         self.assertFalse((self.working / "never").exists())
         self.assertFalse(Path(self.environment["HOME"]).exists())
+
+    @unittest.skipUnless(platform.machine() == "aarch64", "AArch64 Linux auxiliary vector")
+    def test_numeric_runtime_selection_uses_kernel_sme_and_sve_for_cli_and_desktop(self):
+        auxv = self.root / "auxv.c"
+        auxv.write_text(
+            "#include <stdlib.h>\n#include <sys/auxv.h>\n"
+            "unsigned long __wrap_getauxval(unsigned long key) {\n"
+            '  if (key == AT_HWCAP) return strtoul(getenv("TEST_HWCAP"), NULL, 0);\n'
+            '  if (key == AT_HWCAP2) return strtoul(getenv("TEST_HWCAP2"), NULL, 0);\n'
+            "  return 0;\n}\n"
+        )
+        self.build_test_launcher(lambda command: [*command, "-Wl,--wrap=getauxval", str(auxv)])
+        desktop = self.launcher.with_name("branespace-desktop")
+        shutil.copy2(self.launcher, desktop)
+        (self.application / "desktop").mkdir()
+        (self.application / "desktop/desktop_ui.py").touch()
+        self.python.write_text('#!/bin/sh\nprintf "%s" "${OPENBLAS_CORETYPE-unset}"\n')
+        for sve, sme in ((False, False), (True, False), (False, True), (True, True)):
+            self.environment.update(TEST_HWCAP=str(int(sve) << 22), TEST_HWCAP2=str(int(sme) << 23))
+            for entry in self.launcher, desktop:
+                for inherited in (None, "NEOVERSEN1"):
+                    with self.subTest(sve=sve, sme=sme, entry=entry.name, inherited=inherited):
+                        if inherited is None:
+                            self.environment.pop("OPENBLAS_CORETYPE", None)
+                        else:
+                            self.environment["OPENBLAS_CORETYPE"] = inherited
+                        result = self.run_launcher(command=entry)
+                        expected = "ARMV8" if sme and not sve else inherited or "unset"
+                        self.assertEqual((result.returncode, result.stdout), (0, expected.encode()))
 
     def test_path_symlink_chain_uses_the_bundled_interpreter_despite_host_path(self):
         commands = self.root / "user bin"
@@ -269,32 +312,9 @@ class LinuxLauncherTests(unittest.TestCase):
             "#undef main\n#include <signal.h>\n"
             "int main(int argc, char **argv) { raise(SIGSTOP); return branespace_entry(argc, argv); }\n"
         )
-        compiled = subprocess.run(
-            [
-                "/usr/bin/cc",
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                str(wrapper),
-                str(source.with_name("application_guard.c")),
-                str(source.with_name("fingerprint.c")),
-                str(source.parents[1] / "native/application_guard.c"),
-                str(source.parents[1] / "native/update_custody.c"),
-                str(source.parents[1] / "native/application_lease.c"),
-                str(source.parents[1] / "native/update_holder.c"),
-                str(source.parents[1] / "package_linux/consumer_registry.c"),
-                str(source.parents[1] / "package_linux/consumer_command.c"),
-                str(source.parents[1] / "package_linux/owner_inspection.c"),
-                str(source.parents[1] / "package_linux/owner_update.c"),
-                str(source.parents[1] / "package_linux/transaction.c"),
-                "-o",
-                str(self.launcher),
-            ],
-            capture_output=True,
-            timeout=30,
+        self.build_test_launcher(
+            lambda command: [str(wrapper) if arg == str(source) else arg for arg in command]
         )
-        self.assertEqual(compiled.returncode, 0, compiled.stderr.decode())
         process = subprocess.Popen(
             [str(self.launcher)],
             stdin=subprocess.DEVNULL,

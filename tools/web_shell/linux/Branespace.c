@@ -23,6 +23,14 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <time.h>
+#ifdef __aarch64__
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+/* The release compiler's older Linux UAPI headers predate SME. */
+#ifndef HWCAP2_SME
+#define HWCAP2_SME (1UL << 23)
+#endif
+#endif
 
 static _Noreturn void fail(const char *message) {
     fprintf(stderr, "%s\n", message);
@@ -318,6 +326,14 @@ int main(int argc, char **argv) {
         offset = 5;
     }
     for (int index = 1; index < argc; index++) arguments[offset++] = argv[index];
+#ifdef __aarch64__
+    /* NumPy 2.5.2's bundled OpenBLAS can choose ARMV9SME here, but its dot
+     * kernel uses non-streaming SVE. Both installed entry points recheck the
+     * kernel capabilities before any Python extension can load the library. */
+    if ((getauxval(AT_HWCAP2) & HWCAP2_SME) && !(getauxval(AT_HWCAP) & HWCAP_SVE) &&
+            setenv("OPENBLAS_CORETYPE", "ARMV8", 1) != 0)
+        fail("Branespace could not select a compatible numerical runtime.");
+#endif
     execv(python, arguments);
     fail("Branespace could not start its bundled Python runtime. Restore or reinstall the complete application.");
 }
