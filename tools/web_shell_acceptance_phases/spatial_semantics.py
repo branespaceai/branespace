@@ -25,9 +25,10 @@ from tools.web_shell.accessibility.web_shell_accessibility_review import (
 )
 from tools.web_shell.runtime_harness.browser import BrowserPhase, safari_phase
 from tools.web_shell.runtime_harness.runtime import installed_web_shell_workspace
+from tools.web_shell.spatial_probe.conversation_permissions import authorize_conversation_relevance
 from tools.web_shell.spatial_probe.spatial_semantics_probe import SpatialSemanticsProbe
 
-_SPATIAL_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
+_SPATIAL_PLUGIN_ID = "ai.branespace.relevance.local_vector"
 _SCENARIO_NAMES = (
     "spatial_empty",
     "spatial_candidate_one",
@@ -92,6 +93,10 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                     if scoped
                     else _exercise_current_spatial_product(browser, peer)
                 )
+                seeded_ui = AgenticUi(browser)
+                if "completed" not in seeded_ui.transcript().states:
+                    raise WebShellAcceptanceError("Spatial provider-loss session was not populated")
+                populated_session = seeded_ui.session_id()
                 _disable_spatial_provider(product_ui)
             finally:
                 first_session = product_ui.finish_session()
@@ -102,8 +107,9 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             product_ui.open(product.launch)
             try:
                 ui = AgenticUi(browser)
+                ui.driver.navigate(f"{product.launch.origin}/?session={populated_session}")
                 ui.wait_ready()
-                ui.wait_session()
+                ui.wait_session(populated_session)
                 probe = SpatialSemanticsProbe(browser)
                 provider_loss_sha256, provider_loss_query_count = (
                     probe.provider_unavailable_after_restart()
@@ -156,6 +162,7 @@ def _exercise_current_spatial_product(
 
     probe.configure_observer("capture")
     _complete_turn(ui, peer, scenario=_SCENARIO_NAMES[0], suffix=0)
+    authorize_conversation_relevance(ProductUi(browser), embedding_model=peer.embedding_model_id)
     if probe.wait_projection(expected_state="empty") is not None:
         raise WebShellAcceptanceError("Spatial empty projection exposed targets")
     empty_sha256 = probe.require_no_fabrication(projection_state="current")
@@ -228,24 +235,49 @@ def _complete_turn(
     scenario: str,
     suffix: int,
 ) -> None:
-    complete_semantic_turn(ui, peer, SemanticScenario(scenario, f"{_GOAL_PREFIX} {suffix}"))
+    complete_semantic_turn(
+        ui,
+        peer,
+        SemanticScenario(scenario, f"{_GOAL_PREFIX} {suffix}"),
+        require_fresh=suffix not in (5, 6),
+    )
 
 
 def _disable_spatial_provider(ui: ProductUi) -> None:
     open_system(ui)
     panel = "#system-panel-plugins:not([hidden])"
-    dialog = "dialog.plugin-detail-dialog"
+    dialog = ".br-dialog-window.plugin-detail-dialog"
+    table = f'{dialog} table[aria-label="Technical details"]'
     try:
         ui.click("#system-tab-plugins")
         ui.wait_element(panel)
-        ui.click_text_prefix("Installed", root=panel)
-        ui.set_value(f'{panel} input[type="search"]', _SPATIAL_PLUGIN_ID)
-        ui.open_plugin(_SPATIAL_PLUGIN_ID)
-        ui.wait_definition_field(dialog, "Enabled", "Yes")
-        ui.wait_definition_field(dialog, "Runtime", "Loaded")
-        ui.click_text("Disable", root=dialog)
-        ui.wait_definition_field(dialog, "Enabled", "No")
-        ui.click('button[aria-label="Close plugin details"]')
+        search = ui.wait_element(f'{panel} input[type="search"]')
+        ui.driver.click(search)
+        ui.driver.send_keys(search, _SPATIAL_PLUGIN_ID)
+        ui.click(f'{panel} button.plugin-card__open[data-plugin-id="{_SPATIAL_PLUGIN_ID}"]')
+        ui.driver.click(ui.wait_control(f"{dialog} button", text="Technical details"))
+        ui.wait_element(table)
+
+        def technical_state() -> object:
+            return ui.driver.execute_script(
+                """const rows = document.querySelectorAll(arguments[0] + ' tr');
+                const facts = {};
+                for (const row of rows) {
+                  const key = row.querySelector('th')?.textContent?.trim();
+                  if (!key || Object.hasOwn(facts, key)) return null;
+                  facts[key] = row.querySelector('td')?.textContent?.trim();
+                }
+                return [facts['Plugin ID'], facts.Installed, facts.Enabled, facts.Runtime];""",
+                arguments=(table,),
+            )
+
+        if technical_state() != [_SPATIAL_PLUGIN_ID, "Yes", "Yes", "Loaded"]:
+            raise WebShellAcceptanceError("Selected Spatial vector provider was not running")
+        ui.driver.click(ui.wait_control(f"{dialog} button", text="Disable"))
+        ui.wait_control(f"{dialog} button", text="Enable")
+        if technical_state() != [_SPATIAL_PLUGIN_ID, "Yes", "No", "Not loaded"]:
+            raise WebShellAcceptanceError("Selected Spatial vector provider was not disabled")
+        ui.click(f'{dialog} button[aria-label="Close plugin details"]')
         ui.wait_hidden(dialog)
     finally:
         with suppress(BaseException):

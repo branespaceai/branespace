@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 
-_PROVIDER_ID = "ai.branespace.spatial.local_lexical.default"
-_PROVIDER_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
-_CAPABILITY_NAME = "spatial.semantic_neighborhood.rank"
+_PROVIDER_ID = "ai.branespace.relevance.local_vector.query"
+_PROVIDER_PLUGIN_ID = "ai.branespace.relevance.local_vector"
+_CAPABILITY_NAME = "relevance.query"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -22,7 +22,7 @@ class SpatialTargetInventory:
     def __post_init__(self) -> None:
         if (
             not self.identities
-            or len(self.identities) > 12
+            or len(self.identities) > 24
             or len({identity[0] for identity in self.identities}) != len(self.identities)
             or any(
                 len(identity) != 3 or any(not _bounded_identity(value) for value in identity)
@@ -51,7 +51,8 @@ def inventory_from_observer(
         raise WebShellAcceptanceError("Spatial response observer result is invalid")
     last = snapshot.get("last")
     if (
-        snapshot.get("count") != 1
+        type(snapshot.get("count")) is not int
+        or snapshot["count"] < 1
         or snapshot.get("pending") is not pending
         or snapshot.get("failure") is not None
         or type(last) is not dict
@@ -63,9 +64,13 @@ def inventory_from_observer(
         or last.get("cacheNoStore") is not True
         or type(last.get("nodeCount")) is not int
         or type(last.get("edgeCount")) is not int
+        or not 0 <= last["nodeCount"] <= 48
+        or not 0 <= last["edgeCount"] <= 24
     ):
         raise WebShellAcceptanceError("Spatial validated provider response changed")
     identities = identity_inventory(last.get("identities"))
+    if len(identities) != last["edgeCount"] or len(identities) > last["nodeCount"]:
+        raise WebShellAcceptanceError("Spatial provider inventory cardinality changed")
     if expected_state == "empty":
         if identities:
             raise WebShellAcceptanceError("Spatial empty response contained targets")

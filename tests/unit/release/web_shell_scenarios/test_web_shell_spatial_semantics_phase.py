@@ -11,12 +11,14 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcc
 from tools.web_shell.accessibility.web_shell_accessibility_review import (
     ValidatedAccessibilityReview,
 )
+from tools.web_shell.spatial_probe.conversation_permissions import _require_scope
 from tools.web_shell.spatial_probe.spatial_semantics_inventory import (
     SpatialTargetInventory,
     identity_inventory,
     inventory_from_observer,
     is_ordered_identity_subset,
 )
+from tools.web_shell.spatial_probe.spatial_semantics_observer import SpatialResponseObserver
 from tools.web_shell.spatial_probe.spatial_semantics_probe import (
     SPATIAL_BROWSER_SCRIPTS,
 )
@@ -54,9 +56,9 @@ def _observer_snapshot(
         "last": {
             "kind": "projection",
             "state": "ready",
-            "providerId": "ai.branespace.spatial.local_lexical.default",
-            "providerPluginId": "ai.branespace.spatial.local_lexical",
-            "capabilityName": "spatial.semantic_neighborhood.rank",
+            "providerId": "ai.branespace.relevance.local_vector.query",
+            "providerPluginId": "ai.branespace.relevance.local_vector",
+            "capabilityName": "relevance.query",
             "cacheNoStore": True,
             "nodeCount": len(retained) + 1,
             "edgeCount": len(retained),
@@ -107,7 +109,7 @@ class SpatialBrowserScriptTests(unittest.TestCase):
         if node is None:
             self.skipTest("Node.js is unavailable")
 
-        self.assertEqual(len(SPATIAL_BROWSER_SCRIPTS), 9)
+        self.assertEqual(len(SPATIAL_BROWSER_SCRIPTS), 10)
         for index, script in enumerate(SPATIAL_BROWSER_SCRIPTS):
             checked = subprocess.run(
                 [node, "--check"],
@@ -125,10 +127,12 @@ class SpatialBrowserScriptTests(unittest.TestCase):
 
 class SpatialInventoryTests(unittest.TestCase):
     def test_observer_inventory_preserves_exact_order(self) -> None:
-        expected = _identities()
+        expected = _identities(16)
+        snapshot = _observer_snapshot(expected)
+        snapshot["count"] = 4  # Three pending index refreshes preceded the accepted page.
 
         observed = inventory_from_observer(
-            _observer_snapshot(expected),
+            snapshot,
             expected_state="ready",
         )
 
@@ -140,7 +144,11 @@ class SpatialInventoryTests(unittest.TestCase):
 
     def test_observer_inventory_rejects_contract_drift(self) -> None:
         mutations = (
-            ("request count", lambda value: value.__setitem__("count", 2)),
+            ("no request", lambda value: value.__setitem__("count", 0)),
+            ("coerced count", lambda value: value.__setitem__("count", True)),
+            ("surplus nodes", lambda value: value["last"].__setitem__("nodeCount", 49)),
+            ("surplus edges", lambda value: value["last"].__setitem__("edgeCount", 25)),
+            ("dropped edge", lambda value: value["last"].__setitem__("edgeCount", 0)),
             ("pending type", lambda value: value.__setitem__("pending", 0)),
             ("observer failure", lambda value: value.__setitem__("failure", "closed")),
             (
@@ -174,9 +182,33 @@ class SpatialInventoryTests(unittest.TestCase):
                 mutate(snapshot)
                 with self.assertRaisesRegex(
                     WebShellAcceptanceError,
-                    "validated provider response changed|empty response contained targets",
+                    "validated provider response changed|empty response contained targets|cardinality changed",
                 ):
                     inventory_from_observer(snapshot, expected_state="ready")
+
+        driver = Mock()
+        probe = SpatialResponseObserver(driver)
+        with patch("tools.web_shell.spatial_probe.spatial_semantics_observer.time.sleep"):
+            driver.execute_script.side_effect = ([], [503, 503], [503, 503])
+            self.assertEqual(probe.require_provider_unavailable(), 2)
+            for statuses in ([403], [200, 503], [None], [503] * 3):
+                with self.subTest(statuses=statuses), self.assertRaises(WebShellAcceptanceError):
+                    driver.execute_script.side_effect = (statuses,)
+                    probe.require_provider_unavailable()
+
+        expected = {
+            "Embedding provider": "ai.branespace.provider.ollama.embedding",
+            "Embedding model": "selected-model",
+            "Embedding data sharing": "This device",
+        }
+        observed = {"Module": "Core Conversations", **expected}
+        _require_scope(observed, expected)
+        for key in observed:
+            with (
+                self.subTest(changed_permission_field=key),
+                self.assertRaises(WebShellAcceptanceError),
+            ):
+                _require_scope({**observed, key: "another selection"}, expected)
 
     def test_empty_observer_projection_is_the_only_empty_inventory(self) -> None:
         snapshot = _observer_snapshot(())
@@ -186,6 +218,7 @@ class SpatialInventoryTests(unittest.TestCase):
 
         self.assertIsNone(inventory_from_observer(snapshot, expected_state="empty"))
         last["identities"] = [["brane", "session", "turn"]]
+        last["edgeCount"] = 1
         with self.assertRaisesRegex(WebShellAcceptanceError, "contained targets"):
             inventory_from_observer(snapshot, expected_state="empty")
 
@@ -343,8 +376,8 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         cleanup = SimpleNamespace(orphan_child_count=0, orphan_listener_count=0)
         workspace.require_quiescent.side_effect = (cleanup, cleanup)
         products = (
-            SimpleNamespace(launch=object()),
-            SimpleNamespace(launch=object()),
+            SimpleNamespace(launch=SimpleNamespace(origin="http://127.0.0.1:23456")),
+            SimpleNamespace(launch=SimpleNamespace(origin="http://127.0.0.1:23456")),
         )
         workspace.launch.side_effect = (
             nullcontext(products[0]),
@@ -355,8 +388,10 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         product_uis[0].finish_session.return_value = direct_session
         product_uis[1].finish_session.return_value = direct_session
         provider_probe = Mock()
-        provider_probe.provider_unavailable_after_restart.return_value = (_DIGEST_F, 0)
+        provider_probe.provider_unavailable_after_restart.return_value = (_DIGEST_F, 2)
         second_ui = Mock()
+        second_ui.session_id.return_value = "11111111-2222-4333-8444-555555555555"
+        second_ui.transcript.return_value = SimpleNamespace(states=("completed",))
 
         def validate_review(*args: object, **kwargs: object) -> ValidatedAccessibilityReview:
             events.append("review")
@@ -443,6 +478,9 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         self.assertEqual(fixture["workspace"].launch.call_count, 2)
         self.assertEqual(fixture["workspace"].require_quiescent.call_count, 2)
         self.assertEqual(fixture["peer"].enqueue.call_count, 8)
+        fixture["second_ui"].driver.navigate.assert_called_once_with(
+            "http://127.0.0.1:23456/?session=11111111-2222-4333-8444-555555555555"
+        )
         for product_ui in fixture["product_uis"]:
             product_ui.finish_session.assert_called_once_with()
 

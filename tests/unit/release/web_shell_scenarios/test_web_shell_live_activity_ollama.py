@@ -35,6 +35,8 @@ class ScriptedOllamaTests(unittest.TestCase):
                 for role in (first, "memory" if first == "agent" else "agent"):
                     for turn in reversed(turns):
                         native = _semantic_request(turn, role)
+                        if role == "agent" and turn is turns[-1]:
+                            native["prompt"] = turns[0].goal + "\n" + native["prompt"]
                         result = _json_request(peer.base_url, "POST", "/api/generate", native)
                         value = json.loads(result["response"])
                         if role == "memory":

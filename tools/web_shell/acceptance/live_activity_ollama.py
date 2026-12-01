@@ -18,6 +18,7 @@ from typing import ClassVar
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_MAX_INPUT_COUNT
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.acceptance.semantic_ollama import (
+    CURRENT_GOAL_MARKER,
     SEMANTIC_CONTEXT_LENGTH,
     SemanticScenario,
     semantic_model_response,
@@ -184,9 +185,11 @@ class _OllamaServer(ThreadingHTTPServer):
             return None
         with self.lock:
             self.generate_request_count += 1
-            matches = [
-                state for state in self.by_name.values() if state.scenario.goal in request["prompt"]
-            ]
+            prompt = request["prompt"]
+            if role == "agent":
+                # Previous completed turns can contain another fixture goal.
+                prompt = prompt.split(CURRENT_GOAL_MARKER, 1)[1]
+            matches = [state for state in self.by_name.values() if state.scenario.goal in prompt]
             if len(matches) != 1 or role in matches[0].claimed_roles:
                 return None
             state = matches[0]
@@ -412,6 +415,11 @@ class ScriptedOllama:
     _server: _OllamaServer = field(repr=False)
     _thread: threading.Thread = field(repr=False)
     _closed: bool = False
+
+    @property
+    def embedding_model_id(self) -> str:
+        """Return the embedding identity verified against the selected lock."""
+        return self._server.embedding_id
 
     @property
     def base_url(self) -> str:

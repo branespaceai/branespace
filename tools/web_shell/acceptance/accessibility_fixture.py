@@ -28,7 +28,7 @@ def prepare_accessibility_semantic_fixture(
         session_id = ui.session_id() if index == 0 else ui.open_new_session()
         if index > 0:
             ui.wait_authority_active()
-        complete_semantic_turn(ui, peer, scenario)
+        complete_semantic_turn(ui, peer, scenario, require_fresh=True)
         session_ids.append(session_id)
     if ui.session_id() != session_ids[-1] or len(set(session_ids)) != len(
         ACCESSIBILITY_FIXTURE_SCENARIOS
@@ -41,12 +41,15 @@ def complete_semantic_turn(
     ui: AgenticUi,
     peer: ScriptedOllama,
     scenario: SemanticScenario,
+    *,
+    require_fresh: bool = True,
 ) -> None:
-    if ui.transcript().states:
+    before = len(ui.transcript().states)
+    if require_fresh and before:
         raise WebShellAcceptanceError("accessibility review fixture session was not fresh")
     ui.set_goal(scenario.goal)
     previous = ui.submit()
-    if ui.wait_terminal(previous_turn_count=previous) != "completed":
+    if previous != before or ui.wait_terminal(previous_turn_count=previous) != "completed":
         raise WebShellAcceptanceError("accessibility review fixture turn did not complete")
     peer.wait_completed(scenario.name)
     if ui.latest_output() != scenario.output:

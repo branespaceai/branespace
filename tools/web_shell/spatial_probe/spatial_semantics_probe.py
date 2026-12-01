@@ -33,7 +33,10 @@ _MODE = f"{_ROOT} .spatial-control--primary"
 _RELATED = f"{_ROOT} details.spatial-alternative"
 _RELATED_SUMMARY = f"{_RELATED} > .spatial-alternative__summary"
 _RELATED_BUTTON = f"{_RELATED} .spatial-alternative__item"
-_READER_TARGET = f"{_ROOT} .spatial-reader-semantic-card"
+_READER_TARGET = f"{_ROOT} article.spatial-reader-semantic-card[data-spatial-brane-id]"
+_READER_OPEN = f"{_READER_TARGET}:not([hidden]) .spatial-reader-semantic-card__open"
+_SLIDER = f"{_ROOT} [role=slider][aria-valuemin='-1'][aria-valuemax='1']"
+_MORE = f"{_ROOT} .spatial-reader-semantic-more[data-action='reveal']:not([hidden])"
 _WAIT_SECONDS = 20.0
 _POLL_SECONDS = 0.05
 _MAX_KEYBOARD_STEPS = 256
@@ -59,9 +62,15 @@ const reader = document.querySelector(arguments[1]);
 const composer = document.querySelector(arguments[2]);
 const mode = document.querySelector(arguments[3]);
 const details = document.querySelector(arguments[4]);
-const related = [...document.querySelectorAll(arguments[5])];
+const full = root?.classList.contains('spatial-enhancement--full') === true;
 const readerTargets = [...document.querySelectorAll(arguments[6])];
-const summaries = related.map(item => item.querySelector('span')?.textContent?.trim() ?? '');
+const related = full ? [...document.querySelectorAll(arguments[5])] : readerTargets;
+const buttons = full ? related : related.map(card => card.querySelector('.spatial-reader-semantic-card__open'));
+const titleSelector = full ? 'span' : '.spatial-reader-semantic-card__title';
+const summaries = related.map(item => item.querySelector(titleSelector)?.textContent?.trim() ?? '');
+const displayed = el => el instanceof HTMLElement && !el.hidden &&
+  !el.closest('[hidden], [aria-hidden=true]') && el.getBoundingClientRect().width > 0 &&
+  el.getBoundingClientRect().height > 0;
 return {
   rootPresent: root instanceof HTMLElement,
   projectionState: root?.dataset.semanticProjectionState ?? '',
@@ -76,10 +85,11 @@ return {
   detailsOpen: details?.open === true,
   related: related.map(identity),
   readerTargets: readerTargets.map(identity),
-  visibleReaderTargetCount: readerTargets.filter(visible).length,
-  allNativeButtons: related.every(item => item instanceof HTMLButtonElement),
-  allRelatedVisible: related.every(visible),
-  allRelatedEnabled: related.every(item => !item.disabled && item.tabIndex >= 0),
+  visibleReaderTargetCount: readerTargets.filter(displayed).length,
+  allNativeButtons: buttons.every(item => item instanceof HTMLButtonElement),
+  allRelatedVisible: buttons.every(displayed),
+  allRelatedEnabled: buttons.every(item => item && !item.disabled && item.tabIndex >= 0 && !item.closest('[inert]')),
+  allRelatedDisabled: buttons.every(item => item && (item.disabled || !!item.closest('[inert]'))),
   allRelatedNamed: related.every(item => {
     const name = (item.getAttribute('aria-label') ?? '').trim();
     return name.length > 0 && name.length <= 512;
@@ -106,6 +116,12 @@ return {
 _LOSE_ACCELERATION_SCRIPT = r"""
 let count = 0;
 for (const canvas of document.querySelectorAll(arguments[0])) {
+  const device = canvas.getContext('webgpu')?.getConfiguration?.()?.device;
+  if (device) {
+    device.destroy();
+    count += 1;
+    continue;
+  }
   const context = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
   const extension = context?.getExtension('WEBGL_lose_context');
   if (extension !== null && extension !== undefined) {
@@ -214,14 +230,13 @@ class SpatialSemanticsProbe:
                 "Spatial fixture did not exceed the reader-decoration bound"
             )
         self.wait_state("current")
-        self._open_related()
         observed = self._require_inventory(
             inventory,
             state="current",
             full=False,
             navigation_enabled=True,
         )
-        targets = self.driver.find_css_all(_RELATED_BUTTON)
+        targets = self.driver.find_css_all(_READER_OPEN)
         if not targets:
             raise WebShellAcceptanceError("Spatial Related target is unavailable")
         if not self._ordinary_pointer:
@@ -229,7 +244,7 @@ class SpatialSemanticsProbe:
             focus = self._mapping(
                 self.driver.execute_script(
                     _FOCUS_VISIBLE_SCRIPT,
-                    arguments=(_RELATED_BUTTON,),
+                    arguments=(_READER_OPEN,),
                 ),
                 label="Related focus",
             )
@@ -258,7 +273,6 @@ class SpatialSemanticsProbe:
         """Require a recovered current projection before exact target navigation."""
 
         self.wait_state("current")
-        self._open_related()
         self._require_inventory(
             inventory,
             state="current",
@@ -314,7 +328,7 @@ class SpatialSemanticsProbe:
         )
         lost = self.driver.execute_script(
             _LOSE_ACCELERATION_SCRIPT,
-            arguments=(f"{_ROOT} canvas",),
+            arguments=(f"{_ROOT} canvas.spatial-three-canvas",),
         )
         if type(lost) is not int or lost < 1:
             raise WebShellAcceptanceError(
@@ -392,16 +406,17 @@ class SpatialSemanticsProbe:
         )
 
     def navigate_exact_target(self, inventory: SpatialTargetInventory) -> str:
-        self._open_related()
-        targets = self.driver.find_css_all(_RELATED_BUTTON)
-        if len(targets) != len(inventory.identities):
+        self._reveal_reader(inventory)
+        cards = self.driver.find_css_all(f"{_READER_TARGET}:not([hidden])")
+        targets = self.driver.find_css_all(_READER_OPEN)
+        if len(cards) != len(targets) or len(targets) != len(inventory.identities):
             raise WebShellAcceptanceError("Spatial navigation inventory changed")
         target = targets[0]
         message_id, session_id, turn_id = inventory.identities[0]
         if (
-            self.driver.element_attribute(target, "data-spatial-brane-id") != message_id
-            or self.driver.element_attribute(target, "data-spatial-session-id") != session_id
-            or self.driver.element_attribute(target, "data-spatial-turn-id") != turn_id
+            self.driver.element_attribute(cards[0], "data-spatial-brane-id") != message_id
+            or self.driver.element_attribute(cards[0], "data-spatial-session-id") != session_id
+            or self.driver.element_attribute(cards[0], "data-spatial-turn-id") != turn_id
         ):
             raise WebShellAcceptanceError("Spatial navigation target changed")
         self._activate(target)
@@ -440,11 +455,8 @@ class SpatialSemanticsProbe:
         )
 
     def provider_unavailable_after_restart(self) -> tuple[str, int]:
-        self.install_observer()
-        self.configure_observer("capture")
-        self.wait_state("unavailable")
+        count = self._response_observer.require_provider_unavailable()
         no_fabrication = self.require_no_fabrication(projection_state="unavailable")
-        count = self._response_observer.require_unavailable_or_absent()
         return no_fabrication, count
 
     def _require_inventory(
@@ -455,6 +467,10 @@ class SpatialSemanticsProbe:
         full: bool,
         navigation_enabled: bool,
     ) -> dict[str, object]:
+        if full:
+            self._open_related()
+        elif navigation_enabled:
+            self._reveal_reader(inventory)
         observed = self._dom_snapshot()
         related = identity_inventory(observed.get("related"))
         reader = identity_inventory(observed.get("readerTargets"))
@@ -465,12 +481,18 @@ class SpatialSemanticsProbe:
             or observed.get("fullSpatial") is not full
             or related != inventory.identities
             or not is_ordered_identity_subset(reader, inventory.identities)
-            or observed.get("detailsHidden") is not False
-            or observed.get("detailsVisible") is not True
-            or observed.get("detailsOpen") is not True
+            or (
+                full
+                and (
+                    observed.get("detailsHidden") is not False
+                    or observed.get("detailsVisible") is not True
+                    or observed.get("detailsOpen") is not True
+                )
+            )
             or observed.get("allNativeButtons") is not True
             or observed.get("allRelatedVisible") is not True
-            or observed.get("allRelatedEnabled") is not navigation_enabled
+            or observed.get("allRelatedEnabled" if navigation_enabled else "allRelatedDisabled")
+            is not True
             or observed.get("allRelatedNamed") is not True
             or observed.get("allRelatedSummariesBounded") is not True
             or type(visible_count) is not int
@@ -480,6 +502,33 @@ class SpatialSemanticsProbe:
                 "Spatial Related targets differ from the complete validated inventory"
             )
         return observed
+
+    def _reveal_reader(self, inventory: SpatialTargetInventory) -> None:
+        slider = self._wait_value(lambda: self._optional(_SLIDER), label="reader relevance filter")
+        if self.driver.element_attribute(slider, "aria-valuenow") != "-1":
+            self.driver.click(slider)
+            self.driver.press_key(WebDriverKey.HOME)
+            self._wait(
+                lambda: self.driver.element_attribute(slider, "aria-valuenow") == "-1",
+                label="complete reader relevance range",
+            )
+        expected = len(inventory.identities)
+        for _ in range(expected):
+
+            def next_step() -> object:
+                view = self._dom_snapshot()
+                if view.get("visibleReaderTargetCount") == expected:
+                    return True
+                return self._optional(_MORE)
+
+            action = self._wait_value(next_step, label="loaded reader targets")
+            if action is True:
+                return
+            self.driver.click(action)
+        self._wait(
+            lambda: self._dom_snapshot().get("visibleReaderTargetCount") == expected,
+            label="complete visible reader targets",
+        )
 
     def _open_related(self) -> None:
         summary = self._wait_value(

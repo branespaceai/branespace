@@ -314,6 +314,7 @@ class AccessibilityPreparationTests(unittest.TestCase):
             with self.subTest(initial=initial, terminal=terminal, reason=reason):
                 ui = MagicMock()
                 ui.transcript.return_value = SimpleNamespace(states=initial)
+                ui.submit.return_value = len(initial)
                 ui.wait_terminal.return_value = terminal
                 ui.latest_output.return_value = answer
                 peer = MagicMock()

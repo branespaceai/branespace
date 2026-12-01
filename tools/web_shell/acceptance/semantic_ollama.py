@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 
 SEMANTIC_CONTEXT_LENGTH = 32_768
+CURRENT_GOAL_MARKER = "[Branespace current submitted turn; sole operative goal follows]"
 _RETENTION_SCHEMA = {
     "type": "object",
     "properties": {
@@ -66,7 +67,7 @@ def semantic_request_role(request: dict, model_id: str) -> str | None:
         and type(options["num_ctx"]) is int
         and options["num_predict"] < options["num_ctx"] <= SEMANTIC_CONTEXT_LENGTH
         and "agentic_engine.action.v1" in request["prompt"]
-        and "[Branespace current submitted turn; sole operative goal follows]" in request["prompt"]
+        and request["prompt"].count(CURRENT_GOAL_MARKER) == 1
     ):
         return "agent"
     if (

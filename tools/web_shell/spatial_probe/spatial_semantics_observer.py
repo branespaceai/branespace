@@ -22,12 +22,12 @@ INSTALL_SPATIAL_RESPONSE_OBSERVER_SCRIPT = r"""
 if (window.__branespaceSpatialAcceptance !== undefined) return false;
 const original = window.fetch.bind(window);
 const state = {
-  original, total: 0, baseline: 0, mode: 'capture', last: null,
+  original, total: 0, generation: 0, lastFaultAt: null, baseline: 0, mode: 'capture', last: null,
   failure: null, release: null,
 };
 const identity = value => typeof value === 'string' && value.length > 0 &&
   value.length <= 255 && !/[\u0000-\u001f\u007f]/u.test(value);
-const summarize = async response => {
+const summarize = async (response, request) => {
   if (!(response instanceof Response)) throw new Error('http');
   if (!response.ok || response.status !== 200) {
     return {kind: 'unavailable', status: response.status, cacheNoStore: false};
@@ -38,20 +38,24 @@ const summarize = async response => {
   const value = await response.clone().json();
   const exact = [
     'edges', 'focus_session_id', 'focus_turn_id', 'nodes', 'provider_capability_name',
-    'provider_id', 'provider_plugin_id', 'schema_id', 'source_watermark', 'state',
-    'truncated',
+    'provider_id', 'provider_plugin_id', 'schema_id', 'conversation_watermark', 'state',
+    'candidate_snapshot_truncated', 'next_cursor',
+    ...(Object.hasOwn(value ?? {}, 'focus_version_id') ? ['focus_version_id'] : []),
   ];
   if (value === null || typeof value !== 'object' || Array.isArray(value) ||
       Object.keys(value).sort().join(',') !== exact.sort().join(',') ||
-      value.schema_id !== 'spatial.semantic_neighborhood.v1' ||
+      value.schema_id !== 'spatial.semantic_neighborhood.v2' ||
       (value.state !== 'ready' && value.state !== 'empty') ||
-      value.provider_id !== 'ai.branespace.spatial.local_lexical.default' ||
-      value.provider_plugin_id !== 'ai.branespace.spatial.local_lexical' ||
-      value.provider_capability_name !== 'spatial.semantic_neighborhood.rank' ||
-      !identity(value.focus_session_id) || !Number.isSafeInteger(value.source_watermark) ||
-      value.source_watermark < 0 || typeof value.truncated !== 'boolean' ||
+      value.provider_id !== 'ai.branespace.relevance.local_vector.query' ||
+      value.provider_plugin_id !== 'ai.branespace.relevance.local_vector' ||
+      value.provider_capability_name !== 'relevance.query' ||
+      !identity(request.focus_session_id) || value.focus_session_id !== request.focus_session_id ||
+      value.focus_turn_id !== (request.focus_turn_id ?? null) ||
+      !Number.isSafeInteger(value.conversation_watermark) || value.conversation_watermark < 0 ||
+      value.candidate_snapshot_truncated !== false || value.next_cursor !== null ||
+      !Number.isSafeInteger(request.page_size) || request.page_size < 1 || request.page_size > 24 ||
       !Array.isArray(value.nodes) || !Array.isArray(value.edges) ||
-      value.nodes.length > 28 || value.edges.length > 12) {
+      value.nodes.length > 48 || value.edges.length > request.page_size) {
     throw new Error('shape');
   }
   const nodes = new Map();
@@ -70,7 +74,7 @@ const summarize = async response => {
     if (edge === null || typeof edge !== 'object' || Array.isArray(edge) ||
         edge.rank !== index + 1 || edge.kind !== 'semantic_similarity' ||
         !focus.has(edge.source_brane_id)) throw new Error('edge');
-    if (retained.has(edge.target_brane_id)) return;
+    if (retained.has(edge.target_brane_id)) throw new Error('duplicate target');
     const target = nodes.get(edge.target_brane_id);
     if (target === undefined || target.is_focus ||
         target.session_id === value.focus_session_id) throw new Error('target');
@@ -90,26 +94,37 @@ window.fetch = async function(input, init) {
   const request = input instanceof Request ? input : null;
   const target = new URL(request?.url ?? String(input), location.href);
   const method = String(init?.method ?? request?.method ?? 'GET').toUpperCase();
-  if (method !== 'POST' ||
-      target.pathname !== '/api/v1/spatial-semantic-neighborhoods/query') {
+  if (method !== 'POST' || target.origin !== location.origin ||
+      target.pathname !== '/api/v1/spatial-semantic-neighborhoods/paged-query') {
     return original(input, init);
   }
-  state.total += 1;
+  const generation = state.generation;
+  const sequence = ++state.total;
   const response = await original(input, init);
+  if (generation !== state.generation) return response;
+  // Only delay or damage an actual complete provider page. The Shell legitimately
+  // polls its explicit indexing-pending reply while a new turn is being indexed.
+  if (response.status === 425 || response.status === 429) return response;
   try {
-    state.last = await summarize(response);
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) :
+      request === null ? null : await request.clone().json();
+    const summary = await summarize(response, body);
+    if (generation !== state.generation) return response;
+    state.last = summary;
     state.failure = null;
   } catch {
     state.last = null;
     state.failure = 'closed_projection_summary_failed';
   }
-  if (state.mode === 'hold_reject') {
+  if (state.last?.kind === 'projection' && state.mode === 'hold_reject') {
+    state.lastFaultAt = sequence;
     await new Promise(resolve => { state.release = resolve; });
     state.release = null;
     state.mode = 'capture';
     throw new TypeError('acceptance spatial response loss');
   }
-  if (state.mode === 'malformed') {
+  if (state.last?.kind === 'projection' && state.mode === 'malformed') {
+    state.lastFaultAt = sequence;
     state.mode = 'capture';
     return new Response('{"schema_id":"invalid"}', {
       status: 200,
@@ -127,6 +142,8 @@ const mode = arguments[0];
 if (state === undefined || state.release !== null ||
     !['capture', 'hold_reject', 'malformed'].includes(mode)) return false;
 state.baseline = state.total;
+state.generation += 1;
+state.lastFaultAt = null;
 state.mode = mode;
 state.last = null;
 state.failure = null;
@@ -137,7 +154,8 @@ SPATIAL_RESPONSE_OBSERVER_SNAPSHOT_SCRIPT = r"""
 const state = window.__branespaceSpatialAcceptance;
 if (state === undefined) return null;
 return {
-  count: state.total - state.baseline, pending: state.release !== null,
+  count: state.total - state.baseline, afterFault: state.lastFaultAt === null ? null :
+    state.total - state.lastFaultAt + 1, pending: state.release !== null,
   mode: state.mode, failure: state.failure, last: state.last,
 };
 """
@@ -150,7 +168,15 @@ state.release();
 return true;
 """
 
+_PROVIDER_LOSS_STATUSES_SCRIPT = """
+const address = location.origin + '/api/v1/spatial-semantic-neighborhoods/paged-query';
+return performance.getEntriesByName(address, 'resource')
+  .filter(entry => entry.initiatorType === 'fetch')
+  .map(entry => entry.responseStatus ?? null);
+"""
+
 SPATIAL_OBSERVER_SCRIPTS = (
+    _PROVIDER_LOSS_STATUSES_SCRIPT,
     INSTALL_SPATIAL_RESPONSE_OBSERVER_SCRIPT,
     CONFIGURE_SPATIAL_RESPONSE_OBSERVER_SCRIPT,
     SPATIAL_RESPONSE_OBSERVER_SNAPSHOT_SCRIPT,
@@ -199,37 +225,42 @@ class SpatialResponseObserver:
     def require_no_retry(self, *, expected_count: int) -> str:
         time.sleep(_NO_RETRY_SETTLE_SECONDS)
         snapshot = self._snapshot()
-        if snapshot.get("count") != expected_count or snapshot.get("pending") is not False:
+        if snapshot.get("afterFault") != expected_count or snapshot.get("pending") is not False:
             raise WebShellAcceptanceError("Spatial semantic query was automatically retried")
         return sha256_digest(canonical_json_bytes({"request_count": expected_count}))
 
-    def require_unavailable_or_absent(self) -> int:
-        """Accept no query or one closed 503 after real provider removal."""
+    def require_provider_unavailable(self) -> int:
+        """Read the real requests, including ones completed before the presenter was ready."""
 
-        time.sleep(_NO_RETRY_SETTLE_SECONDS)
-        snapshot = self._snapshot()
-        count = snapshot.get("count")
-        if type(count) is not int or count not in {0, 1}:
-            raise WebShellAcceptanceError("Spatial provider-loss query count is invalid")
-        if count == 1:
-            last = snapshot.get("last")
+        def observed() -> int | None:
+            statuses = self._driver.execute_script(_PROVIDER_LOSS_STATUSES_SCRIPT)
+            if statuses == []:
+                return None
             if (
-                type(last) is not dict
-                or last.get("kind") != "unavailable"
-                or last.get("status") != 503
+                type(statuses) is not list
+                or not 1 <= len(statuses) <= 2
+                or any(type(status) is not int or status != 503 for status in statuses)
             ):
                 raise WebShellAcceptanceError("Spatial provider loss was not a closed 503")
-        return count
+            return len(statuses)
+
+        count = self._wait_value(observed, label="provider-loss HTTP response")
+        time.sleep(_NO_RETRY_SETTLE_SECONDS)
+        settled = observed()
+        if settled is None or settled < count:
+            raise WebShellAcceptanceError("Spatial provider-loss HTTP evidence disappeared")
+        return settled
 
     def _if_settled(self) -> dict[str, object] | None:
         snapshot = self._snapshot()
         if snapshot.get("failure") is not None:
             return snapshot
-        return snapshot if snapshot.get("count") == 1 and snapshot.get("last") else None
+        last = snapshot.get("last")
+        return snapshot if type(last) is dict and last.get("kind") == "projection" else None
 
     def _if_pending(self) -> dict[str, object] | None:
         snapshot = self._snapshot()
-        return snapshot if snapshot.get("count") == 1 and snapshot.get("pending") else None
+        return snapshot if snapshot.get("pending") else None
 
     def _snapshot(self) -> dict[str, object]:
         return self._mapping(
