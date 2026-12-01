@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _acquire_memory_revectorization_job,
     _MemoryRevectorizationJobAcquisition,
@@ -19,14 +20,9 @@ from branespace.app.services.memory.revectorizations.execution.terminal_reconcil
     _MemoryRevectorizationTerminalReconciliationState,
     _reconcile_memory_revectorization_terminal,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -77,6 +73,7 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.substrate.home import initialized_home
 
 FIXED_TIME = datetime(2026, 7, 18, 9, 30, tzinfo=UTC)
 NOW = "2026-07-18T09:00:00Z"
@@ -177,9 +174,9 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmpdir.cleanup)
-        self.home = Path(self._tmpdir.name) / ".branespace"
-        ensure_home(self.home)
-        initialize_database(self.home)
+        self.home = initialized_home(Path(self._tmpdir.name))
+        selected = self.enterContext(closing(select_core_storage(self.home)))
+        self.storage_provider = selected.conversation_storage()
 
     def test_promotion_invalidates_before_completing_and_emits_one_terminal_event(
         self,
@@ -316,14 +313,14 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
             terminal_kind=_MemoryRevectorizationTerminalKind.PROMOTION,
         )
         open_kind = _reconcile_memory_revectorization_terminal(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
+            storage_provider=self.storage_provider,
             app_home=self.home,
             acquisition=acquisition,
             terminal_kind="ordinary_failure",  # type: ignore[arg-type]
             clock=lambda: FIXED_TIME,
         )
         wrong_acquisition = _reconcile_memory_revectorization_terminal(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
+            storage_provider=self.storage_provider,
             app_home=self.home,
             acquisition=object(),  # type: ignore[arg-type]
             terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
@@ -380,6 +377,9 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
                 (encode_canonical_json(dict(mismatched.metadata.payload)), job.id),
             )
         before = self._snapshot(job.id)
+        assert before.job is not None
+        self.assertEqual(before.job.payload, mismatched.metadata.payload)
+        self.assertNotEqual(before.job.payload, acquisition.job.payload)
 
         result = self._reconcile(
             acquisition,
@@ -417,8 +417,8 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         original_transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def transaction_with_unknown_commit(self: SQLiteUnitOfWork):
-            with original_transaction(self) as scope:
+        def transaction_with_unknown_commit(self: SQLiteUnitOfWork, *, defer_unstarted=False):
+            with original_transaction(self, defer_unstarted=defer_unstarted) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("injected uncertainty")
 
@@ -536,7 +536,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         ),
     ) -> _MemoryRevectorizationJobAcquisition:
         result = _acquire_memory_revectorization_job(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
+            storage_provider=self.storage_provider,
             app_home=self.home,
             job_id=job_id,
             lane=lane,
@@ -556,7 +556,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         terminal_kind: _MemoryRevectorizationTerminalKind,
     ):
         return _reconcile_memory_revectorization_terminal(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
+            storage_provider=self.storage_provider,
             app_home=self.home,
             acquisition=acquisition,
             terminal_kind=terminal_kind,
