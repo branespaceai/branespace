@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import count
 from pathlib import Path
 from typing import Final
 
@@ -25,8 +26,10 @@ _MAX_REQUEST_BYTES: Final = _transport.MAX_REQUEST_BYTES
 _MAX_TEXT_BYTES: Final = 512 * 1024
 _MAX_IDENTIFIER_BYTES: Final = 256
 _MAX_ELEMENT_RESULTS: Final = 4096
-_MAX_REMOTE_VALUE_DEPTH: Final = 64
-_MAX_REMOTE_VALUE_NODES: Final = 16_384
+_MAX_VALUE_DEPTH: Final = 64
+_MAX_VALUE_NODES: Final = 16_384
+# Two clients can each have a live first session in the same process.
+_SESSION_GENERATIONS: Final = count(1)
 
 # Preserve the existing internal test seams while the transport has its own
 # cohesive module.  These remain private and are never caller-authored routes.
@@ -246,7 +249,7 @@ class WebDriverClient:
         session_id_sha256 = _session_digest(session_id)
         self._session_id = session_id
         self._session_id_sha256 = session_id_sha256
-        self._session_generation += 1
+        self._session_generation = next(_SESSION_GENERATIONS)
         capabilities = value.get("capabilities")
         if not isinstance(capabilities, dict):
             self._poisoned = True
@@ -438,14 +441,12 @@ class WebDriverClient:
     def execute_script(self, script: str, *, arguments: Sequence[object] = ()) -> object:
         session_id = self._require_session()
         _validate_bounded_text(script, label="script")
-        if isinstance(arguments, (str, bytes, bytearray)) or not isinstance(arguments, Sequence):
-            raise WebShellBrowserError("WebDriver script arguments are invalid")
         return self._decode_remote_value(
             self._request(
                 "script execution",
                 method="POST",
                 path=f"/session/{session_id}/execute/sync",
-                payload={"script": script, "args": list(arguments)},
+                payload={"script": script, "args": self._script_arguments(arguments)},
                 poison_on_failure=True,
             ),
             operation="script execution",
@@ -461,14 +462,12 @@ class WebDriverClient:
     ) -> object:
         session_id = self._require_session()
         _validate_bounded_text(script, label="script")
-        if isinstance(arguments, (str, bytes, bytearray)) or not isinstance(arguments, Sequence):
-            raise WebShellBrowserError("WebDriver script arguments are invalid")
         return self._decode_remote_value(
             self._request(
                 "asynchronous script execution",
                 method="POST",
                 path=f"/session/{session_id}/execute/async",
-                payload={"script": script, "args": list(arguments)},
+                payload={"script": script, "args": self._script_arguments(arguments)},
                 timeout_seconds=timeout_seconds,
                 poison_on_failure=True,
             ),
@@ -540,6 +539,28 @@ class WebDriverClient:
             _generation=self._session_generation,
         )
 
+    def _script_arguments(self, arguments: Sequence[object]) -> list[object]:
+        if isinstance(arguments, (str, bytes, bytearray)) or not isinstance(arguments, Sequence):
+            raise WebShellBrowserError("WebDriver script arguments are invalid")
+        remaining_nodes = _MAX_VALUE_NODES - 1
+
+        def encode(value: object, depth: int) -> object:
+            nonlocal remaining_nodes
+            if depth > _MAX_VALUE_DEPTH or remaining_nodes <= 0:
+                raise WebShellBrowserError("WebDriver script arguments exceed their bound")
+            remaining_nodes -= 1
+            if isinstance(value, WebDriverElement):
+                return {ELEMENT_KEY: self._element_identifier(value)}
+            if isinstance(value, dict):
+                if ELEMENT_KEY in value:
+                    raise WebShellBrowserError("WebDriver script arguments contain a raw element")
+                return {key: encode(item, depth + 1) for key, item in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [encode(item, depth + 1) for item in value]
+            return value
+
+        return [encode(item, 1) for item in arguments]
+
     def _element_read(
         self,
         element: WebDriverElement,
@@ -567,7 +588,7 @@ class WebDriverClient:
                 value,
                 generation=self._session_generation,
                 depth=0,
-                remaining_nodes=[_MAX_REMOTE_VALUE_NODES],
+                remaining_nodes=[_MAX_VALUE_NODES],
             )
         except WebShellBrowserError:
             if poison_on_failure:
@@ -765,7 +786,7 @@ def _decode_remote_value(
     depth: int,
     remaining_nodes: list[int],
 ) -> object:
-    if depth > _MAX_REMOTE_VALUE_DEPTH or remaining_nodes[0] <= 0:
+    if depth > _MAX_VALUE_DEPTH or remaining_nodes[0] <= 0:
         raise WebShellBrowserError("WebDriver remote value exceeds its bound")
     remaining_nodes[0] -= 1
     if isinstance(value, dict):
