@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_AUDIT_SOURCE_PATH,
+    COMPATIBILITY_LOCK_SOURCE_PATH,
     LOCK_FILENAME,
     CompatibilityLockError,
     canonical_json_bytes,
@@ -39,7 +40,7 @@ def validate_release_compatibility_lock(
     _require_core_runtime_pin(lock, runtime_pin=runtime_pin)
     expected = read_pinned_file(
         closeout,
-        PurePosixPath("docs/release/locks/compatibility-lock.json"),
+        PurePosixPath(COMPATIBILITY_LOCK_SOURCE_PATH),
     )
     if canonical_json_bytes(lock) != expected:
         raise ReleaseValidationError("compatibility lock is not the exact closeout Git blob")

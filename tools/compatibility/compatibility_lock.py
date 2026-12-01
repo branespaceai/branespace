@@ -75,6 +75,7 @@ RELEASE_TAG_RECEIPT_SCHEMA_PATH = (
     REPOSITORY_ROOT / "docs/release/schemas/release-tag-receipt-v1.schema.json"
 )
 LOCK_FILENAME = "compatibility-lock.json"
+COMPATIBILITY_LOCK_SOURCE_PATH = "docs/release/locks/0.1.0/compatibility-lock.json"
 CHECKSUM_FILENAME = "SHA256SUMS"
 ACCEPTANCE_AUDIT_BUNDLE_PATH = "docs/release/0.1.0-acceptance-audit.json"
 ACCEPTANCE_PROCEDURES_BUNDLE_PATH = "docs/release/0.1.0-acceptance-procedures.json"

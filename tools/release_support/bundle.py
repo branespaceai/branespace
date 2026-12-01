@@ -15,6 +15,7 @@ from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_AUDIT_BUNDLE_PATH,
     ACCEPTANCE_AUDIT_SOURCE_PATH,
     ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+    COMPATIBILITY_LOCK_SOURCE_PATH,
     EXPECTED_CATALOG_PLUGIN_DIRECTORIES,
     CompatibilityLockError,
     acceptance_gate_names,
@@ -102,7 +103,7 @@ CLOSEOUT_DOCUMENT = (
 )
 CLOSEOUT_DIFF_ALLOWLIST = frozenset(
     {
-        "docs/release/locks/compatibility-lock.json",
+        COMPATIBILITY_LOCK_SOURCE_PATH,
         CLOSEOUT_DOCUMENT[0],
     }
 )
@@ -157,7 +158,7 @@ def construct_release_bundle(
     validate_closeout_derivation(closeout, runtime_pin=runtime_pin)
     pinned_lock = _read_pinned_file(
         closeout,
-        PurePosixPath("docs/release/locks/compatibility-lock.json"),
+        PurePosixPath(COMPATIBILITY_LOCK_SOURCE_PATH),
     )
     if pinned_lock != lock_bytes:
         raise ReleaseValidationError("compatibility lock is not the exact closeout Git blob")
@@ -270,7 +271,7 @@ def verify_qualified_release_bundle(
     )
     pinned_lock = _read_pinned_file(
         closeout,
-        PurePosixPath("docs/release/locks/compatibility-lock.json"),
+        PurePosixPath(COMPATIBILITY_LOCK_SOURCE_PATH),
     )
     if lock_bytes != pinned_lock or lock_bytes != canonical_json_bytes(lock):
         raise ReleaseValidationError("bundle lock is not the exact closeout Git blob")

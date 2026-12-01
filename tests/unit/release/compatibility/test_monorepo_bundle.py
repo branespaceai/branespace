@@ -59,6 +59,9 @@ class MonorepoBundleTests(unittest.TestCase):
             fixture, mono, lock = monorepo_fixture(Path(raw))
             core = _repository(fixture.root / "core")
             (core / "README.md").write_text("Core source\n")
+            historical_lock = Path("docs/release/locks/compatibility-lock.json")
+            (core / historical_lock).parent.mkdir(parents=True)
+            (core / historical_lock).write_bytes(b"historical RC lock\n")
             core_pin = _commit(core)
             lock["source_pins"]["core"]["commit"] = core_pin
             lock_bytes = canonical_json_bytes(lock)
@@ -66,7 +69,7 @@ class MonorepoBundleTests(unittest.TestCase):
             closeout_root = fixture.root / "closeout"
             shutil.copytree(core, closeout_root)
             closeout_files = {
-                "docs/release/locks/compatibility-lock.json": lock_bytes,
+                "docs/release/locks/0.1.0/compatibility-lock.json": lock_bytes,
                 bundle.CLOSEOUT_DOCUMENT[0]: b"{}",
             }
             for relative, content in closeout_files.items():
@@ -74,6 +77,19 @@ class MonorepoBundleTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
             closeout = bundle.BundleRepository("closeout", closeout_root, _commit(closeout_root))
+            self.assertEqual(
+                (closeout_root / historical_lock).read_bytes(), b"historical RC lock\n"
+            )
+            bundle.validate_closeout_derivation(closeout, runtime_pin=core_pin)
+            wrong_root = fixture.root / "wrong-closeout"
+            shutil.copytree(core, wrong_root)
+            (wrong_root / historical_lock).write_bytes(lock_bytes)
+            wrong_audit = wrong_root / bundle.CLOSEOUT_DOCUMENT[0]
+            wrong_audit.parent.mkdir(parents=True)
+            wrong_audit.write_bytes(b"{}")
+            wrong = bundle.BundleRepository("closeout", wrong_root, _commit(wrong_root))
+            with self.assertRaisesRegex(ReleaseValidationError, "exact closeout allowlist"):
+                bundle.validate_closeout_derivation(wrong, runtime_pin=core_pin)
             artifacts = fixture.root / "artifacts"
             evidence = fixture.root / "evidence"
             artifacts.mkdir(mode=0o700)
