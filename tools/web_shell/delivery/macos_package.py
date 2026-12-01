@@ -39,8 +39,10 @@ from tools.web_shell.distribution.desktop_app import (  # noqa: E402
     check_runtime_tree,
     verify_app,
 )
-from tools.web_shell.distribution.desktop_runtime import payload_inventory  # noqa: E402
-from tools.web_shell.distribution.macos_payload_modes import distribution_modes  # noqa: E402
+from tools.web_shell.distribution.desktop_runtime import (  # noqa: E402
+    distribution_modes,
+    payload_inventory,
+)
 from tools.web_shell.distribution.macos_python import (  # noqa: E402
     DeveloperID,
     native_images,

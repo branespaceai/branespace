@@ -37,8 +37,10 @@ from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.web_shell.delivery.macos_installer import package_root_template  # noqa: E402
 from tools.web_shell.delivery.macos_release import MacOSRelease, release_coordinates  # noqa: E402
 from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE  # noqa: E402
-from tools.web_shell.distribution.desktop_runtime import inspect_runtime_inventory  # noqa: E402
-from tools.web_shell.distribution.macos_payload_modes import installed_inventory  # noqa: E402
+from tools.web_shell.distribution.desktop_runtime import (  # noqa: E402
+    inspect_runtime_inventory,
+    installed_inventory,
+)
 from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
     PluginSource,
     capture_starter_plugins,
