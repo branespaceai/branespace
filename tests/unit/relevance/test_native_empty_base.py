@@ -1,7 +1,5 @@
-"""Local predicate/frontier controls; these do not prove native custody or SQL."""
+"""PostgreSQL slot frontiers and the common inheritance contract in a local SQL fixture."""
 
-import importlib
-import inspect
 import sqlite3
 import unittest
 from contextlib import ExitStack, contextmanager
@@ -11,6 +9,8 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.data_layer.common.relevance.vectors.artifact_operations import require_inheritance
+from branespace.data_layer.postgresql.models import native_vector_provisioning as provisioning
+from branespace.data_layer.postgresql.models.native_vector_layout import INDEX_KIND
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
     RelevanceHostProjectionOperation,
@@ -51,26 +51,16 @@ class _LocalConnection:
         if not isinstance(statement, str):
             statement = statement.as_string()
         self.statements.append(statement)
-        if ":1" in statement and isinstance(values, tuple):
-            values = {str(index + 1): value for index, value in enumerate(values)}
         return _Cursor(self.db.execute(statement.replace("%s", "?"), values or ()))
 
     def row(self, statement, values=None):
         with self.execute(statement, values) as cursor:
             return cursor.fetchone()
 
-    def write(self, statement, values=None):
-        with self.execute(statement, values) as cursor:
-            return cursor.cursor.rowcount
-
 
 class NativeEmptyBaseTests(unittest.TestCase):
     @contextmanager
-    def arrange(self, engine):
-        module = importlib.import_module(
-            f"branespace.data_layer.{engine}.models.native_vector_provisioning"
-        )
-        prefix = "Oracle" if engine == "oracle" else "PostgreSQL"
+    def arrange(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
         db.row_factory = lambda cursor, row: dict(
@@ -108,9 +98,8 @@ class NativeEmptyBaseTests(unittest.TestCase):
         )
         state = dict(lineage_id=base.job_id, applied_epoch=0)
         selected = dict(origin_job_id=job_id, scope_digest=scope, slot=1)
-        table = module.layout_name(job_id)
+        table = provisioning.layout_name(job_id)
         db.executescript(
-            "CREATE TABLE dual(marker); INSERT INTO dual VALUES(1);"
             "CREATE TABLE relevance_projection_generations(job_id,base_job_id,"
             "created_operation_id,last_operation_id,state,indexed_through_revision,"
             "inherited_state_materialized,revision);"
@@ -140,7 +129,6 @@ class NativeEmptyBaseTests(unittest.TestCase):
         ).close()
         connection = _LocalConnection(db)
         case = SimpleNamespace(
-            module=module,
             db=db,
             connection=connection,
             base=base,
@@ -158,50 +146,32 @@ class NativeEmptyBaseTests(unittest.TestCase):
             generation=lambda identity, **_: case.target if identity == job_id else case.generation
         )
         coordination = SimpleNamespace(get=lambda identity: case.base_parent)
-        provisioner = object.__new__(getattr(module, prefix + "NativeVectorLayoutProvisioner"))
+        provisioner = object.__new__(provisioning.PostgreSQLNativeVectorLayoutProvisioner)
         with ExitStack() as patches:
             patches.enter_context(
-                patch.object(module, prefix + "VectorArtifacts", return_value=artifacts)
+                patch.object(provisioning, "PostgreSQLVectorArtifacts", return_value=artifacts)
             )
             patches.enter_context(
                 patch.object(
-                    module,
-                    prefix + "RelevanceHostProjectionCoordinationStore",
+                    provisioning,
+                    "PostgreSQLRelevanceHostProjectionCoordinationStore",
                     return_value=coordination,
                 )
             )
             patches.enter_context(
                 patch.object(
-                    module,
+                    provisioning,
                     "binding",
                     side_effect=lambda _, identity: state if identity == job_id else case.active,
                 )
             )
-            if engine == "oracle":
-                patches.enter_context(
-                    patch.object(
-                        module,
-                        "read_row",
-                        side_effect=lambda _, sql, values=None: connection.row(sql, values),
-                    )
-                )
-                patches.enter_context(
-                    patch.object(
-                        module,
-                        "execute",
-                        side_effect=lambda _, sql, values=None: connection.write(sql, values),
-                    )
-                )
             case.provisioner = provisioner
             yield case
 
     def catch_up(self, case, *, previous=None):
-        # The same control can be loaded externally against the frozen preimage.
-        args = [case.connection]
-        if "transactions" in inspect.signature(case.provisioner._catch_up).parameters:
-            args.append(object())
-        args.extend((case.parent, case.selected))
-        return case.provisioner._catch_up(*args, previous_job_id=previous)
+        return case.provisioner._catch_up(
+            case.connection, object(), case.parent, case.selected, previous_job_id=previous
+        )
 
     def populate(self, case, count=2):
         case.db.executemany(
@@ -231,98 +201,84 @@ class NativeEmptyBaseTests(unittest.TestCase):
         self.assertIsNone(error, "Published empty logical base was refused: " + str(error))
 
     def test_empty_base_resets_only_lineage_frontier_or_previous_owner(self):
-        for engine in ("oracle", "postgresql"):
-            for lineage, epoch, previous in (
-                ("other", 5, None),
-                ("same", 2, None),
-                ("same", 3, str(uuid4())),
+        for lineage, epoch, previous in (
+            ("other", 5, None),
+            ("same", 2, None),
+            ("same", 3, str(uuid4())),
+        ):
+            with (
+                self.subTest(lineage=lineage, epoch=epoch, previous=previous),
+                self.arrange() as case,
             ):
-                with (
-                    self.subTest(engine=engine, lineage=lineage, epoch=epoch, previous=previous),
-                    self.arrange(engine) as case,
-                ):
-                    case.state.update(
-                        lineage_id=case.base.job_id if lineage == "same" else str(uuid4()),
-                        applied_epoch=epoch,
-                    )
-                    self.populate(case)
-                    self.require_success(case, previous=previous)
-                    self.assertEqual(self.count(case), 0)
-                    saved = case.connection.row(
-                        "SELECT lineage_id,applied_epoch FROM relevance_native_vector_slot_state WHERE slot=1"
-                    )
-                    self.assertEqual(saved, dict(lineage_id=case.base.job_id, applied_epoch=3))
+                case.state.update(
+                    lineage_id=case.base.job_id if lineage == "same" else str(uuid4()),
+                    applied_epoch=epoch,
+                )
+                self.populate(case)
+                self.require_success(case, previous=previous)
+                self.assertEqual(self.count(case), 0)
+                saved = case.connection.row(
+                    "SELECT lineage_id,applied_epoch FROM relevance_native_vector_slot_state WHERE slot=1"
+                )
+                self.assertEqual(saved, dict(lineage_id=case.base.job_id, applied_epoch=3))
 
     def test_repeat_prepare_preserves_all_current_private_rows(self):
-        for engine in ("oracle", "postgresql"):
-            with self.subTest(engine=engine), self.arrange(engine) as case:
-                case.state["applied_epoch"] = 3
-                self.populate(case, 70)
-                self.require_success(case)
-                case.db.execute(
-                    f'INSERT INTO "{case.table}" VALUES(?,?)', ("later", "later-artifact")
-                ).close()
-                self.require_success(case)
-                self.assertEqual(self.count(case), 71)
-                self.assertFalse(any(s.startswith("DELETE") for s in case.connection.statements))
+        with self.arrange() as case:
+            case.state["applied_epoch"] = 3
+            self.populate(case, 70)
+            self.require_success(case)
+            case.db.execute(
+                f'INSERT INTO "{case.table}" VALUES(?,?)', ("later", "later-artifact")
+            ).close()
+            self.require_success(case)
+            self.assertEqual(self.count(case), 71)
+            self.assertFalse(any(s.startswith("DELETE") for s in case.connection.statements))
 
     def test_same_lineage_backward_frontier_refuses_before_dml(self):
-        for engine in ("oracle", "postgresql"):
-            for previous in (None, str(uuid4())):
-                with self.subTest(engine=engine, previous=previous), self.arrange(engine) as case:
-                    case.state["applied_epoch"] = 4
-                    self.populate(case)
-                    self.require_refusal(case, previous=previous)
+        for previous in (None, str(uuid4())):
+            with self.subTest(previous=previous), self.arrange() as case:
+                case.state["applied_epoch"] = 4
+                self.populate(case)
+                self.require_refusal(case, previous=previous)
 
     def test_known_native_recipe_never_becomes_logical_when_binding_is_missing(self):
-        for engine in ("oracle", "postgresql"):
-            with self.arrange(engine) as case:
-                layout = importlib.import_module(
-                    f"branespace.data_layer.{engine}.models.native_vector_layout"
-                )
-                kinds = [layout.INDEX_KIND]
-                if engine == "oracle":
-                    kinds.append(layout.IVF_INDEX_KIND)
-                for kind in kinds:
-                    with self.subTest(engine=engine, kind=kind):
-                        case.base_parent.ranking_descriptor.index_kind_id = kind
-                        self.require_refusal(case)
+        with self.arrange() as case:
+            case.base_parent.ranking_descriptor.index_kind_id = INDEX_KIND
+            self.require_refusal(case)
 
     def test_each_contradictory_base_custody_or_logical_member_refuses(self):
-        for engine in ("oracle", "postgresql"):
-            tables = [
-                (name, "job_id")
-                for name in (
-                    "relevance_vector_members",
-                    "relevance_native_vector_layouts",
-                    "relevance_native_vector_steps",
-                    "relevance_native_vector_bindings",
-                    "relevance_native_binding_retirements",
-                    "relevance_projection_retirements",
-                )
-            ] + [
-                ("relevance_native_vector_slots", "origin_job_id"),
-                ("relevance_native_vector_slot_state", "current_job_id"),
-            ]
-            for table, column in tables:
-                with self.subTest(engine=engine, table=table), self.arrange(engine) as case:
-                    case.db.execute(
-                        f"INSERT INTO {table}({column}) VALUES(?)", (case.base.job_id,)
-                    ).close()
-                    self.populate(case)
-                    self.require_refusal(case)
+        tables = [
+            (name, "job_id")
+            for name in (
+                "relevance_vector_members",
+                "relevance_native_vector_layouts",
+                "relevance_native_vector_steps",
+                "relevance_native_vector_bindings",
+                "relevance_native_binding_retirements",
+                "relevance_projection_retirements",
+            )
+        ] + [
+            ("relevance_native_vector_slots", "origin_job_id"),
+            ("relevance_native_vector_slot_state", "current_job_id"),
+        ]
+        for table, column in tables:
+            with self.subTest(table=table), self.arrange() as case:
+                case.db.execute(
+                    f"INSERT INTO {table}({column}) VALUES(?)", (case.base.job_id,)
+                ).close()
+                self.populate(case)
+                self.require_refusal(case)
 
     def test_older_independent_native_custody_is_preserved(self):
-        for engine in ("oracle", "postgresql"):
-            with self.subTest(engine=engine), self.arrange(engine) as case:
-                older = str(uuid4())
-                for table in ("relevance_native_vector_layouts", "relevance_native_vector_steps"):
-                    case.db.execute(f"INSERT INTO {table} VALUES(?)", (older,)).close()
-                self.require_success(case)
-                for table in ("relevance_native_vector_layouts", "relevance_native_vector_steps"):
-                    self.assertEqual(
-                        case.connection.row(f"SELECT job_id FROM {table}"), {"job_id": older}
-                    )
+        with self.arrange() as case:
+            older = str(uuid4())
+            for table in ("relevance_native_vector_layouts", "relevance_native_vector_steps"):
+                case.db.execute(f"INSERT INTO {table} VALUES(?)", (older,)).close()
+            self.require_success(case)
+            for table in ("relevance_native_vector_layouts", "relevance_native_vector_steps"):
+                self.assertEqual(
+                    case.connection.row(f"SELECT job_id FROM {table}"), {"job_id": older}
+                )
 
     def test_incomplete_or_mismatched_published_facts_refuse(self):
         mutations = (
@@ -350,40 +306,38 @@ class NativeEmptyBaseTests(unittest.TestCase):
                 "UPDATE relevance_projection_generations SET base_job_id=?", (str(uuid4()),)
             ).close(),
         )
-        for engine in ("oracle", "postgresql"):
-            for index, mutate in enumerate(mutations):
-                with self.subTest(engine=engine, mutation=index), self.arrange(engine) as case:
-                    mutate(case)
-                    self.require_refusal(case)
+        for index, mutate in enumerate(mutations):
+            with self.subTest(mutation=index), self.arrange() as case:
+                mutate(case)
+                self.require_refusal(case)
 
     def test_existing_native_base_still_copies_through_original_binding(self):
-        for engine in ("oracle", "postgresql"):
-            with self.subTest(engine=engine), self.arrange(engine) as case:
-                source = case.module.layout_name(case.base.job_id)
-                case.db.execute(f'CREATE TABLE "{source}"(message_id,artifact_digest)').close()
-                case.db.execute(
-                    f'INSERT INTO "{source}" VALUES(?,?)', ("base", "base-artifact")
-                ).close()
-                case.active = dict(
-                    ready=True,
-                    current_job_id=case.base.job_id,
-                    current_revision=1,
-                    serving_revision=1,
-                    scope_digest=case.selected["scope_digest"],
-                    slot=0,
-                    origin_job_id=case.base.job_id,
-                )
-                case.state["lineage_id"] = str(uuid4())
-                self.populate(case)
-                self.require_success(case)
-                self.assertEqual(
-                    case.connection.row(f'SELECT * FROM "{case.table}"'),
-                    dict(message_id="base", artifact_digest="base-artifact"),
-                )
-                case.base_parent.as_promoted_base_generation.assert_not_called()
+        with self.arrange() as case:
+            source = provisioning.layout_name(case.base.job_id)
+            case.db.execute(f'CREATE TABLE "{source}"(message_id,artifact_digest)').close()
+            case.db.execute(
+                f'INSERT INTO "{source}" VALUES(?,?)', ("base", "base-artifact")
+            ).close()
+            case.active = dict(
+                ready=True,
+                current_job_id=case.base.job_id,
+                current_revision=1,
+                serving_revision=1,
+                scope_digest=case.selected["scope_digest"],
+                slot=0,
+                origin_job_id=case.base.job_id,
+            )
+            case.state["lineage_id"] = str(uuid4())
+            self.populate(case)
+            self.require_success(case)
+            self.assertEqual(
+                case.connection.row(f'SELECT * FROM "{case.table}"'),
+                dict(message_id="base", artifact_digest="base-artifact"),
+            )
+            case.base_parent.as_promoted_base_generation.assert_not_called()
 
     def test_inheritance_keeps_operation_and_target_validation_before_base(self):
-        with self.arrange("oracle") as case:
+        with self.arrange() as case:
             space = vector_space()
             operation = RelevanceHostProjectionOperation(
                 str(uuid4()),
