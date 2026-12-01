@@ -211,8 +211,15 @@ class AgenticUi:
         outputs = self.driver.find_css_all(_ASSISTANT_OUTPUT)
         if not outputs:
             raise WebShellAcceptanceError("Agentic completed response was unavailable")
-        value = self.driver.element_text(outputs[-1])
-        if not value.strip():
+        output = outputs[-1]
+        # Safari's WebDriver includes Markdown layout whitespace in its visible-text
+        # result. Keep its visibility check and compare the rendered answer verbatim.
+        value = self.driver.element_property(output, "innerText")
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or not self.driver.element_text(output).strip()
+        ):
             raise WebShellAcceptanceError("Agentic completed response was empty")
         return value
 

@@ -261,9 +261,10 @@ class AgenticUiTests(unittest.TestCase):
             user: "private-prompt-marker",
             assistant: "State completed private-response-marker",
             state: "State completed",
-            output: "private-response-marker",
+            output: "private-response-marker\n",
         }
         driver.attributes[(state, "data-state")] = "completed"
+        driver.properties[(output, "innerText")] = "private-response-marker"
 
         ui = _ui(driver)
         transcript = ui.transcript()
@@ -274,6 +275,22 @@ class AgenticUiTests(unittest.TestCase):
         self.assertEqual(ui.latest_output(), "private-response-marker")
         self.assertNotIn("private-prompt-marker", repr(ui))
         self.assertNotIn("private-response-marker", repr(transcript))
+
+        rendered = "First paragraph.\n\nSecond paragraph.  "
+        driver.text[output] = rendered + "\n"
+        driver.properties[(output, "innerText")] = rendered
+        self.assertEqual(ui.latest_output(), rendered)
+
+        for visible, inner in (("", rendered), ("Visible", " \n"), ("Visible", None)):
+            with self.subTest(visible=bool(visible), inner_type=type(inner).__name__):
+                driver.text[output] = visible
+                driver.properties[(output, "innerText")] = inner
+                with self.assertRaisesRegex(WebShellAcceptanceError, "empty"):
+                    ui.latest_output()
+        driver.elements[OUTPUT] = ()
+        with self.assertRaisesRegex(WebShellAcceptanceError, "unavailable"):
+            ui.latest_output()
+        self.assertEqual(driver.clicks, [])
 
     def test_waits_for_the_public_exact_state_and_reads_one_mutation_count(self) -> None:
         driver = _Driver()
