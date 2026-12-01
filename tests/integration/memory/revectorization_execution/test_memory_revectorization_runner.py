@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import struct
 import tempfile
 import unittest
 from collections.abc import Iterator, Mapping
@@ -45,11 +44,8 @@ from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
-from branespace.kernel.ports.memory.corpus import MemoryCorpusGeneration, MemoryCorpusOwner
 from tests.support.memory.revectorization.start import (
     GENERATION_PIN,
-    MEMORY_PLUGIN_ID,
-    MEMORY_SCOPE_ID,
     SOURCE_PROVIDER_ID,
     _authorization_row,
     _build_fixture,
@@ -59,6 +55,7 @@ from tests.support.memory.revectorization.start import (
     _job_state,
     _patched_target,
     _runtime_child_counts,
+    _stage_ready_rebuild,
 )
 
 _TRANSITION_TIME = "2026-07-18T14:00:00Z"
@@ -78,7 +75,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self.job_id = started.job_id
 
     def test_build_proof_reacquires_target_confirmation_and_completes(self) -> None:
-        self._stage_ready_rebuild()
+        _stage_ready_rebuild(self.fixture, self.job_id)
         calls: list[str] = []
 
         def handler(request: object, context: Any) -> object:
@@ -183,7 +180,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self.assertEqual(_runtime_child_counts(self.fixture), (0, 0))
 
     def test_cutover_reserved_source_proof_completes_without_another_lane(self) -> None:
-        self._stage_ready_rebuild()
+        _stage_ready_rebuild(self.fixture, self.job_id)
         self._reserve_cutover()
 
         def handler(_request: object, context: Any) -> object:
@@ -226,7 +223,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self.assertEqual(_job_state(self.fixture, self.job_id), JobState.CANCELLED.value)
 
     def test_proof_wins_over_invalid_response_and_database_close_error(self) -> None:
-        self._stage_ready_rebuild()
+        _stage_ready_rebuild(self.fixture, self.job_id)
         self._reserve_cutover()
 
         def handler(_request: object, context: Any) -> object:
@@ -953,34 +950,6 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         generation = database.snapshot().generation
         self._confirm_active(context, target=False, pin=generation.generation_pin)
         database.promote()
-
-    def _stage_ready_rebuild(self) -> None:
-        owner = MemoryCorpusOwner(MEMORY_PLUGIN_ID, MEMORY_SCOPE_ID)
-        target = MemoryCorpusGeneration(
-            "target-" + self.job_id,
-            self.fixture.target_binding.vector_space,
-            self.fixture.settings_revision,
-        )
-        with self.fixture.storage_provider.session() as session, session.transaction() as scope:
-            corpus = session.memory_corpus
-            source = corpus.snapshot(owner=owner).generation
-            self.assertIsNotNone(source)
-            state = corpus.begin_rebuild(
-                owner=owner,
-                job_id=self.job_id,
-                source_generation_pin=source.generation_pin,
-                target=target,
-                scope=scope,
-            )
-            page = corpus.read_rebuild_page(owner=owner, expected=state, scope=scope)
-            self.assertEqual(len(page), 1)
-            dimensions = target.vector_space.payload["dimensions"]
-            vector = struct.pack("<" + "f" * dimensions, 0.0, 1.0, *([0.0] * (dimensions - 2)))
-            state = corpus.commit_rebuild_page(
-                owner=owner, expected=state, page=page, vectors=(vector,), scope=scope
-            )
-            ready = corpus.ready_rebuild(owner=owner, expected=state, scope=scope)
-            self.assertEqual(ready.state, "ready")
 
     def _request_cancel(self) -> None:
         with closing(connect_existing_database(database_path(self.fixture.app_home))) as connection:

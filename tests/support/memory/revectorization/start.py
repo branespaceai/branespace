@@ -409,6 +409,36 @@ def _insert_active_generation(
         raise AssertionError("Memory rebuild fixture created a private database")
 
 
+def _stage_ready_rebuild(fixture: _Fixture, job_id: str) -> None:
+    owner = MemoryCorpusOwner(MEMORY_PLUGIN_ID, MEMORY_SCOPE_ID)
+    target = MemoryCorpusGeneration(
+        "target-" + job_id, fixture.target_binding.vector_space, fixture.settings_revision
+    )
+    with fixture.storage_provider.session() as session, session.transaction() as scope:
+        corpus = session.memory_corpus
+        source = corpus.snapshot(owner=owner).generation
+        if source is None:
+            raise AssertionError("Rebuild fixture has no active source generation")
+        state = corpus.begin_rebuild(
+            owner=owner,
+            job_id=job_id,
+            source_generation_pin=source.generation_pin,
+            target=target,
+            scope=scope,
+        )
+        page = corpus.read_rebuild_page(owner=owner, expected=state, scope=scope)
+        if len(page) != 1:
+            raise AssertionError("Rebuild fixture requires exactly one retained item")
+        dimensions = target.vector_space.payload["dimensions"]
+        vector = struct.pack("<" + "f" * dimensions, 0.0, 1.0, *([0.0] * (dimensions - 2)))
+        state = corpus.commit_rebuild_page(
+            owner=owner, expected=state, page=page, vectors=(vector,), scope=scope
+        )
+        ready = corpus.ready_rebuild(owner=owner, expected=state, scope=scope)
+        if ready.state != "ready":
+            raise AssertionError("Rebuild did not reach ready state")
+
+
 def _grant_target(fixture: _Fixture) -> None:
     with fixture.storage_provider.session() as session:
         ScopedPermissionGrantService(
