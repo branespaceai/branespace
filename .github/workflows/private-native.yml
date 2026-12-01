@@ -1,0 +1,40 @@
+name: Private signed macOS graphical first run
+on:
+  push:
+    branches: ['codex/mac-first-run-988e6325865f']
+permissions:
+  contents: read
+jobs:
+  direct:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private == true && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Fetch the independently verified direct DMG
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          gh api -H 'Accept: application/octet-stream' repos/branespaceai/branespace/releases/assets/817647091 > packet/Branespace.dmg
+          printf '%s  %s\n' 'acc9b3e9627bf389a9f9d23997d312fd8378b9cca9cfc81c34b5bc1152e27447' packet/Branespace.dmg | shasum -a 256 -c -
+      - name: Open the disk image, install the app and create a paired conversation in the browser
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -I -S -B operator/direct_hosted.py --selection-sha256 '988e6325865fc8776107f5bc4b91a259d8a91ab69cb4d1cb35ea51dd1d6a9efb'
+      - name: Retain the original native result for this first attempt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-direct-native-${{ github.run_id }}
+          path: ${{ runner.temp }}/direct-proof/
+          if-no-files-found: warn
+          retention-days: 7
