@@ -123,7 +123,7 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     capsule_type._close_profile_provider_database_for_claimed_effect
                 )
                 original_database_precheck = (
-                    profile_database_admission._revalidate_prepared_memory_profile_provider_database
+                    profile_database_admission._validate_memory_profile_provider_database_link
                 )
                 original_classifier = (
                     capsule_type._settle_exact_profile_provider_database_failure_custody
@@ -152,7 +152,7 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                             raise AssertionError("capsule close was not released")
                     return original_capsule_close(capsule, *args, **kwargs)
 
-                def pause_post_reservation_precheck(prepared_database: Any) -> None:
+                def pause_post_reservation_precheck(**link: Any) -> None:
                     database_custody = _profile_provider_database_custody(owner, ordinal=0)
                     transaction_attempt = shared.get("transaction_attempt")
                     if (
@@ -160,8 +160,9 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                         or database_custody.transaction_attempt is not transaction_attempt
                         or post_reservation_precheck_started.is_set()
                     ):
-                        original_database_precheck(prepared_database)
+                        original_database_precheck(**link)
                         return
+                    self.assertIs(link["prepared"], database_custody.prepared)
                     post_reservation_precheck_started.set()
                     if not release_post_reservation_precheck.wait(timeout=10):
                         raise AssertionError("post-reservation currentness check was not released")
@@ -218,7 +219,7 @@ class _MemoryProfileOperationDatabaseFacetConcurrencyCases:
                     ),
                     patch.object(
                         profile_database_admission,
-                        "_revalidate_prepared_memory_profile_provider_database",
+                        "_validate_memory_profile_provider_database_link",
                         new=pause_post_reservation_precheck,
                     ),
                     patch.object(

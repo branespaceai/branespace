@@ -5,12 +5,19 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
 from branespace.app.services.extensions.runtime import (
     ProviderHandlerReference,
     load_plugin_runtime_providers,
     mount_plugin_runtime,
+)
+from branespace.app.services.memory.operation_authority.authority_commands import (
+    grant_memory_observe_authority,
+)
+from branespace.app.services.memory.operation_contracts.observations import (
+    _seal_memory_observe_envelope,
 )
 from branespace.app.services.memory.operation_databases.database_facets import (
     _MemoryOperationDatabaseFacetUnavailable,
@@ -19,7 +26,10 @@ from branespace.app.services.memory.operation_databases.database_facets import (
 )
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseOperation,
+    _MemoryProviderSessionAuthority,
 )
+from branespace.app.services.memory.provider_databases.corpus_binding import observe_corpus_binding
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     seal_memory_provider_database_binding,
 )
@@ -123,35 +133,82 @@ class _MemoryOperationDatabaseFacetCustodyCases:
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            prepared = _prepare_observe_facet(
-                fixture,
-                _mount(fixture),
-                _observe_participant(fixture),
+            fixture = plan_fixtures._build_fixture(Path(tmpdir), with_provider_databases=True)
+            participant = _observe_participant(fixture)
+            grant_memory_observe_authority(
+                storage_provider=fixture.runtime._publication_metadata.storage_provider,
+                home=fixture.app_home,
+                caller_plugin_id=participant.binding.caller_plugin_id,
+                selection=participant.selection,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=(fixture.source_root,),
             )
+            prepared = _prepare_memory_observe_database_facet(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.source_root,),
+                mounted_runtime=_mount(fixture),
+                participant=participant,
+            )
+            envelope = _seal_memory_observe_envelope(
+                text_inputs=("Synthetic observation",), causal_exclusion_id=str(uuid4())
+            )
+            binding = observe_corpus_binding(participant, envelope, None)
             events: list[str] = []
-            original_authority = database_facets._require_current_memory_observe_authority
+            original_authority = database_facets._MemoryAuthorityRead.inspect
             original_open = database_facets._open_memory_provider_database
             original_enter = MemoryProviderDatabaseOperation.__enter__
+            original_selection = _MemoryProviderSessionAuthority.require_selected_provider
+            original_session_check = _MemoryProviderSessionAuthority.__call__
+            entering = False
 
-            def require_authority(**kwargs):
-                self.assertEqual(kwargs["app_home"], prepared._app_home)
+            def check_selected_provider(owner, selected):
+                result = original_selection(owner, selected)
+                if entering:
+                    self.assertIs(selected, fixture.runtime._publication_metadata.storage_provider)
+                    events.append("selected_provider")
+                return result
+
+            def check_in_session(owner, session, scope=None):
+                result = original_session_check(owner, session, scope)
+                if session is not None:
+                    self.assertIs(owner._prepared, prepared._provider_database)
+                    events.append("session_authority")
+                return result
+
+            def require_authority(owner, current):
+                self.assertEqual(current.binding, participant.binding)
+                self.assertIs(owner._publication, fixture.runtime._publication_metadata)
+                state = original_authority(owner, current)
+                self.assertIs(state, database_facets._MemoryOperationAuthorityInspectionState.READY)
                 events.append("authority")
-                return original_authority(**kwargs)
+                return state
 
-            def open_task_7(task_7_prepared):
+            def open_task_7(task_7_prepared, *, corpus_binding):
+                self.assertIs(task_7_prepared, prepared._provider_database)
+                self.assertIs(corpus_binding, binding)
                 events.append("task7.open")
-                return original_open(task_7_prepared)
+                return original_open(task_7_prepared, corpus_binding=corpus_binding)
 
             def enter_task_7(task_7_operation):
+                nonlocal entering
                 events.append("task7.enter")
-                return original_enter(task_7_operation)
+                entering = True
+                try:
+                    return original_enter(task_7_operation)
+                finally:
+                    entering = False
 
             with (
                 patch.object(
-                    database_facets,
-                    "_require_current_memory_observe_authority",
-                    side_effect=require_authority,
+                    _MemoryProviderSessionAuthority,
+                    "require_selected_provider",
+                    check_selected_provider,
+                ),
+                patch.object(_MemoryProviderSessionAuthority, "__call__", check_in_session),
+                patch.object(
+                    database_facets._MemoryAuthorityRead,
+                    "inspect",
+                    new=require_authority,
                 ),
                 patch.object(
                     database_facets,
@@ -163,11 +220,13 @@ class _MemoryOperationDatabaseFacetCustodyCases:
                     "__enter__",
                     new=enter_task_7,
                 ),
-                _open_memory_operation_database_facet(prepared) as operation,
+                _open_memory_operation_database_facet(
+                    prepared, corpus_binding=binding
+                ) as operation,
             ):
                 context = operation.provider_context
-                context.with_transaction(lambda _database: None)
-                context.with_transaction(lambda _database: None)
+                context.with_transaction(lambda _database: events.append("first_callback"))
+                context.with_transaction(lambda _database: events.append("second_callback"))
 
             self.assertEqual(
                 events,
@@ -175,9 +234,13 @@ class _MemoryOperationDatabaseFacetCustodyCases:
                     "authority",
                     "task7.open",
                     "task7.enter",
+                    "selected_provider",
                     "authority",
+                    "session_authority",
+                    "first_callback",
                     "authority",
-                    "authority",
+                    "session_authority",
+                    "second_callback",
                 ],
             )
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)

@@ -10,6 +10,7 @@ from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
@@ -30,6 +31,7 @@ from branespace.app.services.memory.operation_coordination.plans import (
 from branespace.app.services.memory.operation_databases import database_facets
 from branespace.app.services.memory.provider_databases import commands as database_commands
 from branespace.app.services.memory.provider_databases import queries as database_queries
+from branespace.app.services.memory.provider_databases.corpus_binding import recall_corpus_binding
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
     MemoryProviderDatabaseSessionMode,
@@ -340,6 +342,9 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                     admitted_lane=admitted_lane,
                 )
                 custody._activate_profile_provider_database_for_claimed_effect(
+                    corpus_binding=recall_corpus_binding(
+                        admitted_lane.participant, str(uuid4()), None
+                    ),
                     _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                     prepared_owner=recall,
                     admitted_lane=admitted_lane,
@@ -349,7 +354,7 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                 with (
                     patch.object(
                         provider_database_admission,
-                        "_revalidate_prepared_memory_profile_provider_database",
+                        "_validate_memory_profile_provider_database_link",
                         side_effect=RuntimeError("raw currentness failure"),
                     ),
                     self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,

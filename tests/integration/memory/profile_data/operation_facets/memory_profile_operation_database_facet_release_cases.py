@@ -376,14 +376,15 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                     prepared, corpus_binding=_corpus_binding(prepared)
                 )
                 original_database_precheck = (
-                    profile_database_admission._revalidate_prepared_memory_profile_provider_database
+                    profile_database_admission._validate_memory_profile_provider_database_link
                 )
 
-                def abort_only_after_exact_reservation(prepared_database: Any) -> None:
+                def abort_only_after_exact_reservation(**link: Any) -> None:
                     database_custody = _profile_provider_database_custody(owner, ordinal=0)
                     if database_custody.transaction_attempt is None or precheck_started.is_set():
-                        original_database_precheck(prepared_database)
+                        original_database_precheck(**link)
                         return
+                    self.assertIs(link["prepared"], database_custody.prepared)
                     precheck_started.set()
                     if not release_precheck.wait(timeout=10):
                         raise AssertionError("reserved precheck was not released")
@@ -407,7 +408,7 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
 
                 with patch.object(
                     profile_database_admission,
-                    "_revalidate_prepared_memory_profile_provider_database",
+                    "_validate_memory_profile_provider_database_link",
                     new=abort_only_after_exact_reservation,
                 ):
                     provider_thread = Thread(target=run_reserved_transaction, daemon=True)
@@ -532,7 +533,7 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                 )
 
                 original_database_precheck = (
-                    profile_database_admission._revalidate_prepared_memory_profile_provider_database
+                    profile_database_admission._validate_memory_profile_provider_database_link
                 )
                 capsule_type = (
                     active_generation_custody._VolatileMemoryProfilePlanCoordinationCapsule
@@ -541,13 +542,14 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                     capsule_type._settle_exact_profile_provider_database_failure_custody
                 )
 
-                def pause_only_after_transaction_admission(prepared_database: Any) -> None:
+                def pause_only_after_transaction_admission(**link: Any) -> None:
                     database_custody = _profile_provider_database_custody(owner, ordinal=0)
                     transaction_attempt = database_custody.transaction_attempt
                     if transaction_attempt is None or precheck_started.is_set():
-                        original_database_precheck(prepared_database)
+                        original_database_precheck(**link)
                         return
                     shared["transaction_attempt"] = transaction_attempt
+                    self.assertIs(link["prepared"], database_custody.prepared)
                     precheck_started.set()
                     if not release_precheck.wait(timeout=10):
                         raise AssertionError("post-admission precheck was not released")
@@ -585,7 +587,7 @@ class _MemoryProfileOperationDatabaseFacetReleaseCases:
                 with (
                     patch.object(
                         profile_database_admission,
-                        "_revalidate_prepared_memory_profile_provider_database",
+                        "_validate_memory_profile_provider_database_link",
                         new=pause_only_after_transaction_admission,
                     ),
                     patch.object(
