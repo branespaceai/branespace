@@ -77,7 +77,7 @@ class DirectOAuthFixture(CallbackRecoveryFixture):
             plugin_source_roots=self.roots,
             vault=self.vault,
             runtime_loading_result=self.runtime,
-            storage_provider=self.provider,
+            storage_provider=self.mounted_storage_provider,
         )
 
     @contextmanager

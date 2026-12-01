@@ -60,8 +60,11 @@ class CallbackRecoveryFixture(SelectionFixture):
 
     def remount(self):
         asyncio.run(self.mounted.stop())
+        self.mounted_storage_provider = self.reopen()
         self.runtime = load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=self.roots, storage_provider=self.reopen()
+            home=self.home,
+            plugin_source_roots=self.roots,
+            storage_provider=self.mounted_storage_provider,
         )
         self.mounted = mount_plugin_runtime(
             home=self.home, source_roots=self.roots, loading_result=self.runtime
