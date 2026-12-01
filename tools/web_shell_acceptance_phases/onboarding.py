@@ -64,7 +64,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
         "onboarding",
         {
             "blank_home_count": 2,
-            "contract_only_provider_blocked": True,
+            "unsupported_embedding_provider_blocked": selection.unsupported_embedding_provider_blocked,
             "embedding_default_independent": selection.embedding_model_present,
             "inference_default_independent": selection.inference_model_present,
             "local_source_registry_request_count": (local_counts.discovery + local_counts.catalog),

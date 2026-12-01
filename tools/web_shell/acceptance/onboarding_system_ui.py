@@ -28,7 +28,9 @@ _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SYSTEM_SETTINGS_MENU = ".system-menu__content[role='menu'][aria-label='Settings'][data-expanded]"
 _SYSTEM_OPTIONS = ".system-menu__content[role='menu'][aria-label='System options'][data-expanded]"
 _SYSTEM_DIALOG = ".system-modal[role='dialog'][data-expanded]"
-_VISIBLE_PANEL = ".onboarding__panel:not([hidden])"
+_WIZARD = '.onboarding[role="dialog"][data-expanded]'
+_CLOSE_CONFIRMATION = '.onboarding__close-confirmation[role="alertdialog"][data-expanded]'
+_REGISTRY_PANEL = ".registry-manager--onboarding"
 
 _VISIBLE_ELEMENT_SCRIPT = "".join(
     (
@@ -161,6 +163,7 @@ _VISIBLE_BUTTON_FRAGMENT_COUNT_SCRIPT = "".join(
 class OnboardingSelection:
     inference_model_present: bool
     embedding_model_present: bool
+    unsupported_embedding_provider_blocked: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,10 +340,11 @@ class ProductUi:
             label="installed product state",
         )
 
-    def require_disabled(self, selector: str, *, disabled: bool) -> None:
+    def require_disabled(self, selector: str, *, disabled: bool) -> bool:
         value = self.driver.element_property(self.wait_element(selector), "disabled")
         if value is not disabled:
             raise WebShellAcceptanceError("installed product provider admission changed")
+        return value is True
 
     def configure_fetch_observer(
         self,
@@ -597,27 +601,84 @@ def open_onboarding(ui: ProductUi) -> None:
     ui.wait_element(".onboarding[role='dialog'][data-expanded]")
 
 
+def _close_wizard(ui: ProductUi) -> None:
+    ui.click(f'{_WIZARD} button[aria-label="Close"]')
+    ui.click_text("Close setup", root=_CLOSE_CONFIRMATION)
+    ui.wait_hidden(_WIZARD)
+
+
+def _continue_locally(ui: ProductUi, registry: ControlledRegistry) -> None:
+    ui.wait_element(_WIZARD)
+    ui.click_text("Continue with local plugin sources only", root=_REGISTRY_PANEL)
+    ui.wait_text(_REGISTRY_PANEL, "does not contact a registry")
+    registry.require_counts(discovery=0, catalog=0)
+    ui.click_text("Next: Inference", root=_WIZARD)
+    ui.wait_element("#onboarding-step-inference")
+
+
 def exercise_registry_probe(ui: ProductUi, registry: ControlledRegistry) -> None:
     """Prove mount is local and one explicit probe reaches only controlled Core I/O."""
 
-    ui.wait_element("dialog.onboarding[open]")
-    ui.wait_text(".registry-manager--onboarding", "No registry is contacted")
+    ui.wait_element(f"{_WIZARD} {_REGISTRY_PANEL}")
     registry.require_counts(discovery=0, catalog=0)
     ui.click('input[name="registry-kind-onboarding"][value="custom"]')
-    ui.set_value(
-        '.registry-manager--onboarding input[type="url"]',
-        registry.origin,
-    )
-    ui.click('.registry-manager--onboarding input[type="checkbox"]')
+    ui.set_value(f'{_REGISTRY_PANEL} input[type="url"]', registry.origin)
+    ui.click(f'{_REGISTRY_PANEL} .registry-custom-fields input[type="checkbox"]')
     registry.require_counts(discovery=0, catalog=0)
-    ui.click_text("Check registry", root=".registry-manager--onboarding")
+    ui.click_text("Next: Inference", root=_WIZARD)
     proof = ui.wait_text(".registry-proof", registry.registry_id)
     if "Anonymous catalog" not in proof or "yes" not in proof:
         raise WebShellAcceptanceError("registry anonymous identity proof was incomplete")
     ui.require_identity_digest(".registry-proof")
+    ui.wait_text(f"{_WIZARD} .onboarding__footer", "Confirm registry & continue")
     registry.require_counts(discovery=1, catalog=0)
-    ui.click_text("Close", root="dialog.onboarding")
-    ui.wait_hidden("dialog.onboarding[open]")
+    _close_wizard(ui)
+
+
+def _provider_input(role: str, provider: str) -> str:
+    return f'input[name="{role}-providers"][value="{provider}"]'
+
+
+def _set_provider(ui: ProductUi, role: str, provider: str, *, checked: bool) -> None:
+    choice = _provider_input(role, provider)
+    selector = f"{_WIZARD} {choice}"
+    current = ui.driver.element_property(ui.wait_element(selector), "checked")
+    if type(current) is not bool:
+        raise WebShellAcceptanceError("onboarding provider state was unavailable")
+    if current != checked:
+        ui.click(f"{_WIZARD} tbody:has({choice}) .br-checkbox__control")
+    if ui.driver.element_property(ui.wait_element(selector), "checked") is not checked:
+        raise WebShellAcceptanceError("onboarding provider selection did not update")
+
+
+def _local_model(ui: ProductUi, role: str) -> str:
+    _set_provider(ui, role, "ollama", checked=True)
+    if role == "inference":
+        _set_provider(ui, role, "openai", checked=False)
+    if ui.count(f'{_WIZARD} input[name="{role}-providers"]:checked') != 1:
+        raise WebShellAcceptanceError("onboarding had an additional selected provider")
+    ui.wait_element(f'{_WIZARD} input[name="{role}-default"][value="ollama"]:checked')
+    group = f'{_WIZARD} [role="group"][aria-label="Ollama {role} options"]'
+    ui.click(f'{group} button[aria-label="Fetch {role} models from Ollama"]')
+    ui.click(f'{group} button[aria-label="Show {role} models"]')
+    enabled_option = '[role="option"]:not([aria-disabled="true"]):not([data-disabled])'
+    ui.click(f'{_WIZARD} [role="listbox"] {enabled_option}')
+    return ui.wait_value(f'{group} input[role="combobox"]')
+
+
+def _review_defaults(ui: ProductUi, inference: str, embedding: str) -> None:
+    table = f'{_WIZARD} table[aria-label="Default models"]'
+    if ui.count(f"{table} tr") != 2:
+        raise WebShellAcceptanceError("onboarding did not review both defaults")
+    for index, (role, model) in enumerate((("inference", inference), ("embedding", embedding)), 1):
+        row = f"{table} tbody tr:nth-child({index})"
+        if (
+            ui.text(f"{row} th") != f"Default {role} model"
+            or ui.text(f"{row} .onboarding__review-provider") != "Ollama"
+            or ui.text(f"{row} code") != f"({model})"
+            or ui.text(f"{row} .onboarding__review-path") != "Local path"
+        ):
+            raise WebShellAcceptanceError("onboarding reviewed a different role or model")
 
 
 def configure_local_onboarding(
@@ -626,86 +687,69 @@ def configure_local_onboarding(
     *,
     exercise_secret_redisplay: bool,
 ) -> OnboardingSelection:
-    """Compile independent local inference/embedding defaults through the real UI."""
+    """Save two independently selected local model defaults without authorizing model use."""
 
-    ui.wait_element("dialog.onboarding[open]")
-    ui.wait_text(".registry-manager--onboarding", "No registry is contacted")
     registry.require_counts(discovery=0, catalog=0)
-    ui.click_text(
-        "Continue with local plugin sources only",
-        root=".registry-manager--onboarding",
+    _continue_locally(ui, registry)
+    for provider in ("openai", "ollama", "anthropic", "google"):
+        ui.require_disabled(f"{_WIZARD} {_provider_input('inference', provider)}", disabled=False)
+    inference = _local_model(ui, "inference")
+
+    ui.click_text("Next: Embeddings", root=_WIZARD)
+    ui.require_disabled(f"{_WIZARD} {_provider_input('embedding', 'ollama')}", disabled=False)
+    blocked = ui.require_disabled(
+        f"{_WIZARD} {_provider_input('embedding', 'anthropic')}", disabled=True
     )
-    registry.require_counts(discovery=0, catalog=0)
-    ui.click_text("Next: Inference", root="dialog.onboarding")
+    embedding = _local_model(ui, "embedding")
+    ui.click_text("Next: Review", root=_WIZARD)
+    _review_defaults(ui, inference, embedding)
+    ui.click_text("Save and review permissions", root=_WIZARD)
+    ui.wait_text("#onboarding-step-permissions", "Review permissions")
+    ui.click_text("Finish later", root=".permission-review__footer")
+    ui.wait_hidden(_WIZARD)
 
-    ui.require_disabled('input[name="provider"][value="openai"]', disabled=False)
-    ui.require_disabled('input[name="provider"][value="ollama"]', disabled=False)
-    ui.require_disabled('input[name="provider"][value="anthropic"]', disabled=True)
-    ui.require_disabled('input[name="provider"][value="google"]', disabled=True)
-    ui.click('input[name="provider"][value="ollama"]')
-    ui.click(f"{_VISIBLE_PANEL} button.onboarding__discovery")
-    inference_model = ui.wait_value(f"{_VISIBLE_PANEL} select")
-
-    ui.click_text("Next: Embeddings", root="dialog.onboarding")
-    ui.require_disabled(
-        'input[name="embedding-provider"][value="ollama"]',
-        disabled=False,
-    )
-    ui.require_disabled(
-        'input[name="embedding-provider"][value="anthropic"]',
-        disabled=True,
-    )
-    ui.click('input[name="embedding-provider"][value="ollama"]')
-    embedding_model = ui.wait_value(f"{_VISIBLE_PANEL} select")
-    if not inference_model.strip() or not embedding_model.strip():
-        raise WebShellAcceptanceError("independent onboarding model selection was empty")
-
-    ui.click_text("Next: Review", root="dialog.onboarding")
-    review = ui.wait_text(".onboarding__review-grid", "Inference")
-    if "Embeddings" not in review:
-        raise WebShellAcceptanceError("onboarding role review was conflated")
-    ui.click_text("Finish setup", root="dialog.onboarding")
-    ui.wait_hidden("dialog.onboarding[open]")
-    registry.require_counts(discovery=0, catalog=0)
-
+    open_onboarding(ui)
+    # This action is available only for Core's configured, ready, restart-free projection.
+    ui.wait_text(f"{_WIZARD} .onboarding__footer", "Review setup permissions")
+    _continue_locally(ui, registry)
+    for role, expected in (("inference", inference), ("embedding", embedding)):
+        ui.wait_element(f'{_WIZARD} input[name="{role}-default"][value="ollama"]:checked')
+        field = f'{_WIZARD} [aria-label="Ollama {role} options"] input[role="combobox"]'
+        if ui.wait_value(field) != expected:
+            raise WebShellAcceptanceError("onboarding redisplayed a different saved model")
+        if role == "inference":
+            ui.click_text("Next: Embeddings", root=_WIZARD)
     if exercise_secret_redisplay:
+        ui.click_text("Back", root=_WIZARD)
         _exercise_secret_redisplay(ui, registry)
+    else:
+        _close_wizard(ui)
+    registry.require_counts(discovery=0, catalog=0)
     return OnboardingSelection(
         inference_model_present=True,
         embedding_model_present=True,
+        unsupported_embedding_provider_blocked=blocked,
     )
 
 
 def _exercise_secret_redisplay(ui: ProductUi, registry: ControlledRegistry) -> None:
     marker = secrets.token_urlsafe(24)
-    open_onboarding(ui)
-    ui.wait_element("dialog.onboarding.onboarding--configured[open]")
-    ui.click_text(
-        "Continue with local plugin sources only",
-        root=".registry-manager--onboarding",
-    )
-    ui.click_text("Next: Inference", root="dialog.onboarding")
-    ui.click('input[name="provider"][value="openai"]')
-    password = f'{_VISIBLE_PANEL} input[type="password"]'
+    password = f'{_WIZARD} [aria-label="OpenAI inference options"] input[type="password"]'
+    _set_provider(ui, "inference", "openai", checked=True)
     ui.set_value(password, marker)
+    ui.click(f'{_WIZARD} button[aria-label="Close"]')
+    ui.click_text("Continue setup", root=_CLOSE_CONFIRMATION)
     if ui.value(password) != marker:
-        raise WebShellAcceptanceError("onboarding secret entry was unavailable")
-    ui.click_text("Close", root="dialog.onboarding")
-    ui.wait_hidden("dialog.onboarding[open]")
+        raise WebShellAcceptanceError("canceling closure lost the unsaved secret draft")
+    _close_wizard(ui)
 
     open_onboarding(ui)
-    ui.click_text(
-        "Continue with local plugin sources only",
-        root=".registry-manager--onboarding",
-    )
-    ui.click_text("Next: Inference", root="dialog.onboarding")
-    ui.click('input[name="provider"][value="openai"]')
+    _continue_locally(ui, registry)
+    _set_provider(ui, "inference", "openai", checked=True)
     if ui.value(password) != "":
         raise WebShellAcceptanceError("onboarding redisplayed a secret draft")
     ui.require_secret_absent(marker)
-    ui.click_text("Close", root="dialog.onboarding")
-    ui.wait_hidden("dialog.onboarding[open]")
-    registry.require_counts(discovery=0, catalog=0)
+    _close_wizard(ui)
 
 
 __all__ = (

@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools.web_shell.acceptance import onboarding_system_cli
+from tools.web_shell.acceptance import onboarding_system_cli, onboarding_system_ui
 from tools.web_shell.acceptance.onboarding_system_fixture import (
     ControlledRegistry,
     RegistryCounts,
@@ -181,6 +181,45 @@ class ProductUiParsingTests(unittest.TestCase):
             open_onboarding(ui)
         self.assertEqual(driver.click.call_args_list[-1].args, (submenu,))
 
+    def test_onboarding_rejects_an_extra_provider_before_fetch_or_save(self) -> None:
+        ui = Mock(spec=ProductUi)
+        ui.count.return_value = 2
+        with (
+            patch.object(onboarding_system_ui, "_set_provider"),
+            self.assertRaisesRegex(WebShellAcceptanceError, "additional selected provider"),
+        ):
+            onboarding_system_ui._local_model(ui, "inference")
+        ui.click.assert_not_called()
+        ui.click_text.assert_not_called()
+
+    def test_onboarding_rejects_missing_swapped_or_external_review_rows(self) -> None:
+        valid = (
+            "Default inference model",
+            "Ollama",
+            "(chat)",
+            "Local path",
+            "Default embedding model",
+            "Ollama",
+            "(embed)",
+            "Local path",
+        )
+        ui = Mock(spec=ProductUi)
+        ui.count.return_value = 2
+        ui.text.side_effect = valid
+        onboarding_system_ui._review_defaults(ui, "chat", "embed")
+        for index, wrong in ((0, "Default embedding model"), (6, "(chat)"), (7, "Cloud egress")):
+            with self.subTest(index=index):
+                cells = list(valid)
+                cells[index] = wrong
+                ui.text.side_effect = cells
+                with self.assertRaisesRegex(WebShellAcceptanceError, "different role or model"):
+                    onboarding_system_ui._review_defaults(ui, "chat", "embed")
+        ui.count.return_value = 1
+        with self.assertRaisesRegex(WebShellAcceptanceError, "review both defaults"):
+            onboarding_system_ui._review_defaults(ui, "chat", "embed")
+        ui.click.assert_not_called()
+        ui.click_text.assert_not_called()
+
     def test_lifecycle_metrics_accept_exact_distinct_closed_projection(self) -> None:
         driver = _MetricsDriver(
             (
@@ -313,12 +352,20 @@ class PhaseOrchestrationTests(unittest.TestCase):
             patch.object(
                 onboarding,
                 "configure_local_onboarding",
-                return_value=OnboardingSelection(True, True),
+                return_value=OnboardingSelection(True, True, True),
             ),
         ):
             evidence = onboarding.run(SimpleNamespace())
 
         self.assertEqual(evidence["phase_id"], "onboarding")
+        self.assertIn(
+            {
+                "observation_id": "onboarding.unsupported_embedding_provider_blocked",
+                "kind": "boolean",
+                "value": True,
+            },
+            evidence["observations"],
+        )
         self.assertEqual(
             [item["session_id_sha256"] for item in evidence["webdriver_sessions"]],
             [_digest("a"), _digest("b")],
