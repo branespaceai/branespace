@@ -425,8 +425,12 @@ def create_agent_session(
         or session["revision"] < 1
     ):
         raise WebShellAcceptanceError("installed agent session creation failed")
-    created = _timestamp(session.get("created_at"), label="agent session creation timestamp")
-    updated = _timestamp(session.get("updated_at"), label="agent session update timestamp")
+    created = _timestamp(
+        session["created_at"], label="agent session creation timestamp", milliseconds=True
+    )
+    updated = _timestamp(
+        session["updated_at"], label="agent session update timestamp", milliseconds=True
+    )
     if created != updated:
         raise WebShellAcceptanceError("installed agent session creation failed")
     return _uuid(identifier, label="agent session"), response
@@ -573,14 +577,18 @@ def _require_reattachment_material(
     return issued, expires
 
 
-def _timestamp(value: object, *, label: str) -> datetime:
+def _timestamp(value: object, *, label: str, milliseconds: bool = False) -> datetime:
     if type(value) is not str:
         raise WebShellAcceptanceError(f"{label} was invalid")
+    precision = "%Y-%m-%dT%H:%M:%S.%fZ" if milliseconds else "%Y-%m-%dT%H:%M:%SZ"
     try:
-        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        parsed = datetime.strptime(value, precision).replace(tzinfo=UTC)
     except ValueError as exc:
         raise WebShellAcceptanceError(f"{label} was invalid") from exc
-    if parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != value:
+    canonical = parsed.strftime("%Y-%m-%dT%H:%M:%S")
+    if milliseconds:
+        canonical += f".{parsed.microsecond // 1000:03d}"
+    if canonical + "Z" != value:
         raise WebShellAcceptanceError(f"{label} was invalid")
     return parsed
 

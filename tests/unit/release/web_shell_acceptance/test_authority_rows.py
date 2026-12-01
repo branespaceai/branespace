@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import base64
+import json
 import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.runtime_harness import http
 from tools.web_shell.runtime_harness.http import (
     HttpObservation,
     ReattachmentProof,
@@ -222,6 +224,58 @@ class ReattachmentRowTests(unittest.TestCase):
 
 
 class StaticServerAndProxyRowTests(unittest.TestCase):
+    def test_created_session_requires_matching_canonical_utc_milliseconds(self) -> None:
+        session_id = "00000000-0000-4000-8000-000000000001"
+        session = {
+            "session_id": session_id,
+            "title": "New session",
+            "turn_count": 0,
+            "latest_turn_id": None,
+            "latest_turn_state": None,
+            "active_turn_id": None,
+            "active_turn_state": None,
+            "archived": False,
+            "revision": 1,
+        }
+
+        def observe(created, updated):
+            payload = {
+                "session": session | {"created_at": created, "updated_at": updated},
+                "duplicate": False,
+            }
+            response = HttpObservation(
+                status=201,
+                headers=(("Cache-Control", "no-store"),),
+                body=json.dumps(payload).encode(),
+            )
+            with patch.object(http, "request", return_value=response):
+                return http.create_agent_session(
+                    SimpleNamespace(origin=_ORIGIN), SecretText.parse("A" * 43, label="test")
+                )[0]
+
+        timestamp = "2026-12-01T06:02:45.627Z"
+        for valid in (timestamp, "2024-02-29T00:00:00.000Z"):
+            with self.subTest(valid=valid):
+                self.assertEqual(observe(valid, valid), session_id)
+        for invalid in (
+            None,
+            1796104965,
+            "2026-12-01T06:02:45Z",
+            "2026-12-01T06:02:45.62Z",
+            "2026-12-01T06:02:45.6270Z",
+            "2026-12-01T06:02:45.627+00:00",
+            "2026-02-30T06:02:45.627Z",
+            "2026-12-1T06:02:45.627Z",
+            "2026-12-01 06:02:45.627Z",
+        ):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(WebShellAcceptanceError, "creation timestamp"):
+                    observe(invalid, timestamp)
+                with self.assertRaisesRegex(WebShellAcceptanceError, "update timestamp"):
+                    observe(timestamp, invalid)
+        with self.assertRaisesRegex(WebShellAcceptanceError, "agent session creation failed"):
+            observe(timestamp, "2026-12-01T06:02:45.628Z")
+
     def test_row_closes_installed_product_before_emitting_evidence(self) -> None:
         product = _FakeProductContext()
         with (

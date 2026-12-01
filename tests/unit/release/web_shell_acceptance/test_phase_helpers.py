@@ -111,6 +111,14 @@ class EvidenceAndSecretCustodyTests(unittest.TestCase):
 
     def test_reattachment_proof_is_closed_canonical_and_redacted(self) -> None:
         value = _proof_payload()
+        for field in ("issued_at", "expires_at"):
+            with (
+                self.subTest(field=field),
+                self.assertRaisesRegex(WebShellAcceptanceError, "timestamp"),
+            ):
+                http.ReattachmentProof.parse(
+                    value | {field: value[field][:-1] + ".000Z"}, expected_origin=_ORIGIN
+                )
         proof = http.ReattachmentProof.parse(value, expected_origin=_ORIGIN)
         self.assertEqual(repr(proof), "ReattachmentProof(<redacted>)")
         self.assertNotIn(value["mac"], repr(proof))
