@@ -1,0 +1,47 @@
+{
+  "core": "7090bd59cf6956125ba3679070330ab82a862c18",
+  "direct_catalog_run": 46750775962,
+  "direct_catalog_sha256": "418458d4952552711a9843897c557d926b115ba492526d36642576bd5bacff08",
+  "distribution": {
+    "architecture": "x86_64",
+    "channel": "production",
+    "compatibility_sha256": "sha256:aaf5d3914b0efb7e73ffba438d3474e4f050e88748c964e49016f48b05dfbd2f",
+    "installation_owner": "direct",
+    "origin": "https://branespace.ai",
+    "platform": "windows",
+    "revision": 1,
+    "schema": "branespace.application_distribution.v1",
+    "signer_sha256": [
+      "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af"
+    ],
+    "track": "stable",
+    "version": "0.1.0"
+  },
+  "manifest_sha256": "6109848b5cbecec1bfe2c614a06360e109cf3a1f39ce9067f7028d7416bb133e",
+  "native_client": {
+    "architecture": "x86_64",
+    "browser": "edge",
+    "kind": "client",
+    "operating_system": "windows",
+    "packaging_host_selection_sha256": "714ba1a19575507bc32f3a12c82b449ce016602263651c3ec5a17ff9113a3e5b",
+    "python": "3.14.8",
+    "version": "10.0.22631"
+  },
+  "payload": {
+    "architecture": "x86_64",
+    "archive_bytes": 95293098,
+    "archive_sha256": "eebcdce40c7d6f183acf24f8bdbd0f835cecf1e805ec3bc203633c1bb3411bd2",
+    "compatibility_sha256": "aaf5d3914b0efb7e73ffba438d3474e4f050e88748c964e49016f48b05dfbd2f",
+    "installer_bytes": 298256,
+    "installer_sha256": "5a5ee6da71cba937f73819a2ce416699a4a6caa1d70d648c8c44a9dbac9c0237",
+    "schema": "branespace.windows_download.v1",
+    "version": "0.1.0"
+  },
+  "schema": "branespace.private_direct_bootstrap_selection.v1",
+  "signature_limit": 1,
+  "signed_shared_run": 46463544981,
+  "signer_sha256": "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af",
+  "tag": "internal-windows-sign-direct-script-67d16477233255ec",
+  "unsigned_bytes": 29375,
+  "unsigned_sha256": "67d16477233255ec7968439aab2a66c0b5f46e2911bfba9d45c1267b292f586d"
+}
