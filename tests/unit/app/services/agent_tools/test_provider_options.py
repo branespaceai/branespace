@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 from unittest import TestCase
@@ -12,6 +14,11 @@ from branespace.app.services.agents.runs.sequential.callbacks.native.preparation
 from branespace.app.services.agents.tools.native.provider_options import (
     list_available_agent_tool_provider_options,
     resolve_agent_tool_provider_option,
+)
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    mount_plugin_runtime,
 )
 from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
@@ -52,6 +59,9 @@ MODULE = "branespace.app.services.agents.tools.native.provider_options"
 
 
 class AgentToolProviderOptionsTests(TestCase):
+    def setUp(self) -> None:
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+
     def test_unverified_is_explicit_v2_metadata_and_never_legacy_support(self):
         payload = {
             "schema_id": "agent.tool.provider_options.v2",
@@ -80,10 +90,10 @@ class AgentToolProviderOptionsTests(TestCase):
 
     def test_lists_standalone_provider_target_without_leaf_model_coupling(self) -> None:
         captured_queries: list[dict[str, object]] = []
-        runtime = _runtime(captured_queries)
+        runtime = _runtime(self.home, captured_queries)
 
         resolved = list_available_agent_tool_provider_options(
-            home=None,
+            home=self.home,
             plugin_source_roots=(),
             mounted_runtime=runtime,
             capability_name=WEB_SEARCH_CAPABILITY_NAME,
@@ -96,11 +106,11 @@ class AgentToolProviderOptionsTests(TestCase):
         self.assertIsNone(captured_queries[0]["requested_model_id"])
 
     def test_exact_resolution_does_not_substitute_an_independent_target(self) -> None:
-        runtime = _runtime([])
+        runtime = _runtime(self.home, [])
 
         self.assertIsNone(
             resolve_agent_tool_provider_option(
-                home=None,
+                home=self.home,
                 plugin_source_roots=(),
                 mounted_runtime=runtime,
                 capability_name=WEB_SEARCH_CAPABILITY_NAME,
@@ -112,12 +122,12 @@ class AgentToolProviderOptionsTests(TestCase):
 
     def test_omits_connection_bound_provider_when_required_secret_is_missing(self) -> None:
         captured_queries: list[dict[str, object]] = []
-        runtime = _runtime(captured_queries, connection_type_id=_CONNECTION_TYPE_ID)
+        runtime = _runtime(self.home, captured_queries, connection_type_id=_CONNECTION_TYPE_ID)
         vault = _PresenceOnlyVault(present_refs={SecretRef.parse(_SECRET_REF)})
 
         with _ready_connection():
             resolved = list_available_agent_tool_provider_options(
-                home=None,
+                home=self.home,
                 plugin_source_roots=(),
                 mounted_runtime=runtime,
                 capability_name=WEB_SEARCH_CAPABILITY_NAME,
@@ -135,7 +145,7 @@ class AgentToolProviderOptionsTests(TestCase):
 
     def test_selects_connection_bound_provider_when_every_required_secret_exists(self) -> None:
         captured_queries: list[dict[str, object]] = []
-        runtime = _runtime(captured_queries, connection_type_id=_CONNECTION_TYPE_ID)
+        runtime = _runtime(self.home, captured_queries, connection_type_id=_CONNECTION_TYPE_ID)
         vault = _PresenceOnlyVault(
             present_refs={
                 SecretRef.parse(_SECRET_REF),
@@ -145,7 +155,7 @@ class AgentToolProviderOptionsTests(TestCase):
 
         with _ready_connection():
             resolved = list_available_agent_tool_provider_options(
-                home=None,
+                home=self.home,
                 plugin_source_roots=(),
                 mounted_runtime=runtime,
                 capability_name=WEB_SEARCH_CAPABILITY_NAME,
@@ -163,13 +173,15 @@ class AgentToolProviderOptionsTests(TestCase):
 
     def test_captured_source_keeps_connection_settings_and_secret_presence_fresh(self) -> None:
         queries: list[dict[str, object]] = []
-        runtime = _runtime(queries, connection_type_id=_CONNECTION_TYPE_ID, read_settings=True)
+        runtime = _runtime(
+            self.home, queries, connection_type_id=_CONNECTION_TYPE_ID, read_settings=True
+        )
         source = SourcePluginDiscovery()
         vault = _PresenceOnlyVault(
             present_refs={SecretRef.parse(_SECRET_REF), SecretRef.parse(_SECOND_SECRET_REF)}
         )
         arguments = dict(
-            home=None,
+            home=self.home,
             plugin_source_roots=(),
             mounted_runtime=runtime,
             capability_name=WEB_SEARCH_CAPABILITY_NAME,
@@ -182,11 +194,10 @@ class AgentToolProviderOptionsTests(TestCase):
         )
         context_module = "branespace.app.services.governance.connection_context.queries"
         with (
-            _ready_connection() as (connection_type, default, contract),
+            _ready_connection() as (_, default, contract),
             patch(
-                f"{context_module}.resolve_activated_connection_type", return_value=connection_type
-            ) as context_contract,
-            patch(f"{context_module}.resolve_global_default_connection", return_value=default),
+                f"{context_module}.resolve_global_default_connection", return_value=default
+            ) as context_default,
         ):
             self.assertIsNotNone(resolve_agent_tool_provider_option(**arguments))
             default.connection.settings = {"endpoint": "https://fixture.invalid/changed"}
@@ -201,8 +212,8 @@ class AgentToolProviderOptionsTests(TestCase):
             ],
         )
         self.assertEqual(contract.call_count, 3)
-        self.assertEqual(context_contract.call_count, 2)
-        for call in (*contract.call_args_list, *context_contract.call_args_list):
+        self.assertEqual(context_default.call_count, 2)
+        for call in (*contract.call_args_list, *context_default.call_args_list):
             self.assertIs(call.kwargs["_source_discovery"], source)
             self.assertEqual(call.kwargs["_activation_candidates"], ())
         self.assertEqual(
@@ -211,7 +222,7 @@ class AgentToolProviderOptionsTests(TestCase):
         )
 
     def test_native_preparation_forwards_only_its_explicit_source_observation(self) -> None:
-        runtime = _runtime([])
+        runtime = _runtime(self.home, [])
         source = SourcePluginDiscovery()
         with patch(
             "branespace.app.services.agents.runs.sequential.callbacks.native.preparation.resolve_agent_tool_provider_option",
@@ -219,7 +230,7 @@ class AgentToolProviderOptionsTests(TestCase):
         ) as resolve:
             self.assertIsNone(
                 prepare_sequential_native_tool(
-                    home=None,
+                    home=self.home,
                     plugin_source_roots=(),
                     mounted_runtime=runtime,
                     capability_name=WEB_SEARCH_CAPABILITY_NAME,
@@ -236,11 +247,12 @@ class AgentToolProviderOptionsTests(TestCase):
 
 
 def _runtime(
+    home: Path,
     captured_queries: list[dict[str, object]],
     *,
     connection_type_id: str | None = None,
     read_settings: bool = False,
-) -> SimpleNamespace:
+) -> MountedPluginRuntime:
     provider = ActiveCapabilityProviderDescriptor(
         provider_id=_PROVIDER_ID,
         provider_plugin_id=_PLUGIN_ID,
@@ -293,7 +305,8 @@ def _runtime(
         capability_name=WEB_SEARCH_CAPABILITY_NAME,
         resolver=resolver,
     )
-    loading_result = SimpleNamespace(
+    loading_result = PluginRuntimeLoadingResult(
+        plugin_results=(),
         active_capabilities=registry,
         agent_tool_authorities=(authority,),
         provider_handlers=(handler,),
@@ -318,9 +331,7 @@ def _runtime(
             ),
         ),
     )
-    return SimpleNamespace(
-        loading_result_for_host=lambda **_kwargs: loading_result,
-    )
+    return mount_plugin_runtime(home=home, loading_result=loading_result, source_roots=())
 
 
 @contextmanager
