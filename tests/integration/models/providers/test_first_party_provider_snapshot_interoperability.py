@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,18 +26,16 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
 )
-from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT, PLUGIN_SOURCE_ROOTS
 from tests.support.plugins.lifecycle import LOCAL_MODEL_CALLER_PLUGIN_ID
 from tests.support.substrate.home import initialized_home
 
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
-OPENAI_PLUGIN_VERSION = "0.1.12"
 OPENAI_INFERENCE_PROVIDER_ID = "ai.branespace.provider.openai.default"
 OPENAI_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.openai.embedding"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
 
 OLLAMA_PLUGIN_ID = "ai.branespace.provider.ollama"
-OLLAMA_PLUGIN_VERSION = "0.1.12"
 OLLAMA_INFERENCE_PROVIDER_ID = "ai.branespace.provider.ollama.local"
 OLLAMA_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.ollama.embedding"
 OLLAMA_CONNECTION_TYPE_ID = "ai.branespace.provider.ollama.connection.runtime"
@@ -55,9 +55,9 @@ class FirstPartyProviderSnapshotInteroperabilityTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             )
 
-        self.assertEqual(installed.version, OPENAI_PLUGIN_VERSION)
         _assert_public_provider_mount(
             self,
+            installed=installed,
             runtime=runtime,
             plugin_id=OPENAI_PLUGIN_ID,
             inference_provider_id=OPENAI_INFERENCE_PROVIDER_ID,
@@ -65,6 +65,10 @@ class FirstPartyProviderSnapshotInteroperabilityTests(unittest.TestCase):
             connection_type_id=OPENAI_CONNECTION_TYPE_ID,
             provider_class="cloud_api",
             data_egress_class="external_provider",
+            additional_capabilities={
+                "image.generate": (f"{OPENAI_PLUGIN_ID}.image_generation", "high"),
+                "web.search": (f"{OPENAI_PLUGIN_ID}.web_search", "high"),
+            },
             account_catalog_provider_ids=(OPENAI_INFERENCE_PROVIDER_ID,),
         )
 
@@ -81,9 +85,9 @@ class FirstPartyProviderSnapshotInteroperabilityTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             )
 
-        self.assertEqual(installed.version, OLLAMA_PLUGIN_VERSION)
         _assert_public_provider_mount(
             self,
+            installed=installed,
             runtime=runtime,
             plugin_id=OLLAMA_PLUGIN_ID,
             inference_provider_id=OLLAMA_INFERENCE_PROVIDER_ID,
@@ -91,6 +95,10 @@ class FirstPartyProviderSnapshotInteroperabilityTests(unittest.TestCase):
             connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
             provider_class="local_runtime",
             data_egress_class="local_process",
+            additional_capabilities={
+                "ollama.runtime.inspect": (f"{OLLAMA_PLUGIN_ID}.inspect", "low"),
+                "ollama.runtime.setup": (f"{OLLAMA_PLUGIN_ID}.setup", "high"),
+            },
             account_catalog_provider_ids=(),
         )
 
@@ -210,6 +218,7 @@ def _install_enable_activate(
 def _assert_public_provider_mount(
     testcase: unittest.TestCase,
     *,
+    installed,
     runtime,
     plugin_id: str,
     inference_provider_id: str,
@@ -217,11 +226,30 @@ def _assert_public_provider_mount(
     connection_type_id: str,
     provider_class: str,
     data_egress_class: str,
+    additional_capabilities: dict[str, tuple[str, str]],
     account_catalog_provider_ids: tuple[str, ...],
 ) -> None:
+    snapshot = plugin_id.removeprefix("ai.branespace.")
+    provenance = CONFORMANCE_PLUGIN_SOURCE_ROOT.parent / "plugin_catalog_provenance"
+    receipt = json.loads((provenance / f"{snapshot}.json").read_bytes())
+    fixture = receipt["fixture"]
+    testcase.assertEqual(receipt["origin"]["plugin_root"], snapshot)
+    testcase.assertEqual(fixture["plugin_id"], plugin_id)
+    (expected_manifest,) = (file for file in fixture["files"] if file["path"] == "plugin.json")
+    manifest = (CONFORMANCE_PLUGIN_SOURCE_ROOT / snapshot / "plugin.json").read_bytes()
+    testcase.assertEqual(
+        "sha256:" + hashlib.sha256(manifest).hexdigest(), expected_manifest["sha256"]
+    )
+    snapshot_manifest = json.loads(manifest)
+    testcase.assertEqual(installed.version, snapshot_manifest["version"])
     expected_provider_facets = {
         (inference_provider_id, plugin_id, "model.infer"),
         (embedding_provider_id, plugin_id, MODEL_EMBED_CAPABILITY_NAME),
+    }
+    capability_providers = {
+        "model.infer": (inference_provider_id, "high"),
+        MODEL_EMBED_CAPABILITY_NAME: (embedding_provider_id, "high"),
+        **additional_capabilities,
     }
     testcase.assertEqual(
         {
@@ -234,7 +262,10 @@ def _assert_public_provider_mount(
             for descriptor in runtime.active_capabilities.descriptors()
             if descriptor.provider_plugin_id == plugin_id
         },
-        {(*facet, "high") for facet in expected_provider_facets},
+        {
+            (provider, plugin_id, name, risk)
+            for name, (provider, risk) in capability_providers.items()
+        },
     )
     testcase.assertEqual(
         {
@@ -247,7 +278,7 @@ def _assert_public_provider_mount(
             for handler in runtime.provider_handlers
             if handler.provider_plugin_id == plugin_id
         },
-        {(*facet, True) for facet in expected_provider_facets},
+        {(provider, plugin_id, name, True) for name, (provider, _) in capability_providers.items()},
     )
     testcase.assertEqual(
         {
@@ -313,8 +344,8 @@ def _assert_public_provider_mount(
         runtime.activated_manifest_digests,
         plugin_id=plugin_id,
     )
-    testcase.assertIsNotNone(identity.runtime_artifact_revision)
-    expected_sidecars = {
+    testcase.assertEqual(identity.runtime_artifact_revision, fixture["runtime_artifact_revision"])
+    required_model_sidecars = {
         (inference_provider_id, "model.infer", "model.infer.v1", MODEL_INFER_CONTRACT_DIGEST),
         (
             inference_provider_id,
@@ -334,6 +365,17 @@ def _assert_public_provider_mount(
         for sidecar in runtime.provider_contract_sidecars
         if sidecar.provider_plugin_id == plugin_id
     )
+    expected_sidecars = {
+        (
+            capability_providers[capability["name"]][0],
+            capability["name"],
+            reference["contract_id"],
+            reference["contract_digest"],
+        )
+        for capability in snapshot_manifest["capabilities"]["provides"]
+        for reference in capability["contract_references"]
+    }
+    testcase.assertLessEqual(required_model_sidecars, expected_sidecars)
     testcase.assertEqual(
         {
             (
