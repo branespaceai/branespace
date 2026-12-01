@@ -73,21 +73,34 @@ mkfs.ext4 -q -L BRANEWORK "$stage/work.raw"
 sudo chmod 0666 /dev/kvm
 df -h "$stage"
 set +e
-timeout -k 5 660 qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 5512 -vnc unix:"$stage/private-vnc" -vga virtio -device qemu-xhci -device usb-kbd -device usb-tablet -no-reboot -nic none -monitor none -serial stdio \
+qemu-system-x86_64 -accel kvm -machine q35 -cpu host -smp 2 -m 5512 -vnc unix:"$stage/private-vnc" -vga virtio -device qemu-xhci -device usb-kbd -device usb-tablet -no-reboot -nic none -monitor none -serial stdio \
   -device virtio-serial-pci -chardev file,id=proof,path="$stage/proof.log" -device virtconsole,chardev=proof \
   -kernel "$stage/vmlinuz" -initrd "$stage/initrd" -append 'boot=casper noprompt noeject autoinstall ds=nocloud console=tty0 console=ttyS0,115200' \
   -drive media=cdrom,format=raw,readonly=on,file="$stage/media.iso" \
-  -drive if=virtio,format=raw,readonly=on,file="$stage/seed.iso" -drive if=virtio,format=raw,file="$stage/work.raw" >"$stage/boot.log" 2>&1
-rc=$?
+  -drive if=virtio,format=raw,readonly=on,file="$stage/seed.iso" -drive if=virtio,format=raw,file="$stage/work.raw" >"$stage/boot.log" 2>&1 &
+vm=$!
+end=$((SECONDS+660))
+while kill -0 "$vm" 2>/dev/null && test "$SECONDS" -lt "$end";do
+  if test -f "$stage/proof.log" && grep -aFq 'NATIVE_PRODUCER_FINISHED ' "$stage/proof.log";then break;fi
+  sleep 2
+done
+# This is an offline media builder. The guest has closed, hashed, and synced
+# both public exports before its final result marker. Some optical sessions
+# wait for physical ejection, so terminate only this named job's child emulator.
+if kill -0 "$vm" 2>/dev/null;then kill -TERM "$vm";fi
+wait "$vm"
 set -e
 tr -d '\r' <"$stage/proof.log" >"$stage/markers"
 grep -E '^(NATIVE_|PRIVATE_APT_PRESIGN |[A-Za-z.]+(Error|Exception):|E:)' "$stage/markers" | cut -c1-300 | tail -16 || true
-test "$rc" = 0
-grep -Fx 'NATIVE_PRODUCER_FINISHED 0' "$stage/markers"
+test "$(grep -c '^NATIVE_PRODUCER_FINISHED 0$' "$stage/markers")" = 1
+readback=$(awk '/^NATIVE_PRODUCER_PUBLIC_READBACK /{print $2 " " $3}' "$stage/markers")
+[[ "$readback" =~ ^[a-f0-9]{64}\ [a-f0-9]{64}$ ]]
 mkdir -m 700 "$output"
 for name in feed.tar.gz feed.json public.sha256; do
   debugfs -R "dump /public/$name $output/$name" "$stage/work.raw"
 done
 (cd "$output" && sha256sum --strict -c public.sha256)
+host_readback=$(cd "$output" && printf '%s %s' "$(sha256sum feed.tar.gz | cut -d' ' -f1)" "$(sha256sum feed.json | cut -d' ' -f1)")
+test "$host_readback" = "$readback"
 test "$(find "$output" -maxdepth 1 -type f | wc -l)" = 3
 
