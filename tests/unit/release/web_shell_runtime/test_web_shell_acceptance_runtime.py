@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from tools.plugin_source_release.model import ROLE_CONTRACTS, CapturedFile
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
@@ -482,9 +482,11 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             _supervised=runtime.SupervisedProcessSet(99, 101, 102),
         )
         children = runtime.SupervisedProcessSet(99, 101, 102)
+        replacement = runtime.SupervisedProcessSet(99, 201, 202)
         with (
             patch.object(runtime, "force_core_process_loss") as force,
-            patch.object(runtime, "_wait_for_process", return_value=_leader(1)) as wait,
+            patch.object(runtime, "wait_for_restarted_children", return_value=replacement) as wait,
+            patch.object(runtime, "_stop_process", return_value=_leader(0)) as stop,
             patch.object(runtime, "settle_supervised_processes") as settle,
             patch.object(runtime, "_require_listener_closed") as listener_closed,
             patch.object(runtime, "_finish_process", side_effect=_finish) as finish,
@@ -492,9 +494,15 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             outcome = product.force_core_loss()
         force.assert_called_once_with(process, children)
         wait.assert_called_once()
-        settle.assert_called_once_with(children)
+        self.assertEqual(wait.call_args.args, (process, children))
+        self.assertEqual(wait.call_args.kwargs["origin"], product.launch.origin)
+        stop.assert_called_once_with(process)
+        self.assertEqual(
+            workspace._record_settlement.call_args_list, [call(children), call(replacement)]
+        )
+        settle.assert_called_once_with(replacement)
         listener_closed.assert_called_once_with(product.launch)
-        finish.assert_called_once_with(process, leader=_leader(1))
+        finish.assert_called_once_with(process, leader=_leader(0))
         workspace._release.assert_called_once_with(product)
         self.assertEqual(outcome.orphan_child_count, 0)
         self.assertEqual(outcome.orphan_listener_count, 0)
@@ -541,22 +549,26 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             _workspace=workspace,
             _supervised=children,
         )
+        replacement = runtime.SupervisedProcessSet(99, 201, 202)
         with (
             patch.object(runtime, "force_core_process_loss"),
-            patch.object(runtime, "_wait_for_process", return_value=_leader(1)),
+            patch.object(runtime, "wait_for_restarted_children", return_value=replacement),
+            patch.object(runtime, "_stop_process", return_value=_leader(0)),
             patch.object(runtime, "settle_supervised_processes"),
             patch.object(runtime, "_require_listener_closed"),
             patch.object(runtime, "_finish_process", side_effect=_finish),
             self.assertRaisesRegex(WebShellAcceptanceError, "Core-loss probe failed"),
         ):
             product.force_core_loss()
-        workspace._record_settlement.assert_called_once_with(children)
+        self.assertEqual(
+            workspace._record_settlement.call_args_list, [call(children), call(replacement)]
+        )
         workspace._release.assert_called_once_with(product)
 
     def test_shell_and_parent_loss_share_retained_settlement(self) -> None:
         children = runtime.SupervisedProcessSet(99, 101, 102)
         for method, effect_name, returncode in (
-            ("force_shell_loss", "force_shell_process_loss", 1),
+            ("force_shell_loss", "force_shell_process_loss", 0),
             ("force_parent_loss", "force_parent_process_loss", -signal.SIGKILL),
         ):
             with self.subTest(method=method):
@@ -571,6 +583,12 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                 with (
                     patch.object(runtime, effect_name) as effect,
                     patch.object(runtime, "_wait_for_process", return_value=_leader(returncode)),
+                    patch.object(
+                        runtime,
+                        "wait_for_restarted_children",
+                        return_value=runtime.SupervisedProcessSet(99, 201, 202),
+                    ),
+                    patch.object(runtime, "_stop_process", return_value=_leader(0)),
                     patch.object(runtime, "settle_supervised_processes"),
                     patch.object(runtime, "_require_listener_closed"),
                     patch.object(runtime, "_finish_process", side_effect=_finish),

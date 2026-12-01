@@ -50,6 +50,7 @@ from tools.web_shell.runtime_harness.runtime_processes import (
     require_supervised_processes_closed,
     require_supervised_processes_current,
     settle_supervised_processes,
+    wait_for_restarted_children,
 )
 from tools.web_shell.runtime_harness.runtime_setup import (
     PreparedOllamaAgenticProfile,
@@ -157,10 +158,10 @@ class InstalledWebShell:
             raise WebShellAcceptanceError("installed Web Shell cleanup failed") from None
 
     def force_core_loss(self) -> LifecycleObservation:
-        return self._force_process_loss(force_core_process_loss, 1, "Core")
+        return self._force_process_loss(force_core_process_loss, None, "Core")
 
     def force_shell_loss(self) -> LifecycleObservation:
-        return self._force_process_loss(force_shell_process_loss, 1, "Shell")
+        return self._force_process_loss(force_shell_process_loss, None, "Shell")
 
     def force_parent_loss(self) -> LifecycleObservation:
         return self._force_process_loss(force_parent_process_loss, -signal.SIGKILL, "parent")
@@ -168,7 +169,7 @@ class InstalledWebShell:
     def _force_process_loss(
         self,
         effect: Callable[[subprocess.Popen[bytes], SupervisedProcessSet], None],
-        expected_returncode: int,
+        expected_returncode: int | None,
         role: str,
     ) -> LifecycleObservation:
 
@@ -178,14 +179,24 @@ class InstalledWebShell:
         leader = None
         try:
             effect(self.process, self._supervised)
-            leader = _wait_for_process(
-                self.process,
-                deadline=time.monotonic() + CORE_LOSS_SETTLE_SECONDS,
-            )
-            if leader is None:
-                raise WebShellAcceptanceError("installed Web Shell loss did not settle")
-            if leader.returncode != expected_returncode:
-                raise WebShellAcceptanceError("installed Web Shell loss outcome was invalid")
+            deadline = time.monotonic() + CORE_LOSS_SETTLE_SECONDS
+            if expected_returncode is None:
+                previous = self._supervised
+                self._supervised = wait_for_restarted_children(
+                    self.process, previous, origin=self.launch.origin, deadline=deadline
+                )
+                self._workspace._record_settlement(previous)
+                # The product deliberately retains its launcher across a child crash.
+                # Close the recovered generation before the consumer makes a fresh launch.
+                leader = _stop_process(self.process)
+                if leader.returncode not in {0, -signal.SIGTERM}:
+                    raise WebShellAcceptanceError("recovered Web Shell did not close normally")
+            else:
+                leader = _wait_for_process(self.process, deadline=deadline)
+                if leader is None:
+                    raise WebShellAcceptanceError("installed Web Shell loss did not settle")
+                if leader.returncode != expected_returncode:
+                    raise WebShellAcceptanceError("installed Web Shell loss outcome was invalid")
         except BaseException as exc:
             failure = exc
         if isinstance(failure, ParentLossOutcomeUnknown):

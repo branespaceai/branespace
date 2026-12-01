@@ -93,6 +93,52 @@ class InstalledWebShellProcessCustodyTests(unittest.TestCase):
         self.assertEqual(kill.call_args_list, [call(101, signal.SIGKILL)])
         resume.assert_called_once_with(launcher, label="installed Web Shell launcher")
 
+        replacement = runtime_processes.SupervisedProcessSet(99, 201, 202)
+        transitional = runtime_processes.SupervisedProcessSet(99, 201, 102)
+        with (
+            patch.object(runtime_processes._custody, "observe_leader", return_value=None),
+            patch.object(
+                runtime_processes,
+                "capture_supervised_processes",
+                side_effect=(
+                    expected,
+                    transitional,
+                    replacement,
+                    replacement,
+                ),
+            ),
+            patch.object(runtime_processes, "require_supervised_processes_closed") as closed,
+            patch.object(runtime_processes, "require_supervised_processes_current") as current,
+            patch(
+                "tools.web_shell.runtime_harness.http.request",
+                side_effect=(
+                    SimpleNamespace(status=503),
+                    SimpleNamespace(status=200),
+                ),
+            ) as read,
+            patch.object(runtime_processes.time, "sleep"),
+        ):
+            actual = runtime_processes.wait_for_restarted_children(
+                launcher,
+                expected,
+                origin="http://127.0.0.1:8766",
+                deadline=runtime_processes.time.monotonic() + 1,
+            )
+        self.assertEqual(actual, replacement)
+        self.assertEqual(closed.call_args_list, [call(expected), call(expected)])
+        current.assert_called_once_with(replacement)
+        self.assertEqual(read.call_args_list, [call("http://127.0.0.1:8766", "GET", "/")] * 2)
+        with (
+            patch.object(runtime_processes._custody, "observe_leader", return_value=object()),
+            self.assertRaisesRegex(WebShellAcceptanceError, "did not survive"),
+        ):
+            runtime_processes.wait_for_restarted_children(
+                launcher,
+                expected,
+                origin="http://127.0.0.1:8766",
+                deadline=runtime_processes.time.monotonic() + 1,
+            )
+
     def test_core_loss_does_not_signal_after_identity_drift(self) -> None:
         expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
         changed = runtime_processes.SupervisedProcessSet(99, 103, 102)

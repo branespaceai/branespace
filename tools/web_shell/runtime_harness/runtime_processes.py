@@ -240,6 +240,40 @@ def _force_child_process_loss(
         raise WebShellAcceptanceError(f"installed Web Shell {role} loss failed") from None
 
 
+def wait_for_restarted_children(
+    launcher: subprocess.Popen[bytes],
+    previous: SupervisedProcessSet,
+    *,
+    origin: str,
+    deadline: float,
+) -> SupervisedProcessSet:
+    """Observe the retained launcher serving with a disjoint, verified child pair."""
+    from tools.web_shell.runtime_harness.http import request
+
+    previous_groups = {previous.core_process_group, previous.shell_process_group}
+    while time.monotonic() < deadline:
+        if (
+            launcher.pid != previous.launcher_pid
+            or _custody.observe_leader(launcher, label="installed Web Shell launcher") is not None
+        ):
+            raise WebShellAcceptanceError("installed Web Shell launcher did not survive child loss")
+        try:
+            current = capture_supervised_processes(launcher.pid)
+            if previous_groups.isdisjoint(
+                (current.core_process_group, current.shell_process_group)
+            ):
+                require_supervised_processes_closed(previous)
+                if request(origin, "GET", "/").status == 200:
+                    require_supervised_processes_current(current)
+                    return current
+        except WebShellAcceptanceError:
+            # A normal restart passes through zero and then one child before the
+            # Core-ready handshake admits the replacement Shell to the listener.
+            pass
+        time.sleep(0.1)
+    raise WebShellAcceptanceError("replacement Web Shell generation was not observed")
+
+
 def require_supervised_processes_current(expected: SupervisedProcessSet) -> None:
     """Revalidate the exact supervised child pair without performing an effect."""
 
