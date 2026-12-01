@@ -6,14 +6,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, Mock, create_autospec, patch
 
-from branespace.app.cli.main import main, parse_args
+from branespace.app.cli.main import inspection, main, parse_args
 from branespace.app.cli.sequential.sequential_agent_runs import (
+    run_agent_runs_inspect,
     sequential_agent_run_prepare_request_from_args,
+)
+from branespace.app.runtime.computer.execution_terminal import (
+    ComputerExecutionControllingTerminalUnavailableError,
 )
 from branespace.app.services.agents.runs.core import (
     AgentRunInspectionProfileKind,
@@ -53,6 +57,13 @@ PRIVATE_GOAL = "PRIVATE_GOAL_NEVER_DURABLE"
 PRIVATE_MODEL_OUTPUT = "PRIVATE_MODEL_OUTPUT_NEVER_DURABLE"
 SEQUENTIAL_RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000501"
 PRIVATE_SEQUENTIAL_REQUEST = "PRIVATE_SEQUENTIAL_REQUEST_NEVER_ECHOED"
+
+
+@contextmanager
+def bound_run_inspector(**behavior):
+    inspector = create_autospec(inspection.COMMANDS[run_agent_runs_inspect], **behavior)
+    with patch.dict(inspection.COMMANDS, {run_agent_runs_inspect: inspector}):
+        yield inspector
 
 
 class AgentRunCliTests(unittest.TestCase):
@@ -205,16 +216,24 @@ class AgentRunCliTests(unittest.TestCase):
                 )
 
     def test_sequential_approve_accepts_only_home_and_never_reads_stdin(self) -> None:
-        class _ForbiddenStdin:
-            def read(self, *args: object, **kwargs: object) -> str:
-                del args, kwargs
-                raise AssertionError("sequential approval must not read stdin")
-
-        with patch("sys.stdin", _ForbiddenStdin()):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "instance"
+        initialized, out, error = self.run_cli(["init", "--home", str(home)])
+        self.assertEqual(initialized, 0, out + error)
+        stdin = Mock(spec=["buffer", "read"])
+        with (
+            patch("sys.stdin", stdin),
+            patch(
+                "branespace.app.services.agents.runs.sequential.preparation.initial.cli_approval."
+                "open_local_computer_execution_controlling_terminal",
+                side_effect=ComputerExecutionControllingTerminalUnavailableError,
+            ) as terminal,
+        ):
             code, stdout, stderr = self.run_cli(
-                ["agent-runs", "sequential-approve", "--home", "/tmp/home"]
+                ["agent-runs", "sequential-approve", "--home", str(home)]
             )
 
+        terminal.assert_called_once_with()
+        self.assertEqual(stdin.mock_calls, [])
         self.assertEqual(code, 1)
         self.assertEqual(stdout, "")
         self.assertEqual(stderr, "Sequential agent run approval is unavailable.\n")
@@ -224,7 +243,7 @@ class AgentRunCliTests(unittest.TestCase):
                 "agent-runs",
                 "sequential-approve",
                 "--home",
-                "/tmp/home",
+                str(home),
                 "PRIVATE_PACKET_OR_TOKEN",
             ]
         )
@@ -269,8 +288,9 @@ class AgentRunCliTests(unittest.TestCase):
                 self.assertNotIn(PRIVATE_GOAL, stderr)
 
     def test_invoke_forwards_only_the_closed_request_and_exact_local_origin(self) -> None:
-        app_home = Path("/tmp/agent-run-cli-home")
-        source_root = Path("/tmp/agent-run-cli-plugins")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app_home = root / "instance"
+        source_root = root / "plugins"
         response = SimpleNamespace(text_outputs=("first output", "second output"))
         result = invocation_result(
             app_home=app_home,
@@ -298,6 +318,8 @@ class AgentRunCliTests(unittest.TestCase):
         self.assertIn("second output", stdout)
         invoke.assert_called_once_with(
             home=app_home,
+            storage_provider=ANY,
+            native_stats_repository=None,
             caller_plugin_id=CALLER_PLUGIN_ID,
             request_payload={
                 "schema_version": 1,
@@ -313,6 +335,7 @@ class AgentRunCliTests(unittest.TestCase):
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             plugin_source_roots=(source_root,),
         )
+        self.assertFalse(app_home.exists())
 
     def test_non_success_invoke_is_nonzero_and_never_prints_provider_output(self) -> None:
         cases = (
@@ -402,36 +425,34 @@ class AgentRunCliTests(unittest.TestCase):
     def test_command_failures_are_fixed_and_do_not_echo_exception_details(self) -> None:
         app_home = Path("/tmp/agent-run-cli-home")
         source_root = Path("/tmp/agent-run-cli-plugins")
+        failure = RuntimeError("PRIVATE_EXCEPTION_DETAIL")
         cases = (
             (
-                "branespace.app.cli.commands.agentic.agents.invoke_agent_run",
+                patch(
+                    "branespace.app.cli.commands.agentic.agents.invoke_agent_run",
+                    side_effect=failure,
+                ),
                 self.invoke_args(app_home, source_root),
                 "Agent run invocation failed.\n",
             ),
             (
-                "branespace.app.cli.main.inspect_agent_run_by_profile",
+                bound_run_inspector(side_effect=failure),
                 ["agent-runs", "inspect", "job-1", "--home", str(app_home)],
                 "Agent run inspection failed.\n",
             ),
             (
-                "branespace.app.cli.main.grant_agent_run_authority",
+                patch("branespace.app.cli.main.grant_agent_run_authority", side_effect=failure),
                 self.agent_authority_args("grant", app_home, source_root),
                 "Agent run authority grant failed.\n",
             ),
             (
-                "branespace.app.cli.main.revoke_agent_run_authority",
+                patch("branespace.app.cli.main.revoke_agent_run_authority", side_effect=failure),
                 self.agent_authority_args("revoke", app_home, source_root),
                 "Agent run authority revoke failed.\n",
             ),
         )
-        for target, argv, expected_stderr in cases:
-            with (
-                self.subTest(target=target),
-                patch(
-                    target,
-                    side_effect=RuntimeError("PRIVATE_EXCEPTION_DETAIL"),
-                ),
-            ):
+        for operation, argv, expected_stderr in cases:
+            with self.subTest(command=argv[:2]), operation:
                 code, stdout, stderr = self.run_cli(argv)
 
                 self.assertEqual(code, 1)
@@ -610,10 +631,7 @@ class AgentRunCliTests(unittest.TestCase):
             sequential_inspection=sequential,
             reason_code=None,
         )
-        with patch(
-            "branespace.app.cli.main.inspect_agent_run_by_profile",
-            return_value=dispatched,
-        ) as inspect:
+        with bound_run_inspector(return_value=dispatched) as inspect:
             code, stdout, stderr = self.run_cli(
                 [
                     "agent-runs",
@@ -662,7 +680,7 @@ class AgentRunCliTests(unittest.TestCase):
                     after_sequence=after_sequence,
                     page_limit=page_limit,
                 ),
-                patch("branespace.app.cli.main.inspect_agent_run_by_profile") as inspect,
+                bound_run_inspector() as inspect,
             ):
                 code, stdout, stderr = self.run_cli(
                     [
@@ -711,16 +729,14 @@ class AgentRunCliTests(unittest.TestCase):
             sequential_inspection=None,
             reason_code=None,
         )
-        with patch(
-            "branespace.app.cli.main.inspect_agent_run_by_profile",
-            return_value=dispatched,
-        ):
+        with bound_run_inspector(return_value=dispatched) as inspect:
             code, stdout, stderr = self.run_cli(
                 ["agent-runs", "inspect", "job-1", "--home", "/tmp/home"]
             )
 
         self.assertEqual(code, 1)
         self.assertEqual(stderr, "")
+        inspect.assert_called_once()
         self.assertIn("Agent run inspection: invalid", stdout)
         self.assertIn("reason: agent_lifecycle_invalid", stdout)
         self.assertIn("job_id: invalid", stdout)
