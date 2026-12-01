@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.runtime_harness import runtime_setup
 
 _PRESET = "preset_" + "1" * 32
-_EMBEDDING_PRESET = "preset_" + "2" * 32
+_EMBEDDING_PRESET = "embed_preset_" + "2" * 32
 _CONNECTION = "conn_" + "3" * 32
+_MEMORY_REVISION = "ff0e9fa8-83c3-4ee2-8999-0c3b43119c35"
+_SEQUENTIAL_PRESET = "preset_bc63c9a571695554b7ee94ac7015d8dc"
 
 
 class InstalledWebShellRuntimeSetupTests(unittest.TestCase):
@@ -83,6 +87,39 @@ class InstalledWebShellRuntimeSetupTests(unittest.TestCase):
         with self.assertRaisesRegex(WebShellAcceptanceError, "result was invalid"):
             runtime_setup._parse_onboarding_apply(_onboarding_output() + b"extra: value\n")
 
+    def test_fresh_profile_requires_exact_lifecycle_and_current_typed_receipts(self) -> None:
+        valid = _onboarding_output()
+        for before, after in (
+            (b"restart_required: yes", b"restart_required: no"),
+            (b'  - "runtime:ai.branespace.scheduler.local:loaded"\n', b""),
+            (
+                b"ai.branespace.core.conversations:activated",
+                b"ai.branespace.core.conversations:loaded",
+            ),
+            (
+                b"ai.branespace.relevance.local_vector:loaded",
+                b"ai.branespace.relevance.unselected:loaded",
+            ),
+            (
+                b'  - "source:ai.branespace.core.relevance"',
+                b"  - source:ai.branespace.core.relevance",
+            ),
+            (b'embedding_preset_id: "embed_preset_', b'embedding_preset_id: "preset_'),
+            (
+                f"inference_preset:{_PRESET}".encode(),
+                f"inference_preset:{_SEQUENTIAL_PRESET}".encode(),
+            ),
+            (f"memory_settings:{_MEMORY_REVISION}".encode(), b"memory_settings:none"),
+            (
+                f"sequential_preset:{_SEQUENTIAL_PRESET}".encode(),
+                f"sequential_preset:{_PRESET}".encode(),
+            ),
+        ):
+            with self.subTest(before=before):
+                self.assertIn(before, valid)
+                with self.assertRaisesRegex(WebShellAcceptanceError, "result was invalid"):
+                    runtime_setup._parse_onboarding_apply(valid.replace(before, after))
+
     def test_cli_failure_does_not_disclose_private_output_or_paths(self) -> None:
         private = "/private/workspace/credential-must-not-escape"
 
@@ -139,27 +176,50 @@ def _lock() -> dict[str, object]:
 
 
 def _onboarding_output() -> bytes:
+    sources = (
+        "core.context_assembly",
+        "core.artifacts",
+        "core.models",
+        "core.agent_runtime",
+        "core.memory",
+        "core.computer_resources",
+        "core.tools",
+        "core.spatial_semantics",
+        "core.domain_records",
+        "core.relevance",
+    )
     runtime_plugins = (
-        runtime_setup._AGENT_PLUGIN_ID,
-        runtime_setup._SPATIAL_PLUGIN_ID,
-        runtime_setup._OLLAMA_PLUGIN_ID,
+        "ai.branespace.context.compaction",
+        "ai.branespace.core.conversations",
+        "ai.branespace.core.agentic_engine",
+        "ai.branespace.memory.local_vector",
+        "ai.branespace.scheduler.local",
+        resolve_local_computer_platform().plugin_id,
+        "ai.branespace.relevance.local_vector",
+        "ai.branespace.provider.ollama",
     )
     steps = (
-        *(f"source:{item}" for item in runtime_setup._SOURCE_FOUNDATIONS),
+        *(f"source:ai.branespace.{item}" for item in sources),
         *(f"plugin:{item}:enabled" for item in runtime_plugins),
         *(f"plugin:{item}:activated" for item in runtime_plugins),
-        *(f"runtime:{item}:loaded" for item in sorted(runtime_plugins)),
+        *(
+            f"runtime:{item}:loaded"
+            for item in sorted(runtime_plugins)
+            if item != "ai.branespace.core.conversations"
+        ),
         f"connection:{_CONNECTION}",
         f"inference_preset:{_PRESET}",
         f"embedding_preset:{_EMBEDDING_PRESET}",
+        f"memory_settings:{_MEMORY_REVISION}",
+        f"sequential_preset:{_SEQUENTIAL_PRESET}",
     )
     lines = (
         "state: configured",
-        "restart_required: no",
-        f"inference_preset_id: {_PRESET}",
-        f"embedding_preset_id: {_EMBEDDING_PRESET}",
+        "restart_required: yes",
+        f"inference_preset_id: {json.dumps(_PRESET)}",
+        f"embedding_preset_id: {json.dumps(_EMBEDDING_PRESET)}",
         "completed_steps:",
-        *(f"  - {step}" for step in steps),
+        *(f"  - {json.dumps(step)}" for step in steps),
     )
     return ("\n".join(lines) + "\n").encode()
 

@@ -248,14 +248,16 @@ def qualified_server_smoke_environment(
     dependency_wheelhouse: Path,
     artifact_directory: Path,
     python: Path,
+    include_web_shell_starter: bool = False,
 ) -> Iterator[Path]:
-    """Install, yield, and finally requalify one retained smoke environment."""
+    """Requalify the installed server and any selected Web Shell starter wheels on exit."""
 
     plan = _prepare_server_smoke_environment(
         runtime_pin=runtime_pin,
         dependency_wheelhouse=dependency_wheelhouse,
         artifact_directory=artifact_directory,
         python=python,
+        include_web_shell_starter=include_web_shell_starter,
     )
     installed = _install(
         plan.environment,
@@ -347,6 +349,7 @@ def _prepare_server_smoke_environment(
     dependency_wheelhouse: Path,
     artifact_directory: Path,
     python: Path,
+    include_web_shell_starter: bool = False,
 ) -> _QualifiedEnvironmentPlan:
 
     require_isolated_release_interpreter(context="server smoke environment installation")
@@ -371,6 +374,12 @@ def _prepare_server_smoke_environment(
         environment.prefix,
     )
     selected = _server_wheels(wheelhouse, server_lock_bytes=server_lock_bytes)
+    # Local Vector Relevance requires NumPy and USearch. On the qualified macOS
+    # host USearch also needs NumKong and tqdm, all in this same verified dev lock.
+    starter_dependencies = (
+        ("numkong", "numpy", "tqdm", "usearch") if include_web_shell_starter else ()
+    )
+    selected.update({name: wheelhouse[name] for name in starter_dependencies})
     installed_wheels = _dependency_install_wheels(selected)
     installed_wheels["branespace"] = LockedWheel(
         filename=artifacts.wheel.name,
@@ -381,6 +390,7 @@ def _prepare_server_smoke_environment(
     )
     expected = {
         **SERVER_LOCKED_VERSIONS,
+        **{name: DEV_LOCKED_VERSIONS[name] for name in starter_dependencies},
         "pip": QUALIFIED_PIP_VERSION,
         "branespace": CORE_VERSION,
     }

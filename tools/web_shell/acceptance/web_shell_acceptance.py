@@ -253,6 +253,7 @@ def _installed_core_context(context: AcceptanceContext) -> Iterator[AcceptanceCo
                 dependency_wheelhouse=context.spec.dependency_wheelhouse,
                 artifact_directory=context.spec.core_artifact_directory,
                 python=expected_python,
+                include_web_shell_starter=True,
             ) as installed_python:
                 if installed_python != expected_python:
                     raise WebShellAcceptanceError("fresh installed Core returned a foreign Python")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Mapping
@@ -9,11 +10,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from branespace.app.services.agents.sequential_presets.managed_standard_identity import (
+    standard_sequential_preset_id,
+)
 from branespace.app.services.extensions.registry_sources import (
     DEVELOPMENT_MODE_ENVIRONMENT_VARIABLE,
     DEVELOPMENT_REGISTRY_URL_ENVIRONMENT_VARIABLE,
     PluginRegistryRecommendationConfigurationError,
     plugin_registry_source_recommendation_from_environment,
+)
+from branespace.app.services.onboarding.provider_catalog import (
+    RUNTIME_READINESS,
+    SOURCE_READINESS,
+    onboarding_foundations,
 )
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
@@ -27,14 +36,10 @@ _AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
 _OLLAMA_PROVIDER_ID = "ai.branespace.provider.ollama.local"
 _OLLAMA_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.ollama.embedding"
 _OLLAMA_PLUGIN_ID = "ai.branespace.provider.ollama"
-_SPATIAL_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
-_SOURCE_FOUNDATIONS = (
-    "ai.branespace.core.models",
-    "ai.branespace.core.agent_runtime",
-    "ai.branespace.core.spatial_semantics",
-)
 _PRESET_ID = re.compile(r"preset_[0-9a-f]{32}")
-_CONNECTION_ID = re.compile(r"conn_[0-9a-f]{32}")
+_EMBEDDING_PRESET_ID = re.compile(r"embed_preset_[0-9a-f]{32}")
+_CONNECTION_STEP = re.compile(r"connection:conn_[0-9a-f]{32}")
+_MEMORY_STEP = re.compile(r"memory_settings:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 
 
 def closed_environment(
@@ -271,46 +276,63 @@ def _parse_onboarding_apply(value: bytes) -> tuple[str, str]:
     if not text.endswith("\n") or "\r" in text:
         raise WebShellAcceptanceError("installed Web Shell setup output was invalid")
     lines = text.splitlines()
-    if len(lines) != 20:
-        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
-    if lines[:2] != ["state: configured", "restart_required: no"]:
-        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
-    preset_id = _result_identity(lines[2], label="inference_preset_id", pattern=_PRESET_ID)
-    embedding_preset_id = _result_identity(
-        lines[3],
-        label="embedding_preset_id",
-        pattern=_PRESET_ID,
-    )
-    if preset_id == embedding_preset_id or lines[4] != "completed_steps:":
-        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
-    steps = tuple(line[4:] for line in lines[5:] if line.startswith("  - "))
-    if len(steps) != 15:
-        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
-    runtime_plugins = (_AGENT_PLUGIN_ID, _SPATIAL_PLUGIN_ID, _OLLAMA_PLUGIN_ID)
-    expected = (
-        *(f"source:{plugin_id}" for plugin_id in _SOURCE_FOUNDATIONS),
-        *(f"plugin:{plugin_id}:enabled" for plugin_id in runtime_plugins),
-        *(f"plugin:{plugin_id}:activated" for plugin_id in runtime_plugins),
-        *(f"runtime:{plugin_id}:loaded" for plugin_id in sorted(runtime_plugins)),
-    )
-    if steps[:12] != expected:
-        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
-    connection = steps[12].removeprefix("connection:")
     if (
-        _CONNECTION_ID.fullmatch(connection) is None
-        or steps[13] != f"inference_preset:{preset_id}"
-        or steps[14] != f"embedding_preset:{embedding_preset_id}"
+        len(lines) < 10
+        or lines[:2] != ["state: configured", "restart_required: yes"]
+        or lines[4] != "completed_steps:"
+    ):
+        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
+    preset_id = _quoted_value(lines[2], prefix="inference_preset_id: ")
+    embedding_preset_id = _quoted_value(lines[3], prefix="embedding_preset_id: ")
+    if not _PRESET_ID.fullmatch(preset_id) or not _EMBEDDING_PRESET_ID.fullmatch(
+        embedding_preset_id
+    ):
+        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
+
+    foundations = onboarding_foundations()
+    sources = [
+        item.plugin_id for item in foundations if item.readiness_requirement == SOURCE_READINESS
+    ]
+    active = [
+        item.plugin_id for item in foundations if item.readiness_requirement != SOURCE_READINESS
+    ]
+    runtime = [
+        item.plugin_id for item in foundations if item.readiness_requirement == RUNTIME_READINESS
+    ]
+    active.append(_OLLAMA_PLUGIN_ID)
+    runtime.append(_OLLAMA_PLUGIN_ID)
+    expected_lifecycle = (
+        *(f"source:{plugin_id}" for plugin_id in sources),
+        *(f"plugin:{plugin_id}:enabled" for plugin_id in active),
+        *(f"plugin:{plugin_id}:activated" for plugin_id in active),
+        *(f"runtime:{plugin_id}:loaded" for plugin_id in sorted(runtime)),
+    )
+    steps = tuple(_quoted_value(line, prefix="  - ") for line in lines[5:])
+    if steps[:-5] != expected_lifecycle:
+        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
+    connection, inference, embedding, memory, sequential = steps[-5:]
+    if (
+        not _CONNECTION_STEP.fullmatch(connection)
+        or inference != f"inference_preset:{preset_id}"
+        or embedding != f"embedding_preset:{embedding_preset_id}"
+        or not _MEMORY_STEP.fullmatch(memory)
+        or sequential != f"sequential_preset:{standard_sequential_preset_id(preset_id)}"
     ):
         raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
     return preset_id, embedding_preset_id
 
 
-def _result_identity(line: str, *, label: str, pattern: re.Pattern[str]) -> str:
-    prefix = f"{label}: "
-    value = line.removeprefix(prefix)
-    if value == line or pattern.fullmatch(value) is None:
-        raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
-    return value
+def _quoted_value(line: str, *, prefix: str) -> str:
+    if line.startswith(prefix):
+        raw = line[len(prefix) :]
+        try:
+            value = json.loads(raw)
+        except ValueError, RecursionError:
+            pass
+        else:
+            if type(value) is str and json.dumps(value) == raw:
+                return value
+    raise WebShellAcceptanceError("installed Web Shell onboarding result was invalid")
 
 
 __all__ = (

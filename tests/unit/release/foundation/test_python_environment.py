@@ -640,6 +640,59 @@ class DependencyInstallerTests(unittest.TestCase):
             raise RuntimeError("primary smoke failure")
         self.assertIn("final drift", "\n".join(caught.exception.__notes__))
 
+    def test_web_shell_starter_uses_only_its_four_locked_wheels_above_server(self) -> None:
+        lock = dependency_installer.DEV_LOCK.read_bytes()
+        coordinates = dependency_installer._dependency_coordinates(lock)
+        wheels = {
+            name: LockedWheel(filename, version, digest, b"", origin)
+            for name, (version, filename, digest, origin) in coordinates.items()
+        }
+        wheels["pip"] = _locked_wheel("pip", dependency_installer.QUALIFIED_PIP_VERSION, b"pip")
+        wheelhouse = mock.MagicMock(root=self.root / "wheelhouse")
+        wheelhouse.__getitem__.side_effect = wheels.__getitem__
+        artifacts = mock.Mock(
+            root=self.root / "artifacts",
+            wheel=self.root / "artifacts" / "core.whl",
+            wheel_bytes=b"core",
+        )
+        starter = {"numpy", "usearch", "numkong", "tqdm"}
+        server = {*dependency_installer.SERVER_LOCKED_VERSIONS, "pip"}
+        with (
+            mock.patch.object(dependency_installer, "require_isolated_release_interpreter"),
+            mock.patch.object(dependency_installer, "validate_release_inputs"),
+            mock.patch.object(
+                dependency_installer, "inspect_locked_wheelhouse", return_value=wheelhouse
+            ) as inspected,
+            mock.patch.object(
+                dependency_installer, "inspect_core_artifacts", return_value=artifacts
+            ),
+            mock.patch.object(
+                dependency_installer,
+                "inspect_fresh_environment",
+                return_value=_fresh_environment(self.root / "venv"),
+            ),
+        ):
+            for kwargs, expected in (
+                ({}, server),
+                ({"include_web_shell_starter": True}, server | starter),
+            ):
+                with self.subTest(kwargs=kwargs):
+                    plan = dependency_installer._prepare_server_smoke_environment(
+                        runtime_pin="a" * 40,
+                        dependency_wheelhouse=wheelhouse.root,
+                        artifact_directory=artifacts.root,
+                        python=self.root / "venv/bin/python",
+                        **kwargs,
+                    )
+                    inspected.assert_called_with(wheelhouse.root, lock, include_bundled_pip=True)
+                    self.assertEqual(set(plan.dependency_wheels), expected)
+                    self.assertEqual(set(plan.expected_packages), expected | {"branespace"})
+                    self.assertEqual(set(plan.installed_wheels), expected | {"branespace"})
+                    for name in expected & starter:
+                        self.assertEqual(plan.expected_packages[name], coordinates[name][0])
+                        self.assertEqual(plan.installed_wheels[name].sha256, coordinates[name][2])
+                        self.assertIs(plan.dependency_wheels[name], wheels[name])
+
     def test_external_test_plan_installs_full_dev_lock_and_exact_core(self) -> None:
         runtime_pin = "a" * 40
         lock_bytes = b"exact development lock\n"
