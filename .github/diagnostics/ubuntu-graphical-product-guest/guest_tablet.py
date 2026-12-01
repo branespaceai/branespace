@@ -15,7 +15,7 @@ def available():
 
 def send(title, label, action, point):
     global port
-    if not available() or (title,label) not in LABELS or action not in {"move","down","up","cancel","tab","activate"}:
+    if not available() or (title,label) not in LABELS or action not in {"move","down","up","cancel","tab","activate","nextwindow"}:
         raise ValueError("Unselected native desktop control")
     if port is None:
         port = open(PORT, "r+b", buffering=0)

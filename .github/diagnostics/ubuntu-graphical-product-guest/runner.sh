@@ -40,10 +40,9 @@ cp "$stage/cd/casper/initrd" "$stage/initrd"
 # The mounted original supplies the live session's own package database; APT on this
 # ephemeral native host authenticates every Ubuntu dependency before the offline boot.
 mkdir -m 700 "$stage/status"
-while IFS= read -r -d '' layer; do
-    statusfile="$stage/status/$(basename "$layer").status"
-    unsquashfs -cat "$layer" var/lib/dpkg/status >"$statusfile" 2>/dev/null || true
-done < <(find "$stage/cd/casper" -maxdepth 1 -name '*.squashfs' -print0)
+# The previously opened instance of this exact ISO selected this GNOME layer.
+layer=minimal.standard.live.squashfs
+unsquashfs -processors 1 -cat "$stage/cd/casper/$layer" var/lib/dpkg/status >"$stage/status/$layer.status"
 python -I -S -B "$input/select_desktop_status.py" "$stage/status" "$stage/live.status"
 sudo umount "$stage/cd"
 printf '%s  %s\n' "$feedhash" "$feed" | sha256sum -c -

@@ -36,7 +36,13 @@ def control(method,suffix,data=None,timeout=5):
 def expose_desktop():
     import guest_tablet
     if guest_tablet.available():
-        control('POST','/window/minimize',{},timeout=7)
+        handles=control('GET','/window/handles')
+        # Firefox may have opened a second top-level window for the paired Shell.
+        # Minimize each window owned by this one test WebDriver session.
+        for handle in handles:
+            control('POST','/window',{'handle':handle},timeout=7)
+            control('POST','/window/minimize',{},timeout=7)
+        print('NATIVE_DESKTOP_BROWSER_CONTEXTS_MINIMIZED',len(handles),flush=True)
 def evaluate(script,*args):
     return control('POST','/execute/sync',{'script':script,'args':list(args)})
 def open_process(argv):

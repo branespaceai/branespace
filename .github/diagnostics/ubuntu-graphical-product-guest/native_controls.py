@@ -20,6 +20,8 @@ _geometry=InstalledGeometry()
 gestures=0
 gesture_labels=[]
 _tablet_observed=set()
+_focus_attempts={}
+_physical_states=set()
 
 def run(*argv, timeout=7):
     return subprocess.run(argv, check=True, text=True, capture_output=True, timeout=timeout).stdout
@@ -184,7 +186,9 @@ def submit_normal_control(wid,title,label,point):
 def submit_tablet_control(wid,title,label,point):
     if not guest_tablet.available() or (title,label) not in guest_tablet.LABELS:return False
     state=_geometry.button_state(title,label,point)
-    if not state or not state[0] or not state[2] or state[3] is None:return False
+    if not state or not state[0]:return False
+    if (title,label)!=('Branespace','Set up Branespace') and submit_focused_key(wid,title,label,point):return True
+    if not state[2] or state[3] is None:return False
     requested=point
     observation=None
     for _ in range(3):
@@ -202,20 +206,6 @@ def submit_tablet_control(wid,title,label,point):
               'object-under-pointer',observation[2],'window-focused',observation[3],flush=True)
     state=_geometry.button_state(title,label,point)
     if not state or not state[0] or not state[2]:return False
-    if (title,label)==('Branespace','Open Branespace') and observation[3]:
-        for _ in range(12):
-            state=_geometry.button_state(title,label,point)
-            physical=_geometry.pointer_state(title,label,point)
-            if not state or not state[0] or not physical or not physical[3]:break
-            if state[1]:
-                final=_geometry.button_state(title,label,point)
-                if not final or not (final[0] and final[1]):break
-                mark_gesture(title,label)
-                guest_tablet.send(title,label,'activate',requested)
-                print('VIRTUAL_USB_TK_FOCUSED_SPACE',repr(label),flush=True)
-                return True
-            guest_tablet.send(title,label,'tab',requested)
-            time.sleep(.1)
     guest_tablet.send(title,label,"down",requested)
     armed=False
     try:
@@ -229,6 +219,39 @@ def submit_tablet_control(wid,title,label,point):
         guest_tablet.send(title,label,"up" if armed else "cancel",requested)
     if armed:print('VIRTUAL_USB_TK_PRESSED_RELEASE',repr(label),flush=True)
     return armed
+
+def submit_focused_key(wid,title,label,point):
+    pair=(title,label)
+    def foreground():
+        physical=_geometry.pointer_state(title,label,point)
+        try:active=int(run('/usr/bin/xdotool','getactivewindow',timeout=.8).strip())==wid
+        except (ValueError,subprocess.CalledProcessError,subprocess.TimeoutExpired):active=False
+        observed=(label,bool(physical),bool(physical and physical[3]),active)
+        if observed not in _physical_states:
+            _physical_states.add(observed)
+            print('NATIVE_VERIFIED_WINDOW',repr(label),'geometry',observed[1],'tk-focus',observed[2],'wm-focus',active,flush=True)
+        return bool(physical and physical[3] and active)
+    guest_tablet.send(title,label,'move',point)
+    if not foreground():
+        try_focus(wid)
+    if not foreground() and _focus_attempts.get(pair,0)<5:
+        _focus_attempts[pair]=_focus_attempts.get(pair,0)+1
+        guest_tablet.send(title,label,'nextwindow',point)
+        time.sleep(.25)
+    if not foreground():return False
+    for _ in range(14):
+        state=_geometry.button_state(title,label,point)
+        if not state or not state[0] or not foreground():return False
+        if state[1]:
+            final=_geometry.button_state(title,label,point)
+            if not final or not final[0] or not final[1] or not foreground():return False
+            mark_gesture(title,label)
+            guest_tablet.send(title,label,'activate',point)
+            print('VIRTUAL_USB_TK_FOCUSED_SPACE',repr(label),flush=True)
+            return True
+        guest_tablet.send(title,label,'tab',point)
+        time.sleep(.10)
+    return False
 
 def mark_gesture(title,label):
     global gestures

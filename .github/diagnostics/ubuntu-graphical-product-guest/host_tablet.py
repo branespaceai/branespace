@@ -55,6 +55,11 @@ class Monitor:
         for down in (True,False):
             self.call("input-send-event",{"events":[{"type":"key","data":{"down":down,"key":{"type":"qcode","data":name}}}]})
             time.sleep(.06)
+    def next_window(self):
+        # GNOME's normal Alt+Escape shortcut cycles desktop windows directly.
+        for name,down in (("alt",True),("esc",True),("esc",False),("alt",False)):
+            self.call("input-send-event",{"events":[{"type":"key","data":{"down":down,"key":{"type":"qcode","data":name}}}]})
+            time.sleep(.055)
 
 def main(stage):
     if (stage.resolve(strict=True)!=stage or not stage.is_dir() or
@@ -70,14 +75,16 @@ def main(stage):
         row=json.loads(line)
         if type(row) is not list or len(row)!=7:raise ValueError("Malformed tablet input")
         title,label,action,x,y,width,height=row; key=(title,label)
-        if key not in LABELS or action not in {"move","down","up","cancel","tab","activate"} or any(type(v)!=int for v in (x,y,width,height)) or not(320<=width<=8192 and 240<=height<=8192 and 0<=x<width and 0<=y<height):
+        if key not in LABELS or action not in {"move","down","up","cancel","tab","activate","nextwindow"} or any(type(v)!=int for v in (x,y,width,height)) or not(320<=width<=8192 and 240<=height<=8192 and 0<=x<width and 0<=y<height):
             raise ValueError("Unreviewed desktop gesture")
         command=(key,x,y,width,height)
         if action=="move" and held is None:
             ctl.move(x,y,width,height);selected=command
         elif action=="down" and selected==command and held is None:
             ctl.button(True);held=command
-        elif action in {"tab","activate"} and selected==command and held is None and key==("Branespace","Open Branespace"):
+        elif action=="nextwindow" and selected==command and held is None and key!=("Branespace","Set up Branespace"):
+            ctl.next_window()
+        elif action in {"tab","activate"} and selected==command and held is None and key!=("Branespace","Set up Branespace"):
             ctl.key("tab" if action=="tab" else "spc")
             if action=="activate":print("GUEST_USB_KEYBOARD confirmed-focused-space",title,label,flush=True)
         elif action in {"up","cancel"} and held==command:

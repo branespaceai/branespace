@@ -4,7 +4,7 @@ on:
     branches:
       - codex/rd-ubuntu-resolute-package-20261201
     paths:
-      - .github/diagnostics/ubuntu-graphical-product-guest/selected-feed.json
+      - .github/diagnostics/ubuntu-graphical-product-guest/**
 permissions:
   contents: read
   actions: read
