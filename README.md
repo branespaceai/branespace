@@ -33,7 +33,7 @@ On Apple silicon, download the disk image and open it in Finder. For other insta
 | Platform | Package manager | Install |
 | --- | --- | --- |
 | macOS | Homebrew 7.0.10 or later | `brew install --cask branespaceai/tap/branespace` |
-| Windows | Chocolatey | Download the signed package into an empty folder. From administrator PowerShell in that folder, run `choco install branespace --source .`. [Windows downloads](https://branespace.ai/get-started) |
+| Windows 11 x64 (23H2 or later) | Chocolatey | Download the signed package into an empty folder. From administrator PowerShell in that folder, run `choco install branespace --source .`. [Windows downloads](https://branespace.ai/get-started?platform=windows) |
 | Ubuntu | APT | `sudo apt install branespace` |
 | Red Hat Enterprise Linux or CentOS Stream | DNF | `sudo dnf install branespace` |
 
