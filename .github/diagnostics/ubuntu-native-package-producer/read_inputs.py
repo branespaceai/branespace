@@ -5,10 +5,10 @@ import json
 from pathlib import Path
 import tarfile
 
-SHA="c0e4f9ab83b133ed58adb5a6e4bd83271050d639fe1d86eb0d8cb2bbb1550bf1"
-SIZE=202752000
-MANIFEST="07c1011259fbac990b3bdc4ea3d8751ca9b3bea88fc446eac4b8e88a62ad7d89"
-CORE="f430cc1386c125ae5238e155a05450961831a7ba"
+SHA="02180bc8ff67ba6d224fdd1fbb7fb069ead0915a5c6c48b7502af2435859ab28"
+SIZE=202772480
+MANIFEST="68b36fef792dd64ff435db7ff170cdbd1ebb460086e1c43f249e344a3d6651f4"
+CORE="c01a38159945e2943d4bf03ecf51f9f3b785c6af"
 PLUGINS="acfb2b91762cb536f21ee5b95687e2b001a0cb2a"
 ALLOWED=set("branespace-0.1.0-py3-none-any.whl compatibility-lock.json guest_ubuntu_prepare.py guest_ubuntu_repository.py integration-contract.md native-payload.tar.gz research_keypair.py run_native_ubuntu.py seal_ubuntu_feed.py shell-compatibility.json shell.tar.gz ubuntu-package-selected.json".split())
 def run(source,destination=None):
