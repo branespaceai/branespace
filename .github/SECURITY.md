@@ -13,12 +13,13 @@ response time.
 
 ## Reporting a vulnerability
 
-Please report suspected vulnerabilities privately. Use GitHub's **Report a
-vulnerability** feature when it is enabled for this repository. Private
-vulnerability reporting must be enabled before the repository is made public;
-until then, contact the repository owner through the established private
-project channel. Do not disclose a suspected vulnerability in a public issue
-or discussion.
+Please report suspected vulnerabilities privately. On the repository’s
+**Security → Advisories** page, select **Report a vulnerability**. If the
+button is unavailable, contact the owner through your established private
+project channel. Keep the report and its details private.
+
+Maintainers enable and verify the reporting form when the repository becomes
+public. [GitHub’s private reporting instructions](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
 
 Include a minimal reproduction, the exact Core and plugin revisions involved,
 the likely impact, and whether a model request, computer command, or other
