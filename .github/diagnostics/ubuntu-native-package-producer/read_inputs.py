@@ -5,11 +5,11 @@ import json
 from pathlib import Path
 import tarfile
 
-SHA="49c95f728e910b74fddc22224fc74109d28386b70aed27cde68232c2c87e3461"
-SIZE=202762240
-MANIFEST="a85097dc293ae8d773a082ad9c9b78e648cf8d410202ad63f533ce9ab12f6f03"
-CORE="c37ade4223ad5e30bd1bbbf1345feabdb13693c8"
-PLUGINS="373e1df55f23d9d34179f73c5576c310e3348b6a"
+SHA="c0e4f9ab83b133ed58adb5a6e4bd83271050d639fe1d86eb0d8cb2bbb1550bf1"
+SIZE=202752000
+MANIFEST="07c1011259fbac990b3bdc4ea3d8751ca9b3bea88fc446eac4b8e88a62ad7d89"
+CORE="f430cc1386c125ae5238e155a05450961831a7ba"
+PLUGINS="acfb2b91762cb536f21ee5b95687e2b001a0cb2a"
 ALLOWED=set("branespace-0.1.0-py3-none-any.whl compatibility-lock.json guest_ubuntu_prepare.py guest_ubuntu_repository.py integration-contract.md native-payload.tar.gz research_keypair.py run_native_ubuntu.py seal_ubuntu_feed.py shell-compatibility.json shell.tar.gz ubuntu-package-selected.json".split())
 def run(source,destination=None):
     if source.stat().st_size != SIZE or hashlib.file_digest(source.open("rb"),"sha256").hexdigest()!=SHA: raise ValueError("Wrong producer input")

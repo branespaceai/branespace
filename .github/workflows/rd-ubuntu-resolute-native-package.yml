@@ -2,7 +2,7 @@ name: Build and verify the Ubuntu 26.04 native application in a signed guest
 on:
   push:
     branches:
-      - codex/rd-ubuntu-resolute-native-build-20261201
+      - codex/rd-ubuntu-f430-native-producer
     paths:
       - .github/workflows/rd-ubuntu-resolute-native-package.yml
       - .github/diagnostics/ubuntu-native-package-producer/**
@@ -24,9 +24,9 @@ jobs:
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/rd-ubuntu-resolute-producer.tar"
-          gh api "/repos/branespaceai/branespace/releases/assets/814925521" --header 'Accept: application/octet-stream' > "$archive"
-          test "$(stat -c %s "$archive")" = 202762240
-          printf '%s  %s\n' 49c95f728e910b74fddc22224fc74109d28386b70aed27cde68232c2c87e3461 "$archive" | sha256sum --strict -c -
+          gh api "/repos/branespaceai/branespace/releases/assets/815440450" --header 'Accept: application/octet-stream' > "$archive"
+          test "$(stat -c %s "$archive")" = 202752000
+          printf '%s  %s\n' c0e4f9ab83b133ed58adb5a6e4bd83271050d639fe1d86eb0d8cb2bbb1550bf1 "$archive" | sha256sum --strict -c -
       - id: retain
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -56,7 +56,7 @@ jobs:
       - name: Read the selected product source without persisting GitHub credentials
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: c37ade4223ad5e30bd1bbbf1345feabdb13693c8
+          ref: f430cc1386c125ae5238e155a05450961831a7ba
           path: product
           fetch-depth: 1
           persist-credentials: false

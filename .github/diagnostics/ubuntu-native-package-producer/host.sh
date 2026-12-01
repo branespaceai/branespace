@@ -6,7 +6,7 @@ product=$(realpath "$2")
 input=$(realpath "$3")
 output=$(realpath -m "$4")
 tools="$fixture/.github/diagnostics/ubuntu-native-package-producer"
-core=c37ade4223ad5e30bd1bbbf1345feabdb13693c8
+core=f430cc1386c125ae5238e155a05450961831a7ba
 test "$(uname -m)" = x86_64 && test -c /dev/kvm
 test "$(git -C "$product" rev-parse HEAD)" = "$core"
 test -z "$(git -C "$product" status --porcelain --ignored)"
