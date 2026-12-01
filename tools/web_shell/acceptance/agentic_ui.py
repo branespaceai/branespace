@@ -72,6 +72,20 @@ if (!card.contains(output)) return false;
 if (!output.checkVisibility(visibility)) return null;
 return [...identity, output.textContent, output.innerText];
 """.strip().replace("\n", " ")
+_PENDING_COMPUTER_REVIEW = """
+const panels = document.querySelectorAll(arguments[0]);
+return Array.from(panels).filter(panel => {
+    const buttons = ['approve', 'deny'].map(name =>
+        panel.querySelector('button.agentic-operation-approval__' + name));
+    return panel.getClientRects().length > 0 && buttons.every(button =>
+        button && !button.hidden && !button.disabled && button.getClientRects().length > 0);
+}).map(panel => panel.dataset.approvalId);
+""".strip().replace("\n", " ")
+_REVIEW_PANEL = f"{_ACTIVE} section.agentic-operation-approval[role='region'][data-approval-id]"
+_RUNNING_TURN = (
+    f"{_ACTIVE} .agentic-session-message--assistant[data-turn-id]"
+    ":has(.agentic-session-turn-state[data-state='running'])"
+)
 _CORE_STATUS_LABEL = f'{_ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'
 _ACTIVITY_SUMMARY = f"{_ACTIVE} details.agentic-live-activity:not([open]) > summary"
 _INSERT_DRAFT_TEXT = """
@@ -585,6 +599,30 @@ class AgenticUi:
 
     def stop_active_turn(self) -> None:
         self.driver.click(self._control(f"{_ACTIVE} button.agentic-stop-action[aria-label='Stop']"))
+
+    def reload_running_turn_at_computer_review(self, session_id: str) -> None:
+        def observed() -> bool:
+            found = self.driver.execute_script(_PENDING_COMPUTER_REVIEW, arguments=(_REVIEW_PANEL,))
+            if (
+                not isinstance(found, list)
+                or len(found) > 1
+                or (found and not _canonical_session_id(found[0]))
+            ):
+                raise WebShellAcceptanceError("Agentic pending computer review was invalid")
+            return bool(found)
+
+        self._wait(
+            observed, label="Agentic pending computer review", timeout_seconds=TURN_WAIT_SECONDS
+        )
+        current = self.driver.element_attribute(self._control(_RUNNING_TURN), "data-turn-id")
+        if not _canonical_session_id(current):
+            raise WebShellAcceptanceError("Agentic pending review turn identity was invalid")
+        # A fresh document may stop its durable turn. It does not acquire the
+        # original page's authority to approve the waiting computer operation.
+        self.driver.refresh()
+        self.wait_session(session_id)
+        if self.driver.element_attribute(self._control(_RUNNING_TURN), "data-turn-id") != current:
+            raise WebShellAcceptanceError("Agentic reload changed the pending review turn")
 
     def rename_active(self, new_title: str) -> None:
         title = self.active_title()

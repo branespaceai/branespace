@@ -8,6 +8,9 @@ from unittest.mock import patch
 from tools.web_shell.acceptance.agentic_ui import (
     _DURABLE_ASSISTANT_TEXT,
     _INSERT_DRAFT_TEXT,
+    _PENDING_COMPUTER_REVIEW,
+    _REVIEW_PANEL,
+    _RUNNING_TURN,
     AgenticUi,
 )
 from tools.web_shell.acceptance.onboarding_system_ui import ProductUi
@@ -450,6 +453,37 @@ class AgenticUiTests(unittest.TestCase):
     def test_stop_requires_one_visible_enabled_control_for_the_active_workspace(self) -> None:
         driver = _Driver()
         ui = _ui(driver)
+        turn = _Element("running-turn")
+        driver.elements[_RUNNING_TURN] = (turn,)
+        driver.attributes[(turn, "data-turn-id")] = "7aaaaaaa-0000-4000-8000-000000000007"
+        with (
+            patch.object(driver, "execute_script", side_effect=[[], [SESSION_ID]]) as read,
+            patch.object(driver, "refresh", create=True) as refresh,
+            patch("time.sleep"),
+        ):
+            ui.reload_running_turn_at_computer_review(SESSION_ID)
+            self.assertEqual(read.call_count, 2)
+            read.assert_called_with(_PENDING_COMPUTER_REVIEW, arguments=(_REVIEW_PANEL,))
+            refresh.assert_called_once_with()
+        for invalid in ([SESSION_ID, SESSION_ID], ["unexpected"], None):
+            with (
+                self.subTest(review=invalid),
+                patch.object(driver, "execute_script", return_value=invalid),
+                self.assertRaises(WebShellAcceptanceError),
+            ):
+                ui.reload_running_turn_at_computer_review(SESSION_ID)
+        with (
+            patch.object(driver, "execute_script", return_value=[SESSION_ID]),
+            patch.object(
+                driver,
+                "refresh",
+                create=True,
+                side_effect=lambda: driver.attributes.update({(turn, "data-turn-id"): SESSION_ID}),
+            ),
+            self.assertRaisesRegex(WebShellAcceptanceError, "changed the pending review turn"),
+        ):
+            ui.reload_running_turn_at_computer_review(SESSION_ID)
+        self.assertEqual(driver.clicks, [])
         stop = _Element("stop")
         selector = f"{ACTIVE} button.agentic-stop-action[aria-label='Stop']"
         driver.elements[selector] = (stop,)

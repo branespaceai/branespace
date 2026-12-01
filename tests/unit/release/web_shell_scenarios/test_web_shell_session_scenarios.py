@@ -55,15 +55,10 @@ class DurableSessionScenarioTests(unittest.TestCase):
         cancelled = _transcript(("completed", "completed", "cancelled"))
         unknown = _transcript(("completed", "completed", "cancelled", "outcome_unknown"))
         ui = MagicMock(spec=AgenticUi)
-        ui.wait_session.side_effect = [
-            SESSION_ID,
-            SESSION_ID,
-            SESSION_ID,
-            SESSION_ID,
-            SESSION_ID,
-        ]
+        ui.wait_session.return_value = SESSION_ID
         ui.submit.side_effect = [0, 1, 2, 3]
         ui.wait_latest_state.side_effect = _state_result
+        ui.wait_terminal.return_value = "cancelled"
         ui.transcript.side_effect = [
             original,
             original,
@@ -100,6 +95,8 @@ class DurableSessionScenarioTests(unittest.TestCase):
         ui.close_active.assert_called_once_with(title)
         self.assertEqual(ui.submit.call_count, 4)
         self.assertEqual(ui.stop_active_turn.call_count, 1)
+        ui.reload_running_turn_at_computer_review.assert_called_once_with(SESSION_ID)
+        ui.wait_terminal.assert_called_once_with(previous_turn_count=2)
         self.assertEqual(ui.install_lost_turn_response_fault.call_count, 1)
         hard_restart.assert_called_once_with(SESSION_ID)
         self.assertEqual(observations["ambiguous_mutation_attempt_count"], 1)

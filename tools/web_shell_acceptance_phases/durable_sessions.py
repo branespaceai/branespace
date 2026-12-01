@@ -75,18 +75,16 @@ def _exercise_durable_sessions(
         raise WebShellAcceptanceError("Agentic ambiguity reconciliation was not durable")
 
     ui.set_goal(
-        f"Produce a long response for cancellation acceptance. Fixture {secrets.token_hex(16)}."
+        "Use the local computer to run the single command pwd and report its result. "
+        "Request the computer operation now so I can review it. "
+        f"Fixture {secrets.token_hex(16)}."
     )
     cancellation_count = ui.submit()
     ui.wait_latest_state({"running"}, previous_turn_count=cancellation_count)
+    ui.reload_running_turn_at_computer_review(session_id)
+    ui.wait_latest_state({"running"}, previous_turn_count=cancellation_count)
     ui.stop_active_turn()
-    if (
-        ui.wait_latest_state(
-            {"cancelled"},
-            previous_turn_count=cancellation_count,
-        )
-        != "cancelled"
-    ):
+    if ui.wait_terminal(previous_turn_count=cancellation_count) != "cancelled":
         raise WebShellAcceptanceError("Agentic cancellation did not settle as cancelled")
 
     before_restart = ui.transcript()
