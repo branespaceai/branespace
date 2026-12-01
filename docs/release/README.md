@@ -1,9 +1,10 @@
 # Release Operations
 
 Use the [0.1.0 release operations guide](runbooks/0.1.0-release-operations.md)
-for the stable build. Its [support envelope](runbooks/0.1.0-support-envelope.md)
-and [qualification procedures](qualification/0.1.0-acceptance-procedures.json)
-identify the target platform and the checks for this version.
+for the stable build. The [support envelope](runbooks/0.1.0-support-envelope.md)
+defines the Core and Safari test environment. The [first stable verification guide](qualification/0.1.0-corrected-verification.md)
+explains how to verify the published binaries and read the results of the
+[qualification procedures](qualification/0.1.0-acceptance-procedures.json).
 
 ## Historical 0.1.0rc1 records
 
@@ -15,7 +16,7 @@ These documents are the operator-facing contract for Branespace `0.1.0rc1`.
 They are supporting release records, not architecture authority. Accepted ADRs
 continue to govern the system.
 
-## Release Status
+### Release candidate status
 
 `0.1.0rc1` is an internal/private engineering release candidate in R&D
 release-contract repair before a fresh qualification. No
@@ -39,7 +40,7 @@ not a runnable four-role Agentic Engine release. Do not compose it with arbitrar
 plugin checkouts. Use only the exact catalogs and revisions named by the final
 compatibility lock.
 
-## Runbooks and Contracts
+### Release candidate runbooks and contracts
 
 - Installation and verification ([Source](runbooks/0.1.0rc1-installation-and-verification.md); [Bundle](0.1.0rc1-installation-and-verification.md))
 - Compatibility lock and bundle ([Source](runbooks/0.1.0rc1-compatibility-lock-and-bundle.md); [Bundle](0.1.0rc1-compatibility-lock-and-bundle.md))
