@@ -17,6 +17,7 @@ from tools.release_support.archives import _validate_distribution_metadata
 from tools.release_support.identity import (
     CORE_LEGAL_SOURCE_FILES,
     CORE_OPTIONAL_REQUIREMENTS,
+    CORE_VERSION,
     EXPECTED_WHEEL_REQUIREMENTS,
     ReleaseValidationError,
 )
@@ -24,7 +25,7 @@ from tools.release_support.identity import (
 
 def _metadata() -> bytes:
     return (
-        "Metadata-Version: 2.4\nName: branespace\nVersion: 0.1.0rc1\n"
+        f"Metadata-Version: 2.4\nName: branespace\nVersion: {CORE_VERSION}\n"
         "Requires-Python: >=3.14,<3.15\n"
         "License-Expression: AGPL-3.0-only\n"
         + "".join(f"License-File: {name}\n" for name in CORE_LEGAL_SOURCE_FILES)
@@ -50,6 +51,12 @@ class CoreDependencyMetadataTests(unittest.TestCase):
 
     def test_archive_verifier_rejects_extra_and_requirement_tampering(self) -> None:
         raw = _metadata()
+        version = f"\nVersion: {CORE_VERSION}\n".encode()
+        with self.assertRaisesRegex(ReleaseValidationError, "distribution version"):
+            _validate_distribution_metadata(
+                raw.replace(version, f"\nVersion: {CORE_VERSION}.post1\n".encode()),
+                context="fixture",
+            )
         variants = {
             "unknown-extra": raw.replace(b"\n\n", b"\nProvides-Extra: unreviewed\n\n"),
             "duplicate-extra": raw.replace(b"\n\n", b"\nProvides-Extra: dev\n\n"),
