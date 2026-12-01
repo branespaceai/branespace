@@ -3,7 +3,14 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 . /etc/os-release
 test "$ID/$VERSION_ID" = ubuntu/26.04 && test "$(dpkg --print-architecture)" = amd64
-apt-get -qq update
+# Keep Ubuntu's original Signed-By field and normal apt verification in force.
+test -r /etc/ssl/certs/ca-certificates.crt
+sources=/etc/apt/sources.list.d/ubuntu.sources
+grep -Eq '^URIs: http://archive.ubuntu.com/ubuntu/?$' "$sources"
+grep -Eq '^URIs: http://security.ubuntu.com/ubuntu/?$' "$sources"
+sed -Ei 's@^URIs: http://(archive|security)\.ubuntu\.com/ubuntu/?$@URIs: https://azure.archive.ubuntu.com/ubuntu/@' "$sources"
+if grep -E '^URIs:' "$sources" | grep -qv '^URIs: https://azure.archive.ubuntu.com/ubuntu/$'; then exit 2; fi
+apt-get -q -o APT::Update::Error-Mode=any -o Acquire::https::Timeout=15 -o Acquire::Retries=1 update
 mkdir -p /dest/partial
 apt-get -o Dir::State::status=/inputs/live.status -o Dir::Cache::archives=/dest -o Debug::NoLocking=true -o APT::Get::AllowUnauthenticated=false --download-only --no-install-recommends --no-remove -y install ca-certificates dpkg-dev g++ gcc git gnupg gpgv libapt-pkg-dev libarchive-dev libssl-dev libxft2 libfontconfig1 libfreetype6 libx11-6 libxrender1 libxext6 procps systemd python3
 cd /dest
