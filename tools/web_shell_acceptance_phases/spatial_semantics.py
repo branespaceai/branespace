@@ -15,6 +15,7 @@ from tools.web_shell.acceptance.onboarding_system_ui import ProductUi, close_sys
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext, phase_evidence
 from tools.web_shell.acceptance.semantic_ollama import SemanticScenario
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.first_stable_review import SCOPE_DIGEST, deferred_review
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
     accessibility_review_coordinates,
 )
@@ -41,18 +42,22 @@ _GOAL_PREFIX = "Exact spatial semantic navigation common durable subject"
 
 
 def run(context: AcceptanceContext) -> Mapping[str, object]:
-    """Run ordinary installed Safari and bind the independent reduced review."""
+    """Run functional Spatial in ordinary Safari, with the selected review evidence."""
 
-    coordinates = accessibility_review_coordinates(context)
     captures = context.captures
-    review = validate_signed_accessibility_owner_review_bytes(
-        captures["accessibility_review"].contents,
-        captures["accessibility_review_signature"].contents,
-        expected_coordinates=coordinates,
-    )
-    if review.signature_sha256 != captures["accessibility_review_signature"].sha256:
-        raise WebShellAcceptanceError("Spatial accessibility signature changed")
-    reduced_observations = _reduced_review_observations(review)
+    scoped = deferred_review(context.lock, captures)
+    if scoped:
+        reduced_observations = {"independent_review_scope_sha256": SCOPE_DIGEST}
+    else:
+        coordinates = accessibility_review_coordinates(context)
+        review = validate_signed_accessibility_owner_review_bytes(
+            captures["accessibility_review"].contents,
+            captures["accessibility_review_signature"].contents,
+            expected_coordinates=coordinates,
+        )
+        if review.signature_sha256 != captures["accessibility_review_signature"].sha256:
+            raise WebShellAcceptanceError("Spatial accessibility signature changed")
+        reduced_observations = _reduced_review_observations(review)
 
     model_id, model_digest = _locked_inference_coordinate(context)
     with (
@@ -82,7 +87,11 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             product_ui = ProductUi(browser)
             product_ui.open(product.launch)
             try:
-                direct_observations = _exercise_current_spatial_product(browser, peer)
+                direct_observations = (
+                    _exercise_current_spatial_product(browser, peer, first_stable_ordinary=True)
+                    if scoped
+                    else _exercise_current_spatial_product(browser, peer)
+                )
                 _disable_spatial_provider(product_ui)
             finally:
                 first_session = product_ui.finish_session()
@@ -134,13 +143,15 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
 def _exercise_current_spatial_product(
     browser: BrowserPhase,
     peer: ScriptedOllama,
+    *,
+    first_stable_ordinary: bool = False,
 ) -> dict[str, object]:
     ui = AgenticUi(browser)
     ui.wait_ready()
     ui.wait_session()
     ui.wait_authority_required()
     ui.authorize()
-    probe = SpatialSemanticsProbe(browser)
+    probe = SpatialSemanticsProbe(browser, first_stable_ordinary=first_stable_ordinary)
     probe.install_observer()
 
     probe.configure_observer("capture")

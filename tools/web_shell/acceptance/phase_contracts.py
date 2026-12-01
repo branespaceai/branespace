@@ -34,7 +34,7 @@ class WebShellAcceptanceSpec:
     npm_cache: Path
     integration_contract: Path
     accessibility_review: Path
-    accessibility_review_signature: Path
+    accessibility_review_signature: Path | None
     rollback_record: Path
     diagnostic_directory: Path
     repositories: Mapping[str, Path] = field(repr=False)

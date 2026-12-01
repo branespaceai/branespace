@@ -2,6 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://branespace.ai/schemas/release/0.1.0/web-shell-acceptance-result-v1.schema.json",
   "title": "Branespace Web Shell Acceptance Result v1",
+  "allOf": [{"oneOf": [
+      {"type": "object", "properties": {"rows": {"type": "object", "properties": {"accessibility": {"type": "object", "properties": {"status": {"const": "passed"}}}}}, "host": {"type": "object", "properties": {"safari": {"type": "object", "properties": {"reduced_motion_session_count": {"type": "integer", "minimum": 1}}}}}, "inputs": {"type": "object", "required": ["accessibility_owner_review_sha256", "accessibility_owner_review_signature_sha256"]}}},
+      {"type": "object", "properties": {"rows": {"type": "object", "properties": {"accessibility": {"type": "object", "properties": {"status": {"const": "machine_verified"}}}}}, "host": {"type": "object", "properties": {"safari": {"type": "object", "properties": {"reduced_motion_session_count": {"const": 0}}}}}, "inputs": {"type": "object", "required": ["independent_accessibility_review_scope_sha256"]}}}
+    ]}],
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -48,6 +52,10 @@
       "pattern": "^[^\\r\\n\\u0000]+$"
     },
     "input_digests": {
+      "allOf": [
+        {"oneOf": [{"type": "object", "required": ["independent_accessibility_review_scope_sha256"]}, {"type": "object", "required": ["accessibility_owner_review_sha256"]}]},
+        {"oneOf": [{"type": "object", "required": ["independent_accessibility_review_scope_sha256"]}, {"type": "object", "required": ["accessibility_owner_review_signature_sha256"]}]}
+      ],
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -58,8 +66,6 @@
         "core_compatibility_lock_sha256",
         "core_wheel_sha256",
         "integration_contract_sha256",
-        "accessibility_owner_review_sha256",
-        "accessibility_owner_review_signature_sha256",
         "accessibility_probe_source_sha256",
         "rollback_record_sha256"
       ],
@@ -71,6 +77,7 @@
         "core_compatibility_lock_sha256": {"$ref": "#/$defs/sha256"},
         "core_wheel_sha256": {"$ref": "#/$defs/sha256"},
         "integration_contract_sha256": {"$ref": "#/$defs/sha256"},
+        "independent_accessibility_review_scope_sha256": {"const": "sha256:67cfb0a20ff1b671ec5a4784199cf6ec343fc6c343cf5ae1247d7a91ddf5bc6b"},
         "accessibility_owner_review_sha256": {"$ref": "#/$defs/sha256"},
         "accessibility_owner_review_signature_sha256": {"$ref": "#/$defs/sha256"},
         "accessibility_probe_source_sha256": {"$ref": "#/$defs/sha256"},
@@ -189,7 +196,7 @@
         "all_origin_cache_storage_preflight_empty": {"const": true},
         "all_origin_storage_postcondition_empty": {"const": true},
         "all_origin_cache_storage_postcondition_empty": {"const": true},
-        "reduced_motion_session_count": {"type": "integer", "minimum": 1},
+        "reduced_motion_session_count": {"type": "integer", "minimum": 0},
         "ordinary_motion_session_count": {"type": "integer", "minimum": 1}
       }
     },
@@ -209,6 +216,34 @@
         "operating_system_build": {"const": "26A434"},
         "architecture": {"const": "arm64"},
         "safari": {"$ref": "#/$defs/safari"}
+      }
+    },
+    "first_stable_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "evidence_sha256",
+        "skipped",
+        "independent_owner_observations"
+      ],
+      "properties": {
+        "status": {
+          "const": "machine_verified"
+        },
+        "evidence_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "skipped": {
+          "const": 0
+        },
+        "independent_owner_observations": {
+          "const": {
+            "keyboard_focus": "deferred",
+            "voiceover": "deferred",
+            "reduce_motion": "deferred"
+          }
+        }
       }
     },
     "row": {
@@ -250,7 +285,7 @@
         "history_and_attachments": {"$ref": "#/$defs/row"},
         "live_activity": {"$ref": "#/$defs/row"},
         "spatial_semantics": {"$ref": "#/$defs/row"},
-        "accessibility": {"$ref": "#/$defs/row"},
+        "accessibility": {"oneOf": [{"$ref": "#/$defs/row"}, {"$ref": "#/$defs/first_stable_row"}]},
         "privacy_and_recovery": {"$ref": "#/$defs/row"},
         "compatibility_closeout": {"$ref": "#/$defs/row"}
       }

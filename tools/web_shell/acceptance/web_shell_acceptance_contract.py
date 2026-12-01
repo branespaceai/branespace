@@ -19,6 +19,7 @@ from tools.compatibility.schema_documents import load_release_schema
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.publication import publish_file_no_replace
 from tools.release_foundation.source_coordinates import SourcePin
+from tools.web_shell.accessibility.first_stable_review import DEFERRED_OBSERVATIONS, SCOPE_DIGEST
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 RESULT_SCHEMA_PATH = (
@@ -207,7 +208,22 @@ def _validate_correlations(result: Mapping[str, object]) -> None:
     if type(rows) is not dict or set(rows) != set(ROW_IDS):
         raise WebShellAcceptanceError("Web Shell acceptance row inventory is invalid")
     inputs = result.get("inputs")
-    if type(inputs) is not dict or set(inputs) != set(INPUT_DIGEST_IDS):
+    if type(inputs) is not dict:
+        raise WebShellAcceptanceError("Web Shell acceptance input tuple is invalid")
+    pending = rows["accessibility"].get("status") == "machine_verified"
+    expected = set(INPUT_DIGEST_IDS)
+    if pending:
+        expected -= {
+            "accessibility_owner_review_sha256",
+            "accessibility_owner_review_signature_sha256",
+        }
+        expected.add("independent_accessibility_review_scope_sha256")
+        if (
+            inputs.get("independent_accessibility_review_scope_sha256") != SCOPE_DIGEST
+            or rows["accessibility"].get("independent_owner_observations") != DEFERRED_OBSERVATIONS
+        ):
+            raise WebShellAcceptanceError("first stable independent review scope changed")
+    if set(inputs) != expected:
         raise WebShellAcceptanceError("Web Shell acceptance input tuple is invalid")
     pins = result.get("source_pins")
     if type(pins) is not dict or set(pins) != set(SOURCE_PIN_IDS):

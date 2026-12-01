@@ -394,7 +394,7 @@ def _build_parser() -> argparse.ArgumentParser:
     web_shell_acceptance.add_argument("--npm-cache", required=True, type=Path)
     web_shell_acceptance.add_argument("--integration-contract", required=True, type=Path)
     web_shell_acceptance.add_argument("--accessibility-review", required=True, type=Path)
-    web_shell_acceptance.add_argument("--accessibility-review-signature", required=True, type=Path)
+    web_shell_acceptance.add_argument("--accessibility-review-signature", type=Path)
     web_shell_acceptance.add_argument("--rollback-record", required=True, type=Path)
     web_shell_acceptance.add_argument("--diagnostic-dir", required=True, type=Path)
     _add_external_repository_arguments(web_shell_acceptance)

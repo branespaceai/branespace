@@ -18,6 +18,7 @@ from tools.web_shell.acceptance.phase_contracts import (
     phase_evidence,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.first_stable_review import SCOPE_DIGEST, deferred_review
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
     accessibility_review_coordinates,
 )
@@ -61,13 +62,25 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
     review_coordinates = accessibility_review_coordinates(context)
     if review_coordinates["artifact_manifest_sha256"] != manifest_digest:
         raise WebShellAcceptanceError("Web Shell artifact coordinate changed")
-    accessibility = validate_signed_accessibility_owner_review_bytes(
-        captures["accessibility_review"].contents,
-        captures["accessibility_review_signature"].contents,
-        expected_coordinates=review_coordinates,
-    )
-    if accessibility.signature_sha256 != captures["accessibility_review_signature"].sha256:
-        raise WebShellAcceptanceError("Web Shell accessibility signature changed")
+    if deferred_review(context.lock, captures):
+        review_digests = {"independent_review_scope_sha256": SCOPE_DIGEST}
+        review_observations = review_digests
+    else:
+        accessibility = validate_signed_accessibility_owner_review_bytes(
+            captures["accessibility_review"].contents,
+            captures["accessibility_review_signature"].contents,
+            expected_coordinates=review_coordinates,
+        )
+        if accessibility.signature_sha256 != captures["accessibility_review_signature"].sha256:
+            raise WebShellAcceptanceError("Web Shell accessibility signature changed")
+        review_digests = {
+            "accessibility_review_sha256": captures["accessibility_review"].sha256,
+            "accessibility_review_signature_sha256": accessibility.signature_sha256,
+        }
+        review_observations = {
+            **review_digests,
+            "accessibility_reviewer_key_fingerprint": accessibility.reviewer_key_fingerprint,
+        }
     try:
         validate_web_shell_rollback_selection_bytes(
             captures["rollback_record"].contents,
@@ -83,10 +96,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
     tuple_digest = _digest(
         canonical_json_bytes(
             {
-                "accessibility_review_sha256": captures["accessibility_review"].sha256,
-                "accessibility_review_signature_sha256": captures[
-                    "accessibility_review_signature"
-                ].sha256,
+                **review_digests,
                 "compatibility_record_sha256": captures["compatibility_record"].sha256,
                 "core_compatibility_lock_sha256": captures["compatibility_lock"].sha256,
                 "core_wheel_sha256": captures["core_wheel"].sha256,
@@ -100,9 +110,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
     return phase_evidence(
         "compatibility_closeout",
         {
-            "accessibility_review_sha256": captures["accessibility_review"].sha256,
-            "accessibility_review_signature_sha256": accessibility.signature_sha256,
-            "accessibility_reviewer_key_fingerprint": (accessibility.reviewer_key_fingerprint),
+            **review_observations,
             "binary_rollback_available": False,
             "compatibility_record_sha256": captures["compatibility_record"].sha256,
             "complete_tuple_sha256": tuple_digest,

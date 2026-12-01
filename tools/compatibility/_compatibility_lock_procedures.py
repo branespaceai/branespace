@@ -107,7 +107,9 @@ _WEB_SHELL_ACCEPTANCE_ARGUMENTS = (
 )
 
 
-def validate_procedure_command(procedure: Mapping[str, object]) -> None:
+def validate_procedure_command(
+    procedure: Mapping[str, object], *, release_version: str | None = None
+) -> None:
     """Require one shell-free command with the authority-specific Python prefix."""
 
     command = str(procedure["command_template"])
@@ -142,7 +144,14 @@ def validate_procedure_command(procedure: Mapping[str, object]) -> None:
         procedure["details_kind"] in {"generic", "web_shell"}
         and procedure["evidence_source"] == "direct"
     )
-    web_shell_command = tuple(arguments) == _WEB_SHELL_ACCEPTANCE_ARGUMENTS
+    first_stable = tuple(
+        part
+        for part in _WEB_SHELL_ACCEPTANCE_ARGUMENTS
+        if part not in {"--accessibility-review-signature", "{accessibility_review_signature}"}
+    )
+    web_shell_command = tuple(arguments) == _WEB_SHELL_ACCEPTANCE_ARGUMENTS or (
+        release_version == "0.1.0" and tuple(arguments) == first_stable
+    )
     if "web-shell-acceptance" in arguments and (
         procedure["details_kind"] != "web_shell" or not web_shell_command
     ):

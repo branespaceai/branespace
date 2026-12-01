@@ -11,6 +11,7 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     ROW_IDS,
     WebShellAcceptanceError,
 )
+from tools.web_shell.accessibility.first_stable_review import SCOPE_DIGEST
 
 PHASE_EVIDENCE_SCHEMA_ID = "branespace.web_shell_acceptance_phase_evidence.v1"
 BROWSER_PHASE_IDS = ROW_IDS[2:12]
@@ -105,16 +106,68 @@ def validate_phase_evidence(value: Mapping[str, object]) -> None:
         or ((phase_id in BROWSER_PHASE_IDS) != bool(webdriver_sessions))
         or type(signed_review_sessions) is not list
         or len(signed_review_sessions) > 2
-        or ((phase_id == "accessibility") != bool(signed_review_sessions))
     ):
         raise WebShellAcceptanceError("Web Shell phase evidence is invalid")
     _validate_observations(phase_id, observations)
     _validate_sessions(phase_id, webdriver_sessions)
-    _validate_signed_review_sessions(phase_id, signed_review_sessions)
+    scoped = _first_stable_scope(value)
+    if scoped:
+        if (
+            signed_review_sessions
+            or phase_id not in {"accessibility", "spatial_semantics", "compatibility_closeout"}
+            or any(session["reduced_motion"] for session in webdriver_sessions)
+        ):
+            raise WebShellAcceptanceError("first stable review includes incompatible observations")
+        facts = {row["observation_id"].split(".", 1)[1]: row["value"] for row in observations}
+        if phase_id == "accessibility":
+            expected = {
+                "direct_completed_conversations": 9,
+                "direct_final_answers_checked": 9,
+                "ordinary_motion_observed": True,
+                "independent_review_scope_sha256": SCOPE_DIGEST,
+                "orphan_child_count": 0,
+                "orphan_listener_count": 0,
+                "provider_scenario_count": 9,
+            }
+            if len(webdriver_sessions) != 1 or canonical_json_bytes(facts) != canonical_json_bytes(
+                expected
+            ):
+                raise WebShellAcceptanceError(
+                    "first stable Safari functional observations are incomplete"
+                )
+        if any(
+            key.startswith(
+                (
+                    "reduced_",
+                    "signed_",
+                    "accessibility_review",
+                    "manual_review",
+                    "voiceover",
+                    "keyboard_focus",
+                )
+            )
+            for key in facts
+        ):
+            raise WebShellAcceptanceError("first stable review claims independent observations")
+    else:
+        _validate_signed_review_sessions(phase_id, signed_review_sessions)
     direct_identifiers = {session["session_id_sha256"] for session in webdriver_sessions}
     signed_identifiers = {session["session_id_sha256"] for session in signed_review_sessions}
     if direct_identifiers & signed_identifiers:
         raise WebShellAcceptanceError("Web Shell accessibility session identity was reused")
+
+
+def _first_stable_scope(evidence: Mapping[str, object]) -> bool:
+    if type(evidence) is not dict:
+        return False
+    rows = evidence.get("observations")
+    if type(rows) is not list:
+        return False
+    name = f"{evidence.get('phase_id')}.independent_review_scope_sha256"
+    selected = [row for row in rows if type(row) is dict and row.get("observation_id") == name]
+    if selected and (len(selected) != 1 or selected[0].get("value") != SCOPE_DIGEST):
+        raise WebShellAcceptanceError("Web Shell independent review scope digest changed")
+    return bool(selected)
 
 
 def browser_session_summary_from_records(
@@ -124,6 +177,12 @@ def browser_session_summary_from_records(
 
     if type(records) is not dict or set(records) != set(ROW_IDS):
         raise WebShellAcceptanceError("Web Shell browser row evidence is incomplete")
+    scoped = _first_stable_scope(records["accessibility"])
+    if any(
+        _first_stable_scope(records[row]) != scoped
+        for row in ("spatial_semantics", "compatibility_closeout")
+    ):
+        raise WebShellAcceptanceError("Web Shell review scope differs across phase evidence")
     by_identifier: dict[str, dict[str, object]] = {}
     for phase_id in ROW_IDS:
         evidence = records[phase_id]
@@ -143,7 +202,7 @@ def browser_session_summary_from_records(
     sessions = [by_identifier[identifier] for identifier in identifiers]
     reduced_count = sum(session["reduced_motion"] is True for session in sessions)
     ordinary_count = len(sessions) - reduced_count
-    if not sessions or reduced_count < 1 or ordinary_count < 1:
+    if not sessions or ordinary_count < 1 or (reduced_count != 0 if scoped else reduced_count < 1):
         raise WebShellAcceptanceError("Web Shell motion session coverage is incomplete")
     return {
         "webdriver_session_set_sha256": _digest(canonical_json_bytes(identifiers)),

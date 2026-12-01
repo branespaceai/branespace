@@ -107,7 +107,7 @@ class SpatialBrowserScriptTests(unittest.TestCase):
         if node is None:
             self.skipTest("Node.js is unavailable")
 
-        self.assertEqual(len(SPATIAL_BROWSER_SCRIPTS), 8)
+        self.assertEqual(len(SPATIAL_BROWSER_SCRIPTS), 9)
         for index, script in enumerate(SPATIAL_BROWSER_SCRIPTS):
             checked = subprocess.run(
                 [node, "--check"],

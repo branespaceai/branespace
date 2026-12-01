@@ -51,6 +51,20 @@ def validate_evidence_details(
         details = mapping(web_shell, path="acceptance evidence web_shell_details")
         if generic is not None or four_role is not None or evidence_source != "direct":
             raise CompatibilityLockError("acceptance evidence details do not match the procedure")
+        if "independent_accessibility_review_scope_sha256" in details:
+            from tools.web_shell.accessibility.first_stable_review import (
+                SCOPE_DIGEST,
+                matches_release_contract,
+            )
+
+            if details[
+                "independent_accessibility_review_scope_sha256"
+            ] != SCOPE_DIGEST or not matches_release_contract(
+                lock, details["integration_contract_sha256"]
+            ):
+                raise CompatibilityLockError(
+                    "independent accessibility deferral belongs only to first stable"
+                )
         pins = mapping(lock["source_pins"], path="source_pins")
         host = mapping(lock["qualified_host"], path="qualified_host")
         details_host = mapping(details["host"], path="web_shell_details.host")

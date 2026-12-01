@@ -16,6 +16,7 @@ from tools.web_shell.acceptance.live_activity_ollama import (
 from tools.web_shell.acceptance.onboarding_system_ui import ProductUi
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext, phase_evidence
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.first_stable_review import SCOPE_DIGEST, deferred_review
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
     accessibility_review_coordinates,
 )
@@ -31,17 +32,19 @@ from tools.web_shell.runtime_harness.runtime import installed_web_shell_workspac
 
 
 def run(context: AcceptanceContext) -> Mapping[str, object]:
-    """Bind two signed manual sessions and one disjoint gate-owned direct session."""
+    """Run the selected ordinary functional or fully reviewed accessibility profile."""
 
-    coordinates = accessibility_review_coordinates(context)
     captures = context.captures
-    review = validate_signed_accessibility_owner_review_bytes(
-        captures["accessibility_review"].contents,
-        captures["accessibility_review_signature"].contents,
-        expected_coordinates=coordinates,
-    )
-    if review.signature_sha256 != captures["accessibility_review_signature"].sha256:
-        raise WebShellAcceptanceError("Web Shell accessibility signature changed")
+    review = None
+    if not deferred_review(context.lock, captures):
+        coordinates = accessibility_review_coordinates(context)
+        review = validate_signed_accessibility_owner_review_bytes(
+            captures["accessibility_review"].contents,
+            captures["accessibility_review_signature"].contents,
+            expected_coordinates=coordinates,
+        )
+        if review.signature_sha256 != captures["accessibility_review_signature"].sha256:
+            raise WebShellAcceptanceError("Web Shell accessibility signature changed")
 
     model_id, model_digest = _locked_inference_coordinate(context)
     with (
@@ -68,11 +71,16 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                 ui.wait_session()
                 ui.wait_authority_required()
                 ui.authorize()
-                prepare_accessibility_semantic_fixture(ui, peer)
+                if review is None and browser.reduced_motion is not False:
+                    raise WebShellAcceptanceError(
+                        "first stable accessibility requires ordinary Safari"
+                    )
+                session_ids = prepare_accessibility_semantic_fixture(ui, peer)
                 motion_mode = "reduced_motion" if browser.reduced_motion else "ordinary_motion"
-                direct_observations = run_fixed_accessibility_probe(
-                    browser,
-                    motion_mode=motion_mode,
+                direct_observations = (
+                    run_fixed_accessibility_probe(browser, motion_mode=motion_mode)
+                    if review is not None
+                    else {}
                 )
                 direct_session = product_ui.finish_session()
             except BaseException:
@@ -84,6 +92,20 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
         if provider.completed_scenario_count != len(ACCESSIBILITY_FIXTURE_SCENARIOS):
             raise WebShellAcceptanceError("accessibility fixture provider count changed")
 
+    if review is None:
+        return phase_evidence(
+            "accessibility",
+            {
+                "direct_completed_conversations": len(session_ids),
+                "direct_final_answers_checked": len(session_ids),
+                "ordinary_motion_observed": direct_session["reduced_motion"] is False,
+                "independent_review_scope_sha256": SCOPE_DIGEST,
+                "orphan_child_count": lifecycle.orphan_child_count,
+                "orphan_listener_count": lifecycle.orphan_listener_count,
+                "provider_scenario_count": provider.completed_scenario_count,
+            },
+            webdriver_sessions=(direct_session,),
+        )
     signed_sessions = review.signed_review_sessions
     return phase_evidence(
         "accessibility",

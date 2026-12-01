@@ -122,24 +122,34 @@ return active?.dataset.spatialId === arguments[0] &&
   active?.dataset.spatialTurnId === arguments[1];
 """
 
+_EXACT_TARGET_HIGHLIGHT_SCRIPT = r"""
+const scope = document.querySelectorAll(
+  '.workspace-pane:not([hidden]) .agentic-session-message--semantic-target'
+);
+return scope.length === 1 && scope[0].dataset.spatialId === arguments[0] &&
+  scope[0].dataset.spatialTurnId === arguments[1];
+"""
+
 SPATIAL_BROWSER_SCRIPTS = (
     *SPATIAL_OBSERVER_SCRIPTS,
     _DOM_SNAPSHOT_SCRIPT,
     _FOCUS_VISIBLE_SCRIPT,
     _LOSE_ACCELERATION_SCRIPT,
     _EXACT_TARGET_FOCUS_SCRIPT,
+    _EXACT_TARGET_HIGHLIGHT_SCRIPT,
 )
 
 
 class SpatialSemanticsProbe:
     """Bounded real-DOM checks retaining no transcript or canonical identity."""
 
-    def __init__(self, browser: BrowserPhase) -> None:
+    def __init__(self, browser: BrowserPhase, *, first_stable_ordinary: bool = False) -> None:
         if browser.reduced_motion:
             raise WebShellAcceptanceError(
                 "Spatial direct Safari coverage requires genuine ordinary motion"
             )
         self.browser = browser
+        self._ordinary_pointer = first_stable_ordinary
         self.driver = browser.driver
         self._response_observer = SpatialResponseObserver(self.driver)
 
@@ -204,7 +214,7 @@ class SpatialSemanticsProbe:
                 "Spatial fixture did not exceed the reader-decoration bound"
             )
         self.wait_state("current")
-        self._open_related_by_keyboard()
+        self._open_related()
         observed = self._require_inventory(
             inventory,
             state="current",
@@ -213,21 +223,22 @@ class SpatialSemanticsProbe:
         )
         targets = self.driver.find_css_all(_RELATED_BUTTON)
         if not targets:
-            raise WebShellAcceptanceError("Spatial Related keyboard target is unavailable")
-        self._focus_by_keyboard(targets[0])
-        focus = self._mapping(
-            self.driver.execute_script(
-                _FOCUS_VISIBLE_SCRIPT,
-                arguments=(_RELATED_BUTTON,),
-            ),
-            label="Related focus",
-        )
-        if focus != {
-            "relatedFocused": True,
-            "focusVisible": True,
-            "indicatorVisible": True,
-        }:
-            raise WebShellAcceptanceError("Spatial Related focus indicator is unavailable")
+            raise WebShellAcceptanceError("Spatial Related target is unavailable")
+        if not self._ordinary_pointer:
+            self._focus_by_keyboard(targets[0])
+            focus = self._mapping(
+                self.driver.execute_script(
+                    _FOCUS_VISIBLE_SCRIPT,
+                    arguments=(_RELATED_BUTTON,),
+                ),
+                label="Related focus",
+            )
+            if focus != {
+                "relatedFocused": True,
+                "focusVisible": True,
+                "indicatorVisible": True,
+            }:
+                raise WebShellAcceptanceError("Spatial Related focus indicator is unavailable")
         return {
             "ordinary_target_count": len(inventory.identities),
             "ordinary_target_inventory_sha256": inventory.sha256,
@@ -237,7 +248,7 @@ class SpatialSemanticsProbe:
                         "inventory_sha256": inventory.sha256,
                         "target_count": len(inventory.identities),
                         "visible_reader_decoration_count": observed["visibleReaderTargetCount"],
-                        "focus_visible": True,
+                        **({} if self._ordinary_pointer else {"focus_visible": True}),
                     }
                 )
             ),
@@ -247,7 +258,7 @@ class SpatialSemanticsProbe:
         """Require a recovered current projection before exact target navigation."""
 
         self.wait_state("current")
-        self._open_related_by_keyboard()
+        self._open_related()
         self._require_inventory(
             inventory,
             state="current",
@@ -260,8 +271,7 @@ class SpatialSemanticsProbe:
         inventory: SpatialTargetInventory,
     ) -> dict[str, str | int]:
         mode = self._available_mode()
-        self._focus_by_keyboard(mode)
-        self.driver.press_key(WebDriverKey.ENTER)
+        self._activate(mode)
         self._wait(
             lambda: self.driver.element_attribute(mode, "aria-pressed") == "true",
             label="full Spatial entry",
@@ -274,7 +284,10 @@ class SpatialSemanticsProbe:
         )
         if full.get("readerOperable") is not False or full.get("composerOperable") is not False:
             raise WebShellAcceptanceError("Full Spatial did not suspend the linear surface")
-        self.driver.press_key(WebDriverKey.ESCAPE)
+        if self._ordinary_pointer:
+            self.driver.click(mode)
+        else:
+            self.driver.press_key(WebDriverKey.ESCAPE)
         self._wait(
             lambda: self.driver.element_attribute(mode, "aria-pressed") == "false",
             label="bounded Spatial exit",
@@ -288,14 +301,13 @@ class SpatialSemanticsProbe:
         if (
             restored.get("readerOperable") is not True
             or restored.get("composerOperable") is not True
-            or self.driver.active_element() != mode
+            or (not self._ordinary_pointer and self.driver.active_element() != mode)
         ):
             raise WebShellAcceptanceError(
-                "Spatial exit did not restore reader, composer, and focus"
+                "Spatial exit did not restore its required native controls"
             )
 
-        self._focus_by_keyboard(mode)
-        self.driver.press_key(WebDriverKey.ENTER)
+        self._activate(mode)
         self._wait(
             lambda: self.driver.element_attribute(mode, "aria-pressed") == "true",
             label="acceleration-loss setup",
@@ -333,7 +345,7 @@ class SpatialSemanticsProbe:
                         "inventory_sha256": inventory.sha256,
                         "reader_operable": True,
                         "composer_operable": True,
-                        "focus_restored": True,
+                        **({} if self._ordinary_pointer else {"focus_restored": True}),
                     }
                 )
             ),
@@ -380,7 +392,7 @@ class SpatialSemanticsProbe:
         )
 
     def navigate_exact_target(self, inventory: SpatialTargetInventory) -> str:
-        self._open_related_by_keyboard()
+        self._open_related()
         targets = self.driver.find_css_all(_RELATED_BUTTON)
         if len(targets) != len(inventory.identities):
             raise WebShellAcceptanceError("Spatial navigation inventory changed")
@@ -392,8 +404,7 @@ class SpatialSemanticsProbe:
             or self.driver.element_attribute(target, "data-spatial-turn-id") != turn_id
         ):
             raise WebShellAcceptanceError("Spatial navigation target changed")
-        self._focus_by_keyboard(target)
-        self.driver.press_key(WebDriverKey.ENTER)
+        self._activate(target)
 
         def reached() -> bool:
             parsed = urlsplit(self.driver.current_url())
@@ -404,7 +415,9 @@ class SpatialSemanticsProbe:
             return (
                 selected == [session_id]
                 and self.driver.execute_script(
-                    _EXACT_TARGET_FOCUS_SCRIPT,
+                    _EXACT_TARGET_HIGHLIGHT_SCRIPT
+                    if self._ordinary_pointer
+                    else _EXACT_TARGET_FOCUS_SCRIPT,
                     arguments=(message_id, turn_id),
                 )
                 is True
@@ -417,7 +430,11 @@ class SpatialSemanticsProbe:
                     "message_id_sha256": sha256_digest(message_id.encode("utf-8")),
                     "session_id_sha256": sha256_digest(session_id.encode("utf-8")),
                     "turn_id_sha256": sha256_digest(turn_id.encode("utf-8")),
-                    "exact_target_focused": True,
+                    (
+                        "exact_target_highlighted"
+                        if self._ordinary_pointer
+                        else "exact_target_focused"
+                    ): True,
                 }
             )
         )
@@ -464,18 +481,19 @@ class SpatialSemanticsProbe:
             )
         return observed
 
-    def _open_related_by_keyboard(self) -> None:
+    def _open_related(self) -> None:
         summary = self._wait_value(
             lambda: self._optional(_RELATED_SUMMARY),
             label="Related summary",
         )
-        self._focus_by_keyboard(summary)
         opened = self.driver.execute_script(
             "return document.querySelector(arguments[0])?.open === true;",
             arguments=(_RELATED,),
         )
         if opened is not True:
-            self.driver.press_key(WebDriverKey.ENTER)
+            self._activate(summary)
+        elif not self._ordinary_pointer:
+            self._focus_by_keyboard(summary)
         self._wait(
             lambda: (
                 self.driver.execute_script(
@@ -486,6 +504,13 @@ class SpatialSemanticsProbe:
             ),
             label="Related disclosure",
         )
+
+    def _activate(self, element: WebDriverElement) -> None:
+        if self._ordinary_pointer:
+            self.driver.click(element)
+        else:
+            self._focus_by_keyboard(element)
+            self.driver.press_key(WebDriverKey.ENTER)
 
     def _available_mode(self) -> WebDriverElement:
         mode = self._wait_value(lambda: self._optional(_MODE), label="Spatial mode")

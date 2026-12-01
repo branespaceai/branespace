@@ -140,7 +140,7 @@ def validated_browser_session_summary(
         type(session_count) is not int
         or type(reduced_count) is not int
         or type(ordinary_count) is not int
-        or reduced_count < 1
+        or reduced_count < 0
         or ordinary_count < 1
         or reduced_count + ordinary_count != session_count
     ):

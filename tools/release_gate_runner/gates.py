@@ -101,6 +101,7 @@ from tools.release_support.identity import (
     GIT_COMMIT_PATTERN,
     ReleaseValidationError,
 )
+from tools.web_shell.accessibility.first_stable_review import deferred_review
 
 
 def run_direct_acceptance_gate(
@@ -232,6 +233,14 @@ def _run_with_custody(
         value=verified_rebuild_directory,
     )
     require_web_shell_gate_alignment(gate_id, web_shell_inputs)
+    if web_shell_inputs is not None:
+        expect_signature = "{accessibility_review_signature}" in command_template
+        if expect_signature != ("accessibility_review_signature" in web_shell_inputs.captures):
+            raise ReleaseValidationError(
+                "Web Shell review inputs differ from the selected procedure"
+            )
+        if not expect_signature:
+            deferred_review(initial.lock, web_shell_inputs.captures)
     artifact_snapshot = (
         inspect_core_artifacts(
             artifact_directory,

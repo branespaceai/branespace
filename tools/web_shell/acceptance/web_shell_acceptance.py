@@ -69,6 +69,11 @@ from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import (  # noq
     WebShellDiagnosticSession,
     accessibility_signed_review_sessions,
 )
+from tools.web_shell.accessibility.first_stable_review import (  # noqa: E402
+    DEFERRED_OBSERVATIONS,
+    deferred_review,
+    review_input_digests,
+)
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (  # noqa: E402
     accessibility_review_coordinates,
 )
@@ -158,6 +163,7 @@ def _run_web_shell_acceptance(
     )
     if captures["compatibility_record"].sha256 != expected:
         raise WebShellAcceptanceError("Shell compatibility record digest differs")
+    deferred_review(lock, captures)
     safari = _capture_exact_safari()
     _require_locked_host(lock)
     context = AcceptanceContext(
@@ -342,17 +348,25 @@ def _result_value(
         raise WebShellAcceptanceError(
             "signed accessibility review differs from the qualified build"
         )
-    accessibility = validate_signed_accessibility_owner_review_bytes(
-        captures["accessibility_review"].contents,
-        captures["accessibility_review_signature"].contents,
-        expected_coordinates=accessibility_coordinates,
-    )
-    if accessibility.signature_sha256 != captures["accessibility_review_signature"].sha256:
-        raise WebShellAcceptanceError("accessibility review signature digest differs")
-    if tuple(dict(session) for session in accessibility.signed_review_sessions) != (
-        accessibility_signed_review_sessions(context.diagnostics.root)
-    ):
-        raise WebShellAcceptanceError("signed accessibility sessions differ from retained evidence")
+    if deferred_review(context.lock, captures):
+        rows["accessibility"]["status"] = "machine_verified"
+        rows["accessibility"]["independent_owner_observations"] = dict(DEFERRED_OBSERVATIONS)
+        if browser_session["reduced_motion_session_count"] != 0:
+            raise WebShellAcceptanceError("first stable review has incompatible motion evidence")
+    else:
+        accessibility = validate_signed_accessibility_owner_review_bytes(
+            captures["accessibility_review"].contents,
+            captures["accessibility_review_signature"].contents,
+            expected_coordinates=accessibility_coordinates,
+        )
+        if accessibility.signature_sha256 != captures["accessibility_review_signature"].sha256:
+            raise WebShellAcceptanceError("accessibility review signature digest differs")
+        if tuple(dict(session) for session in accessibility.signed_review_sessions) != (
+            accessibility_signed_review_sessions(context.diagnostics.root)
+        ):
+            raise WebShellAcceptanceError(
+                "signed accessibility sessions differ from retained evidence"
+            )
     value = {
         "schema_id": "branespace.web_shell_acceptance_result.v1",
         "schema_version": 1,
@@ -371,10 +385,7 @@ def _result_value(
             "core_compatibility_lock_sha256": captures["compatibility_lock"].sha256,
             "core_wheel_sha256": captures["core_wheel"].sha256,
             "integration_contract_sha256": captures["integration_contract"].sha256,
-            "accessibility_owner_review_sha256": captures["accessibility_review"].sha256,
-            "accessibility_owner_review_signature_sha256": (
-                captures["accessibility_review_signature"].sha256
-            ),
+            **review_input_digests(context.lock, captures),
             "accessibility_probe_source_sha256": accessibility_coordinates[
                 "accessibility_probe_source_sha256"
             ],
@@ -441,7 +452,11 @@ def _capture_inputs(spec: WebShellAcceptanceSpec) -> dict[str, CapturedReleaseFi
         "npm_cli": spec.npm_cli,
         "integration_contract": spec.integration_contract,
         "accessibility_review": spec.accessibility_review,
-        "accessibility_review_signature": spec.accessibility_review_signature,
+        **(
+            {"accessibility_review_signature": spec.accessibility_review_signature}
+            if spec.accessibility_review_signature is not None
+            else {}
+        ),
         "rollback_record": spec.rollback_record,
     }
     try:
@@ -549,7 +564,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--npm-cache", required=True, type=Path)
     parser.add_argument("--integration-contract", required=True, type=Path)
     parser.add_argument("--accessibility-review", required=True, type=Path)
-    parser.add_argument("--accessibility-review-signature", required=True, type=Path)
+    parser.add_argument("--accessibility-review-signature", type=Path)
     parser.add_argument("--rollback-record", required=True, type=Path)
     parser.add_argument("--diagnostic-dir", required=True, type=Path)
     parser.add_argument("--ollama-provider-repository", required=True, type=Path)

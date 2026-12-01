@@ -432,6 +432,14 @@
       }
     },
     "web_shell_evidence_details": {
+      "allOf": [
+        {"oneOf": [
+          {"type": "object", "required": ["accessibility_owner_review_sha256", "accessibility_owner_review_signature_sha256"], "properties": {"rows": {"type": "object", "properties": {"accessibility": {"type": "object", "properties": {"status": {"const": "passed"}}}}}, "host": {"type": "object", "properties": {"safari": {"type": "object", "properties": {"reduced_motion_session_count": {"type": "integer", "minimum": 1}}}}}}},
+          {"type": "object", "required": ["independent_accessibility_review_scope_sha256"], "properties": {"rows": {"type": "object", "properties": {"accessibility": {"type": "object", "properties": {"status": {"const": "machine_verified"}}}}}, "host": {"type": "object", "properties": {"safari": {"type": "object", "properties": {"reduced_motion_session_count": {"const": 0}}}}}}}
+        ]},
+        {"oneOf": [{"type": "object", "required": ["independent_accessibility_review_scope_sha256"]}, {"type": "object", "required": ["accessibility_owner_review_sha256"]}]},
+        {"oneOf": [{"type": "object", "required": ["independent_accessibility_review_scope_sha256"]}, {"type": "object", "required": ["accessibility_owner_review_signature_sha256"]}]}
+      ],
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -444,8 +452,6 @@
         "core_compatibility_lock_sha256",
         "core_wheel_sha256",
         "integration_contract_sha256",
-        "accessibility_owner_review_sha256",
-        "accessibility_owner_review_signature_sha256",
         "accessibility_probe_source_sha256",
         "rollback_record_sha256",
         "build_a_record_sha256",
@@ -470,6 +476,7 @@
         "core_compatibility_lock_sha256": {"$ref": "#/$defs/sha256"},
         "core_wheel_sha256": {"$ref": "#/$defs/sha256"},
         "integration_contract_sha256": {"$ref": "#/$defs/sha256"},
+        "independent_accessibility_review_scope_sha256": {"const": "sha256:67cfb0a20ff1b671ec5a4784199cf6ec343fc6c343cf5ae1247d7a91ddf5bc6b"},
         "accessibility_owner_review_sha256": {"$ref": "#/$defs/sha256"},
         "accessibility_owner_review_signature_sha256": {"$ref": "#/$defs/sha256"},
         "accessibility_probe_source_sha256": {"$ref": "#/$defs/sha256"},
@@ -552,8 +559,36 @@
         "all_origin_cache_storage_preflight_empty": {"const": true},
         "all_origin_storage_postcondition_empty": {"const": true},
         "all_origin_cache_storage_postcondition_empty": {"const": true},
-        "reduced_motion_session_count": {"type": "integer", "minimum": 1},
+        "reduced_motion_session_count": {"type": "integer", "minimum": 0},
         "ordinary_motion_session_count": {"type": "integer", "minimum": 1}
+      }
+    },
+    "first_stable_web_shell_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "evidence_sha256",
+        "skipped",
+        "independent_owner_observations"
+      ],
+      "properties": {
+        "status": {
+          "const": "machine_verified"
+        },
+        "evidence_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "skipped": {
+          "const": 0
+        },
+        "independent_owner_observations": {
+          "const": {
+            "keyboard_focus": "deferred",
+            "voiceover": "deferred",
+            "reduce_motion": "deferred"
+          }
+        }
       }
     },
     "web_shell_row": {
@@ -595,7 +630,7 @@
         "history_and_attachments": {"$ref": "#/$defs/web_shell_row"},
         "live_activity": {"$ref": "#/$defs/web_shell_row"},
         "spatial_semantics": {"$ref": "#/$defs/web_shell_row"},
-        "accessibility": {"$ref": "#/$defs/web_shell_row"},
+        "accessibility": {"oneOf": [{"$ref": "#/$defs/web_shell_row"}, {"$ref": "#/$defs/first_stable_web_shell_row"}]},
         "privacy_and_recovery": {"$ref": "#/$defs/web_shell_row"},
         "compatibility_closeout": {"$ref": "#/$defs/web_shell_row"}
       }

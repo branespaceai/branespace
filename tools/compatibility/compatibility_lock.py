@@ -327,7 +327,7 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
             web_shell_gates.add(gate_id)
         if procedure["evidence_source"] == "four_role_derived":
             derived_gates.add(gate_id)
-        _validate_procedure_command(procedure)
+        _validate_procedure_command(procedure, release_version=registry["release_version"])
         if (
             procedure["details_kind"] == "generic"
             and procedure["evidence_source"] == "direct"

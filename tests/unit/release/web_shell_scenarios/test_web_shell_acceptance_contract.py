@@ -600,6 +600,7 @@ def _compatibility_closeout_context() -> SimpleNamespace:
         return SimpleNamespace(contents=contents, sha256=DIGEST)
 
     return SimpleNamespace(
+        lock={},
         installed_python=Path("/installed/python"),
         spec=SimpleNamespace(),
         safari=safari,

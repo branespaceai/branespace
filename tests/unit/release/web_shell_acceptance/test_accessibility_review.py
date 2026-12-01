@@ -22,6 +22,11 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcc
 from tools.web_shell.accessibility import (
     web_shell_accessibility_coordinates as accessibility_coordinates,
 )
+from tools.web_shell.accessibility.first_stable_review import (
+    INTEGRATION_PATH,
+    SCOPE_BYTES,
+    SCOPE_DIGEST,
+)
 from tools.web_shell.accessibility.web_shell_accessibility_probe import (
     _trusted_launch_coordinates,
     publish_probe_evidence,
@@ -433,6 +438,73 @@ class AccessibilityProbeEvidenceTests(unittest.TestCase):
 
 
 class AccessibilityPhaseBindingTests(unittest.TestCase):
+    def test_first_stable_row_measures_real_session_shape_without_an_independent_reviewer(
+        self,
+    ) -> None:
+        root = Path(__file__).resolve().parents[4]
+        content = (root / INTEGRATION_PATH).read_bytes()
+        context = SimpleNamespace(
+            lock={
+                "release": {"product": "branespace", "channel": "stable", "version": "0.1.0"},
+                "operator_documents": {
+                    "web_shell_integration": {
+                        "bundle_path": INTEGRATION_PATH,
+                        "sha256": _digest(content),
+                    }
+                },
+                "models": {
+                    "inference": {"model_id": "locked-model", "manifest_sha256": _digest(b"model")}
+                },
+            },
+            captures={
+                "accessibility_review": SimpleNamespace(contents=SCOPE_BYTES, sha256=SCOPE_DIGEST),
+                "integration_contract": SimpleNamespace(contents=content, sha256=_digest(content)),
+            },
+        )
+        peer = Mock(base_url="http://127.0.0.1:49159")
+        peer.observation.return_value = SimpleNamespace(completed_scenario_count=9)
+        workspace = Mock()
+        workspace.prepare_ollama_agentic_profile.return_value = SimpleNamespace(
+            model_id="locked-model", endpoint_kind="scripted_loopback"
+        )
+        workspace.launch.return_value = nullcontext(SimpleNamespace(launch=object()))
+        workspace.require_quiescent.return_value = SimpleNamespace(
+            orphan_child_count=0, orphan_listener_count=0
+        )
+        browser = SimpleNamespace(reduced_motion=False)
+        product = Mock()
+        product.finish_session.return_value = _session(b"ordinary functional", reduced=False)
+        ui = Mock()
+        with (
+            patch.object(
+                accessibility_phase, "scripted_ollama", return_value=nullcontext(peer)
+            ) as peer_factory,
+            patch.object(
+                accessibility_phase,
+                "installed_web_shell_workspace",
+                return_value=nullcontext(workspace),
+            ),
+            patch.object(accessibility_phase, "safari_phase", return_value=nullcontext(browser)),
+            patch.object(accessibility_phase, "ProductUi", return_value=product),
+            patch.object(accessibility_phase, "AgenticUi", return_value=ui),
+            patch.object(
+                accessibility_phase,
+                "prepare_accessibility_semantic_fixture",
+                return_value=tuple(str(n) for n in range(9)),
+            ) as seed,
+            patch.object(accessibility_phase, "run_fixed_accessibility_probe") as full_probe,
+            patch.object(
+                accessibility_phase, "validate_signed_accessibility_owner_review_bytes"
+            ) as signer,
+        ):
+            evidence = accessibility_phase.run(context)
+        self.assertEqual(evidence["signed_review_sessions"], [])
+        self.assertEqual(evidence["webdriver_sessions"], [product.finish_session.return_value])
+        self.assertTrue(peer_factory.call_args.kwargs["semantic_turns"])
+        seed.assert_called_once_with(ui, peer)
+        full_probe.assert_not_called()
+        signer.assert_not_called()
+
     def test_coordinate_builder_preserves_already_prefixed_artifact_digests(self) -> None:
         manifest_digest = _digest(b"manifest")
         receipt_digest = _digest(b"receipt")
@@ -619,13 +691,14 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
 
     def test_row_never_launches_safari_when_signed_review_is_untrusted(self) -> None:
         context = SimpleNamespace(
+            lock={},
             captures={
                 "accessibility_review": SimpleNamespace(contents=b"review"),
                 "accessibility_review_signature": SimpleNamespace(
                     contents=b"signature",
                     sha256=_digest(b"signature"),
                 ),
-            }
+            },
         )
         with (
             patch.object(

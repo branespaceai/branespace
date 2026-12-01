@@ -32,6 +32,7 @@ from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import (
     browser_session_summary,
     diagnostic_tree_sha256,
 )
+from tools.web_shell.accessibility.first_stable_review import review_input_digests
 from tools.web_shell.accessibility.web_shell_accessibility_probe_sources import (
     accessibility_probe_source_sha256,
 )
@@ -103,7 +104,9 @@ class WebShellChild:
             "npm_cache": self.inputs.npm_cache,
             "web_shell_integration_contract": self.inputs.paths["integration_contract"],
             "accessibility_review": self.inputs.paths["accessibility_review"],
-            "accessibility_review_signature": self.inputs.paths["accessibility_review_signature"],
+            "accessibility_review_signature": self.inputs.paths.get(
+                "accessibility_review_signature"
+            ),
             "rollback_record": self.inputs.paths["rollback_record"],
             "web_shell_result": self.result_path,
             "diagnostic_directory": self.diagnostics.path,
@@ -198,6 +201,9 @@ def capture_gate_inputs(
         if any(value is not None for value in supplied):
             raise ReleaseValidationError("non-Web-Shell gate received Web Shell inputs")
         return None
+    if accessibility_review_signature is None:
+        del values["accessibility_review_signature"]
+        supplied = [*values.values(), expected_web_shell_compatibility_sha256, npm_cache]
     if any(value is None for value in supplied):
         raise ReleaseValidationError("Web Shell gate inputs are incomplete")
     assert all(isinstance(value, Path) for value in values.values())
@@ -312,10 +318,7 @@ def _require_result_matches_inputs(
             f"sha256:{hashlib.sha256(artifact_snapshot.wheel_bytes).hexdigest()}"
         ),
         "integration_contract_sha256": inputs.captures["integration_contract"].sha256,
-        "accessibility_owner_review_sha256": inputs.captures["accessibility_review"].sha256,
-        "accessibility_owner_review_signature_sha256": inputs.captures[
-            "accessibility_review_signature"
-        ].sha256,
+        **review_input_digests(lock, inputs.captures),
         "accessibility_probe_source_sha256": accessibility_probe_source_sha256(
             Path(__file__).resolve().parents[2]
         ),
