@@ -571,6 +571,19 @@ class PhaseOrchestrationTests(unittest.TestCase):
         self.assertEqual(workspace.launch.call_count, 2)
         self.assertEqual(workspace.require_quiescent.call_count, 2)
 
+        with self.subTest("missing onboarded destination"):
+            ui = Mock()
+            ui.driver.execute_script.return_value = ["", "()"]
+            with self.assertRaisesRegex(WebShellAcceptanceError, "destination was unavailable"):
+                system._exercise_profile_families(ui)
+            ui.click_text.assert_not_called()
+        with self.subTest("existing acceptance profile"):
+            ui = Mock()
+            ui.count.return_value = 1
+            with self.assertRaisesRegex(WebShellAcceptanceError, "already exists"):
+                system._create_sequential_profile(ui, provider="Provider", model="model")
+            ui.click_text.assert_called_once_with("Run profiles", root="#system-panel-profiles")
+
 
 class _MetricsDriver:
     def __init__(self, values: tuple[str, ...]) -> None:

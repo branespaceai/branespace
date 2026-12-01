@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -163,21 +164,10 @@ def exercise_restarted_system(ui: ProductUi) -> RestartedSystemObservation:
     open_system(ui)
     _require_restarted_plugin(ui)
 
-    ui.click("#system-tab-profiles")
-    ui.wait_element("#system-panel-profiles:not([hidden])")
-    model_only = ui.wait_count_at_least(
-        '.profile-family-chip[data-family="model-only"]',
-        1,
-    )
-    embedding = _embedding_profile_count(ui)
-    _create_sequential_profile(ui)
-    sequential = ui.wait_count_at_least(
-        '.profile-family-chip[data-family="sequential"]',
-        1,
-    )
+    families = _exercise_profile_families(ui)
     close_system(ui)
     return RestartedSystemObservation(
-        profile_family_count=sum((model_only > 0, sequential > 0, embedding > 0)),
+        profile_family_count=families,
         runtime_loaded_after_restart=True,
     )
 
@@ -384,24 +374,105 @@ def _exercise_registry(
     return ambiguous_requests, conflict_requests, catalogs
 
 
+_RUN_TABLE = '#system-panel-profiles table[aria-label="Run profiles"]'
+_PROFILE_NAME = "Acceptance autonomous profile"
+
+
+def _exercise_profile_families(ui: ProductUi) -> int:
+    ui.click("#system-tab-profiles")
+    ui.wait_element("#system-panel-profiles:not([hidden])")
+    basic = ui.wait_control(
+        f"{_RUN_TABLE} tbody th .profile-inventory__secondary", text="Basic Inference"
+    )
+    route = ui.driver.execute_script(
+        "const cell=arguments[0].closest('tr').querySelector('.profile-provider-model');"
+        "return [cell?.firstChild?.textContent?.trim(),cell?.querySelector('code')?.textContent];",
+        arguments=(basic,),
+    )
+    if (
+        type(route) is not list
+        or len(route) != 2
+        or not all(type(item) is str and item for item in route)
+        or not route[1].startswith("(")
+        or not route[1].endswith(")")
+        or len(route[1]) <= 2
+    ):
+        raise WebShellAcceptanceError("onboarded Basic Inference destination was unavailable")
+    embedding = _embedding_profile_count(ui)
+    created = _create_sequential_profile(ui, provider=route[0], model=route[1][1:-1])
+    return sum((basic is not None, embedding > 0, created == 1))
+
+
 def _embedding_profile_count(ui: ProductUi) -> int:
-    ui.set_select('select[aria-label="Profile category"]', "embedding")
+    ui.click_text("Embedding profiles", root="#system-panel-profiles")
     return ui.wait_count_at_least(
         'table[aria-label="Saved embedding target profiles"] tbody tr',
         1,
     )
 
 
-def _create_sequential_profile(ui: ProductUi) -> None:
-    ui.set_select('select[aria-label="Profile category"]', "run")
+def _choose_only_profile_option(ui: ProductUi, trigger: str) -> None:
+    button = ui.wait_control(trigger)
+    ui.driver.click(button)
+    listbox = ui.driver.element_attribute(button, "aria-controls")
+    if not listbox:
+        raise WebShellAcceptanceError("profile picker did not identify its options")
+    ui.driver.click(ui.wait_control(f"[role=listbox][id={json.dumps(listbox)}] [role=option]"))
+
+
+def _create_sequential_profile(ui: ProductUi, *, provider: str, model: str) -> int:
+    ui.click_text("Run profiles", root="#system-panel-profiles")
+    before = ui.wait_count_at_least(f"{_RUN_TABLE} tbody tr", 1)
+    saved = f'{_RUN_TABLE} tr:has(button[aria-label="View details for {_PROFILE_NAME}"])'
+    if ui.count(saved):
+        raise WebShellAcceptanceError("acceptance profile already exists")
     ui.click_text("Create profile", root="#system-panel-profiles")
-    dialog = ".profile-subdialog"
-    ui.click('input[name="run-profile-family"][value="sequential"]')
-    ui.set_value('input[aria-label="Profile name"]', "Acceptance autonomous profile")
-    ui.wait_value('select[aria-label="Autonomous inference model"]')
-    ui.wait_value('select[aria-label="Computer resource"]')
-    ui.click_text("Create profile", root=dialog)
+    dialog = ".profile-subdialog[data-expanded]"
+    ui.click(f'{dialog} .profile-type-card:has(input[value="sequential"]) label')
+    ui.driver.send_keys(
+        ui.wait_control(f'{dialog} input[aria-label="Profile name"]'), _PROFILE_NAME
+    )
+    ui.click_text("Next", root=dialog)
+    options = f"{dialog} [role=listbox] [role=option]"
+    ui.click(f'{dialog} button[aria-label="Inference provider"]')
+    ui.driver.click(ui.wait_control(options, text=provider))
+    ui.click_text("Fetch models", root=dialog)
+    ui.click(f'{dialog} button[aria-label="Show inference model choices"]')
+    ui.driver.click(
+        ui.wait_control(
+            options, matches=lambda item: ui.driver.element_attribute(item, "data-value") == model
+        )
+    )
+    _choose_only_profile_option(ui, f'{dialog} button[aria-label="Context compaction"]')
+    ui.click_text("Next", root=dialog)
+    ui.wait_text(f"{dialog} .profile-wizard__intro h3", "Memory")
+    ui.click_text("Next", root=dialog)
+    computer_picker = (
+        f'{dialog} button[aria-label="Computer resource"][data-value]:not([data-value=""])'
+    )
+    _choose_only_profile_option(ui, computer_picker)
+    computer = ui.text(computer_picker).strip()
+    if not computer:
+        raise WebShellAcceptanceError("selected Computer was unavailable")
+    ui.click_text("Next", root=dialog)
+    ui.wait_text(f"{dialog} .profile-wizard__intro h3", "Tools & connections")
+    ui.click_text("Next", root=dialog)
+    review = f'{dialog} table[aria-label="Review profile"]'
+    for selected in (_PROFILE_NAME, model, computer):
+        ui.wait_text(review, selected)
+    default = f'{dialog} input[aria-label="Use as the default"]'
+    if ui.driver.element_property(ui.wait_element(default), "checked") is True:
+        ui.click(f'{dialog} .br-checkbox:has(input[aria-label="Use as the default"]) label')
+        ui.wait_element(f"{default}:not(:checked)")
+    ui.click_text("Finish", root=dialog)
     ui.wait_hidden(dialog)
+    ui.wait_control(f"{saved} th .profile-inventory__secondary", text="Agent")
+    created = ui.count(saved)
+    if ui.count(f"{_RUN_TABLE} tbody tr") != before + 1 or created != 1:
+        raise WebShellAcceptanceError(
+            "creating one Agent profile changed the inventory unexpectedly"
+        )
+    return created
 
 
 def _require_single_request(count: int, label: str) -> None:
