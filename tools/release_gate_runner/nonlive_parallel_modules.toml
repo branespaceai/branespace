@@ -1,0 +1,247 @@
+# Explicit module opt-ins for the closed non-live environment. New modules run serially.
+# Architecture modules inspect source; the listed unit and contract modules exercise pure values.
+# The listed integration fixtures own their temporary SQLite homes, catalogs and local workers.
+# Optional vendor database credentials never enter the canonical test process.
+[modules]
+"tests.architecture.application" = [
+  "test_app_service_package_layout",
+  "test_backup_storage_boundary",
+  "test_desktop_service_boundary",
+  "test_service_and_cli_layout_boundaries",
+]
+"tests.architecture.capabilities" = [
+  "test_accepted_agent_tools_adrs",
+  "test_accepted_oauth_adr",
+  "test_accepted_provider_failure_adr",
+  "test_adr121_capability_contract_packages",
+  "test_capability_contract_architecture",
+  "test_capability_contract_runtime_inert_architecture",
+  "test_computer_artifact_acquisition_adr",
+  "test_domain_record_external_authority_invocation_architecture",
+  "test_invocation_and_binding_boundaries",
+  "test_memory_disclosure_scope_adr",
+  "test_model_input_composition_adr",
+  "test_policy_settings_ownership_adr",
+  "test_remote_channel_catalog_preflight_adr",
+  "test_typed_execution_context_adr",
+]
+"tests.architecture.computer" = [
+  "test_accepted_stable_computer_selection_adr",
+  "test_mounted_and_direct_execution_architecture",
+]
+"tests.architecture.connections" = [
+  "test_accepted_default_credential_manager_adr",
+  "test_connection_lifecycle_boundaries",
+  "test_oauth_response_cookie_amendment",
+  "test_startup_secret_isolation",
+]
+"tests.architecture.conversations" = [
+  "test_accepted_durable_agent_session_adr",
+  "test_accepted_profile_routing_adr",
+  "test_accepted_scheduling_adr",
+  "test_conversation_context_boundaries",
+]
+"tests.architecture.governance" = [
+  "test_accepted_identity_storage_adrs",
+  "test_cli_permission_boundaries",
+  "test_forward_storage_recovery_adrs",
+  "test_grant_recovery_boundaries",
+  "test_permission_read_boundaries",
+  "test_permission_recovery_governance",
+  "test_permission_recovery_http_contract",
+  "test_policy_storage_composition",
+  "test_promptability_runtime_boundaries",
+  "test_setup_authority_adr",
+  "test_storage_baseline_adr",
+]
+"tests.architecture.http" = [
+  "test_route_guard_patterns",
+  "test_surface_hygiene",
+]
+"tests.architecture.memory" = [
+  "test_accepted_memory_manager_adr",
+  "test_memory_operation_app_architecture",
+  "test_memory_runtime_boundaries",
+]
+"tests.architecture.models.embedding" = [
+  "test_bound_model_embedding_architecture",
+]
+"tests.architecture.models.inference" = [
+  "test_bound_model_inference_architecture",
+  "test_downstream_binding_architecture",
+  "test_model_relation_and_durable_facts_architecture",
+  "test_provider_runtime_architecture",
+  "test_provider_snapshot_provenance_architecture",
+  "test_trusted_local_architecture",
+]
+"tests.architecture.plugins" = [
+  "test_accepted_sandboxed_plugin_view_adr",
+  "test_runtime_activation_boundaries",
+  "test_source_catalog_boundaries",
+]
+"tests.architecture.repository" = [
+  "test_accepted_construction_operator_adr",
+  "test_accepted_contextual_feedback_adr",
+  "test_accepted_native_tool_adr",
+  "test_accepted_operational_failure_adr",
+  "test_accepted_plugin_domain_record_adrs",
+  "test_accepted_runtime_contract_adrs",
+  "test_accepted_semantic_snapshot_adr",
+  "test_accepted_skills_adr",
+  "test_import_and_core_boundaries",
+  "test_project_metadata",
+  "test_python_syntax",
+]
+"tests.architecture.shell" = [
+  "test_contract_boundaries",
+  "test_control_boundaries",
+  "test_display_client_boundaries",
+  "test_invocation_boundaries",
+  "test_runtime_restart_boundary",
+]
+"tests.contract.agents.memory_aware" = [
+  "test_memory_aware_agent_run_requirement_contract",
+]
+"tests.contract.agents.runs" = [
+  "test_sequential_agent_runtime_requirement",
+]
+"tests.contract.computer" = [
+  "test_computer_resource_contract",
+]
+"tests.contract.extensions.catalogs.manifests" = [
+  "test_construction_operator_manifest",
+  "test_plugin_connection_types_manifest",
+  "test_tool_result_views",
+]
+"tests.contract.memory.operations" = [
+  "test_memory_operation_contracts",
+]
+"tests.contract.models.embedding" = [
+  "test_model_embedding_contract",
+  "test_model_embedding_vector_space",
+]
+"tests.contract.models.inference" = [
+  "test_model_inference_contract",
+]
+"tests.contract.tools.agent" = [
+  "test_policy_and_projections",
+]
+"tests.contract.tools.remote" = [
+  "test_credential_response_policy",
+  "test_mcp_contracts",
+  "test_recipient_acceptance",
+  "test_remote_facets",
+]
+"tests.integration.agents.function_tools.native_storage" = [
+  "test_acquisition",
+  "test_construction",
+  "test_contextual",
+  "test_image",
+  "test_instruction_profiles",
+  "test_memory",
+  "test_unified_selection",
+  "test_web_search",
+  "test_web_search_connection",
+]
+"tests.integration.agents.function_tools.storage" = [
+  "test_currentness",
+  "test_currentness_facts",
+  "test_host",
+  "test_inspection",
+  "test_journal",
+  "test_launch",
+  "test_model",
+  "test_publication",
+  "test_receipt_pages",
+  "test_rejections",
+  "test_restore",
+  "test_terminal",
+]
+"tests.integration.agents.memory_aware" = [
+  "test_cli_memory_aware_surfaces",
+  "test_http_memory_aware_agent_runs",
+  "test_memory_aware_agent_coordinator",
+  "test_memory_aware_agent_coordinator_barriers",
+  "test_memory_aware_agent_execution_preparation",
+  "test_memory_aware_agent_outer_authority",
+  "test_memory_aware_agent_outer_invocation_custody",
+  "test_memory_aware_agent_outer_prebinding",
+  "test_memory_aware_agent_run_commands",
+  "test_memory_aware_agent_run_facts",
+  "test_memory_aware_agent_selection_writer",
+  "test_memory_aware_agent_terminalization",
+]
+"tests.integration.computer.persistence" = [
+  "test_sqlite_projections",
+  "test_sqlite_quarantine",
+]
+"tests.integration.extensions.authorization.registration_storage" = [
+  "test_activation",
+  "test_callback_recovery",
+  "test_ceremony_store",
+  "test_disconnect",
+  "test_discovery_sources",
+  "test_discovery_writer",
+  "test_resource_custody",
+  "test_selection_store",
+  "test_selections",
+  "test_store",
+  "test_typed_selections",
+]
+"tests.unit.agents.run_contracts" = [
+  "test_sequential_computer_executions",
+  "test_sequential_computer_operation_approvals",
+  "test_sequential_http_idempotency",
+]
+"tests.unit.agents.runs" = [
+  "test_agent_run_artifacts",
+  "test_context_selection_event_schema",
+  "test_conversation_history_authority",
+]
+"tests.unit.computer.resources" = [
+  "test_computer_resource_selections",
+]
+"tests.unit.connections" = [
+  "test_connections_domain",
+]
+"tests.unit.extensions" = [
+  "test_plugin_settings_domain",
+]
+"tests.unit.governance.registrations" = [
+  "test_registration_slots",
+]
+"tests.unit.memory.active_generation" = [
+  "test_memory_active_generation_pin_domain",
+]
+"tests.unit.memory.operation_authority" = [
+  "test_memory_operation_authority",
+]
+"tests.unit.memory.revectorization_lifecycle" = [
+  "test_memory_revectorization_active_generation_pin_domain",
+  "test_memory_revectorization_domain",
+]
+"tests.unit.models.context" = [
+  "test_image_fallback",
+]
+"tests.unit.models.embedding" = [
+  "test_model_embedding_authority",
+  "test_model_embedding_multimodal_authority",
+]
+"tests.unit.models.inference" = [
+  "test_model_inference_authority",
+  "test_model_inference_delegation",
+  "test_tool_argument_normalization",
+]
+"tests.unit.spatial" = [
+  "test_spatial_semantic_neighborhood_rank_contract",
+  "test_spatial_semantic_neighborhood_rank_v2_contract",
+  "test_spatial_semantic_record_neighborhood_rank_v2_contract",
+]
+"tests.unit.substrate.idempotency" = [
+  "test_command_idempotency_domain",
+]
+"tests.unit.substrate.primitives" = [
+  "test_domain_validation",
+  "test_json_normalization_snapshots",
+  "test_message_content",
+]

@@ -523,6 +523,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     "run",
                     "fast",
                     "-v",
+                    "--parallel",
                 ),
                 (
                     str(installed.python),
@@ -531,6 +532,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     "run",
                     "extended",
                     "-v",
+                    "--parallel",
                 ),
             ],
         )

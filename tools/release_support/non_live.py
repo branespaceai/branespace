@@ -42,8 +42,8 @@ CORE_NON_LIVE_GATE_TIMEOUT_SECONDS = (
 )
 _TEST_PHASES = (
     ("inventory", ("validate",), INVENTORY_PHASE_TIMEOUT_SECONDS),
-    ("fast", ("run", "fast", "-v"), FAST_PHASE_TIMEOUT_SECONDS),
-    ("extended", ("run", "extended", "-v"), EXTENDED_PHASE_TIMEOUT_SECONDS),
+    ("fast", ("run", "fast", "-v", "--parallel"), FAST_PHASE_TIMEOUT_SECONDS),
+    ("extended", ("run", "extended", "-v", "--parallel"), EXTENDED_PHASE_TIMEOUT_SECONDS),
 )
 
 

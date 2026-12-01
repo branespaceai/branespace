@@ -408,7 +408,20 @@ def run_lane(
     *,
     verbosity: int,
     manifest_path: Path = DEFAULT_MANIFEST_PATH,
+    parallel: bool = False,
 ) -> bool:
+    if parallel:
+        if lane not in {"fast", "extended"}:
+            raise TestTierManifestError("parallel execution is limited to the two non-live lanes")
+        import os
+
+        _install_import_roots()
+        from tools.release_support.non_live import _test_child_environment
+
+        if _test_child_environment(os.environ) != dict(os.environ):
+            raise TestTierManifestError(
+                "parallel non-live tests require the closed test environment"
+            )
     manifest = load_test_tier_manifest(manifest_path)
     structure = validate_manifest_structure(PROJECT_ROOT, manifest)
     module_names = _module_names_for_lane(lane, structure, manifest)
@@ -423,16 +436,29 @@ def run_lane(
         test_ids=selected_ids,
         expectation=dict(manifest.lanes)[lane],
     )
-    suite = _filtered_combined_suite(
-        module_suites=inventory.module_suites,
-        included_ids=frozenset(selected_ids),
-    )
     if not selected_ids:
         raise TestTierManifestError(f"lane {lane!r} selects no tests")
     print(
         f"Running {lane}: {len(module_names)} module(s), {len(selected_ids)} test(s), "
         f"sha256:{test_id_digest(selected_ids)}",
         flush=True,
+    )
+    if parallel:
+        from tools.release_gate_runner.nonlive_tests import (
+            MAX_WORKERS,
+            isolated_modules,
+            run_selection,
+        )
+
+        return run_selection(
+            inventory.module_suites,
+            selected_ids,
+            verbosity,
+            min(MAX_WORKERS, os.process_cpu_count() or 1),
+            eligible=isolated_modules(structure.assignments),
+        )
+    suite = _filtered_combined_suite(
+        module_suites=inventory.module_suites, included_ids=frozenset(selected_ids)
     )
     result = unittest.TextTestRunner(verbosity=verbosity).run(suite)
     return result.wasSuccessful()
@@ -677,6 +703,9 @@ def _build_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser("run", help="run one explicit tier or lane")
     run_parser.add_argument("lane", choices=LANES)
     run_parser.add_argument("-v", "--verbose", action="count", default=0)
+    run_parser.add_argument(
+        "--parallel", action="store_true", help="run reviewed non-live modules concurrently"
+    )
     return parser
 
 
@@ -688,7 +717,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             run_validation()
             return 0
         verbosity = 2 if args.verbose else 1
-        return 0 if run_lane(args.lane, verbosity=verbosity) else 1
+        return 0 if run_lane(args.lane, verbosity=verbosity, parallel=args.parallel) else 1
     except TestTierManifestError as exc:
         print(f"test tier error: {exc}", file=sys.stderr)
         return 2

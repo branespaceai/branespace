@@ -278,6 +278,7 @@
 "tests.unit.release.compatibility.test_schema_documents" = "unit"
 "tests.unit.release.core.test_ci_scope" = "unit"
 "tests.unit.release.core.test_core_dependency_metadata" = "unit"
+"tests.unit.release.core.test_non_live_workers" = "unit"
 "tests.unit.release.core.test_release_cli" = "unit"
 "tests.unit.release.core.test_release_gate_cli" = "unit"
 "tests.unit.release.core.test_release_interpreter" = "unit"

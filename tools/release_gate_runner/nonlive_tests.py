@@ -1,0 +1,298 @@
+"""Run reviewed independent test modules under the retained non-live phase process group."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import unittest
+from collections import Counter
+from functools import partial
+from pathlib import Path
+
+MAX_WORKERS = 8
+MODULE_POLICY = Path(__file__).with_name("nonlive_parallel_modules.toml")
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def isolated_modules(known=None) -> frozenset[str]:
+    groups = tomllib.loads(MODULE_POLICY.read_text(encoding="utf-8"))["modules"]
+    names = [f"{namespace}.{module}" for namespace, modules in groups.items() for module in modules]
+    if len(set(names)) != len(names):
+        raise ValueError("duplicate independent test module")
+    if known is not None and not set(names) <= set(known):
+        raise ValueError("independent test policy includes an unknown module")
+    return frozenset(names)
+
+
+def partition(by_module, *, eligible, workers):
+    if not 1 <= workers <= MAX_WORKERS:
+        raise ValueError("invalid non-live worker count")
+    # Keep module and class fixtures on one interpreter. Large modules go first.
+    shards: list[list[str]] = [[] for _ in range(workers)]
+    weights = [0] * workers
+    for module in sorted(eligible & by_module.keys(), key=lambda key: (-len(by_module[key]), key)):
+        index = min(range(workers), key=weights.__getitem__)
+        shards[index].append(module)
+        weights[index] += len(by_module[module])
+    return [sorted(modules) for modules in shards if modules], sorted(by_module.keys() - eligible)
+
+
+class WorkerOutput:
+    """Emit complete unittest lines so adjacent workers' names and outcomes stay together."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.partial = ""
+
+    def write(self, text):
+        complete, newline, self.partial = (self.partial + text).rpartition("\n")
+        if newline:
+            self.stream.write(complete + newline)
+        if len(self.partial) > 4096:
+            self.stream.write(self.partial)
+            self.partial = ""
+
+    def flush(self):
+        # unittest explicitly flushes the partial description before executing its test.
+        self.stream.flush()
+
+
+class CoverageResult(unittest.TextTestResult):
+    def __init__(self, expected, fixture_ids, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.expected = expected
+        self.fixture_ids = fixture_ids
+        self.started = set()
+        self.completed = set()
+
+    def startTest(self, test):
+        identifier = test.id()
+        if (
+            identifier not in self.expected
+            or identifier in self.started
+            or identifier in self.completed
+        ):
+            raise ValueError(f"unexpected or duplicate non-live test {identifier}")
+        self.started.add(identifier)
+        super().startTest(test)
+
+    def stopTest(self, test):
+        identifier = test.id()
+        self.started.remove(identifier)
+        self.completed.add(identifier)
+        super().stopTest(test)
+
+    def addSkip(self, test, reason):
+        # unittest reports setUpModule/setUpClass SkipTest once for the entire fixture.
+        fixture = self.fixture_ids.get(test.id(), ())
+        if self.completed.intersection(fixture) or self.started.intersection(fixture):
+            raise ValueError(f"duplicate skipped non-live fixture {test.id()}")
+        self.completed.update(fixture)
+        super().addSkip(test, reason)
+
+
+def run_checked(suites, by_module, verbosity, *, stream=None):
+    from tools.repository import test_tiers as tiers
+
+    ids = tuple(identifier for module in by_module for identifier in by_module[module])
+    expected = frozenset(ids)
+    if not expected or len(expected) != len(ids):
+        raise ValueError("non-live execution requires distinct test IDs")
+    fixture_ids: dict[str, set[str]] = {}
+    for module, identifiers in by_module.items():
+        fixture_ids[f"setUpModule ({module})"] = set(identifiers)
+        for identifier in identifiers:
+            name = identifier.rsplit(".", 1)[0]
+            fixture_ids.setdefault(f"setUpClass ({name})", set()).add(identifier)
+    suite = tiers._filtered_combined_suite(module_suites=suites, included_ids=expected)
+    result = unittest.TextTestRunner(
+        stream=stream,
+        verbosity=verbosity,
+        resultclass=partial(CoverageResult, expected, fixture_ids),
+    ).run(suite)
+    if result.started or result.completed != expected:
+        missing = sorted(expected - result.completed)
+        raise ValueError(
+            f"non-live test results are incomplete ({len(missing)} missing): {missing[:3]}"
+        )
+    return {
+        "count": len(result.completed),
+        "sha256": tiers.test_id_digest(result.completed),
+        "ran": result.testsRun,
+        "skips": len(result.skipped),
+        "passed": result.wasSuccessful(),
+    }
+
+
+def selected_modules(suites, selected_ids):
+    from tools.repository import test_tiers as tiers
+
+    selected = frozenset(selected_ids)
+    by_module = {
+        module: tuple(case for case in tiers._test_ids(suite) if case in selected)
+        for module, suite in suites.items()
+    }
+    found = Counter(identifier for identifiers in by_module.values() for identifier in identifiers)
+    if len(selected) != len(selected_ids) or found != Counter(selected):
+        raise ValueError("overlapping or incomplete non-live test selection")
+    return {module: ids for module, ids in by_module.items() if ids}
+
+
+def run_worker(root: Path, verbosity: int) -> bool:
+    from tools.repository import test_tiers as tiers
+
+    plan = json.loads((root / "selection.json").read_bytes())
+    modules = plan["modules"]
+    eligible = isolated_modules()
+    if not modules or modules != sorted(set(modules)) or not set(modules) <= eligible:
+        raise ValueError("worker received an unreviewed module")
+    inventory = tiers.load_test_inventory(modules)
+    live = tiers.load_test_tier_manifest().live_test_id
+    ids = tuple(identifier for identifier in inventory.test_ids if identifier != live)
+    if (len(ids), tiers.test_id_digest(ids)) != (plan["count"], plan["sha256"]):
+        raise ValueError("worker discovery differs from the verified non-live inventory")
+    result = run_checked(
+        inventory.module_suites,
+        selected_modules(inventory.module_suites, ids),
+        verbosity,
+        stream=WorkerOutput(sys.stderr),
+    )
+    with (root / "result.json").open("x", encoding="utf-8") as file:
+        json.dump(result, file)
+    return result["passed"]
+
+
+def worker_environment(home: Path):
+    from tools.release_gate_runner.execution import sanitized_environment
+    from tools.release_support.non_live import _test_child_environment
+
+    home.mkdir(mode=0o700)
+    for subdir in ("tmp", ".cache", ".config", ".local", ".local/share"):
+        (home / subdir).mkdir(mode=0o700)
+    return _test_child_environment(sanitized_environment(home))
+
+
+def run_shards(shards, by_module, verbosity, work: Path):
+    from tools.repository import test_tiers as tiers
+
+    pending = {}
+    results = []
+    interrupted = 0
+
+    def request_stop(signum, _frame):
+        nonlocal interrupted
+        # Do not raise between Popen returning and registering its process handle.
+        interrupted = signum
+
+    old_signals = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        for index, modules in enumerate(shards):
+            if interrupted:
+                break
+            home = work / str(index)
+            environment = worker_environment(home)
+            ids = [identifier for module in modules for identifier in by_module[module]]
+            coverage = {"count": len(ids), "sha256": tiers.test_id_digest(ids)}
+            (home / "selection.json").write_text(json.dumps({"modules": modules, **coverage}))
+            # Inherit the retained phase group, bounded output and canonical interpreter
+            # environment (in particular PYTHONHASHSEED). Do not start a new session.
+            process = subprocess.Popen(
+                [sys.executable, "-B", str(Path(__file__).resolve()), str(home), str(verbosity)],
+                env=environment,
+                cwd=ROOT,
+                stdin=subprocess.DEVNULL,
+                close_fds=True,
+            )
+            pending[process] = (home, coverage)
+        while pending and not interrupted:
+            for process, (home, coverage) in tuple(pending.items()):
+                returncode = process.poll()
+                if returncode is None:
+                    continue
+                path = home / "result.json"
+                if returncode not in (0, 1) or not path.is_file():
+                    raise RuntimeError(
+                        f"non-live worker {home.name} exited without complete results ({returncode})"
+                    )
+                with path.open("rb") as file:
+                    record = file.read(513)
+                if len(record) > 512:
+                    raise ValueError("non-live worker result exceeds its bound")
+                result = json.loads(record)
+                if (
+                    not isinstance(result, dict)
+                    or set(result) != {"count", "sha256", "passed", "ran", "skips"}
+                    or type(result["count"]) is not int
+                    or result["count"] != coverage["count"]
+                    or result["sha256"] != coverage["sha256"]
+                    or result["passed"] is not (returncode == 0)
+                    or type(result["ran"]) is not int
+                    or not 0 <= result["ran"] <= result["count"]
+                    or type(result["skips"]) is not int
+                    or result["skips"] < 0
+                ):
+                    raise ValueError("non-live worker returned different coverage or outcome")
+                results.append(result)
+                del pending[process]
+            if pending and not interrupted:
+                time.sleep(0.05)
+    finally:
+        try:
+            for process in pending:
+                if process.poll() is None:
+                    process.kill()
+            for process in pending:
+                process.wait()
+        finally:
+            for sig, old in old_signals.items():
+                signal.signal(sig, old)
+    if interrupted:
+        raise InterruptedError(f"non-live test selection interrupted by signal {interrupted}")
+    return results
+
+
+def run_selection(suites, selected_ids, verbosity, workers, *, eligible):
+    from tools.repository import test_tiers as tiers
+
+    by_module = selected_modules(suites, selected_ids)
+    shards, exclusive = partition(by_module, eligible=eligible, workers=workers)
+    assignments = [module for modules in [*shards, exclusive] for module in modules]
+    if Counter(assignments) != Counter(by_module.keys()):
+        raise ValueError("worker partition changed non-live test ownership")
+    print(
+        f"Non-live execution: {len(shards)} independent workers; {len(exclusive)} serial modules.",
+        flush=True,
+    )
+    with tempfile.TemporaryDirectory(prefix="n") as tmp:
+        results = run_shards(shards, by_module, verbosity, Path(tmp).resolve())
+    if exclusive:
+        results.append(
+            run_checked(
+                {key: suites[key] for key in exclusive},
+                {key: by_module[key] for key in exclusive},
+                verbosity,
+            )
+        )
+    if sum(row["count"] for row in results) != len(selected_ids):
+        raise ValueError("incomplete aggregated non-live execution")
+    print(
+        f"Verified non-live results: {len(selected_ids)} test IDs, sha256:{tiers.test_id_digest(selected_ids)}, "
+        f"{sum(row['ran'] for row in results)} run, {sum(row['skips'] for row in results)} skip reports.",
+        flush=True,
+    )
+    return all(row["passed"] for row in results)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("verbosity", type=int, choices=(1, 2))
+    args = parser.parse_args()
+    raise SystemExit(0 if run_worker(args.root, args.verbosity) else 1)
