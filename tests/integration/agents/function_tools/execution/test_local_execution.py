@@ -44,6 +44,7 @@ from tests.integration.agents.function_tools.admission import (
 from tests.integration.agents.function_tools.admission import (
     test_run_admission as admission_fixture,
 )
+from tests.integration.agents.function_tools.storage.test_journal import SelectedJournalFixture
 
 PRIVATE_TEXT = "fixture private document text"
 PRIVATE_DIAGNOSTIC = "fixture-private-provider-diagnostic"
@@ -66,6 +67,7 @@ def local_package():
 
 
 class LocalFunctionToolExecutionTests(unittest.TestCase):
+    create = store_fixture.ToolOperationApprovalStoreTests.create
     new_gate = admission_fixture.FunctionToolRunAdmissionTests.new_gate
     current_boundary = admission_fixture.FunctionToolRunAdmissionTests.current_boundary
     authority_rows = admission_fixture.FunctionToolRunAdmissionTests.authority_rows
@@ -102,9 +104,6 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
         self.addCleanup(self.gate.close)
         self.grants = SQLiteScopedPermissionGrantStore(self.connection)
         self.approved, self.journal = self.approved_journal()
-        self.parents = {
-            key: self.approved.payload[key] for key in ("job_id", "run_id", "worker_generation")
-        }
         self.invocations = SQLiteToolInvocationStore(
             self.connection, transactions=self.transactions
         )
@@ -189,9 +188,11 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
         return self.invocations.get(self.tool_move().payload["invocation_id"])
 
     def release(self, ordinal=1):
-        with self.transactions.transaction() as scope:
+        with self.run_storage.read("fixture_model_release") as phase:
             self.gate.require_model_release(
-                scope=scope, source_binding_digests=self.custody.result_source_binding_digests()
+                scope=phase.scope,
+                phase=phase,
+                source_binding_digests=self.custody.result_source_binding_digests(),
             )
         return self.custody.release_for_model(
             self.custody.transcript_handle(),
@@ -247,8 +248,7 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
         self.invoke()
         self.release()
         journal_fixture.ToolInvocationJournalTests.next_proposal(self)
-        store_fixture.ToolOperationApprovalStoreTests.create(self)
-        self.approved = store_fixture.ToolOperationApprovalStoreTests.approve(self)
+        self.approved = SelectedJournalFixture.approve_via_presenter(self)
         self.proposal = self.custody.admit_proposal(
             source_model_move_id=self.approved.payload["source_model_move_id"],
             model_call_id=self.approved.payload["proposal_id"],
@@ -349,7 +349,7 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
 
         def lost_acknowledgement(seal, *, retry_storage_admission):
             with patch.object(
-                self.journal._store, "get", side_effect=RuntimeError(PRIVATE_DIAGNOSTIC)
+                self.journal, "_read_record", side_effect=RuntimeError(PRIVATE_DIAGNOSTIC)
             ):
                 return mark(seal, retry_storage_admission=retry_storage_admission)
 
@@ -368,7 +368,7 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
 
         def lost_acknowledgement(seal, **kwargs):
             with patch.object(
-                self.journal._store, "get", side_effect=RuntimeError(PRIVATE_DIAGNOSTIC)
+                self.journal, "_read_record", side_effect=RuntimeError(PRIVATE_DIAGNOSTIC)
             ):
                 return settle(seal, **kwargs)
 
@@ -390,6 +390,7 @@ class TypedExecutionContextSettlementTests(unittest.TestCase):
     """An arbitrary effectful package needs no host service or business-specific reader."""
 
     execution_context = True
+    create = store_fixture.ToolOperationApprovalStoreTests.create
     setUp = LocalFunctionToolExecutionTests.setUp
     new_gate = LocalFunctionToolExecutionTests.new_gate
     current_boundary = LocalFunctionToolExecutionTests.current_boundary
@@ -465,5 +466,9 @@ class TypedExecutionContextSettlementTests(unittest.TestCase):
         result = self.invoke()
         self.assertEqual(result.observation.payload["settlement"], "failed")
         self.assertEqual(result.observation.payload["failure_kind"], "response_invalid")
-        self.assertEqual(self.record().settlement["effect_certainty"], "confirmed")
-        self.assertEqual(self.record().settlement["recovery"], "stop")
+        record = self.record()
+        self.assertIsNotNone(record.dispatch)
+        self.assertEqual(record.settlement["effect_certainty"], "confirmed")
+        self.assertEqual(record.settlement["recovery"], "stop")
+        self.assertIsNone(result.result)
+        self.assertEqual(len(self.provider_calls), 1)

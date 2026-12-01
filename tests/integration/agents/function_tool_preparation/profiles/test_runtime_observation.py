@@ -433,21 +433,22 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             memory_scope_id="fixture.memory.scope.v1",
         )
         prepare = function_tool_preparation._prepare_sequential_bound_memory
-        stage = PreparationObservations.stage
+        host_runtime = PreparationObservations.host_runtime
         captures = []
 
         def captured(**values):
-            counter, stages = StorageVisitCounter(), []
+            counter, handoffs = StorageVisitCounter(), []
 
             @contextmanager
-            def observed(owner, **selectors):
-                stages.append(True)
-                with stage(owner, **selectors) as current:
+            def observed(owner, publications):
+                with host_runtime(owner, publications) as current:
+                    if owner is values["host_observations"]:
+                        handoffs.append(current)
                     yield current
 
-            with counter.capture(), patch.object(PreparationObservations, "stage", observed):
+            with counter.capture(), patch.object(PreparationObservations, "host_runtime", observed):
                 result = prepare(**values)
-            captures.append((counter.snapshot()["visits"], len(stages)))
+            captures.append((counter.snapshot(), handoffs))
             return result
 
         with patch.object(function_tool_preparation, "_prepare_sequential_bound_memory", captured):
@@ -461,11 +462,24 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             )
         self.assertIsNotNone(roles.memory)
         self.assertEqual(len(captures), 1)
-        visits, stages = captures[0]
-        self.assertLessEqual(stages, 2, captures)
-        # The two resolver callbacks retain their own before/after currentness
-        # and admitted corpus reads. Pure host handoffs share the outer cut.
-        self.assertLessEqual(visits, 9, captures)
+        measured, handoffs = captures[0]
+        self.assertGreaterEqual(len(handoffs), 2)
+        self.assertIsNotNone(handoffs[0])
+        self.assertTrue(all(current is handoffs[0] for current in handoffs))
+        reads = Counter()
+        for row in measured["rows"]:
+            if row["outcome"] == "acquired":
+                reads[row["entry_point"]] += row["count"]
+        # Recall and Observe each validate their active generation and recheck
+        # model option inputs after their independent resolver callback returns.
+        self.assertEqual(
+            reads["branespace.app.services.memory.provider_databases.commands:read_session"], 2
+        )
+        after_options = reads[
+            "branespace.app.services.models.embedding.currentness:_unchanged_memory_option_inputs"
+        ]
+        self.assertEqual(after_options, 2)
+        self.assertLessEqual(measured["visits"] - after_options, 9)
 
     def test_host_scope_refresh_still_rejects_revoked_participant(self):
         from branespace.app.services.agents.tools.preparation.observations import (

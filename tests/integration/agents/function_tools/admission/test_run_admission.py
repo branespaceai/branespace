@@ -15,6 +15,8 @@ from datetime import datetime
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.recipe import AgentRunSequentialWorkerLaunchRecipe
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolLeafScope,
@@ -84,11 +86,11 @@ from tests.contract.tools.agent.test_worker_session_v2 import function_session_b
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as store_fixture,
 )
+from tests.integration.agents.function_tools.storage.test_journal import SelectedJournalFixture
 from tests.integration.extensions.runtime_agents import (
     test_function_tool_contributions as contributions,
 )
 from tests.support.extensions.contract_sidecars import base_manifest_data
-from tests.support.substrate.home import sqlite_session_arguments
 
 
 def registered_evidence(
@@ -370,6 +372,8 @@ def registered_evidence(
 
 
 class FunctionToolRunAdmissionTests(unittest.TestCase):
+    create = store_fixture.ToolOperationApprovalStoreTests.create
+
     def setUp(self):
         store_fixture.ToolOperationApprovalStoreTests.setUp(self)
         self.outer, self.bindings, self.evidence = registered_evidence()
@@ -386,6 +390,10 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         self.grants = SQLiteScopedPermissionGrantStore(self.connection)
 
     def new_gate(self):
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.run_storage = RunStorage(selected.conversation_storage(), self.history)
+        self.addCleanup(self.run_storage.close)
         return FunctionToolRunAdmission(
             binding=self.outer,
             job_id=self.prepared.payload["job_id"],
@@ -394,11 +402,12 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
             leaf_scopes=(self.leaf,),
             read_initial_boundary=self.current_boundary,
             read_current_boundary=self.current_boundary,
-            **sqlite_session_arguments(self.connection, self.transactions),
+            storage=self.run_storage,
+            expected_history=self.history,
         )
 
-    def current_boundary(self, scope, selected_bindings):
-        self.transactions.require_active_for_connection(scope, connection=self.connection)
+    def current_boundary(self, scope, selected_bindings, *, phase):
+        self.run_storage.require_phase(phase, scope=scope)
         self.assertTrue(set(selected_bindings) <= {item.digest for item in self.bindings.bindings})
         self.calls.append("outer_worker_and_selected_provider_currentness")
         if self.boundary_failure:
@@ -432,8 +441,8 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
                     )
 
     def derive(self):
-        with self.transactions.transaction() as scope:
-            return self.gate.derive_requirements(scope=scope)
+        with self.run_storage.read("fixture_derive") as phase:
+            return self.gate.derive_requirements(scope=phase.scope, phase=phase)
 
     def test_registered_local_tool_derives_only_after_four_explicit_grants(self):
         for _, _, authority in self.authority_rows():
@@ -562,8 +571,8 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
             leaf_scope_digest=self.leaf.digest,
         )
         self.prepared = ToolOperationApproval(raw)
-        store_fixture.ToolOperationApprovalStoreTests.create(self)
-        approved = store_fixture.ToolOperationApprovalStoreTests.approve(self)
+        self.parents = {key: raw[key] for key in ("job_id", "run_id", "worker_generation")}
+        approved = SelectedJournalFixture.approve_via_presenter(self)
         journal = FunctionToolInvocationJournal(
             bindings=self.bindings,
             limits=RunToolLimits.from_bindings(self.bindings, issued_at=ISSUED, deadline=DEADLINE),
@@ -574,8 +583,10 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
             leaf_scopes=((self.leaf.schema_id, self.leaf.digest),),
             model_scope=self.gate.model_scope,
             require_current=self.gate.require_current,
+            require_settlement_current=self.gate.require_settlement_current,
             utc_now=lambda: datetime.fromisoformat(NOW),
-            **sqlite_session_arguments(self.connection, self.transactions),
+            storage=self.run_storage,
+            expected_history=self.history,
         )
         self.addCleanup(journal.close)
         return approved, journal
@@ -661,31 +672,36 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
     def test_definition_release_rechecks_model_and_each_exact_source_grant(self):
         self.grant()
         self.derive()
-        with self.transactions.transaction() as scope:
+        with self.run_storage.read("fixture_model_release") as phase:
             self.gate.require_model_release(
-                scope=scope, source_binding_digests=(self.bindings.bindings[0].digest,)
+                scope=phase.scope,
+                phase=phase,
+                source_binding_digests=(self.bindings.bindings[0].digest,),
             )
         self.revoke_leaf()
         with (
-            self.transactions.transaction() as scope,
+            self.run_storage.read("fixture_model_release") as phase,
             self.assertRaisesRegex(FunctionToolAdmissionError, "tool_scoped_grant_required"),
         ):
             self.gate.require_model_release(
-                scope=scope, source_binding_digests=(self.bindings.bindings[0].digest,)
+                scope=phase.scope,
+                phase=phase,
+                source_binding_digests=(self.bindings.bindings[0].digest,),
             )
 
     def test_reentrant_foreign_and_serialized_gate_cannot_be_used(self):
         self.grant()
         with (
             SQLiteUnitOfWork(self.connection).transaction() as foreign,
+            self.run_storage.read("fixture_foreign_scope") as phase,
             self.assertRaises(TransactionScopeError),
         ):
-            self.gate.derive_requirements(scope=foreign)
+            self.gate.derive_requirements(scope=foreign, phase=phase)
         for operation in (copy.copy, copy.deepcopy, pickle.dumps):
             with self.assertRaises(TypeError):
                 operation(self.gate)
-        self.gate._read_initial_boundary = lambda scope, _: self.gate.derive_requirements(
-            scope=scope
+        self.gate._read_initial_boundary = lambda scope, _, *, phase: self.gate.derive_requirements(
+            scope=scope, phase=phase
         )
         with self.assertRaisesRegex(FunctionToolAdmissionError, "tool_run_admission_unavailable"):
             self.derive()
