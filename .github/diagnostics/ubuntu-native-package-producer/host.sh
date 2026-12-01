@@ -6,7 +6,7 @@ product=$(realpath "$2")
 # Verify the signed mirror before downloading the multi-gigabyte desktop media.
 for suite in resolute resolute-updates resolute-backports resolute-security; do
   index=$(mktemp)
-  curl --proto '=https' --connect-timeout 8 --max-time 25 -fsSL "https://azure.archive.ubuntu.com/ubuntu/dists/$suite/InRelease" -o "$index"
+  curl --proto '=https' --cacert /etc/ssl/certs/ca-certificates.crt --connect-timeout 8 --max-time 25 -fsSL "https://azure.archive.ubuntu.com/ubuntu/dists/$suite/InRelease" -o "$index"
   gpgv --status-fd=1 --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg "$index" 2>/dev/null |
     grep -F '[GNUPG:] VALIDSIG F6ECB3762474EDA9D21B7022871920D1991BC93C ' >/dev/null
   rm -- "$index"
@@ -20,6 +20,10 @@ test "$(git -C "$product" rev-parse HEAD)" = "$core"
 test -z "$(git -C "$product" status --porcelain --ignored)"
 test ! -e "$output"
 python3 -I -S -B "$tools/read_inputs.py" "$input"
+# Use the same public host roots with both curl and the pinned APT implementation.
+docker run --rm --platform linux/amd64 --cpus=1 --memory=1g --security-opt=no-new-privileges \
+  -v /etc/ssl/certs/ca-certificates.crt:/public-issuer-roots.crt:ro -v "$tools/dependencies.sh:/resolve.sh:ro" \
+  ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db /bin/bash /resolve.sh --verify-archive
 stage=$(mktemp -d)
 # The standard hosted VM's root disk may be smaller than the selected ISO plus
 # the whole offline build. Prefer its separate temporary filesystem if present.
@@ -62,7 +66,7 @@ done
 sudo umount "$stage/cd"
 python3 -I -S -B "$fixture/.github/diagnostics/ubuntu-installed-package/select_desktop_status.py" "$stage/status" "$stage/live.status"
 docker run --rm --platform linux/amd64 --cpus=2 --memory=1g \
-  -v /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro -v "$stage/live.status:/inputs/live.status:ro" -v "$stage/deps:/dest:rw" -v "$tools/dependencies.sh:/resolve.sh:ro" \
+  -v /etc/ssl/certs/ca-certificates.crt:/public-issuer-roots.crt:ro -v "$stage/live.status:/inputs/live.status:ro" -v "$stage/deps:/dest:rw" -v "$tools/dependencies.sh:/resolve.sh:ro" \
   ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db /bin/bash /resolve.sh
 mkdir -m 755 "$seed/deps"
 find "$stage/deps" -maxdepth 1 -type f -name '*.deb' -exec cp -t "$seed/deps" -- '{}' +
