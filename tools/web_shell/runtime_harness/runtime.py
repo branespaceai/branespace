@@ -108,14 +108,13 @@ class InstalledWebShell:
         previous = self._supervised
         require_supervised_processes_current(previous)
         yield
-        replacement = wait_for_restarted_children(
+        self._supervised = wait_for_restarted_children(
             self.process,
             previous,
             origin=self.launch.origin,
             deadline=time.monotonic() + CORE_LOSS_SETTLE_SECONDS,
         )
         self._workspace._record_settlement(previous)
-        self._supervised = replacement
 
     def close(self) -> None:
         if self._closed:

@@ -525,6 +525,18 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         self.assertEqual(wait.call_args.kwargs["origin"], product.launch.origin)
         workspace._record_settlement.assert_called_once_with(old)
         self.assertEqual(product._supervised, new)
+        next_pair = runtime.SupervisedProcessSet(99, 301, 302)
+        workspace._record_settlement.side_effect = WebShellAcceptanceError("old group reappeared")
+        with (
+            patch.object(runtime._launcher, "observe_process", return_value=None),
+            patch.object(runtime, "require_supervised_processes_current"),
+            patch.object(runtime, "wait_for_restarted_children", return_value=next_pair),
+            self.assertRaisesRegex(WebShellAcceptanceError, "old group reappeared"),
+            product.expected_runtime_rollover(),
+        ):
+            pass
+        workspace._record_settlement.assert_called_with(new)
+        self.assertEqual(product._supervised, next_pair)
 
     def test_force_core_loss_settles_and_releases_exact_product_custody(self) -> None:
         process = SimpleNamespace(pid=99, returncode=None)
