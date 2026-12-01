@@ -13,6 +13,23 @@ test -z "$(git -C "$product" status --porcelain --ignored)"
 test ! -e "$output"
 python3 -I -S -B "$tools/read_inputs.py" "$input"
 stage=$(mktemp -d)
+# The standard hosted VM's root disk may be smaller than the selected ISO plus
+# the whole offline build. Prefer its separate temporary filesystem if present.
+available(){ df -B1 --output=avail "$1" | tail -1 | tr -d ' '; }
+need=$((25*1024*1024*1024))
+if test -d /mnt && test "$(stat -c %d /mnt)" != "$(stat -c %d "$stage")" && test "$(available /mnt)" -ge "$need";then
+  sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 /mnt/branespace-ubuntu-native-rd
+  stage=$(mktemp -d /mnt/branespace-ubuntu-native-rd/guest.XXXXXX)
+elif test "$(available "$stage")" -lt "$need";then
+  # Only the preinstalled Android SDK is unused on this single private hosted VM.
+  test "${RUNNER_ENVIRONMENT:-}" = github-hosted && test "${ImageOS:-}" = ubuntu24
+  test -d /usr/local/lib/android/sdk && test ! -L /usr/local/lib/android/sdk
+  test "$(realpath /usr/local/lib/android/sdk)" = /usr/local/lib/android/sdk
+  printf 'NATIVE_RUNNER_SPACE_BEFORE %s\n' "$(available "$stage")"
+  sudo rm -rf --one-file-system -- /usr/local/lib/android/sdk
+fi
+printf 'NATIVE_RUNNER_SPACE_READY %s\n' "$(available "$stage")"
+test "$(available "$stage")" -ge "$need"
 seed="$stage/seed"
 mkdir -m 700 "$seed" "$stage/cd" "$stage/status" "$stage/deps" "$stage/deps/partial"
 chmod 0755 "$stage/deps" "$stage/deps/partial"
