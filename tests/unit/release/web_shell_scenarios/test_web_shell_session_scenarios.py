@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.acceptance.agentic_ui import AgenticUi, Transcript
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases import durable_sessions as durable_phase
 from tools.web_shell_acceptance_phases import (
     history_and_attachments as history_phase,
@@ -102,6 +103,20 @@ class DurableSessionScenarioTests(unittest.TestCase):
         self.assertEqual(observations["ambiguous_mutation_attempt_count"], 1)
         self.assertEqual(observations["ambiguous_redispatch_count"], 0)
         self.assertEqual(observations["hard_restart_redispatch_count"], 0)
+
+        for terminal in ("completed", "failed", "outcome_unknown"):
+            with self.subTest(terminal=terminal):
+                ui.reset_mock()
+                hard_restart.reset_mock()
+                ui.submit.side_effect = [0, 1, 2]
+                ui.transcript.side_effect = [original] * 5 + [reconciled] * 2
+                ui.wait_terminal.return_value = terminal
+                with self.assertRaisesRegex(WebShellAcceptanceError, "did not settle as cancelled"):
+                    _exercise_durable_sessions(ui, hard_restart=hard_restart)
+                self.assertEqual(ui.submit.call_count, 3)
+                ui.reload_running_turn_at_computer_review.assert_called_once_with(SESSION_ID)
+                ui.stop_active_turn.assert_called_once_with()
+                hard_restart.assert_not_called()
 
     def test_run_owns_fresh_product_loss_relaunch_and_closed_evidence(self) -> None:
         workspace = MagicMock()
