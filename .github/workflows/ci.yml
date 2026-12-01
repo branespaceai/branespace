@@ -1,0 +1,23 @@
+name: Ubuntu 26.04 native x86 package check
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  native-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Read the public QA control
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify the selected application and build on native Intel
+        run: bash intel.sh
+      - name: Return the encrypted QA candidate to its recipient
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: resolute-native-encrypted-return
+          path: ${{ runner.temp }}/resolute-issuer.enc
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
