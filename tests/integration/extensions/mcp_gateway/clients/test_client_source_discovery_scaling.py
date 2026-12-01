@@ -9,19 +9,41 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins import sources as plugin_sources
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime.mounted import mounted_currentness as currentness
 from branespace.app.services.governance.connections.catalog import client_options as options_owner
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import base_manifest_data
+from tests.support.extensions.mcp_gateway import stage_gateway
 
 from . import test_client_options as fixture
 
 
 class ClientSourceDiscoveryScalingTests(unittest.TestCase):
-    setUpClass = classmethod(fixture.RemoteClientOptionsTests.setUpClass.__func__)
-    tearDownClass = classmethod(fixture.RemoteClientOptionsTests.tearDownClass.__func__)
-    setUp = fixture.RemoteClientOptionsTests.setUp
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.home, plugins = stage_gateway(Path(temp.name), include_sources=True)
+        cls.roots = (plugins,)
+
+    def setUp(self):
+        # A mounted runtime closes its own storage on stop. Share the inert
+        # fixture files across tests and open a fresh runtime for each mount.
+        self.runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+        fixture.RemoteClientOptionsTests.setUp(self)
+
     create = fixture.RemoteClientOptionsTests.create
     new_catalog = fixture.RemoteClientOptionsTests.new_catalog
+
+    def borrow_independent_sources(self):
+        return currentness._borrow_published_runtime_sources(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.mounted,
+            runtime=self.runtime,
+        )
 
     def test_inert_plugin_growth_keeps_zero_discovery_or_manifest_loads_per_saved_capture(self):
         identity = str(uuid4())
@@ -77,8 +99,8 @@ class ClientSourceDiscoveryScalingTests(unittest.TestCase):
         with (
             patch.object(
                 options_owner,
-                "resolve_activated_connection_type",
-                wraps=options_owner.resolve_activated_connection_type,
+                "resolve_activated_connection_type_in_session",
+                wraps=options_owner.resolve_activated_connection_type_in_session,
             ) as declarations,
             patch.object(
                 options_owner,
@@ -86,10 +108,10 @@ class ClientSourceDiscoveryScalingTests(unittest.TestCase):
                 wraps=options_owner.resolve_remote_tool_client,
             ) as clients,
             patch.object(
-                options_owner.SQLiteConnectionStore,
+                SQLiteConnectionStore,
                 "get_active_with_event_revision",
                 autospec=True,
-                side_effect=options_owner.SQLiteConnectionStore.get_active_with_event_revision,
+                side_effect=SQLiteConnectionStore.get_active_with_event_revision,
             ) as connections,
             patch("socket.getaddrinfo", side_effect=AssertionError("metadata performed DNS")),
         ):
@@ -135,8 +157,10 @@ class ClientSourceDiscoveryScalingTests(unittest.TestCase):
         finally:
             object.__setattr__(generation, "provider_handlers", handlers)
         self.catalog._capture(identity, **self.query)
-        state = self.mounted._published_currentness
-        self.assertIsNotNone(state.source_inputs)
+        with self.borrow_independent_sources() as inputs:
+            self.assertIsNotNone(inputs)
+            state = self.mounted._published_currentness
+            self.assertIs(state.source_inputs, inputs)
         asyncio.run(self.mounted.stop())
         self.assertIsNone(state.source_inputs)
         with self.assertRaises(options_owner.RemoteToolClientOptionsUnavailable):
@@ -145,38 +169,27 @@ class ClientSourceDiscoveryScalingTests(unittest.TestCase):
     def test_ineligible_borrow_still_pins_state_and_publication_identity(self):
         from dataclasses import replace
 
-        from branespace.app.services.extensions.runtime.mounted import (
-            mounted_currentness as currentness,
-        )
-
-        self.catalog._capture(str(uuid4()), **self.query)
-        state = self.mounted._published_currentness
+        with self.borrow_independent_sources() as inputs:
+            self.assertIsNotNone(inputs)
+            state = self.mounted._published_currentness
         publication = self.runtime._publication_metadata
-        # This case isolates the None-yield identity fence. The OAuth test
-        # independently constructs a genuinely failed unrelated contribution.
+        # The independent borrower keeps the identity fence even when a
+        # complete namespace cannot contribute reusable inputs.
         state.namespace_ready = False
 
-        def borrow():
-            return currentness._borrow_published_runtime_sources(
-                home=self.home,
-                plugin_source_roots=self.roots,
-                mounted_runtime=self.mounted,
-                runtime=self.runtime,
-            )
-
-        with borrow() as inputs:
+        with self.borrow_independent_sources() as inputs:
             self.assertIsNone(inputs)
         replacement = currentness._PublishedCurrentness(self.runtime, self.home)
         replacement.namespace_ready = False
         try:
-            with self.assertRaises(ValueError), borrow() as inputs:
+            with self.assertRaises(ValueError), self.borrow_independent_sources() as inputs:
                 self.assertIsNone(inputs)
                 self.mounted._published_currentness = replacement
         finally:
             self.mounted._published_currentness = state
             replacement.close()
         try:
-            with self.assertRaises(ValueError), borrow() as inputs:
+            with self.assertRaises(ValueError), self.borrow_independent_sources() as inputs:
                 self.assertIsNone(inputs)
                 object.__setattr__(self.runtime, "_publication_metadata", replace(publication))
         finally:

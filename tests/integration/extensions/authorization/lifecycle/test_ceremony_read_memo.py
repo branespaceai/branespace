@@ -11,6 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.data_layer.common.authorization_journal.ceremony.acquisition import (
+    connection_lookup,
+)
 from branespace.data_layer.common.authorization_journal.ceremony.history import ceremony_replay
 from branespace.data_layer.sqlite.database import _dependency_memo
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
@@ -46,12 +49,25 @@ class _RollbackProbe(Exception):
     pass
 
 
+def _spy(owner, method):
+    return patch.object(owner, method, wraps=getattr(owner, method))
+
+
 def _recorded_facts(store, authorization_id):
     with store._snapshot():
         reader = _dependency_memo._ReplayReader(
             store._db, maximum_queries=4096, maximum_entry_bytes=16 * 1024 * 1024
         )
         return ceremony_read_memo._recorded(store, reader)._facts(authorization_id)
+
+
+def _expected_history(case, store, current):
+    # The mutation returns bounded current facts. Reconstruct the full history
+    # without a checkpoint as the independent reference for cached audit reads.
+    with store._snapshot():
+        history, _ = ceremony_replay.replay_ceremony(store, current.authorization_id)
+    fixture.CeremonyJournalTests.assert_current_matches_history(case, history, current)
+    return history
 
 
 class CeremonyReadMemoTests(unittest.TestCase):
@@ -64,7 +80,8 @@ class CeremonyReadMemoTests(unittest.TestCase):
         self.f.root, self.f.base = self.root, self.base
         self.addCleanup(self.f.doCleanups)
         self.f.setUp()
-        self.expected = self.f.prepare()
+        self.prepared = self.f.prepare()
+        self.expected = _expected_history(self, self.f.store, self.prepared)
         ceremony_read_memo._memo.clear()
         self.addCleanup(ceremony_read_memo._memo.clear)
 
@@ -77,20 +94,27 @@ class CeremonyReadMemoTests(unittest.TestCase):
         return store.get_authorization(uid(2))
 
     def test_unchanged_fresh_connection_reuses_reconstruction_without_sharing_result(self):
-        with patch.object(
-            ceremonies, "replay_ceremony", wraps=ceremonies.replay_ceremony
-        ) as replay:
+        with _spy(ceremonies, "replay_ceremony") as replay:
             first = self.read()
             private = ceremony_read_memo._memo.get((uid(2), ceremonies.replay_ceremony)).result
             with (
                 closing(connect_existing_database(self.f.path)) as other,
-                patch.object(
-                    _dependency_memo, "_detached", wraps=_dependency_memo._detached
-                ) as detach,
+                _spy(_dependency_memo, "_detached") as detach,
             ):
                 second = self.read(other)
-            self.assertIs(detach.call_args_list[0].args[0], private[0])
-            self.assertFalse(any(call.args[0] is private[1] for call in detach.call_args_list))
+            self.assertIs(detach.call_args_list[0].args[0], private)
+            # Selecting just the snapshot from a retained replay leaves the
+            # private event inventory untouched.
+            with (
+                self.f.store._snapshot(),
+                _spy(_dependency_memo, "_detached") as selected,
+            ):
+                snapshot = ceremony_read_memo.replay_unchanged(
+                    self.f.store, uid(2), ceremonies.replay_ceremony, snapshot_only=True
+                )
+            self.assertIs(selected.call_args_list[0].args[0], private[0])
+            self.assertFalse(any(call.args[0] is private[1] for call in selected.call_args_list))
+            self.assertEqual(snapshot, first)
             with self.f.store._snapshot():
                 self.assertEqual(self.f.store._read(uid(2)), private)
             self.assertEqual(replay.call_count, 1)
@@ -100,23 +124,18 @@ class CeremonyReadMemoTests(unittest.TestCase):
         self.assertIsNot(first.approvals[0], second.approvals[0])
         self.assertEqual(self.f.calls, ["parents"])
 
+    # Exercise prefix reuse when the optional dependency batch is unavailable.
+    @patch.object(ceremonies.SQLiteAuthorizationCeremonyStore, "_history_dependencies", None)
     def test_appended_approval_folds_only_the_new_event_and_matches_full_replay(self):
         self.read()
         old_facts = self.f.store._facts(uid(2))
+        approved = self.f.decide()
         with (
-            patch.object(ceremonies, "event_from_row", wraps=ceremonies.event_from_row) as parse,
-            patch.object(
-                ceremony_replay,
-                "replay_operation_event",
-                wraps=ceremony_replay.replay_operation_event,
-            ) as operations,
-            patch.object(
-                ceremony_replay,
-                "replay_approval_event",
-                wraps=ceremony_replay.replay_approval_event,
-            ) as approvals,
+            _spy(ceremonies, "event_from_row") as parse,
+            _spy(ceremony_replay, "replay_operation_event") as operations,
+            _spy(ceremony_replay, "replay_approval_event") as approvals,
         ):
-            approved = self.f.decide()
+            audited = self.read()
         self.assertEqual(operations.call_count, 0)
         self.assertEqual(approvals.call_count, 1)
         old_ids = {fact.id for fact in old_facts if fact.event_type != OPERATION_RESERVED_EVENT}
@@ -127,7 +146,8 @@ class CeremonyReadMemoTests(unittest.TestCase):
             [call.args[0]["event_type"] for call in parse.call_args_list],
         )
         ceremony_read_memo._memo.clear()
-        self.assertEqual(self.read(), approved)
+        self.assertEqual(self.read(), audited)
+        self.assertEqual(audited, _expected_history(self, self.f.store, approved))
 
     def test_parsed_facts_require_all_historical_columns_and_complete_prefix(self):
         self.read()
@@ -157,18 +177,14 @@ class CeremonyReadMemoTests(unittest.TestCase):
                     self.f.database.execute("DROP TRIGGER events_no_update")
                     self.f.database.execute("DROP TRIGGER events_no_delete")
                     self.f.database.execute(sql)
-                    with patch.object(
-                        ceremonies, "event_from_row", wraps=ceremonies.event_from_row
-                    ) as parse:
+                    with _spy(ceremonies, "event_from_row") as parse:
                         changed = _recorded_facts(self.f.store, uid(2))
                     self.assertEqual(parse.call_count, len(changed))
                     self.assertGreater(parse.call_count, 0)
                 finally:
                     self.f.database.execute("ROLLBACK TO changed_fact")
                     self.f.database.execute("RELEASE changed_fact")
-                with patch.object(
-                    ceremonies, "event_from_row", wraps=ceremonies.event_from_row
-                ) as parse:
+                with _spy(ceremonies, "event_from_row") as parse:
                     self.assertEqual(_recorded_facts(self.f.store, uid(2)), original)
                 self.assertEqual(parse.call_count, 0)
 
@@ -176,15 +192,13 @@ class CeremonyReadMemoTests(unittest.TestCase):
         self.read()
         original = self.f.store._facts(uid(2))
         self.assertEqual(_recorded_facts(self.f.store, uid(90)), ())
-        with patch.object(ceremonies, "event_from_row", wraps=ceremonies.event_from_row) as parse:
+        with _spy(ceremonies, "event_from_row") as parse:
             self.assertEqual(_recorded_facts(self.f.store, uid(2)), original)
         self.assertEqual(parse.call_count, 0)
         saved_factory = self.f.database.row_factory
         self.f.database.row_factory = lambda cursor, row: sqlite3.Row(cursor, row)
         try:
-            with patch.object(
-                ceremonies, "event_from_row", wraps=ceremonies.event_from_row
-            ) as parse:
+            with _spy(ceremonies, "event_from_row") as parse:
                 self.assertEqual(self.read(), self.expected)
             self.assertTrue(
                 {fact.id for fact in original}.issubset(
@@ -194,23 +208,21 @@ class CeremonyReadMemoTests(unittest.TestCase):
         finally:
             self.f.database.row_factory = saved_factory
         ceremony_read_memo._memo.clear()
-        with patch.object(ceremonies, "event_from_row", wraps=ceremonies.event_from_row) as parse:
+        with _spy(ceremonies, "event_from_row") as parse:
             self.assertEqual(_recorded_facts(self.f.store, uid(2)), original)
         self.assertEqual(parse.call_count, len(original))
 
+    # The unbatched repair reducer can reuse its prefix only after revalidation.
+    @patch.object(ceremonies.SQLiteAuthorizationCeremonyStore, "_history_dependencies", None)
     def test_repair_reuses_fold_but_repairs_current_graph_without_appending_events(self):
         self.read()
         before = self.f.events.list_events()
         self.f.database.execute("DELETE FROM relation_adjacency")
         with (
-            patch.object(
-                ceremony_replay,
-                "replay_operation_event",
-                wraps=ceremony_replay.replay_operation_event,
-            ) as operations,
-            self.f.transactions.transaction() as scope,
+            _spy(ceremony_replay, "replay_operation_event") as operations,
+            self.f.transactions.transaction(),
         ):
-            repaired = self.f.store.rebuild(scope=scope, authorization_id=uid(2))
+            repaired, _ = self.f.store._read(uid(2), repair=True)
         self.assertEqual(operations.call_count, 0)
         self.assertEqual(repaired, self.expected)
         self.assertEqual(self.f.events.list_events(), before)
@@ -246,12 +258,12 @@ class CeremonyReadMemoTests(unittest.TestCase):
             approved = self.f.store.decide(
                 scope=scope, expected=self.f.approval, successor="approved"
             )
-            self.assertEqual(self.read(), approved)
+            self.assertEqual(self.read(), _expected_history(self, self.f.store, approved))
             raise _RollbackProbe
         denied = self.f.decide("denied")
         self.assertEqual(denied.approvals[0].payload["state"], "denied")
         ceremony_read_memo._memo.clear()
-        self.assertEqual(self.read(), denied)
+        self.assertEqual(self.read(), _expected_history(self, self.f.store, denied))
 
     def test_custom_instance_validator_bypasses_previous_fold_and_whole_result(self):
         self.read()
@@ -345,22 +357,19 @@ class CeremonyReadMemoTests(unittest.TestCase):
                 OAuthAuthorizationOperation(dict(f.operation.payload, authorization_id=auth)),
                 OAuthMetadataDiscoveryApproval(dict(f.approval.payload, authorization_id=auth)),
             )
-            histories.append((f, auth, expected))
+            histories.append((f, auth, _expected_history(self, f.store, expected)))
         ceremony_read_memo._memo.clear()
-        with patch.object(
-            ceremonies, "replay_ceremony", wraps=ceremonies.replay_ceremony
-        ) as replay:
+        retained = set()
+        with _spy(ceremonies, "replay_ceremony") as replay:
             for _ in range(2):
-                for f, _auth, expected in histories:
-                    self.assertEqual(
-                        f.store.get_for_connection(
-                            f.operation.payload["connection_id"],
-                            f.operation.payload["authorization_profile_id"],
-                        ),
-                        expected,
-                    )
+                for f, auth, expected in histories:
+                    connection = f.operation.payload["connection_id"]
+                    profile = f.operation.payload["authorization_profile_id"]
+                    retained.add((type(f.store)._lookup_authorization_id, connection, profile))
+                    retained.add((auth, replay))
+                    self.assertEqual(f.store.get_for_connection(connection, profile), expected)
             self.assertEqual(replay.call_count, 8)
-        self.assertEqual(len(ceremony_read_memo._memo._entries), 24)
+        self.assertEqual(set(ceremony_read_memo._memo._entries), retained)
         self.assertLessEqual(ceremony_read_memo._memo._bytes, 64 * 1024 * 1024)
 
     def test_lookup_renews_reservations_and_rollback_without_repeating_constructors(self):
@@ -371,9 +380,7 @@ class CeremonyReadMemoTests(unittest.TestCase):
         def lookup():
             return self.f.store.authorization_id_for_connection(connection, profile)
 
-        with patch.object(
-            ceremonies, "replay_operation_event", wraps=ceremonies.replay_operation_event
-        ) as replay:
+        with _spy(connection_lookup, "replay_operation_event") as replay:
             self.assertEqual(lookup(), uid(2))
             self.assertEqual(lookup(), uid(2))
             self.assertEqual(replay.call_count, 1)
@@ -400,9 +407,7 @@ class CeremonyReadMemoTests(unittest.TestCase):
                 dict(self.f.approval.payload, approval_id=uid(24), operation_id=uid(21))
             ),
         )
-        with patch.object(
-            ceremonies, "replay_operation_event", wraps=ceremonies.replay_operation_event
-        ) as replay:
+        with _spy(connection_lookup, "replay_operation_event") as replay:
             self.assertEqual(lookup(), uid(2))
             self.assertEqual(lookup(), uid(2))
             self.assertEqual(replay.call_count, 2)
@@ -415,9 +420,7 @@ class CeremonyReadMemoTests(unittest.TestCase):
         original_factory = self.f.database.row_factory
         self.f.database.row_factory = lambda cursor, row: sqlite3.Row(cursor, row)
         try:
-            with patch.object(
-                ceremonies, "replay_operation_event", wraps=ceremonies.replay_operation_event
-            ) as replay:
+            with _spy(connection_lookup, "replay_operation_event") as replay:
                 for _ in range(2):
                     self.assertEqual(
                         self.f.store.authorization_id_for_connection(connection, profile), uid(2)
@@ -464,7 +467,7 @@ class CeremonyReadMemoTests(unittest.TestCase):
                     with self.f.transactions.transaction() as scope:
                         self.assertEqual(
                             self.f.store.rebuild(scope=scope, authorization_id=uid(2)),
-                            self.expected,
+                            self.prepared,
                         )
                     self.assertEqual(memo._bytes, 0)
                     self.assertEqual(len(memo._entries), 0)
@@ -534,7 +537,7 @@ class CeremonyReadMemoTests(unittest.TestCase):
             approved = self.f.store.decide(
                 scope=scope, expected=self.f.approval, successor="approved"
             )
-            self.assertEqual(self.read(), approved)
+            self.assertEqual(self.read(), _expected_history(self, self.f.store, approved))
             raise _RollbackProbe
         with closing(connect_existing_database(self.f.path)) as other:
             self.assertEqual(self.read(other), self.expected)
@@ -546,10 +549,10 @@ class CeremonyReadMemoTests(unittest.TestCase):
             old.execute("BEGIN")
             self.assertEqual(self.read(old), self.expected)
             approved = self.f.decide()
-            self.assertEqual(self.read(), approved)
+            self.assertEqual(self.read(), _expected_history(self, self.f.store, approved))
             self.assertEqual(self.read(old), self.expected)
             old.execute("ROLLBACK")
-            self.assertEqual(self.read(old), approved)
+            self.assertEqual(self.read(old), _expected_history(self, self.f.store, approved))
 
     def test_repair_executes_owned_graph_rebuild_and_does_not_add_events(self):
         self.read()
@@ -559,15 +562,15 @@ class CeremonyReadMemoTests(unittest.TestCase):
             self.read()
         with self.f.transactions.transaction() as scope:
             result = self.f.store.rebuild(scope=scope, authorization_id=uid(2))
-        self.assertEqual(result, self.expected)
+        self.assertEqual(result, self.prepared)
         self.assertEqual(self.f.events.list_events(), before)
         self.assertEqual(self.read(), self.expected)
 
     def test_a_cached_historical_approval_does_not_extend_its_live_deadline(self):
         approved = self.f.decide()
-        self.assertEqual(self.read(), approved)
+        self.assertEqual(self.read(), _expected_history(self, self.f.store, approved))
         self.f.clock.return_value = (EPOCH + 121_000) * 1_000_000
-        self.assertEqual(self.read(), approved)
+        self.assertEqual(self.read(), _expected_history(self, self.f.store, approved))
         with self.assertRaises(AuthorizationCeremonyConflict):
             self.f.consume(approved.approvals[0])
 
@@ -643,6 +646,7 @@ class CeremonyReadMemoResourceTests(
                 require_presenter_decision=refresh_fixture.fixture.forbidden,
                 require_coordinator_start=refresh_fixture.fixture.forbidden,
             )
+            expected = _expected_history(self, store, expected)
             self.assertEqual(store.get_authorization(expected.authorization_id), expected)
             original_facts = store._facts(expected.authorization_id)
             detached_facts = _recorded_facts(store, expected.authorization_id)
@@ -660,12 +664,10 @@ class CeremonyReadMemoResourceTests(
             self.assertIsNotNone(array)
             array._values = ("fixture.mutated.array",)
             self.assertNotEqual(result, expected)
-            # Force the fold path while retaining only its detached private prefix.
-            key = (ceremony_read_memo.ReplayFold, expected.authorization_id)
-            prefix = ceremony_read_memo._memo.get(key)
-            self.assertIsNotNone(prefix)
-            ceremony_read_memo._memo.clear()
-            ceremony_read_memo._memo.put(key, prefix)
+            # The batched history retains its complete result and typed facts.
+            # Both external changes below must invalidate that warmed result.
+            key = (expected.authorization_id, ceremonies.replay_ceremony)
+            self.assertEqual(ceremony_read_memo._memo.get(key).result[1], original_facts)
             self.assertEqual(store.get_authorization(expected.authorization_id), expected)
             facts = store._facts(expected.authorization_id)
             for corruption in ("duplicate_effect", "historical_grant"):
