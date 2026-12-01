@@ -178,7 +178,9 @@ class MacPackagePreparationTests(unittest.TestCase):
             }
         ).encode()
         self.write(self.resources / "distribution.json", distribution)
-        (self.resources / "starter-link").symlink_to("starter-plugins.json")
+        source_link = self.resources / "starter-link"
+        source_link.symlink_to("starter-plugins.json")
+        source_link.chmod(0o700, follow_symlinks=False)
         notice = self.resources / "notice"
         self.write(notice, b"immutable notice")
         notice.chmod(0o400)
@@ -190,7 +192,14 @@ class MacPackagePreparationTests(unittest.TestCase):
         self.assertEqual(image.read_bytes(), b"inert image fixture")
         self.assertEqual(payload_inventory(self.app), self.original)
         public = app / "Contents/Resources"
-        self.assertEqual((public / "starter-link").readlink(), Path("starter-plugins.json"))
+        link = public / "starter-link"
+        self.assertEqual(link.readlink(), Path("starter-plugins.json"))
+        self.assertEqual(source_link.lstat().st_mode & 0o777, 0o700)
+        self.assertEqual(link.lstat().st_mode & 0o777, 0o755)
+        link.chmod(0o700, follow_symlinks=False)
+        with self.assertRaisesRegex(ReleaseValidationError, "inaccessible to installed users"):
+            macos_package.distribution_modes(app)
+        link.chmod(0o755, follow_symlinks=False)
         for name, old in payload_inventory(self.resources).items():
             path = public / name
             if "mode" in old:
