@@ -90,7 +90,7 @@ class LiveActivityUiTests(unittest.TestCase):
         ):
             LiveActivityUi(agentic).reconnect_current_stream()
             with self.assertRaisesRegex(WebShellBrowserError, "script is invalid"):
-                client.execute_script("return\ntrue;")
+                client.execute_script("return\x00true;")
         self.assertEqual(request.call_count, 3)
         agentic.open_new_session.assert_called_once_with()
         agentic.driver.click.assert_called_once_with("original-tab")
