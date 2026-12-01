@@ -6,8 +6,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
+from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -20,7 +22,8 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
 )
-from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS, conformance_plugin_directory
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -31,36 +34,68 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
     ) -> None:
         cases = (
             (
-                "ai.branespace.provider.openai",
-                "0.1.12",
-                "ai.branespace.provider.openai.default",
-                "ai.branespace.provider.openai.embedding",
+                "provider.openai",
+                {
+                    "model.infer": "default",
+                    "model.embed": "embedding",
+                    "image.generate": "image_generation",
+                    "web.search": "web_search",
+                },
             ),
             (
-                "ai.branespace.provider.ollama",
-                "0.1.12",
-                "ai.branespace.provider.ollama.local",
-                "ai.branespace.provider.ollama.embedding",
+                "provider.ollama",
+                {
+                    "model.infer": "local",
+                    "model.embed": "embedding",
+                    "ollama.runtime.inspect": "inspect",
+                    "ollama.runtime.setup": "setup",
+                },
             ),
         )
-        for plugin_id, version, inference_provider_id, embedding_provider_id in cases:
-            with self.subTest(plugin_id=plugin_id), tempfile.TemporaryDirectory() as tmpdir:
+        for directory, providers in cases:
+            plugin_id = f"ai.branespace.{directory}"
+            manifest = load_plugin_manifest(conformance_plugin_directory(directory) / "plugin.json")
+            with (
+                self.subTest(plugin_id=plugin_id),
+                tempfile.TemporaryDirectory() as tmpdir,
+                ExitStack() as stack,
+            ):
                 app_home = initialized_home(Path(tmpdir))
                 installed, activated = _install_enable_activate(
                     app_home=app_home,
                     plugin_id=plugin_id,
                 )
-                runtime = load_plugin_runtime_providers(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                runtime = stack.enter_context(
+                    load_plugin_runtime_providers(
+                        home=app_home,
+                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    )
                 )
-                expected_sidecars = _expected_sidecars(
-                    inference_provider_id=inference_provider_id,
-                    embedding_provider_id=embedding_provider_id,
+                self.assertEqual(manifest.id, plugin_id)
+                self.assertEqual(
+                    {cap.name for cap in manifest.capabilities.provides}, set(providers)
+                )
+                expected_sidecars = {
+                    (
+                        f"{plugin_id}.{providers[cap.name]}",
+                        cap.name,
+                        ref.contract_id,
+                        ref.contract_digest,
+                    )
+                    for cap in manifest.capabilities.provides
+                    for ref in cap.contract_references
+                }
+                self.assertLessEqual(
+                    _required_model_sidecars(
+                        inference_provider_id=f"{plugin_id}.{providers['model.infer']}",
+                        embedding_provider_id=f"{plugin_id}.{providers['model.embed']}",
+                    ),
+                    expected_sidecars,
                 )
                 identity = _only_identity(runtime, plugin_id)
 
-                self.assertEqual(installed.version, version)
+                self.assertEqual(installed.version, manifest.version)
+                self.assertEqual(activated.manifest_digest, manifest_contract_digest(manifest))
                 self.assertEqual(identity.manifest_digest, activated.manifest_digest)
                 self.assertEqual(
                     identity.runtime_artifact_revision,
@@ -121,7 +156,7 @@ def _install_enable_activate(*, app_home: Path, plugin_id: str):
     return installed, activated
 
 
-def _expected_sidecars(
+def _required_model_sidecars(
     *,
     inference_provider_id: str,
     embedding_provider_id: str,
@@ -214,6 +249,7 @@ print(json.dumps({
         for item in runtime.activated_manifest_digests
     ],
 }, sort_keys=True))
+runtime.close()
 """
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
