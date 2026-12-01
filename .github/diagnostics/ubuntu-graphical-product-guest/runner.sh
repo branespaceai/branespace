@@ -62,7 +62,7 @@ find "$stage/archives" -maxdepth 1 -type f -name '*.deb' ! -name 'branespace_*' 
 (cd "$seed/ubuntu-dependencies" && find . -type f -name '*.deb' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS)
 cat "$seed/ubuntu-dependencies/SHA256SUMS"
 cp "$product/guest_install.sh" "$seed/"
-cp "$product"/{guest.sh,autostart.sh,browser_flow.py,browser_apis.py,native_controls.py,native_observer.py,process_observer.py,tk_geometry.py,installed_cli_probe.py,pointer_target.py,guest_tablet.py,active_seat.py,startup_observer.py,measure_ready.py} "$seed/"
+cp "$product"/{guest.sh,autostart.sh,browser_flow.py,browser_apis.py,native_controls.py,native_observer.py,process_observer.py,tk_geometry.py,installed_cli_probe.py,pointer_target.py,guest_tablet.py,active_seat.py,startup_observer.py,measure_ready.py,actual_host_imports.py} "$seed/"
 cp .github/diagnostics/ubuntu-desktop-guest/user-data "$seed/"
 cp .github/diagnostics/distro-guest/{meta-data,network-config} "$seed/"
 truncate -s 10G "$stage/scratch.raw"
@@ -79,7 +79,7 @@ tablet_pid=$!
   -drive media=cdrom,format=raw,readonly=on,file="$stage/desktop.iso" \
   -drive if=virtio,format=raw,readonly=on,file="$stage/seed.iso" -drive if=virtio,format=raw,file="$stage/scratch.raw" >"$stage/desktop.log" 2>&1 &
 vm=$!
-end=$((SECONDS+780))
+end=$((SECONDS+870))
 while kill -0 "$vm" 2>/dev/null && test "$SECONDS" -lt "$end";do
   if test -f "$stage/proof.log" && grep -aFq 'BRANE_DESKTOP_GUEST_DONE ' "$stage/proof.log";then break;fi
   sleep 2
@@ -91,7 +91,7 @@ set -e
 grep -E '^GUEST_USB_(TABLET|KEYBOARD) ' "$stage/tablet.log" | tail -8 || true
 # Retain the native artifact, login and browser evidence even when dependency output fills the tail.
 tr -d '\r' <"$stage/proof.log" >"$stage/proof-public.log"
-grep -E '^(UBUNTU_NATIVE_PHASE_OBSERVER |UBUNTU_NATIVE_CORE_STARTUP |UBUNTU_ISOLATED_READY_CONTROL |NORMAL_NATIVE_PROCESS |VIRTUAL_USB_TK_|SIGNED_DESKTOP |FROZEN_GUI_FEED |ORDINARY_GRAPHICAL_LOGIN |PRODUCT_ACTUAL_BROWSER |BROWSER_BINDING_(BEFORE|AFTER)_REOPEN |INSTALLED_CORE_STOP_CONFIRMED$|SQLITE_HOME_AND_ORIGIN_REUSED |INSTALLED_SHELL_AND_BROWSER_ROUTE_VERIFIED |INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED$|SAME_BROWSER_CLOSED_HOST_API_BEHAVIORS |OPTIONAL_BROWSER_OBSERVATION |BRANE_DESKTOP_GUEST_DONE )' "$stage/proof-public.log" || true
+grep -E '^(UBUNTU_NATIVE_ENTRY_COMPARISON |UBUNTU_NATIVE_PHASE_OBSERVER |UBUNTU_NATIVE_CORE_STARTUP |UBUNTU_ISOLATED_READY_CONTROL |NORMAL_NATIVE_PROCESS |VIRTUAL_USB_TK_|SIGNED_DESKTOP |FROZEN_GUI_FEED |ORDINARY_GRAPHICAL_LOGIN |PRODUCT_ACTUAL_BROWSER |BROWSER_BINDING_(BEFORE|AFTER)_REOPEN |INSTALLED_CORE_STOP_CONFIRMED$|SQLITE_HOME_AND_ORIGIN_REUSED |INSTALLED_SHELL_AND_BROWSER_ROUTE_VERIFIED |INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED$|SAME_BROWSER_CLOSED_HOST_API_BEHAVIORS |OPTIONAL_BROWSER_OBSERVATION |BRANE_DESKTOP_GUEST_DONE )' "$stage/proof-public.log" || true
 if ! tr -d '\r' <"$stage/proof.log" | grep -F 'BRANE_DESKTOP_GUEST_DONE 0' >/dev/null; then
     tail -170 "$stage/proof-public.log"
     tail -70 "$stage/desktop.log" | cut -c1-400

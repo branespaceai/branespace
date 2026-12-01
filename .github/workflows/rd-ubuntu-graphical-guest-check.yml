@@ -2,7 +2,7 @@ name: Exercise the signed Ubuntu package in GNOME (R&D)
 on:
   push:
     branches:
-      - codex/rd-ubuntu-f430-gui-readiness
+      - codex/rd-ubuntu-core-ready-c01-gui
     paths:
       - .github/diagnostics/ubuntu-graphical-product-guest/**
 permissions:
@@ -27,8 +27,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          run-id: "46562662279"
-          artifact-ids: "15446832591"
+          run-id: "46568158444"
+          artifact-ids: "15449755770"
           digest-mismatch: error
           path: ${{ runner.temp }}/graphical-apt
       - name: Install signed Ubuntu virtualization and image-inspection tools
@@ -37,7 +37,7 @@ jobs:
           sudo apt-get -qq -y --no-install-recommends install qemu-system-x86 genisoimage squashfs-tools e2fsprogs
       - name: Install and open the real desktop, choose storage, pair, stop and reopen
         env:
-          EXPECTED_GUI_FEED_SHA: ef746fede5059c422995c6f3b78de678c851ace2555c624fd03810a89ecc0a44
+          EXPECTED_GUI_FEED_SHA: 96159d554d42e681db430fc8e95bbf217503a03790921d4e846afe7ce6dbc970
         run: |
           set -euo pipefail
           feed=$(find "$RUNNER_TEMP/graphical-apt" -type f -name feed.tar.gz)

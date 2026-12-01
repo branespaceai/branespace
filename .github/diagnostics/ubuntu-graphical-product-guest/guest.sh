@@ -93,6 +93,10 @@ PYREAD
             sed -n '1,200s/^/UBUNTU_ISOLATED_READY_CONTROL /p' /home/braneqa/brane-qa-copy-startup.jsonl
         fi
     fi
+    # Component measurements follow the real fresh-user lifecycle and cannot warm it.
+    for entry in supervisor core_child; do
+        runuser -u braneqa -- /usr/bin/timeout 48 /opt/branespace/runtime/bin/python3.14 -I -B /mnt/braneq/actual_host_imports.py "$entry" || true
+    done
     return "$(cat /home/braneqa/brane-gui-exit)"
 }
 set +e

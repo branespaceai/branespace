@@ -197,14 +197,8 @@ try:
     routes={'setup':'desktop icon and Tk','stop':'Tk confirmation','reopen':'desktop icon and Tk'}
     expose_desktop()
     launch()
-    try:
-        wait_control('Branespace','Welcome to Branespace',timeout=58)
-        wait_control('Branespace','Set up Branespace',press=True,timeout=30)
-    except (RuntimeError,subprocess.SubprocessError):
-        if native_controls.gestures or test_home.exists() or installed_cli_probe.running_open():raise
-        native_observer.snapshot('no_initial_gesture_before_recovery')
-        routes['setup']='public desktop open after zero GUI gestures'
-        owned.append(installed_cli_probe.invoke_open(routes['setup']))
+    wait_control('Branespace','Welcome to Branespace',timeout=58)
+    wait_control('Branespace','Set up Branespace',press=True,timeout=30)
     wait_for(installed_cli_probe.running_open,'installed desktop-open process after genuine setup action',48)
     print('NATIVE_SETUP_COMMAND_RECEIVED',flush=True)
     wait_for(lambda:across(lambda:button('Next: Review') and body_contains('SQLite')),'default local Personal SQLite selection',135)
@@ -217,20 +211,7 @@ try:
     wait_for(lambda:across(lambda:body_contains("Personal storage is ready") and button("Open Branespace")),
              'published Personal storage and its next visible local control',105)
     print("STORAGE_PERSONAL_READY",flush=True);public_click("Open Branespace")
-    try:confirm_active()
-    except ValueError:
-        # Preserve a genuine failed first cold handoff. A separate, explicitly
-        # labeled recovery is allowed only once the first operation has ended.
-        if not (test_home/'data/branespace.sqlite3').is_file() or installed_cli_probe.running_open():raise
-        with contextlib.closing(sqlite3.connect((test_home/'data/branespace.sqlite3').absolute().as_uri()+'?mode=ro',uri=True,timeout=2)) as conn:
-            has_table=conn.execute("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='local_shell_browser_bindings'").fetchone()[0]
-            if has_table and conn.execute('SELECT COUNT(*) FROM local_shell_browser_bindings').fetchone()[0]:raise
-            has_events=conn.execute("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name='events'").fetchone()[0]
-            if has_events and conn.execute('SELECT COUNT(*) FROM events WHERE event_type=?',('kernel.local_shell_browser_binding.registered.v1',)).fetchone()[0]:raise
-        native_observer.snapshot('confirmed_failed_first_handoff_before_recovery')
-        routes['setup']='recovered after first native cold handoff exited'
-        owned.append(installed_cli_probe.invoke_open(routes['setup']))
-        confirm_active('same configured home after intentional recovery',False)
+    confirm_active()
     native_observer.snapshot('first_pair_established')
     # Read-only WebDriver requests can race the real page/desktop transition.
     # Bound retries to observing the local page, after the completed action.
@@ -241,21 +222,8 @@ try:
     volume_identity=(db_path.stat().st_dev,db_path.stat().st_ino)
     print("BROWSER_BINDING_BEFORE_REOPEN count=%d registered_events=%d identity=%s"%first,flush=True)
     expose_desktop()
-    n_before=native_controls.gestures
-    try:
-        wait_control('Branespace','Stop Branespace',press=True,timeout=32)
-        wait_control('Stop Branespace?','OK',press=True,timeout=32)
-    except (RuntimeError,subprocess.SubprocessError):
-        # Tk's initial Stop button only opens a confirmation. It can dispatch
-        # shutdown only after that confirmation. Preserve an unknown dispatch.
-        if ('Stop Branespace?','OK') in native_controls.gesture_labels[n_before:]:raise
-        modal=window('Stop Branespace?')
-        if modal:
-            subprocess.run(['/usr/bin/wmctrl','-ic',hex(modal)],check=True,timeout=3)
-            wait_for(lambda:not native_controls.windows('Stop Branespace?'),'canceled unsubmitted native confirmation',12)
-        if not installed_cli_probe.running_open() or installed_cli_probe.state() not in ((0,'foreground'),(0,'running')):raise
-        routes['stop']='public desktop stop after zero submitted native confirmations'
-        if installed_cli_probe.state('stop',60)!=(0,'stopped'):raise RuntimeError('Public desktop stop did not settle')
+    wait_control('Branespace','Stop Branespace',press=True,timeout=32)
+    wait_control('Stop Branespace?','OK',press=True,timeout=32)
     endpoint=urlsplit(public_origin)
     def core_stopped():
         try:
@@ -273,16 +241,10 @@ try:
     wait_for(installed_cli_probe.prepared_and_settled,'original foreground exited and packaged status prepared',105)
     native_observer.snapshot('stopped_first_shell')
     expose_desktop()
-    n_before=native_controls.gestures
-    try:
-        wait_control('Branespace','Open Branespace',timeout=35)
-        dismiss_main()
-        launch()
-        wait_control('Branespace','Open Branespace',press=True,timeout=45)
-    except (RuntimeError,subprocess.SubprocessError):
-        if native_controls.gestures!=n_before or installed_cli_probe.running_open():raise
-        routes['reopen']='public desktop open after zero reopen clicks'
-        owned.append(installed_cli_probe.invoke_open(routes['reopen']))
+    wait_control('Branespace','Open Branespace',timeout=35)
+    dismiss_main()
+    launch()
+    wait_control('Branespace','Open Branespace',press=True,timeout=45)
     try:
         reopened_checks=wait_for(lambda:live_public_origin(public_origin),'reopened saved origin served healthy HTTP',30)
     except RuntimeError:
@@ -291,17 +253,7 @@ try:
     if reopened_checks:
         reopened_record=public_binding();assert reopened_record==first and (db_path.stat().st_dev,db_path.stat().st_ino)==volume_identity
         print('REOPEN_OLD_ORIGIN_HTTP_200_BEFORE_BROWSER',reopened_checks,'SAME_SQLITE_AND_REGISTRATION',True,flush=True)
-    try:confirm_active('same paired Shell after reopening',routes['reopen']=='desktop icon and Tk',70)
-    except RuntimeError:
-        # An independently measured healthy saved origin can be visited as an ordinary
-        # user without another grant or desktop launch. Keep the missing auto-open red.
-        handles=control('GET','/window/handles')
-        if not (reopened_checks or live_public_origin(public_origin)) or not handles or across(lambda:evaluate('return location.origin===arguments[0]',public_origin)):raise
-        print('NATIVE_AUTOMATIC_ORIGIN_MISSING_EXISTING_BROWSER_WINDOWS',len(handles),flush=True)
-        fresh=control('POST','/window/new',{'type':'tab'})['handle'];control('POST','/window',{'handle':fresh})
-        control('POST','/url',{'url':public_origin+'/'})
-        routes['reopen']='saved public origin entered manually after absent native browser dispatch'
-        confirm_active('same installed saved origin via ordinary browser navigation',False)
+    confirm_active('same paired Shell after reopening',True,85)
     assert evaluate('return location.origin === arguments[0]',public_origin)
     native_observer.snapshot('same_instance_reopened')
     after=public_binding();assert after==first and (db_path.stat().st_dev,db_path.stat().st_ino)==volume_identity

@@ -139,11 +139,11 @@ def parent():
         note("owner","started-separate-child")
         return child
     def ready(*args,**kwargs):
-        assert len(created)==1 and kwargs.get("timeout_seconds")==30.0
+        assert len(created)==1 and kwargs.get("timeout_seconds")==60.0
         # This isolated timing control uses the standard parser and unchanged child
-        # protocol to measure outstanding genuine startup work if the normal 30 s bound fired.
+        # protocol to measure outstanding genuine startup work if the normal 60 s bound fired.
         began=time.monotonic()
-        note("owner","readiness-measurement",normalSeconds=30,measurementSeconds=70)
+        note("owner","readiness-measurement",normalSeconds=60,measurementSeconds=70)
         result=original_read(*args,**(kwargs|{"timeout_seconds":70.0}))
         assert result.initial_trusted_launch is None
         note("owner","received-stock-frame",waitSeconds=round(time.monotonic()-began,3))
