@@ -43,6 +43,23 @@ _ASSISTANT_OUTPUT = f"{_ACTIVE} .agentic-session-message--assistant .agentic-mar
 _LIVE_OUTPUT = f"{_ACTIVE} .agentic-session-live-output"
 _CORE_STATUS_LABEL = f'{_ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'
 _ACTIVITY_SUMMARY = f"{_ACTIVE} details.agentic-live-activity:not([open]) > summary"
+_INSERT_DRAFT_TEXT = """
+const [field, text] = arguments;
+if (!(field instanceof HTMLTextAreaElement) || document.activeElement !== field ||
+    !field.isConnected || field.disabled || field.readOnly || field.value !== '' ||
+    (field.maxLength >= 0 && text.length > field.maxLength) ||
+    typeof document.execCommand !== 'function') return false;
+let edits = 0;
+const observe = event => {
+    if (event.isTrusted && event.target === field && event.inputType === 'insertText') edits++;
+};
+field.addEventListener('input', observe);
+try {
+    return document.execCommand('insertText', false, text) && edits === 1 && field.value === text;
+} finally {
+    field.removeEventListener('input', observe);
+}
+""".strip().replace("\n", " ")
 _RESUME_OBSERVER = """
 if (window.__branespaceLiveResumeSeen) return false;
 const path = '/api/v1/agent-sessions/' + arguments[0] + '/stream';
@@ -203,17 +220,21 @@ class AgenticUi:
         return len(self.driver.find_css_all(_ASSISTANT_OUTPUT))
 
     def set_goal(self, value: str) -> None:
-        if type(value) is not str or not value or len(value) > 16_384:
+        if (
+            type(value) is not str
+            or not value
+            or len(value) > 16_384
+            or any(char < " " or "\ud800" <= char <= "\udfff" for char in value)
+        ):
             raise WebShellAcceptanceError("Agentic acceptance goal was invalid")
-        goal = self._require(
-            f"{_ACTIVE} .agentic-field--goal textarea",
-            label="goal input",
-        )
+        goal = self._control(f"{_ACTIVE} .agentic-field--goal textarea:not([readonly])")
         if self.driver.element_property(goal, "value") != "":
             raise WebShellAcceptanceError("Agentic acceptance draft was not empty")
         self.driver.click(goal)
-        self.driver.send_keys(goal, value)
-        if self.driver.element_property(goal, "value") != value:
+        # A burst of synthesized Safari keystrokes can omit initial input events on first focus.
+        # One native edit follows the textarea's ordinary input path without touching the clipboard.
+        edited = self.driver.execute_script(_INSERT_DRAFT_TEXT, arguments=(goal, value))
+        if edited is not True or self.driver.element_property(goal, "value") != value:
             raise WebShellAcceptanceError("Agentic goal input did not retain exact text")
 
     def send_disabled(self) -> bool:

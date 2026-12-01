@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools.web_shell.acceptance.agentic_ui import AgenticUi
+from tools.web_shell.acceptance.agentic_ui import _INSERT_DRAFT_TEXT, AgenticUi
 from tools.web_shell.acceptance.onboarding_system_ui import ProductUi
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_browser_support.web_shell_browser import WebDriverProtocolError
@@ -73,6 +73,65 @@ def _ui(driver: _Driver) -> AgenticUi:
 
 
 class AgenticUiTests(unittest.TestCase):
+    def test_goal_uses_one_browser_edit_and_reads_back_the_exact_draft_without_submitting(self) -> None:
+        driver = _Driver()
+        ui, field = _ui(driver), _Element("goal")
+        driver.elements[f"{ACTIVE} .agentic-field--goal textarea:not([readonly])"] = (field,)
+        ascii_goal = "Reply with exactly this identifier and nothing else: BRANE-" + "0123456789abcdef" * 2
+        self.assertEqual(len(ascii_goal), 91)
+        for value in (ascii_goal, "Příliš — e\u0301 — 👩‍💻"):
+            with self.subTest(value_length=len(value)):
+                driver.properties[(field, "value")] = ""
+                driver.clicks.clear()
+
+                def edit(script: str, *, arguments: tuple[_Element, str]) -> bool:
+                    self.assertEqual(driver.clicks, [field])
+                    target, text = arguments
+                    self.assertNotIn(text, script)
+                    driver.properties[(target, "value")] = text
+                    return True
+
+                with patch.object(driver, "execute_script", side_effect=edit) as command:
+                    ui.set_goal(value)
+                    command.assert_called_once_with(_INSERT_DRAFT_TEXT, arguments=(field, value))
+                self.assertEqual(driver.clicks, [field])
+
+    def test_goal_preserves_existing_text_and_never_repeats_an_unconfirmed_edit(self) -> None:
+        driver = _Driver()
+        ui, field = _ui(driver), _Element("goal")
+        driver.elements[f"{ACTIVE} .agentic-field--goal textarea:not([readonly])"] = (field,)
+        with patch.object(driver, "execute_script") as command:
+            driver.properties[(field, "value")] = "another draft"
+            with self.assertRaisesRegex(WebShellAcceptanceError, "draft was not empty"):
+                ui.set_goal("example")
+            for value in ("", "line\nbreak", "\ud800", "a" * 16_385):
+                with self.assertRaisesRegex(WebShellAcceptanceError, "goal was invalid"):
+                    ui.set_goal(value)
+            self.assertEqual(driver.clicks, [])
+            command.assert_not_called()
+
+        for reply, observed in ((False, "example"), (True, "ample")):
+            with self.subTest(reply=reply):
+                driver.clicks.clear()
+                with (
+                    patch.object(driver, "execute_script", return_value=reply) as command,
+                    patch.object(AgenticUi, "_control", return_value=field),
+                    patch.object(driver, "element_property", side_effect=("", observed)),
+                    self.assertRaisesRegex(WebShellAcceptanceError, "did not retain exact text"),
+                ):
+                    ui.set_goal("example")
+                command.assert_called_once_with(_INSERT_DRAFT_TEXT, arguments=(field, "example"))
+                self.assertEqual(driver.clicks, [field])
+
+        driver.properties[(field, "value")] = ""
+        driver.clicks.clear()
+        lost = WebDriverProtocolError(operation="script execution", error_code="unknown error")
+        with patch.object(driver, "execute_script", side_effect=lost) as command:
+            with self.assertRaises(WebDriverProtocolError):
+                ui.set_goal("example")
+            command.assert_called_once_with(_INSERT_DRAFT_TEXT, arguments=(field, "example"))
+            self.assertEqual(driver.clicks, [field])
+
     def test_reads_all_grants_from_the_selected_dialog_then_closes_it_without_granting_again(
         self,
     ) -> None:
