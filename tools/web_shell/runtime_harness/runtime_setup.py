@@ -149,7 +149,7 @@ def prepare_ollama_agentic_profile(
 ) -> PreparedOllamaAgenticProfile:
     """Initialize one home and select the lock-bound local inference model."""
 
-    model_id, embedding_model_id, locked_base_url = _locked_ollama_selection(lock)
+    model_id, embedding_model_id, locked_base_url = locked_ollama_selection(lock)
     base_url = (
         locked_base_url
         if scripted_ollama_base_url is None
@@ -192,7 +192,8 @@ def prepare_ollama_agentic_profile(
     )
 
 
-def _locked_ollama_selection(lock: Mapping[str, object]) -> tuple[str, str, str]:
+def locked_ollama_selection(lock: Mapping[str, object]) -> tuple[str, str, str]:
+    """Return the two role-checked model IDs and local endpoint in the release lock."""
     models = lock.get("models")
     inference = models.get("inference") if type(models) is dict else None
     embedding = models.get("embedding_source") if type(models) is dict else None
@@ -388,5 +389,6 @@ __all__ = (
     "closed_environment",
     "initialize_installed_home",
     "installed_workspace_directory",
+    "locked_ollama_selection",
     "prepare_ollama_agentic_profile",
 )

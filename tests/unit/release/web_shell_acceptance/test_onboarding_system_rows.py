@@ -244,9 +244,79 @@ class ProductUiParsingTests(unittest.TestCase):
             patch.object(onboarding_system_ui, "_set_provider"),
             self.assertRaisesRegex(WebShellAcceptanceError, "additional selected provider"),
         ):
-            onboarding_system_ui._local_model(ui, "inference")
+            onboarding_system_ui._local_model(ui, "inference", "chat")
         ui.click.assert_not_called()
         ui.click_text.assert_not_called()
+
+    def test_onboarding_preserves_or_selects_the_exact_enabled_role_option(self) -> None:
+        group = (
+            f'{onboarding_system_ui._WIZARD} [role="group"][aria-label="Ollama inference options"]'
+        )
+        fetch = f'{group} button[aria-label="Fetch inference models from Ollama"]'
+        trigger = f'{group} button[aria-label="Show inference models"]'
+        other, target = WebDriverElement("other", 1), WebDriverElement("target", 1)
+        attributes = {(other, "data-key"): "another-model", (target, "data-key"): "locked-model"}
+        for selected in ("true", "false"):
+            with self.subTest(selected=selected):
+                driver = Mock()
+                ui = ProductUi(SimpleNamespace(driver=driver))
+                driver.find_css_all.return_value = (other, target)
+                attributes[target, "aria-selected"] = selected
+                driver.element_attribute.side_effect = lambda item, name: attributes.get(
+                    (item, name)
+                )
+                driver.element_property.return_value = False
+                with (
+                    patch.object(onboarding_system_ui, "_set_provider"),
+                    patch.object(ui, "count", return_value=1),
+                    patch.object(ui, "wait_element"),
+                    patch.object(ui, "wait_attribute"),
+                    patch.object(ui, "wait_value", return_value="locked-model"),
+                    patch.object(ui, "click") as click,
+                ):
+                    onboarding_system_ui._local_model(ui, "inference", "locked-model")
+                selector = driver.find_css_all.call_args.args[0]
+                self.assertIn(
+                    '[role="option"]:not([aria-disabled="true"]):not([data-disabled])', selector
+                )
+                if selected == "true":
+                    self.assertEqual(
+                        [item.args[0] for item in click.call_args_list], [fetch, trigger, trigger]
+                    )
+                    driver.click.assert_not_called()
+                else:
+                    self.assertEqual(
+                        [item.args[0] for item in click.call_args_list], [fetch, trigger]
+                    )
+                    driver.click.assert_called_once_with(target)
+
+    def test_onboarding_rejects_an_unavailable_locked_option_and_wrong_display_value(self) -> None:
+        target = WebDriverElement("target", 1)
+        driver = Mock()
+        ui = ProductUi(SimpleNamespace(driver=driver))
+        driver.element_property.return_value = False
+        states = {"data-key": "other-model", "aria-disabled": "false", "aria-selected": "true"}
+        driver.element_attribute.side_effect = lambda _item, name: states.get(name)
+        driver.find_css_all.return_value = (target,)
+        with (
+            patch.object(onboarding_system_ui, "UI_WAIT_SECONDS", 0),
+            patch.object(onboarding_system_ui, "_set_provider"),
+            patch.object(ui, "count", return_value=1),
+            patch.object(ui, "wait_element"),
+            patch.object(ui, "wait_attribute"),
+            patch.object(ui, "click"),
+            patch.object(ui, "wait_value", return_value="different-model"),
+        ):
+            for key, disabled, reason in (
+                ("other-model", "false", "control timed out"),
+                ("locked-model", "true", "control timed out"),
+                ("locked-model", "false", "different model"),
+            ):
+                with self.subTest(key=key, disabled=disabled):
+                    states.update({"data-key": key, "aria-disabled": disabled})
+                    with self.assertRaisesRegex(WebShellAcceptanceError, reason):
+                        onboarding_system_ui._local_model(ui, "embedding", "locked-model")
+                    driver.click.assert_not_called()
 
     def test_onboarding_rejects_missing_swapped_or_external_review_rows(self) -> None:
         valid = (
@@ -411,7 +481,7 @@ class PhaseOrchestrationTests(unittest.TestCase):
                 return_value=OnboardingSelection(True, True, True),
             ),
         ):
-            evidence = onboarding.run(SimpleNamespace())
+            evidence = onboarding.run(SimpleNamespace(lock={}))
 
         self.assertEqual(evidence["phase_id"], "onboarding")
         self.assertIn(
@@ -463,7 +533,7 @@ class PhaseOrchestrationTests(unittest.TestCase):
             patch.object(system, "exercise_initial_system", return_value=initial),
             patch.object(system, "exercise_restarted_system", return_value=restarted),
         ):
-            evidence = system.run(SimpleNamespace())
+            evidence = system.run(SimpleNamespace(lock={}))
 
         self.assertEqual(evidence["phase_id"], "system")
         observations = {item["observation_id"]: item["value"] for item in evidence["observations"]}

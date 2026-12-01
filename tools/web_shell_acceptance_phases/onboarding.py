@@ -53,6 +53,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                 selection = configure_local_onboarding(
                     ui,
                     registry,
+                    lock=context.lock,
                     exercise_secret_redisplay=True,
                 )
             finally:

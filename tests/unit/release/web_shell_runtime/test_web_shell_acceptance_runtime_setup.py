@@ -84,7 +84,7 @@ class InstalledWebShellRuntimeSetupTests(unittest.TestCase):
         lock = _lock()
         lock["models"]["inference"]["model_id"] = " "  # type: ignore[index]
         with self.assertRaisesRegex(WebShellAcceptanceError, "profile lock is invalid"):
-            runtime_setup._locked_ollama_selection(lock)
+            runtime_setup.locked_ollama_selection(lock)
         with self.assertRaisesRegex(WebShellAcceptanceError, "result was invalid"):
             runtime_setup._parse_onboarding_apply(_onboarding_output() + b"extra: value\n")
 

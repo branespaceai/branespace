@@ -67,6 +67,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                 configure_local_onboarding(
                     ui,
                     registry,
+                    lock=context.lock,
                     exercise_secret_redisplay=False,
                 )
                 initial = exercise_initial_system(

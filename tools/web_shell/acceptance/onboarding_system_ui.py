@@ -15,6 +15,7 @@ from tools.web_shell.runtime_harness.browser import (
     require_scrubbed_url,
 )
 from tools.web_shell.runtime_harness.runtime import TrustedLaunch
+from tools.web_shell.runtime_harness.runtime_setup import locked_ollama_selection
 from tools.web_shell_browser_support.web_shell_browser import (
     WebDriverElement,
     WebDriverProtocolError,
@@ -651,7 +652,7 @@ def _set_provider(ui: ProductUi, role: str, provider: str, *, checked: bool) -> 
         raise WebShellAcceptanceError("onboarding provider selection did not update")
 
 
-def _local_model(ui: ProductUi, role: str) -> str:
+def _local_model(ui: ProductUi, role: str, expected: str) -> None:
     _set_provider(ui, role, "ollama", checked=True)
     if role == "inference":
         _set_provider(ui, role, "openai", checked=False)
@@ -659,11 +660,28 @@ def _local_model(ui: ProductUi, role: str) -> str:
         raise WebShellAcceptanceError("onboarding had an additional selected provider")
     ui.wait_element(f'{_WIZARD} input[name="{role}-default"][value="ollama"]:checked')
     group = f'{_WIZARD} [role="group"][aria-label="Ollama {role} options"]'
-    ui.click(f'{group} button[aria-label="Fetch {role} models from Ollama"]')
-    ui.click(f'{group} button[aria-label="Show {role} models"]')
+    fetch = f'{group} button[aria-label="Fetch {role} models from Ollama"]'
+    trigger = f'{group} button[aria-label="Show {role} models"]'
+    field = f'{group} input[role="combobox"]'
+    ui.click(fetch)
+    ui.wait_attribute(fetch, "aria-busy", frozenset({"false"}))
+    ui.click(trigger)
     enabled_option = '[role="option"]:not([aria-disabled="true"]):not([data-disabled])'
-    ui.click(f'{_WIZARD} [role="listbox"] {enabled_option}')
-    return ui.wait_value(f'{group} input[role="combobox"]')
+    option = ui.wait_control(
+        f'{_WIZARD} [role="listbox"] {enabled_option}',
+        matches=lambda item: ui.driver.element_attribute(item, "data-key") == expected,
+    )
+    selected = ui.driver.element_attribute(option, "aria-selected")
+    if selected == "false":
+        ui.driver.click(option)
+    elif selected == "true":
+        # Fetch can select the role's only available model. Clicking that option clears it.
+        ui.click(trigger)
+    else:
+        raise WebShellAcceptanceError("onboarding model option selection was unavailable")
+    ui.wait_attribute(field, "aria-expanded", frozenset({"false"}))
+    if ui.wait_value(field) != expected:
+        raise WebShellAcceptanceError("onboarding selected a different model")
 
 
 def _review_defaults(ui: ProductUi, inference: str, embedding: str) -> None:
@@ -685,22 +703,27 @@ def configure_local_onboarding(
     ui: ProductUi,
     registry: ControlledRegistry,
     *,
+    lock: Mapping[str, object],
     exercise_secret_redisplay: bool,
 ) -> OnboardingSelection:
     """Save two independently selected local model defaults without authorizing model use."""
 
+    inference, embedding, _base_url = locked_ollama_selection(lock)
     registry.require_counts(discovery=0, catalog=0)
     _continue_locally(ui, registry)
+    ui.wait_control(f"{_WIZARD} {_provider_input('inference', 'ollama')}")
     for provider in ("openai", "ollama", "anthropic", "google"):
         ui.require_disabled(f"{_WIZARD} {_provider_input('inference', provider)}", disabled=False)
-    inference = _local_model(ui, "inference")
+    _local_model(ui, "inference", inference)
 
     ui.click_text("Next: Embeddings", root=_WIZARD)
+    # Preparing the selected connection temporarily disables every provider on this step.
+    ui.wait_control(f"{_WIZARD} {_provider_input('embedding', 'ollama')}")
     ui.require_disabled(f"{_WIZARD} {_provider_input('embedding', 'ollama')}", disabled=False)
     blocked = ui.require_disabled(
         f"{_WIZARD} {_provider_input('embedding', 'anthropic')}", disabled=True
     )
-    embedding = _local_model(ui, "embedding")
+    _local_model(ui, "embedding", embedding)
     ui.click_text("Next: Review", root=_WIZARD)
     _review_defaults(ui, inference, embedding)
     ui.click_text("Save and review permissions", root=_WIZARD)
