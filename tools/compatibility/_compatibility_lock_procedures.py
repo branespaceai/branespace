@@ -10,6 +10,21 @@ from tools.compatibility.compatibility_primitives import CompatibilityLockError
 
 _ZERO_SKIP_TEST_SELECTOR_PATTERN = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 _ZERO_SKIP_RUNNER_TEMPLATE = "tools/core_release/release_zero_skip_unittest.py"
+_NON_LIVE_GATE = "branespace.release.gate.core_non_live_test_suite"
+_NON_LIVE_TEST_ARGUMENTS = (
+    "{runtime_python}",
+    "-I",
+    "-S",
+    "-B",
+    "tools/core_release/release.py",
+    "non-live-tests",
+    "--runtime-pin",
+    "{runtime_pin}",
+    "--dependency-wheelhouse",
+    "{dependency_wheelhouse}",
+    "--artifact-dir",
+    "{artifact_directory}",
+)
 _REPOSITORY_VERIFY_ARGUMENTS = (
     "{installed_python}",
     "-I",
@@ -144,6 +159,24 @@ def validate_procedure_command(
         procedure["details_kind"] in {"generic", "web_shell"}
         and procedure["evidence_source"] == "direct"
     )
+    if "non-live-tests" in arguments or procedure["procedure_id"] in {
+        f"{_NON_LIVE_GATE}.v1",
+        f"{_NON_LIVE_GATE}.v2",
+    }:
+        first_stable_non_live = release_version == "0.1.0"
+        expected = _NON_LIVE_TEST_ARGUMENTS
+        if first_stable_non_live:
+            expected += ("--scope", "first-stable-blocking")
+        version = "v2" if first_stable_non_live else "v1"
+        if (
+            tuple(arguments) != expected
+            or procedure["procedure_id"] != f"{_NON_LIVE_GATE}.{version}"
+            or not direct_generic
+            or procedure["working_directory_role"] != "core_runtime"
+        ):
+            raise CompatibilityLockError(
+                "non-live acceptance requires its exact release scope, wheelhouse and Core artifact"
+            )
     first_stable = tuple(
         part
         for part in _WEB_SHELL_ACCEPTANCE_ARGUMENTS

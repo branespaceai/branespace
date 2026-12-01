@@ -26,7 +26,9 @@ from tools.compatibility.compatibility_lock import (
     load_compatibility_lock,
     verify_bundle,
 )
+from tools.release_gate_runner.publication import direct_evidence_bytes, validate_direct_contents
 from tools.release_support import bundle as release_bundle
+from tools.release_support.identity import ReleaseValidationError
 
 
 class CompatibilityLockTests(unittest.TestCase):
@@ -159,6 +161,63 @@ class CompatibilityLockTests(unittest.TestCase):
 
 
 class CompatibilityBundleInventoryTests(unittest.TestCase):
+    def test_first_stable_non_live_procedure_refuses_scope_or_identity_substitution(self) -> None:
+        directory = compatibility_tool.REPOSITORY_ROOT / "docs/release/qualification"
+        registry = load_acceptance_procedures(directory / "0.1.0-acceptance-procedures.json")
+        historical = load_acceptance_procedures(directory / "0.1.0rc1-acceptance-procedures.json")
+        gate = "core_non_live_test_suite"
+        procedure = registry["procedures"][gate]
+        old = historical["procedures"][gate]
+        self.assertEqual(old["procedure_id"], f"branespace.release.gate.{gate}.v1")
+        self.assertEqual(procedure["procedure_id"], f"branespace.release.gate.{gate}.v2")
+        self.assertEqual(
+            procedure["command_template"],
+            old["command_template"] + " --scope first-stable-blocking",
+        )
+        for document, changes in (
+            (registry, old),
+            (historical, procedure),
+            (registry, {"command_template": old["command_template"]}),
+            (
+                registry,
+                {"command_template": old["command_template"] + " --scope first-stable-remaining"},
+            ),
+            (registry, {"command_template": procedure["command_template"] + " --scope full"}),
+            (registry, {"working_directory_role": "memory"}),
+            (registry, {"evidence_source": "four_role_derived"}),
+        ):
+            with self.subTest(release=document["release_version"], changes=changes):
+                mutated = copy.deepcopy(document)
+                mutated["procedures"][gate].update(changes)
+                with self.assertRaises(CompatibilityLockError):
+                    compatibility_tool.validate_acceptance_procedures_bytes(
+                        canonical_json_bytes(mutated)
+                    )
+
+        lock = _lock_fixture()
+        lock["release"]["version"] = "0.1.0"
+        raw = direct_evidence_bytes(
+            gate_id=gate,
+            procedure=procedure,
+            lock=lock,
+            started_at_utc="2026-12-01T10:00:00Z",
+            completed_at_utc="2026-12-01T10:05:00Z",
+            final_inventory=None,
+        )
+        validate_direct_contents(
+            raw, gate_id=gate, lock=lock, procedures=registry, final_inventory=None
+        )
+        misleading = json.loads(raw)
+        misleading["summary"] = old["required_assertion"]
+        with self.assertRaises(ReleaseValidationError):
+            validate_direct_contents(
+                canonical_json_bytes(misleading),
+                gate_id=gate,
+                lock=lock,
+                procedures=registry,
+                final_inventory=None,
+            )
+
     def test_external_catalog_manifest_must_be_nested_under_plugin_directory(self) -> None:
         manifest = canonical_json_bytes(
             {

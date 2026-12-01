@@ -10,7 +10,7 @@ from pathlib import Path
 from tools.release_support.build import run_command
 from tools.release_support.environment import qualified_dev_environment
 from tools.release_support.external_tests import qualified_artifact_dev_environment
-from tools.release_support.identity import REPOSITORY_ROOT, ReleaseValidationError
+from tools.release_support.identity import CORE_VERSION, REPOSITORY_ROOT, ReleaseValidationError
 from tools.release_support.inputs import validate_release_inputs
 
 _TEST_CHILD_FIXED_ENVIRONMENT = {
@@ -40,11 +40,32 @@ CORE_NON_LIVE_GATE_TIMEOUT_SECONDS = (
     + EXTENDED_PHASE_TIMEOUT_SECONDS
     + AGGREGATE_ENVELOPE_SECONDS
 )
-_TEST_PHASES = (
-    ("inventory", ("validate",), INVENTORY_PHASE_TIMEOUT_SECONDS),
-    ("fast", ("run", "fast", "-v", "--parallel"), FAST_PHASE_TIMEOUT_SECONDS),
-    ("extended", ("run", "extended", "-v", "--parallel"), EXTENDED_PHASE_TIMEOUT_SECONDS),
-)
+_INVENTORY = ("inventory", ("validate",), INVENTORY_PHASE_TIMEOUT_SECONDS)
+_FAST = ("fast", ("run", "fast", "-v", "--parallel"), FAST_PHASE_TIMEOUT_SECONDS)
+_PHASES_BY_SCOPE = {
+    "full": (
+        _INVENTORY,
+        _FAST,
+        ("extended", ("run", "extended", "-v", "--parallel"), EXTENDED_PHASE_TIMEOUT_SECONDS),
+    ),
+    "first-stable-blocking": (
+        _INVENTORY,
+        _FAST,
+        (
+            "first-stable-focused",
+            ("first-stable-focused", "-v", "--parallel"),
+            EXTENDED_PHASE_TIMEOUT_SECONDS,
+        ),
+    ),
+    "first-stable-remaining": (
+        (
+            "first-stable-remaining",
+            ("first-stable-remaining", "-v", "--parallel"),
+            EXTENDED_PHASE_TIMEOUT_SECONDS,
+        ),
+    ),
+}
+NON_LIVE_SCOPES = tuple(_PHASES_BY_SCOPE)
 
 
 def run_non_live_release_tests(
@@ -52,9 +73,14 @@ def run_non_live_release_tests(
     runtime_pin: str,
     dependency_wheelhouse: Path,
     artifact_directory: Path,
+    scope: str = "full",
 ) -> None:
-    """Validate inventory, then run exact fast and extended lanes in order."""
+    """Run the selected, fixed test phases in an exact installed Core environment."""
 
+    if scope not in _PHASES_BY_SCOPE:
+        raise ReleaseValidationError("unknown Core non-live test scope")
+    if scope != "full" and CORE_VERSION != "0.1.0":
+        raise ReleaseValidationError("first-stable test scopes require release 0.1.0")
     validate_release_inputs(runtime_pin=runtime_pin)
     with (
         qualified_dev_environment(dependency_wheelhouse) as qualified,
@@ -68,7 +94,7 @@ def run_non_live_release_tests(
         ) as installed,
     ):
         child_environment = _test_child_environment(qualified.environment)
-        for phase, arguments, timeout_seconds in _TEST_PHASES:
+        for phase, arguments, timeout_seconds in _PHASES_BY_SCOPE[scope]:
             qualified.require_current()
             installed.require_current()
             print(

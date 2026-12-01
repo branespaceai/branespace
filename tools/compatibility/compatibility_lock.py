@@ -317,7 +317,12 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
     repository_verifier_gates: set[str] = set()
     for gate_id in acceptance_gate_names():
         procedure = _mapping(procedures[gate_id], path=f"acceptance procedures.{gate_id}")
-        version = "v2" if gate_id == "web_shell_presenter_contract" else "v1"
+        first_stable_non_live = (
+            gate_id == "core_non_live_test_suite" and registry["release_version"] == "0.1.0"
+        )
+        version = (
+            "v2" if gate_id == "web_shell_presenter_contract" or first_stable_non_live else "v1"
+        )
         expected_id = f"branespace.release.gate.{gate_id}.{version}"
         if procedure["procedure_id"] != expected_id or expected_id in procedure_ids:
             raise CompatibilityLockError("acceptance procedure identity is invalid")
@@ -485,6 +490,11 @@ def validate_acceptance_evidence_bytes(
         or evidence["procedure_id"] != procedure_id
         or evidence["procedure_sha256"] != procedure_digest
         or evidence["compatibility_lock_sha256"] != expected_lock_digest
+        or (
+            gate_id == "core_non_live_test_suite"
+            and procedures["release_version"] == "0.1.0"
+            and evidence["summary"] != procedure["required_assertion"]
+        )
         or evidence["required_checks_run"] != evidence["required_checks_passed"]
         or started.tzinfo != UTC
         or completed.tzinfo != UTC

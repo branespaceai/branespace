@@ -144,7 +144,11 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         "{runtime_python} -I -S -B tools/core_release/release.py non-live-tests "
         "--runtime-pin {runtime_pin} "
         "--dependency-wheelhouse {dependency_wheelhouse} "
-        "--artifact-dir {artifact_directory}",
+        "--artifact-dir {artifact_directory} --scope first-stable-blocking",
+    )
+    test.assertEqual(
+        procedures["core_non_live_test_suite"]["procedure_id"],
+        "branespace.release.gate.core_non_live_test_suite.v2",
     )
     core_non_live_timeout = procedures["core_non_live_test_suite"]["timeout_seconds"]
     test.assertEqual(

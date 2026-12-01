@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from tools.core_release import release
-from tools.release_support import identity
+from tools.release_support import identity, non_live
 
 
 class ReleaseToolCliTests(unittest.TestCase):
@@ -330,6 +334,88 @@ class ReleaseToolCliTests(unittest.TestCase):
             ).command,
             "bundle",
         )
+
+    def test_first_stable_non_live_scopes_execute_only_their_registered_phases(self) -> None:
+        wheelhouse = Path("/private/tmp/test-qualified-wheels")
+        artifacts = Path("/private/tmp/test-qualified-artifacts")
+        home = Path("/private/tmp/test-qualified-home")
+        runtime = "a" * 40
+        args = (
+            "non-live-tests",
+            "--runtime-pin",
+            runtime,
+            "--dependency-wheelhouse",
+            str(wheelhouse),
+            "--artifact-dir",
+            str(artifacts),
+        )
+        self.assertEqual(release._build_parser().parse_args(args).scope, "full")
+        installed_python = Path("/private/tmp/test-installed-venv/bin/python")
+        installed = Mock(python=installed_python)
+        qualified = Mock(
+            environment={
+                "HOME": str(home),
+                **non_live._TEST_CHILD_FIXED_ENVIRONMENT,
+                **{k: str(home / v) for k, v in non_live._TEST_CHILD_PRIVATE_PATHS.items()},
+            }
+        )
+        cases = (
+            (
+                "first-stable-blocking",
+                [
+                    ("validate",),
+                    ("run", "fast", "-v", "--parallel"),
+                    ("first-stable-focused", "-v", "--parallel"),
+                ],
+            ),
+            ("first-stable-remaining", [("first-stable-remaining", "-v", "--parallel")]),
+        )
+        for scope, commands in cases:
+            with (
+                self.subTest(scope=scope),
+                patch.object(non_live, "validate_release_inputs") as validate,
+                patch.object(non_live, "qualified_dev_environment") as dev,
+                patch.object(non_live, "qualified_artifact_dev_environment") as artifact,
+                patch.object(non_live, "run_command") as run,
+                redirect_stdout(io.StringIO()) as output,
+                redirect_stderr(io.StringIO()) as progress,
+            ):
+                dev.return_value.__enter__.return_value = qualified
+                artifact.return_value.__enter__.return_value = installed
+                self.assertEqual(release.main((*args, "--scope", scope)), 0)
+                self.assertEqual(
+                    [item.args[0] for item in run.call_args_list],
+                    [
+                        (str(installed_python), "-B", "tools/repository/test_tiers.py", *command)
+                        for command in commands
+                    ],
+                )
+                self.assertTrue(all(item.kwargs["stream_output"] for item in run.call_args_list))
+                self.assertEqual(artifact.call_args.kwargs["artifact_directory"], artifacts)
+                self.assertEqual(artifact.call_args.kwargs["runtime_pin"], runtime)
+                self.assertEqual(artifact.call_args.kwargs["dependency_wheelhouse"], wheelhouse)
+                self.assertEqual(validate.call_count, 2)
+                self.assertEqual(
+                    output.getvalue().strip(), f"Core non-live test scope {scope} passed."
+                )
+                self.assertIn(f"phase={commands[-1][0]} state=passed", progress.getvalue())
+
+                run.reset_mock()
+                run.side_effect = identity.ReleaseValidationError("release build command timed out")
+                output.truncate(0)
+                output.seek(0)
+                self.assertEqual(release.main((*args, "--scope", scope)), 2)
+                self.assertEqual(run.call_count, 1)
+                self.assertIn("state=failed classification=timeout", progress.getvalue())
+                self.assertEqual(output.getvalue(), "")
+        with (
+            patch.object(non_live, "CORE_VERSION", "0.1.0rc1"),
+            patch.object(non_live, "qualified_dev_environment") as dev,
+            redirect_stderr(io.StringIO()),
+        ):
+            for scope, _ in cases:
+                self.assertEqual(release.main((*args, "--scope", scope)), 2)
+            dev.assert_not_called()
 
     def test_documented_direct_script_invocation_loads_the_release_tool(self) -> None:
         completed = subprocess.run(

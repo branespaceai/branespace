@@ -60,6 +60,7 @@ from tools.release_support.identity import (  # noqa: E402 - direct-script path 
     SERVER_LOCK,
     SOURCE_DATE_EPOCH,
 )
+from tools.release_support.non_live import NON_LIVE_SCOPES  # noqa: E402
 from tools.release_support.smoke import (  # noqa: E402 - direct-script path bootstrap above
     artifacts_from_directory,
 )
@@ -183,11 +184,17 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_runtime_pin_argument(validate)
     non_live = subparsers.add_parser(
         "non-live-tests",
-        help="validate inventory and run exact fast and extended test lanes",
+        help="run the full non-live suite or a fixed first-stable test scope",
     )
     _add_runtime_pin_argument(non_live)
     non_live.add_argument("--dependency-wheelhouse", required=True, type=Path)
     non_live.add_argument("--artifact-dir", required=True, type=Path)
+    non_live.add_argument(
+        "--scope",
+        choices=NON_LIVE_SCOPES,
+        default="full",
+        help="full by default; 0.1.0 separately runs its blocking tests and remaining extended tests",
+    )
     subparsers.add_parser(
         "regression",
         help="run an unqualified artifact regression and discard its outputs",
@@ -496,8 +503,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 runtime_pin=args.runtime_pin,
                 dependency_wheelhouse=args.dependency_wheelhouse,
                 artifact_directory=args.artifact_dir,
+                scope=args.scope,
             )
-            print("Exact Core fast and extended non-live test lanes passed.")
+            if args.scope == "full":
+                print("Exact Core fast and extended non-live test lanes passed.")
+            else:
+                print(f"Core non-live test scope {args.scope} passed.")
             return 0
         if args.command == "smoke":
             artifacts = artifacts_from_directory(args.artifact_dir)
