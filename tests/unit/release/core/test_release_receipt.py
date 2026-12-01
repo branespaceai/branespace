@@ -90,7 +90,7 @@ class ReleaseTagObjectTests(unittest.TestCase):
                 memory_repository=Path("/private/tmp/memory"),
                 macos_computer_repository=Path("/private/tmp/computer"),
                 spatial_local_lexical_repository=(Path("/private/tmp/spatial-local-lexical")),
-                tag_name="v0.1.0rc1",
+                tag_name="v0.1.0",
             )
 
     def test_qualified_verifier_rejects_bundle_input_drift_after_final_gate(self) -> None:
@@ -126,7 +126,7 @@ class ReleaseTagObjectTests(unittest.TestCase):
                 memory_repository=Path("/private/tmp/memory"),
                 macos_computer_repository=Path("/private/tmp/computer"),
                 spatial_local_lexical_repository=(Path("/private/tmp/spatial-local-lexical")),
-                tag_name="v0.1.0rc1",
+                tag_name="v0.1.0",
             )
 
     @staticmethod
