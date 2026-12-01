@@ -79,26 +79,39 @@ func pressOnce(_ element:NativeAX,_ stage:String,_ folder:URL) {
     announced("pressed_"+stage)
 }
 
-func browserNodes(_ browserID:String,storage:Bool,selected: ((String)->Void)? = nil) -> [NativeAX] {
+func browserNodes(_ browserID:String,storage:Bool,observation: ((String)->Void)? = nil, expectedOrigin:String?=nil,
+                  selected: ((String)->Void)? = nil) -> [NativeAX] {
     // Safari W3C automation windows are unrelated. Use the actual default
     // browser's active document after the application's own normal handoff.
     let matches=NSRunningApplication.runningApplications(withBundleIdentifier:browserID).filter { !$0.isTerminated }
-    guard matches.count==1,let app=matches.first,app.isActive else {return []}
+    guard matches.count==1,let app=matches.first else {observation?("browser_unavailable");return []}
+    guard app.isActive else {observation?("browser_background");return []}
+    observation?("browser_foreground")
     let ax=AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(ax,2)
-    guard let windowValue=readAttribute(ax,kAXFocusedWindowAttribute),CFGetTypeID(windowValue)==AXUIElementGetTypeID() else{return []}
+    guard let windowValue=readAttribute(ax,kAXFocusedWindowAttribute),CFGetTypeID(windowValue)==AXUIElementGetTypeID() else{observation?("focused_window_unavailable");return []}
     let window=windowValue as! NativeAX
     let candidates=descendants(window,stopAtWebAreas:true).filter { node in
         guard readAttribute(node,kAXRoleAttribute) as? String=="AXWebArea",
               let value=readAttribute(node,kAXURLAttribute),
               let url=(value as? URL) ?? ((value as? String).flatMap{URL(string:$0)}),
               url.scheme=="http", url.host=="127.0.0.1",let p=url.port,p>1024,p != 5173,p != 8774,
-              url.user==nil,url.password==nil,url.fragment==nil else{return false}
+              url.user==nil,url.password==nil else{return false}
+        if let expected=expectedOrigin {
+            let origin="http://127.0.0.1:"+String(p)
+            guard SHA256.hash(data:Data(origin.utf8)).map({String(format:"%02x",$0)}).joined()==expected else {return false}
+            observation?("original_origin_document")
+            if url.path.isEmpty {observation?("bare_origin_path")}
+            else if url.path=="/" {observation?("explicit_root_path")}
+            else {observation?("other_role_path")}
+            if url.fragment != nil {observation?("fragment_present")}
+        }
+        guard url.fragment==nil else{return false}
         if storage {return url.path=="/storage-setup" && url.query==nil}
-        return url.path=="/" && (url.query==nil || url.query!.range(of:
+        return (url.path.isEmpty || url.path=="/") && (url.query==nil || url.query!.range(of:
           "^session=[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",options:.regularExpression) != nil)
     }
-    guard candidates.count==1,let area=candidates.first else {return []}
+    guard candidates.count==1,let area=candidates.first else {observation?(candidates.isEmpty ? "no_selected_document":"multiple_selected_documents");return []}
     if !storage, let report=selected, let areaValue=readAttribute(area,kAXURLAttribute),
        let areaURL=(areaValue as? URL) ?? ((areaValue as? String).flatMap{URL(string:$0)}),
        let expectedPort=areaURL.port {
@@ -108,7 +121,7 @@ func browserNodes(_ browserID:String,storage:Bool,selected: ((String)->Void)? = 
         let documentURL=(documentValue as? URL) ?? ((documentValue as? String).flatMap{URL(string:$0)})
         for candidate in [areaURL,documentURL].compactMap({$0}) {
             guard candidate.scheme=="http", candidate.host=="127.0.0.1",candidate.port==expectedPort,
-                  candidate.user==nil,candidate.password==nil,candidate.path=="/",candidate.fragment==nil,
+                  candidate.user==nil,candidate.password==nil,(candidate.path.isEmpty || candidate.path=="/"),candidate.fragment==nil,
                   let query=candidate.query,query.range(of:"^session=[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",options:.regularExpression) != nil else {continue}
             let input="http://127.0.0.1:"+String(expectedPort)+"|"+String(query.dropFirst("session=".count))
             report(SHA256.hash(data:Data(input.utf8)).map{String(format:"%02x",$0)}.joined())
@@ -243,11 +256,47 @@ func reopenFirstRun(_ distribution:String,_ folder:URL) {
     markPress("reopen_owned_workspace",folder)
     let reply=AXUIElementPerformAction(button,kAXPressAction as CFString)
     announced("reopen_"+responseCategory(reply))
-    let _:NativeAX=waitFor(145,"same_browser_conversation_after_open") {
-        var selected=false
-        let nodes=browserNodes(browserID,storage:false){ hash in if hash==expected {selected=true} }
-        guard selected else {return nil}
-        return goal(nodes)
+    guard let expectedOrigin=try? String(contentsOf:folder.appendingPathComponent("selected-origin.sha256"),encoding:.ascii),
+          expectedOrigin.range(of:"^[0-9a-f]{64}$",options:.regularExpression) != nil else {finish("first_run_selected_origin_unavailable",78)}
+    var observations=Set<String>()
+    func note(_ value:String) {
+        if observations.insert(value).inserted {announced("reopen_observation_"+value)}
+    }
+    func view()->(nodes:[NativeAX], same:Bool) {
+        var same=false
+        let nodes=browserNodes(browserID,storage:false,observation:note,expectedOrigin:expectedOrigin,selected:{ hash in
+            if hash==expected {same=true;note("same_conversation_route")} else {note("different_conversation_route")}
+        })
+        if goal(nodes) != nil {note("normal_composer_visible")}
+        return (nodes,same)
+    }
+    enum ReopenedPresentation {case wizard(NativeAX), conversation}
+    let roles:Set<String>=[kAXButtonRole,kAXMenuButtonRole,"AXPopUpButton"]
+    let presentation:ReopenedPresentation=waitFor(145,"same_browser_conversation_after_open"){
+        let current=view()
+        let dialogs=current.nodes.filter { element in
+            let role=readAttribute(element,kAXSubroleAttribute) as? String ?? ""
+            return (role.localizedCaseInsensitiveContains("dialog") || readAttribute(element,kAXRoleAttribute) as? String==kAXGroupRole)
+                && label(element,matches:{$0=="branespace.ai setup - onboarding Wizard" || $0=="Branespace setup"})
+        }
+        if dialogs.count==1, let wizard=dialogs.first {
+            note("onboarding_present")
+            if let close=exactControl(descendants(wizard),titles:{$0=="Close"},roles:roles) {return .wizard(close)}
+        }
+        return dialogs.isEmpty && current.same && goal(current.nodes) != nil ? .conversation:nil
+    }
+    if case .wizard(let close)=presentation {
+        pressOnce(close,"close_reopened_provider_wizard",folder)
+        let confirmation:NativeAX=waitFor(35,"reopened_wizard_confirmation"){
+            let current=view()
+            guard has(current.nodes,"Close setup?") else {return nil}
+            return exactControl(current.nodes,titles:{$0=="Close setup"},roles:roles)
+        }
+        pressOnce(confirmation,"confirm_reopened_finish_later",folder)
+        let _:NativeAX=waitFor(60,"reopened_original_view") {
+            let current=view()
+            return current.same ? goal(current.nodes):nil
+        }
     }
     announced("reopened_original_conversation_visible")
     finish("public_same_workspace_reopened",0)

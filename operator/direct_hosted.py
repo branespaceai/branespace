@@ -123,7 +123,8 @@ def observe_listener(origin, *, running):
 def stages(output):
     actions={"setup","review_local_sqlite","create_database","open_paired_workspace","close_optional_provider_wizard",
              "confirm_finish_later","stop_owned_workspace","confirm_stop_owned_workspace",
-             "reopen_owned_workspace","stop_reopened_workspace","confirm_stop_reopened_workspace"}
+             "reopen_owned_workspace","stop_reopened_workspace","confirm_stop_reopened_workspace",
+             "close_reopened_provider_wizard","confirm_reopened_finish_later"}
     observed={"first_run_paired_conversation_visible","public_setup_and_paired_conversation_verified",
               "first_run_stop_request_observed_at_modal","owned_workspace_stop_confirmed",
               "first_run_reopened_original_conversation_visible","public_same_workspace_reopened",
@@ -302,7 +303,16 @@ def main():
             check(result["owned_workspace_stop_confirmed"],"initial_stop_unconfirmed")
             result["original_listener_closed"]=observe_listener(original[0],running=False)
             check(result["original_listener_closed"],"original_listener_not_stopped")
-            resumed=run([binary,"reopen",s["distribution"],mark],env=native_env,wait=210,tested=False)
+            with (area/"selected-origin.sha256").open("x", encoding="ascii") as marker:
+                marker.write(hashlib.sha256(original[0].encode("ascii")).hexdigest())
+            resumed=run([binary,"reopen",s["distribution"],mark],env=native_env,wait=340,tested=False)
+            prefix="first_run_reopen_observation_"
+            kinds={"browser_unavailable","browser_background","browser_foreground","focused_window_unavailable",
+                   "original_origin_document","bare_origin_path","explicit_root_path","other_role_path",
+                   "fragment_present","no_selected_document","multiple_selected_documents","same_conversation_route",
+                   "different_conversation_route","normal_composer_visible","onboarding_present"}
+            result["reopen_presentation"]=sorted({word[len(prefix):] for word in resumed.stdout.decode("ascii","replace").splitlines()
+                                                  if word in {prefix+k for k in kinds}})
             result["reopen_stages"]=stages(resumed.stdout)
             if resumed.returncode:
                 final=resumed.stdout.decode("ascii","replace").splitlines()[-1:] or ["first_run_observer_stopped"]
