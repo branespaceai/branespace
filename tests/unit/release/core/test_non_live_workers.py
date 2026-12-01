@@ -63,6 +63,12 @@ class NonLiveWorkerTests(unittest.TestCase):
                 tiers.run_lane("live", verbosity=1, parallel=True)
             with tempfile.TemporaryDirectory() as tmp:
                 environment = workers.worker_environment(Path(tmp).resolve() / "child")
+                with patch.dict(os.environ, environment, clear=True):
+                    self.assertTrue(workers.has_closed_environment())
+                    os.environ["__CF_USER_TEXT_ENCODING"] = "fixture"
+                    self.assertEqual(workers.has_closed_environment(), sys.platform == "darwin")
+                    if sys.platform == "darwin":
+                        self.assertNotIn("__CF_USER_TEXT_ENCODING", os.environ)
                 with (
                     patch.dict(os.environ, {**environment, "UNDECLARED": "fixture"}, clear=True),
                     self.assertRaisesRegex(tiers.TestTierManifestError, "closed test"),

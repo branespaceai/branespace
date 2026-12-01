@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -168,6 +169,20 @@ def run_worker(root: Path, verbosity: int) -> bool:
     return result["passed"]
 
 
+def has_closed_environment():
+    from tools.release_foundation.errors import ReleaseValidationError
+    from tools.release_support.non_live import _test_child_environment
+
+    if sys.platform == "darwin":
+        # macOS initializes this preference in a new interpreter even with an empty
+        # environment. No host preference belongs in the non-live fixture scope.
+        os.environ.pop("__CF_USER_TEXT_ENCODING", None)
+    try:
+        return _test_child_environment(os.environ) == dict(os.environ)
+    except ReleaseValidationError:
+        return False
+
+
 def worker_environment(home: Path):
     from tools.release_gate_runner.execution import sanitized_environment
     from tools.release_support.non_live import _test_child_environment
@@ -295,4 +310,6 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("verbosity", type=int, choices=(1, 2))
     args = parser.parse_args()
+    if not has_closed_environment():
+        parser.error("non-live workers require the closed test environment")
     raise SystemExit(0 if run_worker(args.root, args.verbosity) else 1)

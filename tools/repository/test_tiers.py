@@ -416,9 +416,9 @@ def run_lane(
         import os
 
         _install_import_roots()
-        from tools.release_support.non_live import _test_child_environment
+        from tools.release_gate_runner.nonlive_tests import has_closed_environment
 
-        if _test_child_environment(os.environ) != dict(os.environ):
+        if not has_closed_environment():
             raise TestTierManifestError(
                 "parallel non-live tests require the closed test environment"
             )
