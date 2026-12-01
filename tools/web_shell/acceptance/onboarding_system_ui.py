@@ -119,10 +119,10 @@ _FETCH_COUNT_SCRIPT = "".join(
 )
 _REGISTRY_FIELD_SCRIPT = "".join(
     (
-        "const root=document.querySelector('.registry-subdialog');if(!root)return null;",
-        "for(const term of root.querySelectorAll('dt')){",
+        "const table=document.querySelector('.registry-subdialog table[aria-label=\"Registry source details\"]');",
+        "if(!table)return null;for(const term of table.querySelectorAll('th[scope=row]')){",
         "if(term.textContent?.trim()===arguments[0])",
-        "return term.parentElement?.querySelector('dd')?.textContent?.trim()??null;}",
+        "return term.parentElement?.querySelector('td')?.textContent?.trim()??null;}",
         "return null;",
     )
 )

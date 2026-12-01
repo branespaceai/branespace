@@ -93,7 +93,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             finally:
                 sessions.append(ui.finish_session())
         second_cleanup = workspace.require_quiescent()
-        registry_counts = registry.require_counts(discovery=2, catalog=1)
+        registry_counts = registry.require_counts(discovery=3, catalog=1)
 
     return phase_evidence(
         "system",
@@ -325,8 +325,11 @@ def _exercise_registry(
 
     ui.wait_count_at_least(".registry-inventory tbody tr", 1)
     source_id = ui.registry_source_id()
-    ui.click_text("Details", root=".registry-inventory")
+    row = f'.registry-inventory tr[data-registry-source-id="{source_id}"]'
+    ui.click(f'{row} button[aria-label^="Registry details:"]')
+    ui.wait_text(dialog, registry.registry_id)
     revision = ui.registry_revision()
+    acquisition_reason = ui.registry_field("Acquisition")
     ui.click_text("Close", root=dialog)
     ui.wait_hidden(dialog)
     advance_registry_revision(
@@ -336,10 +339,10 @@ def _exercise_registry(
         expected_revision=revision,
     )
 
-    ui.click_text("Edit", root=".registry-inventory")
+    ui.click(f'{row} button[aria-label^="Edit registry:"]')
     display_name = "Acceptance operator draft"
     ui.set_value('input[aria-label="Registry display name"]', display_name)
-    ui.set_value('input[aria-label="Registry priority"]', "1")
+    ui.set_value(f"{dialog} input.br-number__input", "1")
     replace_path = f"/api/v1/plugin-registries/{source_id}"
     ui.configure_fetch_observer(
         method="PUT",
@@ -356,21 +359,31 @@ def _exercise_registry(
     ui.click_text("Cancel", root=dialog)
     ui.wait_hidden(dialog)
 
-    ui.click_text("Browse", root=".registry-inventory")
-    ui.wait_text(dialog, "browsing does not acquire or install plugins")
-    ui.wait_text(".registry-catalog", registry.catalog_plugin_id)
-    ui.wait_text(
-        ".registry-catalog article",
-        "Acquisition unavailable in this release.",
-    )
+    registry.require_counts(discovery=2, catalog=0)
+    install_path = f"{replace_path}/acquisition/install"
+    ui.configure_fetch_observer(method="POST", path=install_path, ambiguous_after_response=False)
+    ui.click(f'{row} button[aria-label^="Browse catalog:"]')
+    ui.wait_text(dialog, "Confirm this registry’s signing root before installing its plugins.")
+    ui.wait_control(f"{dialog} button", text="Check package signing root")
+    card = f'{dialog} .registry-catalog button[data-plugin-id="{registry.catalog_plugin_id}"]'
+    ui.click(card)
+    details = ".plugin-detail-dialog[role='dialog']"
+    ui.wait_text(details, registry.catalog_plugin_id)
+    ui.wait_text(f"{details} .plugin-detail-dialog__footer", acquisition_reason)
     if (
-        ui.visible_button_fragment_count(dialog, "install") != 0
-        or ui.visible_button_fragment_count(dialog, "acquire") != 0
+        ui.visible_button_fragment_count(details, "install") != 1
+        or ui.text(f"{details} .plugin-detail-dialog__footer button:disabled").strip() != "Install"
     ):
-        raise WebShellAcceptanceError("registry catalog exposed a remote acquisition action")
-    catalogs = registry.require_counts(discovery=2, catalog=1).catalog
+        raise WebShellAcceptanceError("untrusted registry release did not withhold installation")
+    ui.click(f'{details} button[aria-label="Close plugin details"]')
+    ui.wait_hidden(details)
     ui.click_text("Close", root=dialog)
     ui.wait_hidden(dialog)
+    if ui.request_count(method="POST", path=install_path) != 0:
+        raise WebShellAcceptanceError("registry metadata browsing attempted package installation")
+    # Core rechecks the source identity on browse before fetching the catalog.
+    # Signing-root or package requests would be unexpected at this metadata-only source.
+    catalogs = registry.require_counts(discovery=3, catalog=1).catalog
     return ambiguous_requests, conflict_requests, catalogs
 
 

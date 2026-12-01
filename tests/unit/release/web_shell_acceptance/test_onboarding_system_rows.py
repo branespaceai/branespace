@@ -114,11 +114,20 @@ class ControlledRegistryTests(unittest.TestCase):
 
     def test_unexpected_request_is_retained_and_fails_the_closed_count(self) -> None:
         with ControlledRegistry() as fixture:
-            with self.assertRaises(urllib.error.HTTPError) as caught:
-                _get_json(fixture.origin + "/not-admitted")
-            self.assertEqual(caught.exception.code, 404)
-            caught.exception.close()
-            self.assertEqual(fixture.counts().unexpected, 1)
+            for count, path in enumerate(
+                (
+                    "/not-admitted",
+                    "/api/registry/v1/tuf/metadata/1.root.json",
+                    "/api/registry/v1/tuf/targets/fixture.bspkg",
+                ),
+                start=1,
+            ):
+                with self.subTest(path=path):
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        _get_json(fixture.origin + path)
+                    self.assertEqual(caught.exception.code, 404)
+                    caught.exception.close()
+                    self.assertEqual(fixture.counts().unexpected, count)
             with self.assertRaisesRegex(
                 WebShellAcceptanceError,
                 "request boundary changed",
@@ -529,7 +538,7 @@ class PhaseOrchestrationTests(unittest.TestCase):
             workspace.require_quiescent.assert_called_once_with()
 
     def test_system_relaunches_one_home_and_emits_closed_counts(self) -> None:
-        registry = _RegistryContext(RegistryCounts(discovery=2, catalog=1, unexpected=0))
+        registry = _RegistryContext(RegistryCounts(discovery=3, catalog=1, unexpected=0))
         workspace = _WorkspaceContext()
         browsers = (_BrowserContext("d"), _BrowserContext("c"))
         initial = InitialSystemObservation(
@@ -567,6 +576,10 @@ class PhaseOrchestrationTests(unittest.TestCase):
         self.assertEqual(evidence["phase_id"], "system")
         observations = {item["observation_id"]: item["value"] for item in evidence["observations"]}
         self.assertEqual(observations["system.profile_family_count"], 3)
+        registry.require_counts.assert_called_once_with(discovery=3, catalog=1)
+        self.assertEqual(observations["system.registry_discovery_request_count"], 3)
+        self.assertEqual(observations["system.registry_catalog_request_count"], 1)
+        self.assertIs(observations["system.remote_catalog_acquisition_absent"], True)
         self.assertEqual(observations["system.orphan_child_count"], 0)
         self.assertEqual(workspace.launch.call_count, 2)
         self.assertEqual(workspace.require_quiescent.call_count, 2)
