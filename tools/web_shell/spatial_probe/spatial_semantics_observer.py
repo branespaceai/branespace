@@ -168,14 +168,61 @@ state.release();
 return true;
 """
 
-_PROVIDER_LOSS_STATUSES_SCRIPT = """
+INSTALL_PROVIDER_LOSS_OBSERVER_SCRIPT = """
+const initiallySelected = arguments[0];
+if (typeof initiallySelected !== 'string' || !initiallySelected || window.__branespaceSpatialLoss !== undefined) {
+  return false;
+}
 const address = location.origin + '/api/v1/spatial-semantic-neighborhoods/paged-query';
-return performance.getEntriesByName(address, 'resource')
-  .filter(entry => entry.initiatorType === 'fetch')
-  .map(entry => entry.responseStatus ?? null);
+const original = window.fetch.bind(window);
+const state = {focus: null, statuses: [], invalid: false};
+window.__branespaceSpatialLoss = state;
+window.fetch = async function(input, init) {
+  const request = input instanceof Request ? input : null;
+  const url = new URL(request?.url ?? String(input), location.href);
+  const method = String(init?.method ?? request?.method ?? 'GET').toUpperCase();
+  if (method !== 'POST' || url.href !== address) return original(input, init);
+  let selected;
+  try {
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) :
+      init?.body == null && request ? await request.clone().json() : null;
+    selected = body?.focus_session_id;
+    if (typeof selected !== 'string' || !selected) state.invalid = true;
+  } catch {
+    state.invalid = true;
+  }
+  if (selected === initiallySelected) return original(input, init);
+  if (state.focus === null) state.focus = selected;
+  if (state.focus !== selected || state.statuses.length === 2) {
+    state.invalid = true;
+    return original(input, init);
+  }
+  const index = state.statuses.push('pending') - 1;
+  try {
+    const response = await original(input, init);
+    if (response instanceof Response && !response.redirected && response.url === address) {
+      state.statuses[index] = response.status;
+    } else {
+      state.invalid = true;
+    }
+    return response;
+  } catch (error) {
+    state.invalid = true;
+    throw error;
+  }
+};
+return true;
+"""
+
+_PROVIDER_LOSS_STATUSES_SCRIPT = """
+const state = window.__branespaceSpatialLoss;
+if (!state || state.invalid) return null;
+if (state.focus === null) return [];
+return state.focus === arguments[0] ? state.statuses.slice() : null;
 """
 
 SPATIAL_OBSERVER_SCRIPTS = (
+    INSTALL_PROVIDER_LOSS_OBSERVER_SCRIPT,
     _PROVIDER_LOSS_STATUSES_SCRIPT,
     INSTALL_SPATIAL_RESPONSE_OBSERVER_SCRIPT,
     CONFIGURE_SPATIAL_RESPONSE_OBSERVER_SCRIPT,
@@ -229,25 +276,39 @@ class SpatialResponseObserver:
             raise WebShellAcceptanceError("Spatial semantic query was automatically retried")
         return sha256_digest(canonical_json_bytes({"request_count": expected_count}))
 
-    def require_provider_unavailable(self) -> int:
-        """Read the real requests, including ones completed before the presenter was ready."""
+    def observe_provider_loss(self, initially_selected: str) -> None:
+        if (
+            self._driver.execute_script(
+                INSTALL_PROVIDER_LOSS_OBSERVER_SCRIPT, arguments=(initially_selected,)
+            )
+            is not True
+        ):
+            raise WebShellAcceptanceError("Spatial provider-loss observation was not installed")
+
+    def require_provider_unavailable(self, selected_session: str) -> int:
+        """Require each selected original HTTP response, including early completions."""
 
         def observed() -> int | None:
-            statuses = self._driver.execute_script(_PROVIDER_LOSS_STATUSES_SCRIPT)
+            statuses = self._driver.execute_script(
+                _PROVIDER_LOSS_STATUSES_SCRIPT, arguments=(selected_session,)
+            )
             if statuses == []:
                 return None
             if (
                 type(statuses) is not list
                 or not 1 <= len(statuses) <= 2
-                or any(type(status) is not int or status != 503 for status in statuses)
+                or any(
+                    status != "pending" and (type(status) is not int or status != 503)
+                    for status in statuses
+                )
             ):
                 raise WebShellAcceptanceError("Spatial provider loss was not a closed 503")
-            return len(statuses)
+            return None if "pending" in statuses else len(statuses)
 
         count = self._wait_value(observed, label="provider-loss HTTP response")
         time.sleep(_NO_RETRY_SETTLE_SECONDS)
-        settled = observed()
-        if settled is None or settled < count:
+        settled = self._wait_value(observed, label="settled provider-loss HTTP response")
+        if settled < count:
             raise WebShellAcceptanceError("Spatial provider-loss HTTP evidence disappeared")
         return settled
 

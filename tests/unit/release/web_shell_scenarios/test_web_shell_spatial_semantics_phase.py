@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import unittest
@@ -18,7 +19,10 @@ from tools.web_shell.spatial_probe.spatial_semantics_inventory import (
     inventory_from_observer,
     is_ordered_identity_subset,
 )
-from tools.web_shell.spatial_probe.spatial_semantics_observer import SpatialResponseObserver
+from tools.web_shell.spatial_probe.spatial_semantics_observer import (
+    INSTALL_PROVIDER_LOSS_OBSERVER_SCRIPT,
+    SpatialResponseObserver,
+)
 from tools.web_shell.spatial_probe.spatial_semantics_probe import (
     SPATIAL_BROWSER_SCRIPTS,
 )
@@ -131,7 +135,7 @@ class SpatialBrowserScriptTests(unittest.TestCase):
         if node is None:
             self.skipTest("Node.js is unavailable")
 
-        self.assertEqual(len(SPATIAL_BROWSER_SCRIPTS), 10)
+        self.assertEqual(len(SPATIAL_BROWSER_SCRIPTS), 11)
         for index, script in enumerate(SPATIAL_BROWSER_SCRIPTS):
             checked = subprocess.run(
                 [node, "--check"],
@@ -145,6 +149,60 @@ class SpatialBrowserScriptTests(unittest.TestCase):
                 0,
                 msg=f"embedded Spatial script {index} failed: {checked.stderr}",
             )
+
+    def test_provider_loss_observes_only_the_original_selected_responses(self) -> None:
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node.js is unavailable")
+        # Use the product observer verbatim. The original transport remains the only sender.
+        checks = """
+        const assert = require('node:assert/strict');
+        const {readFileSync} = require('node:fs');
+        const install = new Function(JSON.parse(readFileSync(0, 'utf8')));
+        global.window = global;
+        global.location = new URL('http://127.0.0.1:42/');
+        const endpoint = location.origin + '/api/v1/spatial-semantic-neighborhoods/paged-query';
+        const post = id => ({method:'POST', body:JSON.stringify({focus_session_id:id})});
+        const response = new Response('body', {status:503});
+        Object.defineProperty(response, 'url', {value:endpoint});
+        let sends = 0;
+        window.fetch = async () => { sends += 1; return response; };
+        (async () => {
+          assert.equal(install('initial'), true);
+          assert.equal(install('initial'), false);
+          await fetch(endpoint);
+          await fetch(endpoint + '?unrelated=true', post('target'));
+          await fetch('http://127.0.0.1:43' + new URL(endpoint).pathname, post('target'));
+          await fetch(endpoint, post('initial'));
+          assert.deepEqual(window.__branespaceSpatialLoss.statuses, []);
+          assert.equal(await fetch(new Request(endpoint, post('target'))), response);
+          assert.equal(await fetch(endpoint, post('target')), response);
+          assert.equal(window.__branespaceSpatialLoss.focus, 'target');
+          assert.deepEqual(window.__branespaceSpatialLoss.statuses, [503,503]);
+          assert.equal(window.__branespaceSpatialLoss.invalid, false);
+          assert.equal(await fetch(endpoint, post('target')), response);
+          assert.equal(window.__branespaceSpatialLoss.invalid, true);
+          assert.equal(await response.text(), 'body');
+          assert.equal(sends, 7);
+          for (const [url, redirected] of [[endpoint + '/elsewhere', false], [endpoint, true]]) {
+            delete window.__branespaceSpatialLoss;
+            const unrelated = new Response('other', {status:503});
+            Object.defineProperties(unrelated, {url:{value:url}, redirected:{value:redirected}});
+            window.fetch = async () => unrelated;
+            assert.equal(install('initial'), true);
+            assert.equal(await fetch(endpoint, post('target')), unrelated);
+            assert.equal(window.__branespaceSpatialLoss.invalid, true);
+          }
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+        """
+        checked = subprocess.run(
+            [node, "-e", checks],
+            input=json.dumps(INSTALL_PROVIDER_LOSS_OBSERVER_SCRIPT),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(checked.returncode, 0, checked.stderr)
 
 
 class SpatialInventoryTests(unittest.TestCase):
@@ -211,12 +269,18 @@ class SpatialInventoryTests(unittest.TestCase):
         driver = Mock()
         probe = SpatialResponseObserver(driver)
         with patch("tools.web_shell.spatial_probe.spatial_semantics_observer.time.sleep"):
-            driver.execute_script.side_effect = ([], [503, 503], [503, 503])
-            self.assertEqual(probe.require_provider_unavailable(), 2)
-            for statuses in ([403], [200, 503], [None], [503] * 3):
+            driver.execute_script.side_effect = (
+                [],
+                ["pending"],
+                [503],
+                [503, "pending"],
+                [503, 503],
+            )
+            self.assertEqual(probe.require_provider_unavailable("target"), 2)
+            for statuses in (None, [403], [200, 503], [None], [True], [503] * 3):
                 with self.subTest(statuses=statuses), self.assertRaises(WebShellAcceptanceError):
                     driver.execute_script.side_effect = (statuses,)
-                    probe.require_provider_unavailable()
+                    probe.require_provider_unavailable("target")
 
         expected = {
             "Embedding provider": "ai.branespace.provider.ollama.embedding",
@@ -412,7 +476,9 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         provider_probe = Mock()
         provider_probe.provider_unavailable_after_restart.return_value = (_DIGEST_F, 2)
         second_ui = Mock()
-        second_ui.session_id.return_value = "11111111-2222-4333-8444-555555555555"
+        initially_selected = "11111111-2222-4333-8444-555555555555"
+        restored_session = "22222222-2222-4333-8444-555555555555"
+        second_ui.wait_session.side_effect = (initially_selected, restored_session)
         second_ui.transcript.return_value = SimpleNamespace(states=("completed",))
 
         def validate_review(*args: object, **kwargs: object) -> ValidatedAccessibilityReview:
@@ -427,7 +493,10 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
 
         exercise = Mock()
         if exercise_failure is None:
-            exercise.return_value = {"direct_spatial_sha256": _DIGEST_A}
+            exercise.return_value = (
+                {"direct_spatial_sha256": _DIGEST_A},
+                {initially_selected, restored_session},
+            )
         else:
             exercise.side_effect = exercise_failure
 
@@ -474,6 +543,7 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
             "review_mock": review_mock,
             "safari_mock": safari_mock,
             "second_ui": second_ui,
+            "provider_probe": provider_probe,
             "workspace": workspace,
         }
 
@@ -500,8 +570,14 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         self.assertEqual(fixture["workspace"].launch.call_count, 2)
         self.assertEqual(fixture["workspace"].require_quiescent.call_count, 2)
         self.assertEqual(fixture["peer"].enqueue.call_count, 8)
-        fixture["second_ui"].driver.navigate.assert_called_once_with(
-            "http://127.0.0.1:23456/?session=11111111-2222-4333-8444-555555555555"
+        fixture["provider_probe"].observe_provider_loss.assert_called_once_with(
+            "11111111-2222-4333-8444-555555555555"
+        )
+        fixture["second_ui"].driver.click.assert_called_once_with(
+            fixture["product_uis"][1].wait_element.return_value
+        )
+        fixture["provider_probe"].provider_unavailable_after_restart.assert_called_once_with(
+            "22222222-2222-4333-8444-555555555555"
         )
         for product_ui in fixture["product_uis"]:
             product_ui.finish_session.assert_called_once_with()

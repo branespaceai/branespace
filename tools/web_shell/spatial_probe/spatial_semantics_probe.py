@@ -454,8 +454,11 @@ class SpatialSemanticsProbe:
             )
         )
 
-    def provider_unavailable_after_restart(self) -> tuple[str, int]:
-        count = self._response_observer.require_provider_unavailable()
+    def observe_provider_loss(self, initially_selected: str) -> None:
+        self._response_observer.observe_provider_loss(initially_selected)
+
+    def provider_unavailable_after_restart(self, selected_session: str) -> tuple[str, int]:
+        count = self._response_observer.require_provider_unavailable(selected_session)
         no_fabrication = self.require_no_fabrication(projection_state="unavailable")
         return no_fabrication, count
 

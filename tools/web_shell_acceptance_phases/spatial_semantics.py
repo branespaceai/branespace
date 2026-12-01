@@ -24,7 +24,7 @@ from tools.web_shell.accessibility.web_shell_accessibility_review import (
     validate_signed_accessibility_owner_review_bytes,
 )
 from tools.web_shell.runtime_harness.browser import BrowserPhase, safari_phase
-from tools.web_shell.runtime_harness.runtime import installed_web_shell_workspace
+from tools.web_shell.runtime_harness.runtime import InstalledWebShell, installed_web_shell_workspace
 from tools.web_shell.spatial_probe.conversation_permissions import authorize_conversation_relevance
 from tools.web_shell.spatial_probe.spatial_semantics_probe import SpatialSemanticsProbe
 from tools.web_shell_browser_support.web_shell_browser import SafariWebDriver
@@ -89,16 +89,12 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             product_ui = ProductUi(browser)
             product_ui.open(product.launch)
             try:
-                direct_observations = (
+                direct_observations, seeded_sessions = (
                     _exercise_current_spatial_product(browser, peer, first_stable_ordinary=True)
                     if scoped
                     else _exercise_current_spatial_product(browser, peer)
                 )
-                seeded_ui = AgenticUi(browser)
-                if "completed" not in seeded_ui.transcript().states:
-                    raise WebShellAcceptanceError("Spatial provider-loss session was not populated")
-                populated_session = seeded_ui.session_id()
-                _disable_spatial_provider(product_ui)
+                _disable_spatial_provider(product_ui, product)
             finally:
                 first_session = product_ui.finish_session()
         first_cleanup = workspace.require_quiescent()
@@ -107,13 +103,8 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             product_ui = ProductUi(browser)
             product_ui.open(product.launch)
             try:
-                ui = AgenticUi(browser)
-                ui.driver.navigate(f"{product.launch.origin}/?session={populated_session}")
-                ui.wait_ready()
-                ui.wait_session(populated_session)
-                probe = SpatialSemanticsProbe(browser)
-                provider_loss_sha256, provider_loss_query_count = (
-                    probe.provider_unavailable_after_restart()
+                provider_loss_sha256, provider_loss_query_count = _cold_provider_loss(
+                    browser, product_ui, seeded_sessions
                 )
             finally:
                 final_session = product_ui.finish_session()
@@ -163,16 +154,41 @@ def _prepare_desktop_reader_window(driver: SafariWebDriver) -> None:
             )
 
 
+def _cold_provider_loss(
+    browser: BrowserPhase, product_ui: ProductUi, seeded_sessions: set[str]
+) -> tuple[str, int]:
+    ui = AgenticUi(browser)
+    ui.wait_ready()
+    current = ui.wait_session()
+    if current not in seeded_sessions:
+        raise WebShellAcceptanceError("Cold Spatial workspace did not restore a populated session")
+    tab = product_ui.wait_element(".workspace-tab-list [role=tab][aria-selected=false]")
+    probe = SpatialSemanticsProbe(browser)
+    probe.observe_provider_loss(current)
+    # A restored, inactive tab mounts its own workspace when the user selects it.
+    ui.driver.click(tab)
+    selected = ui.wait_session()
+    if selected == current or selected not in seeded_sessions:
+        raise WebShellAcceptanceError("Cold Spatial selection did not restore a seeded session")
+    ui.wait_ready()
+    product_ui.wait_control(
+        ".workspace-pane:not([hidden]) .agentic-composer textarea:not([readonly])"
+    )
+    if "completed" not in ui.transcript().states:
+        raise WebShellAcceptanceError("Spatial provider-loss session was not populated")
+    return probe.provider_unavailable_after_restart(selected)
+
+
 def _exercise_current_spatial_product(
     browser: BrowserPhase,
     peer: ScriptedOllama,
     *,
     first_stable_ordinary: bool = False,
-) -> dict[str, object]:
+) -> tuple[dict[str, object], set[str]]:
     _prepare_desktop_reader_window(browser.driver)
     ui = AgenticUi(browser)
     ui.wait_ready()
-    ui.wait_session()
+    seeded_sessions = {ui.wait_session()}
     ui.wait_authority_required()
     ui.authorize()
     probe = SpatialSemanticsProbe(browser, first_stable_ordinary=first_stable_ordinary)
@@ -186,7 +202,7 @@ def _exercise_current_spatial_product(
     empty_sha256 = probe.require_no_fabrication(projection_state="current")
 
     for index, scenario in enumerate(_SCENARIO_NAMES[1:4], start=1):
-        ui.open_new_session()
+        seeded_sessions.add(ui.open_new_session())
         ui.wait_authority_active()
         probe.configure_observer("capture")
         _complete_turn(ui, peer, scenario=scenario, suffix=index)
@@ -195,7 +211,7 @@ def _exercise_current_spatial_product(
             raise WebShellAcceptanceError("Spatial candidate projection was empty")
         probe.wait_state("current")
 
-    ui.open_new_session()
+    seeded_sessions.add(ui.open_new_session())
     ui.wait_authority_active()
     probe.configure_observer("capture")
     _complete_turn(ui, peer, scenario=_SCENARIO_NAMES[4], suffix=4)
@@ -221,7 +237,7 @@ def _exercise_current_spatial_product(
     probe.require_current_inventory(recovered)
     navigation_sha256 = probe.navigate_exact_target(recovered)
 
-    ui.open_new_session()
+    seeded_sessions.add(ui.open_new_session())
     ui.wait_authority_active()
     probe.configure_observer("malformed")
     _complete_turn(ui, peer, scenario=_SCENARIO_NAMES[7], suffix=7)
@@ -243,7 +259,7 @@ def _exercise_current_spatial_product(
             "refreshing_state_sha256": refreshing_sha256,
         }
     )
-    return observations
+    return observations, seeded_sessions
 
 
 def _complete_turn(
@@ -261,7 +277,7 @@ def _complete_turn(
     )
 
 
-def _disable_spatial_provider(ui: ProductUi) -> None:
+def _disable_spatial_provider(ui: ProductUi, product: InstalledWebShell) -> None:
     open_system(ui)
     panel = "#system-panel-plugins:not([hidden])"
     dialog = ".br-dialog-window.plugin-detail-dialog"
@@ -291,7 +307,16 @@ def _disable_spatial_provider(ui: ProductUi) -> None:
 
         if technical_state() != [_SPATIAL_PLUGIN_ID, "Yes", "Yes", "Loaded"]:
             raise WebShellAcceptanceError("Selected Spatial vector provider was not running")
-        ui.driver.click(ui.wait_control(f"{dialog} button", text="Disable"))
+        path = f"/api/v1/plugins/{_SPATIAL_PLUGIN_ID}/disable"
+        ui.configure_fetch_observer(
+            method="POST",
+            path=path,
+            ambiguous_after_response=False,
+            managed_plugin_id=_SPATIAL_PLUGIN_ID,
+        )
+        with product.expected_runtime_rollover():
+            ui.driver.click(ui.wait_control(f"{dialog} button", text="Disable"))
+            ui.require_managed_plugin_change(path)
         ui.wait_control(f"{dialog} button", text="Enable")
         if technical_state() != [_SPATIAL_PLUGIN_ID, "Yes", "No", "Not loaded"]:
             raise WebShellAcceptanceError("Selected Spatial vector provider was not disabled")
