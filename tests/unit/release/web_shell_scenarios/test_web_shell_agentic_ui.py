@@ -5,7 +5,11 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools.web_shell.acceptance.agentic_ui import _INSERT_DRAFT_TEXT, AgenticUi
+from tools.web_shell.acceptance.agentic_ui import (
+    _DURABLE_ASSISTANT_TEXT,
+    _INSERT_DRAFT_TEXT,
+    AgenticUi,
+)
 from tools.web_shell.acceptance.onboarding_system_ui import ProductUi
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_browser_support.web_shell_browser import WebDriverProtocolError
@@ -30,6 +34,7 @@ class _Driver:
         self.attributes: dict[tuple[_Element, str], str | None] = {}
         self.properties: dict[tuple[_Element, str], object] = {}
         self.scripts: list[str] = []
+        self.projected_assistant: object = []
         self.mutation_count = 0
         self.clicks: list[_Element] = []
 
@@ -58,8 +63,11 @@ class _Driver:
         return self.properties.get((element, name))
 
     def execute_script(self, script: str, *, arguments=()):  # type: ignore[no-untyped-def]
-        del arguments
         self.scripts.append(script)
+        if script == _DURABLE_ASSISTANT_TEXT:
+            if arguments != (ASSISTANT,):
+                raise AssertionError("unscoped assistant transcript")
+            return self.projected_assistant
         if "TurnFaultInstalled" in script:
             return True
         if "TurnMutationCount" in script:
@@ -265,6 +273,7 @@ class AgenticUiTests(unittest.TestCase):
         }
         driver.attributes[(state, "data-state")] = "completed"
         driver.properties[(output, "innerText")] = "private-response-marker"
+        driver.projected_assistant = ["private-response-marker"]
 
         ui = _ui(driver)
         transcript = ui.transcript()
@@ -272,6 +281,18 @@ class AgenticUiTests(unittest.TestCase):
         self.assertEqual(ui.session_id(), SESSION_ID)
         self.assertEqual(transcript.states, ("completed",))
         self.assertEqual(transcript.user, ("private-prompt-marker",))
+        self.assertEqual(transcript.assistant, ("private-response-marker",))
+        driver.text[assistant] = "Different transient activity private-response-marker"
+        self.assertEqual(ui.transcript(), transcript)
+        driver.projected_assistant = ["changed durable response"]
+        self.assertNotEqual(ui.transcript(), transcript)
+        for malformed in (None, "unscoped value", [None]):
+            with self.subTest(malformed=type(malformed).__name__):
+                driver.projected_assistant = malformed
+                with self.assertRaisesRegex(
+                    WebShellAcceptanceError, "assistant message projection"
+                ):
+                    ui.transcript()
         self.assertEqual(ui.latest_output(), "private-response-marker")
         self.assertNotIn("private-prompt-marker", repr(ui))
         self.assertNotIn("private-response-marker", repr(transcript))

@@ -39,6 +39,13 @@ _USER_CONTENT = f"{_ACTIVE} .agentic-session-message--user .agentic-session-mess
 _ASSISTANT_CONTENT = (
     f"{_ACTIVE} .agentic-session-message--assistant .agentic-session-message__content"
 )
+# Activity disclosures contain ephemeral updates and may close on reload. Preserve
+# the rendered message, notices and attachments in their original turn order.
+_DURABLE_ASSISTANT_TEXT = (
+    "return Array.from(document.querySelectorAll(arguments[0]), row => "
+    "Array.from(row.children).filter(child => !child.matches('details.agentic-live-activity') "
+    "&& child.getClientRects().length > 0).map(child => child.innerText).join('\\n'));"
+)
 _ASSISTANT_OUTPUT = f"{_ACTIVE} .agentic-session-message--assistant .agentic-markdown"
 _LIVE_OUTPUT = f"{_ACTIVE} .agentic-session-live-output"
 _CORE_STATUS_LABEL = f'{_ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'
@@ -195,15 +202,19 @@ class AgenticUi:
 
     def transcript(self) -> Transcript:
         states = self._turn_states()
+        assistant = self.driver.execute_script(
+            _DURABLE_ASSISTANT_TEXT, arguments=(_ASSISTANT_CONTENT,)
+        )
+        if not isinstance(assistant, list) or any(type(text) is not str for text in assistant):
+            raise WebShellAcceptanceError(
+                "Agentic durable assistant message projection was invalid"
+            )
         return Transcript(
             user=tuple(
                 self.driver.element_text(element)
                 for element in self.driver.find_css_all(_USER_CONTENT)
             ),
-            assistant=tuple(
-                self.driver.element_text(element)
-                for element in self.driver.find_css_all(_ASSISTANT_CONTENT)
-            ),
+            assistant=tuple(assistant),
             states=states,
         )
 
