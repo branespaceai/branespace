@@ -32,11 +32,11 @@ from branespace.kernel.domain.substrate.json_values import json_object_without_d
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
-from tools.web_shell.delivery.apt_predecessor import AptPredecessor, load_predecessor
 from tools.web_shell.delivery.linux_coordinates import package_identity
 from tools.web_shell.delivery.linux_package_inspection import inspect_package
 from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
 from tools.web_shell.native.commands import run_step
+from tools.web_shell.package_apt.predecessor import AptPredecessor, load_predecessor
 
 
 def channel_origin(

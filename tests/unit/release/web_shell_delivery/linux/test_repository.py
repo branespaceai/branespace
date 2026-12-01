@@ -10,14 +10,14 @@ from unittest.mock import patch
 from branespace.app.runtime.inspection.application_updates import Distribution
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_repository as repository
-from tools.web_shell.delivery.apt_predecessor import (
+from tools.web_shell.delivery.linux_coordinates import PackageCoordinates
+from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
+from tools.web_shell.delivery.linux_repository import channel_origin
+from tools.web_shell.package_apt.predecessor import (
     AptPredecessor,
     HistoricalPackage,
     load_predecessor,
 )
-from tools.web_shell.delivery.linux_coordinates import PackageCoordinates
-from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
-from tools.web_shell.delivery.linux_repository import channel_origin
 
 
 class LinuxRepositoryPreparationTests(unittest.TestCase):
