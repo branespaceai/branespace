@@ -373,6 +373,53 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self.assertEqual(replay.exception.code, "challenge_consumed")
         self.assertIsNone(self.store.get(BINDING_ID))
 
+    def test_failed_renewal_consumes_its_challenge_without_issuing_authority(self) -> None:
+        from branespace.app.server.features.governance.local_access.composition import (
+            _binding_error,
+        )
+        from branespace.app.services.governance.local_access.browser_bindings import (
+            challenge_messages,
+        )
+
+        self._register_binding()
+        original = self.store.get(BINDING_ID)
+        self.assertIsNotNone(original)
+        challenge = self.coordinator.create_renewal_challenge(
+            RenewalChallengeRequest(BINDING_ID, PAGE_INSTANCE_ID, RENEWAL_REQUEST_ID)
+        )
+        proof = RenewalProof(challenge.challenge_id, BINDING_ID, "fixture:verifier-only")
+        with (
+            patch.object(
+                challenge_messages,
+                "verify_p256_p1363_signature",
+                side_effect=challenge_messages.BrowserBindingProofInvalidError("fixture failure"),
+            ) as verify,
+            patch.object(InMemoryWebShellPresenterRegistry, "issue_binding_session") as issue,
+        ):
+            for status, code, message in (
+                (401, "proof_invalid", "The browser-binding proof is invalid."),
+                (409, "challenge_consumed", "The browser-binding challenge was already consumed."),
+            ):
+                with self.subTest(code=code):
+                    with self.assertRaises(BrowserBindingProtocolError) as rejected:
+                        self.coordinator.complete_renewal(proof)
+                    public = _binding_error(rejected.exception)
+                    self.assertEqual(public.status_code, status)
+                    self.assertEqual(
+                        public.payload,
+                        {
+                            "schema": "shell.browser_binding.error.v2",
+                            "version": 2,
+                            "code": code,
+                            "message": message,
+                            "retryable": False,
+                        },
+                    )
+            verify.assert_called_once()
+            issue.assert_not_called()
+        reopened = SQLiteLocalShellBrowserBindingStore(database_path(self.app_home))
+        self.assertEqual(reopened.get(BINDING_ID), original)
+
     def test_fresh_explicit_pairing_resumes_the_exact_pending_key(self) -> None:
         first_request = RegistrationChallengeRequest(
             binding_id=BINDING_ID,
