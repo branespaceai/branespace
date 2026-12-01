@@ -4,6 +4,7 @@ import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from threading import Barrier
 from unittest.mock import patch
@@ -20,8 +21,8 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 from branespace.app.services.governance.capabilities.invocation_traces.commands import (
     trace_capability_provider_invocation_result,
 )
-from branespace.data_layer.common.authorization_journal.resource.direct_invocations import (
-    DirectResourceInvocationJournal,
+from branespace.data_layer.common.authorization_journal.resource.closed import (
+    LogicalResourceReadOwner,
 )
 from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
@@ -31,6 +32,10 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.services.connections.oauth._authorization.direct_commands import (
+    DispatchDirectResource,
+    ReserveDirectResource,
+)
 from tests.contract.authorization.ceremonies.test_direct_resource_invocations import records
 from tests.integration.agents.function_tools.remote_storage.oauth_fixture import TOKEN
 from tests.integration.extensions.authorization.direct_storage.fixture import DirectOAuthFixture
@@ -229,24 +234,33 @@ class DirectOAuthContract(DirectOAuthFixture):
     def test_missing_raw_admission_preserves_unknown_effect(self):
         self.reject_response(text="unadmitted result", document_id="missing_admission")
 
+    @contextmanager
+    def lose_first_committed_readback(self, matches):
+        read_current = LogicalResourceReadOwner.read_current
+        lost = []
+
+        def read(owner, request):
+            observation = read_current(owner, request)
+            current = observation.invocation
+            if current is not None and matches(current) and not lost:
+                lost.append(current)
+                raise ValueError("synthetic lost committed readback")
+            return observation
+
+        with patch.object(LogicalResourceReadOwner, "read_current", read):
+            yield lost
+
     def test_lost_dispatch_readback_sends_no_credential_and_never_retries(self):
         with self.ready(), self.recipient() as seen:
             prepared = self.prepare()
-            original = DirectResourceInvocationJournal._require_readback
-            lost = []
-
-            def read(store, identity, **expected):
-                if expected["dispatch"] is not None and expected["settlement"] is None and not lost:
-                    lost.append(True)
-                    raise ValueError("synthetic lost dispatch readback")
-                return original(store, identity, **expected)
-
             with (
-                patch.object(DirectResourceInvocationJournal, "_require_readback", read),
+                self.lose_first_committed_readback(
+                    lambda record: record.dispatch is not None and record.settlement is None
+                ) as lost,
                 patch.object(self.vault, "read_secret") as secret,
             ):
                 result = self.invoke(prepared)
-            self.assertEqual(lost, [True])
+            self.assertEqual(len(lost), 1)
             self.assertEqual(result.invocation_state, "outcome_unknown")
             secret.assert_not_called()
             current = self.read_direct(prepared)
@@ -257,19 +271,24 @@ class DirectOAuthContract(DirectOAuthFixture):
     def test_unknown_dispatch_commit_does_not_start_another_writer_or_disclose_credentials(self):
         with self.ready(), self.recipient() as seen:
             prepared = self.prepare()
-            original = DirectResourceInvocationJournal.mark_dispatch
+            execute = LogicalResourceReadOwner.execute_command
+            writes = []
 
-            def uncertain(store, **kwargs):
-                original(store, **kwargs)
-                raise TransactionCommitOutcomeUnknownError("synthetic uncertain dispatch writer")
+            def uncertain(owner, command, *, environment):
+                writes.append(type(command))
+                result = execute(owner, command, environment=environment)
+                if type(command) is DispatchDirectResource:
+                    raise TransactionCommitOutcomeUnknownError(
+                        "synthetic uncertain dispatch writer"
+                    )
+                return result
 
             with (
-                patch.object(DirectResourceInvocationJournal, "mark_dispatch", uncertain),
-                patch.object(DirectResourceInvocationJournal, "settle") as settle,
+                patch.object(LogicalResourceReadOwner, "execute_command", uncertain),
                 patch.object(self.vault, "read_secret") as secret,
             ):
                 result = self.invoke(prepared)
-                settle.assert_not_called()
+            self.assertEqual(writes, [ReserveDirectResource, DispatchDirectResource])
             self.assertEqual(result.invocation_state, "outcome_unknown")
             secret.assert_not_called()
             current = self.read_direct(prepared)
@@ -284,18 +303,11 @@ class DirectOAuthContract(DirectOAuthFixture):
     def test_lost_settlement_readback_withholds_result_and_prevents_conflicting_trace(self):
         with self.ready(), self.recipient() as seen:
             prepared = self.prepare()
-            original = DirectResourceInvocationJournal._require_readback
-            lost = []
-
-            def read(store, identity, **expected):
-                if expected["settlement"] is not None and not lost:
-                    lost.append(True)
-                    raise ValueError("synthetic lost settlement readback")
-                return original(store, identity, **expected)
-
-            with patch.object(DirectResourceInvocationJournal, "_require_readback", read):
+            with self.lose_first_committed_readback(
+                lambda record: record.settlement is not None
+            ) as lost:
                 result = self.invoke(prepared)
-            self.assertEqual(lost, [True])
+            self.assertEqual(len(lost), 1)
             self.assertEqual(result.invocation_state, "unavailable")
             self.assertIsNone(result.response_envelope)
             current = self.read_direct(prepared)
@@ -308,11 +320,13 @@ class DirectOAuthContract(DirectOAuthFixture):
     def test_disconnect_after_dispatch_keeps_exact_custody_until_known_completion(self):
         with self.ready(), self.recipient() as seen:
             prepared = self.prepare()
-            original = DirectResourceInvocationJournal.mark_dispatch
+            execute = LogicalResourceReadOwner.execute_command
             requested = []
 
-            def disconnect_after_dispatch(store, **values):
-                dispatched = original(store, **values)
+            def disconnect_after_dispatch(owner, command, *, environment):
+                dispatched = execute(owner, command, environment=environment)
+                if type(command) is not DispatchDirectResource:
+                    return dispatched
                 with patch.object(
                     credentials, "default_secret_vault_registry", return_value=self.vault
                 ):
@@ -337,7 +351,7 @@ class DirectOAuthContract(DirectOAuthFixture):
                 return dispatched
 
             with patch.object(
-                DirectResourceInvocationJournal, "mark_dispatch", disconnect_after_dispatch
+                LogicalResourceReadOwner, "execute_command", disconnect_after_dispatch
             ):
                 result = self.invoke(prepared)
             self.assertEqual(len(requested), 1)
