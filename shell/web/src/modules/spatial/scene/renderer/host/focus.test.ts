@@ -8,7 +8,8 @@ const rendered = vi.hoisted(() => ({
   scene: undefined as THREE.Scene | undefined,
 }));
 
-vi.mock("./backend", () => ({
+vi.mock("./backend", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./backend")>()),
   createRenderer: async (canvas: HTMLCanvasElement) => ({
     backend: "webgl",
     renderer: {
