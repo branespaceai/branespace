@@ -24,6 +24,7 @@ from tools.release_foundation.python_environment import (
 )
 from tools.release_gate_runner.coordinates import (
     FINAL_GATE_ID,
+    TEST_TIER_GATES,
     InputSnapshot,
     RolePaths,
     canonical_regular_file,
@@ -67,6 +68,7 @@ from tools.release_gate_runner.source_custody import (
     locked_role_source,
     require_execution_repositories_current,
     require_optional_placeholder_exact,
+    tier_fixture_repository_id,
 )
 from tools.release_gate_runner.source_custody import (
     require_distinct_input_roots as _require_distinct_input_roots,
@@ -294,6 +296,7 @@ def _run_with_custody(
         working_role=working_role,
         final_gate=gate_id == FINAL_GATE_ID,
     )
+    tier_fixture = tier_fixture_repository_id(initial.lock) if gate_id in TEST_TIER_GATES else None
     require_repositories_current(
         roles,
         lock=initial.lock,
@@ -376,7 +379,9 @@ def _run_with_custody(
     execution_repositories: tuple[tuple[Path, str], ...] = ()
     execution_roles = roles
     if gate_id != FINAL_GATE_ID:
-        if gate_id == "plugin_boundaries":
+        if tier_fixture is not None:
+            execution_role_names = ("core_runtime", "agentic_engine")
+        elif gate_id == "plugin_boundaries":
             execution_role_names = (
                 "core_runtime",
                 "public_text_link_filter",
@@ -403,7 +408,9 @@ def _run_with_custody(
                 checkouts[key] = materialize_pinned_checkout(
                     source,
                     expected_commit=coordinate.commit,
-                    role=role_name,
+                    role=tier_fixture
+                    if tier_fixture and role_name == "agentic_engine"
+                    else role_name,
                     workspace=Path(environment["HOME"]),
                     environment=environment,
                 )

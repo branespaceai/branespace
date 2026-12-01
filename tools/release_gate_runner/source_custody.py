@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.source_coordinates import SourcePin
+from tools.release_foundation.source_coordinates import MONOREPO_ID, SourcePin
 from tools.release_gate_runner.coordinates import (
     LOCK_ROLE_BY_WORKING_ROLE,
     RolePaths,
@@ -23,6 +23,19 @@ def locked_role_source(lock: Mapping[str, object], working_role: str) -> SourceP
     if not isinstance(coordinate, Mapping):
         raise ReleaseValidationError("direct gate working role source pin is invalid")
     return SourcePin.parse(lock_role, coordinate)
+
+
+def tier_fixture_repository_id(lock: Mapping[str, object]) -> str:
+    """The test fixtures share one complete, locked Plugins checkout."""
+    projects = (
+        locked_role_source(lock, role)
+        for role in LOCK_ROLE_BY_WORKING_ROLE
+        if role != "core_runtime"
+    )
+    revisions = {(project.repository_id, project.commit) for project in projects}
+    if len(revisions) != 1 or next(iter(revisions))[0] != MONOREPO_ID:
+        raise ReleaseValidationError("Core test tiers require one locked official plugin monorepo")
+    return MONOREPO_ID
 
 
 def require_execution_repositories_current(
@@ -96,4 +109,5 @@ __all__ = (
     "require_distinct_input_roots",
     "require_execution_repositories_current",
     "require_optional_placeholder_exact",
+    "tier_fixture_repository_id",
 )

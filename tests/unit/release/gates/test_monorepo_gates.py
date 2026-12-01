@@ -21,10 +21,10 @@ from tools.web_shell.acceptance import repository_inputs, web_shell_acceptance
 from tools.web_shell.accessibility import web_shell_accessibility_preparation
 
 
-def monorepo_gate_fixture(base: Path):
-    fixture = _RunnerFixture(
-        base, gate_id="agentic_engine_test_suite", working_role="agentic_engine"
-    )
+def monorepo_gate_fixture(
+    base: Path, *, gate_id: str = "agentic_engine_test_suite", working_role: str = "agentic_engine"
+):
+    fixture = _RunnerFixture(base, gate_id=gate_id, working_role=working_role)
     mono = _repository(fixture.root / "plugins")
     pins = fixture.snapshot.lock["source_pins"]
     for role, project in PROJECT_BY_ROLE.items():
@@ -59,6 +59,76 @@ def role_paths(fixture):
 
 
 class MonorepoGateTests(unittest.TestCase):
+    def test_core_test_tiers_use_only_the_locked_sibling_checkout(self):
+        for gate_id in ("test_tier_inventory", "core_non_live_test_suite"):
+            with self.subTest(gate_id=gate_id), tempfile.TemporaryDirectory() as raw:
+                self._verify_core_test_tier(Path(raw), gate_id)
+
+    def _verify_core_test_tier(self, root: Path, gate_id: str):
+        fixture, source, pin = monorepo_gate_fixture(
+            root, gate_id=gate_id, working_role="core_runtime"
+        )
+        core = _repository(fixture.root / "core")
+        (core / "README.md").write_text("Core\n")
+        core_pin = _commit(core)
+        fixture.arguments["runtime_pin"] = core_pin
+        fixture.snapshot.lock["source_pins"]["core"]["commit"] = core_pin
+        fixture.snapshot = replace(
+            fixture.snapshot, lock_bytes=canonical_json_bytes(fixture.snapshot.lock)
+        )
+        seen = []
+
+        def check_child(arguments, **options):
+            cwd = options["cwd"]
+            sibling = cwd.parent / "branespace_plugins"
+            self.assertNotEqual(cwd, core)
+            self.assertNotEqual(sibling, source)
+            self.assertFalse(sibling.is_symlink())
+            self.assertEqual((cwd / "README.md").read_text(), "Core\n")
+            self.assertEqual((sibling / "memory/README.md").read_text(), "memory\n")
+            self.assertNotIn("BRANESPACE_TEST_ENGINE_ROOT", options["environment"])
+            seen.append((cwd, sibling))
+            return run_gate_process(arguments, **options)
+
+        with (
+            _patched_runner(fixture.snapshot, run_process=check_child),
+            patch.object(coordinates, "REPOSITORY_ROOT", core),
+            patch.object(
+                gates, "materialize_pinned_checkout", wraps=materialize_pinned_checkout
+            ) as clone,
+            patch.object(
+                source_custody, "require_repository_pin", wraps=coordinates.require_repository_pin
+            ) as verify,
+            patch("sys.stderr", new_callable=io.StringIO),
+        ):
+            output = gates.run_direct_acceptance_gate(**fixture.arguments)
+        self.assertTrue(output.is_file())
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(
+            [(call.args[0], call.kwargs["expected_commit"]) for call in clone.call_args_list],
+            [(core, core_pin), (source, pin)],
+        )
+        for location, expected in zip(seen[0], (core_pin, pin), strict=True):
+            checks = [
+                call
+                for call in verify.call_args_list
+                if call.args == (location,) and call.kwargs["expected"] == expected
+            ]
+            self.assertGreaterEqual(len(checks), 2)
+
+        fixture.snapshot.lock["source_pins"]["memory"]["commit"] = "e" * 40
+        fixture.snapshot = replace(
+            fixture.snapshot, lock_bytes=canonical_json_bytes(fixture.snapshot.lock)
+        )
+        with (
+            _patched_runner(fixture.snapshot, run_process=check_child),
+            patch.object(coordinates, "REPOSITORY_ROOT", core),
+            patch.object(gates, "recover_existing_record") as recover,
+            self.assertRaisesRegex(ReleaseValidationError, "one locked official"),
+        ):
+            gates.run_direct_acceptance_gate(**fixture.arguments)
+        recover.assert_not_called()
+
     def test_three_project_gate_clones_once_and_runs_in_project_directory(self):
         with tempfile.TemporaryDirectory() as raw:
             fixture, mono, commit = monorepo_gate_fixture(Path(raw))

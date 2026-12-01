@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_foundation.source_coordinates import MONOREPO_ID
 from tools.release_foundation.trusted_tools import trusted_git_executable
 from tools.release_gate_runner.execution import run_captured_process
 
@@ -32,7 +33,8 @@ def materialize_pinned_checkout(
 
     if _ROLE_PATTERN.fullmatch(role) is None:
         raise ReleaseValidationError("direct gate materialized role is invalid")
-    destination = workspace / f"checkout-{role}"
+    # Core's cross-repository test fixtures open this exact sibling of the Core checkout.
+    destination = workspace / (MONOREPO_ID if role == MONOREPO_ID else f"checkout-{role}")
     if destination.exists() or destination.is_symlink():
         raise ReleaseValidationError("direct gate materialized checkout already exists")
     _git(

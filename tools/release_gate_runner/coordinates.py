@@ -37,6 +37,7 @@ LOCK_ROLE_BY_WORKING_ROLE = {
 
 PROCEDURE_REGISTRY = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH
 FINAL_GATE_ID = "pre_closeout_clean_source_worktrees"
+TEST_TIER_GATES = frozenset({"core_non_live_test_suite", "test_tier_inventory"})
 MAX_INPUT_BYTES = 1024 * 1024
 MAX_DIRECT_GATE_TIMEOUT_SECONDS = 21_600
 
@@ -134,7 +135,7 @@ class RolePaths:
         working_role: str,
         final_gate: bool,
     ) -> tuple[str, ...]:
-        if final_gate:
+        if final_gate or gate_id in TEST_TIER_GATES:
             return (
                 "core_runtime",
                 "ollama_provider",
