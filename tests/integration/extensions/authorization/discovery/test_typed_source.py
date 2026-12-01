@@ -405,17 +405,22 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         from branespace.app.services.governance.capabilities.admissions.observations import (
             PermissionAdmissionObservation,
         )
+        from branespace.data_layer.common.authorization_journal.resource.closed import (
+            ResourceReadObservation,
+        )
         from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
         from branespace.kernel.services.permissions.broker import PermissionBroker
 
         vault = self.prepare_resource_call()
         captured, decisions = [], []
-        original = PermissionAdmissionObservation.from_current_facts
+        original = PermissionAdmissionObservation.from_resource_observation
         decide = PermissionBroker.decide_for_provider
 
         def capture(**values):
             observation = original(**values)
-            use = {key: value for key, value in values.items() if key not in ("facts", "phase")}
+            if type(values["facts"]) is not ResourceReadObservation:
+                return observation
+            use = {key: value for key, value in values.items() if key not in ("facts", "_borrow")}
             if not captured:
                 self.assertIs(observation.require_grants(**use), values["facts"].permissions)
                 for changed in (
@@ -444,7 +449,9 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             return result
 
         with (
-            patch.object(PermissionAdmissionObservation, "from_current_facts", side_effect=capture),
+            patch.object(
+                PermissionAdmissionObservation, "from_resource_observation", side_effect=capture
+            ),
             patch.object(PermissionBroker, "decide_for_provider", current_policy),
             self.observe_effect_leases(vault) as effects,
         ):
@@ -465,6 +472,9 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         from branespace.app.services.governance.capabilities.admissions.observations import (
             PermissionAdmissionObservation,
         )
+        from branespace.app.services.governance.capabilities.invocations.oauth import (
+            _DirectInvocation,
+        )
         from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 
         vault = self.prepare_resource_call()
@@ -482,8 +492,17 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
                 original(**values)
             raise PermissionGrantReadError("Current permission facts are unavailable.")
 
-        with patch.object(
-            PermissionAdmissionObservation, "from_current_facts", side_effect=mutate_before_capture
+        # Only the generic live phase lends a native session to this wrapper.
+        # The default closed read is exercised by the adjacent lifetime test.
+        with (
+            patch.object(
+                _DirectInvocation, "_resource_phase", _DirectInvocation._generic_resource_phase
+            ),
+            patch.object(
+                PermissionAdmissionObservation,
+                "from_current_facts",
+                side_effect=mutate_before_capture,
+            ),
         ):
             invoked, socket, _ = self.invoke_resource(vault)
         self.assertEqual(attempted, [True])
@@ -521,26 +540,39 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assert_reflection_blocked(normalized=False)
 
     def test_warm_ceremony_decode_still_rejects_changed_raw_graph_without_new_event(self):
-        from branespace.app.services.governance.capabilities.invocations.oauth import (
-            _DirectInvocation,
+        from branespace.data_layer.common.authorization_journal.resource.closed import (
+            LogicalResourceReadOwner,
         )
-        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
-            RefreshPhaseReader,
+        from branespace.data_layer.common.authorization_journal.resource.observation import (
+            ResourcePhaseReader,
         )
 
         vault = self.prepare_resource_call()
-        provider = self.runtime._publication_metadata.storage_provider
+        runtime = self.commands._mounted.loading_result_for_host(
+            app_home=self.home, source_roots=self.roots
+        )
+        provider = runtime._publication_metadata.storage_provider
         authorization_id = self.inspect().authorization_id
-        original_current = _DirectInvocation.require_current
-        original_decode = RefreshPhaseReader._ceremony
-        changed, decode_counts = False, []
+        original_current = LogicalResourceReadOwner.read_current
+        original_decode = ResourcePhaseReader._ceremony
+        changed, decodes = False, []
 
-        def current(owner, **kwargs):
+        def count_cold(observed, rows, events, graph, access, closure):
+            if closure is not None:
+                return original_decode(observed, rows, events, graph, access, closure)
+            try:
+                result = original_decode(observed, rows, events, graph, access, closure)
+            except AuthorizationCeremonyUnavailable:
+                decodes.append("rejected")
+                raise
+            decodes.append("validated")
+            return result
+
+        def current(owner, request):
             nonlocal changed
-            result = original_current(owner, **kwargs)
+            result = original_current(owner, request)
             if not changed:
-                changed = True
-                decode_counts.append(decode.call_count)
+                self.assertIsNone(result.invocation)
                 # Deliberately corrupt a mutable graph projection through a
                 # separate real writer. The canonical head stays unchanged.
                 with (
@@ -560,21 +592,20 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
                         "SELECT MAX(sequence) FROM events"
                     ).fetchone()[0]
                     self.assertEqual(after, before)
+                changed = True
+                decodes.append("graph changed")
             return result
 
         with (
-            patch.object(
-                RefreshPhaseReader, "_ceremony", autospec=True, side_effect=original_decode
-            ) as decode,
-            patch.object(_DirectInvocation, "require_current", current),
+            patch.object(ResourcePhaseReader, "_ceremony", staticmethod(count_cold)),
+            patch.object(LogicalResourceReadOwner, "read_current", current),
         ):
             invoked, socket, _ = self.invoke_resource(vault)
         self.assertTrue(changed)
-        self.assertEqual(decode_counts, [1])
-        self.assertEqual(decode.call_count, 2)
         self.assertEqual(invoked.invocation_state, "provider_failed")
         self.assertIsNone(invoked.response_envelope)
         self.assertEqual(len(socket.sent), 0)
+        self.assertEqual(decodes, ["validated", "graph changed", "rejected"])
 
     def test_direct_normalized_reflection_invalidates_the_recipient_without_disclosure(self):
         self.assert_reflection_blocked(normalized=True)
@@ -601,66 +632,43 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
 
     @contextmanager
     def fail_direct_dispatch_writer(self, error, *, before_commit=False):
-        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
-        from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
-            SQLiteDirectResourceInvocationStore,
+        from branespace.data_layer.common.authorization_journal.resource.closed import (
+            LogicalResourceReadOwner,
         )
         from branespace.data_layer.sqlite.transactions.fixed_refresh import _FixedRefreshUnitOfWork
+        from branespace.kernel.services.connections.oauth._authorization.direct_commands import (
+            DispatchDirectResource,
+        )
 
-        append = SQLiteDirectResourceInvocationStore._append
-        transaction = DeferredStorageSession.admitted_transaction
-        fixed_transaction = _FixedRefreshUnitOfWork.transaction
-        pending, injected = [], []
+        execute = LogicalResourceReadOwner.execute_command
+        transaction = _FixedRefreshUnitOfWork.transaction
+        injected = []
 
-        def appended(store, trace):
-            result = append(store, trace)
-            direct = trace["protected_resource_invocation"]
-            if direct["dispatch"] is not None and direct["settlement"] is None:
-                pending.append((store, trace["invocation_id"]))
-            return result
+        def fail_dispatch(owner, command, *, environment):
+            if type(command) is not DispatchDirectResource:
+                return execute(owner, command, environment=environment)
 
-        @contextmanager
-        def fail_writer(owner, **kwargs):
-            failed = False
-            with transaction(owner, **kwargs) as result:
-                yield result
-                storage, _, _ = result
-                if pending and pending[0][0] is storage.direct_resource_invocations:
-                    store, invocation_id = pending.pop()
-                    current = store.get(invocation_id)
-                    self.assertIsNotNone(current.dispatch)
-                    self.assertIsNone(current.settlement)
-                    injected.append(invocation_id)
-                    failed = True
-                    if before_commit:
+            if before_commit:
+
+                @contextmanager
+                def roll_back(unit):
+                    with transaction(unit) as scope:
+                        yield scope
+                        # The native journal has appended and checked its marker.
+                        # Exiting here rolls back the complete transaction.
+                        injected.append(environment.invocation_id)
                         raise error
-            # The marker is durable before acknowledgement is lost. Raising in
-            # mark_dispatch would instead roll back the owning transaction.
-            if failed:
-                raise error
 
-        @contextmanager
-        def fail_fixed_writer(transactions):
-            failed = False
-            with fixed_transaction(transactions) as scope:
-                yield scope
-                if pending and pending[0][0].transactions is transactions:
-                    store, invocation_id = pending.pop()
-                    current = store.get(invocation_id)
-                    self.assertIsNotNone(current.dispatch)
-                    self.assertIsNone(current.settlement)
-                    injected.append(invocation_id)
-                    failed = True
-                    if before_commit:
-                        raise error
-            if failed:
-                raise error
+                with patch.object(_FixedRefreshUnitOfWork, "transaction", roll_back):
+                    return execute(owner, command, environment=environment)
 
-        with (
-            patch.object(SQLiteDirectResourceInvocationStore, "_append", appended),
-            patch.object(DeferredStorageSession, "admitted_transaction", fail_writer),
-            patch.object(_FixedRefreshUnitOfWork, "transaction", fail_fixed_writer),
-        ):
+            committed = execute(owner, command, environment=environment)
+            self.assertIsNotNone(committed.dispatch)
+            self.assertIsNone(committed.settlement)
+            injected.append(environment.invocation_id)
+            raise error
+
+        with patch.object(LogicalResourceReadOwner, "execute_command", fail_dispatch):
             yield injected
 
     def test_direct_lost_dispatch_acknowledgement_releases_no_credential_or_request(self):
@@ -676,9 +684,10 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
                         vault,
                         "read_secret",
                         side_effect=AssertionError("credential read before acknowledged marker"),
-                    ),
+                    ) as secret,
                 ):
-                    invoked, socket, _ = self.invoke_resource(vault)
+                    invoked, socket, _ = self.invoke_resource(vault, replay=True)
+                secret.assert_not_called()
                 self.assertEqual(len(injected), 1)
                 state = "provider_failed" if before_commit else "outcome_unknown"
                 self.assertEqual(invoked.invocation_state, state)
@@ -693,14 +702,18 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
 
     def test_direct_unknown_writer_is_retired_without_settlement_or_dispatch(self):
         from branespace.app.services.governance.capabilities.invocations import oauth
-        from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
-            SQLiteDirectResourceInvocationStore,
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
         )
-        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
         vault = self.prepare_resource_call()
         original = oauth._DirectInvocation
-        owners = []
+        write = original.write
+        owners, writes = [], []
+
+        def record_write(owner, operation, **values):
+            writes.append(operation)
+            return write(owner, operation, **values)
 
         def create(*args, **kwargs):
             owner = original(*args, **kwargs)
@@ -709,19 +722,17 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
 
         with (
             patch.object(oauth, "_DirectInvocation", side_effect=create),
+            patch.object(original, "write", record_write),
             self.fail_direct_dispatch_writer(
-                TransactionOutcomeUnknownError("synthetic writer acknowledgement loss")
+                TransactionCommitOutcomeUnknownError("synthetic writer acknowledgement loss")
             ) as injected,
             patch.object(
-                SQLiteDirectResourceInvocationStore,
-                "settle",
-                side_effect=AssertionError("uncertain writer must not settle"),
-            ),
-            patch.object(
                 vault, "read_secret", side_effect=AssertionError("unacknowledged dispatch")
-            ),
+            ) as secret,
         ):
-            invoked, socket, _ = self.invoke_resource(vault)
+            invoked, socket, _ = self.invoke_resource(vault, replay=True)
+        secret.assert_not_called()
+        self.assertEqual(writes, ["reserve", "mark_dispatch"])
         self.assertEqual(len(injected), 1)
         self.assertEqual(invoked.invocation_state, "outcome_unknown")
         self.assertIsNone(invoked.response_envelope)
@@ -733,7 +744,9 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertFalse(owner._busy)
         self.assertEqual(owner.provider.connection_owner.state().active, 0)
         with patch.object(
-            type(owner.provider), "session", side_effect=AssertionError("retired owner checkout")
+            type(owner.provider),
+            "phase_session",
+            side_effect=AssertionError("retired owner checkout"),
         ):
             for operation in (owner.inspect, owner.require_current, lambda: owner.write("settle")):
                 with self.subTest(operation=operation), self.assertRaises(ValueError):
@@ -806,7 +819,10 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             app_home=self.home, source_roots=self.roots
         )
         digest = "sha256:" + "1" * 64
-        bindings = _typed_bindings(runtime, query, digest, digest, {}, choices)
+        selected = runtime._publication_metadata.storage_provider
+        bindings = _typed_bindings(
+            runtime, query, digest, digest, {}, choices, storage_provider=selected
+        )
         self.assertEqual(len(bindings), 1)
         binding = bindings[0]
         ready.require_typed_binding(binding)
@@ -820,7 +836,9 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         )
         current = resolve_oauth_typed_binding_authorization(**options_args, binding=binding)
         self.assertEqual(current.typed_binding_commitments, ready.typed_binding_commitments)
-        self.assertEqual(_typed_bindings(runtime, query, digest, digest, {}), ())
+        self.assertEqual(
+            _typed_bindings(runtime, query, digest, digest, {}, storage_provider=selected), ()
+        )
         changed = dict(binding.payload)
         changed["oauth_protected_resource_compatibility_digest"] = "sha256:" + "2" * 64
         with self.assertRaisesRegex(ValueError, "oauth_typed_binding_stale"):
