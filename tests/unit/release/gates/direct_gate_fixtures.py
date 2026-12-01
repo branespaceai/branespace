@@ -232,7 +232,7 @@ def _procedures_fixture(
                 "evidence_source": "direct",
                 "timeout_seconds": 5,
             }
-        }
+        },
     }
 
 

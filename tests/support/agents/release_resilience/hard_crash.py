@@ -63,8 +63,7 @@ def run_owner(
         runtime_path = source_root / "sequential_computer" / "runtime.py"
         source = runtime_path.read_text(encoding="utf-8")
         host_import = (
-            "from branespace.app.runtime.computer.host import "
-            "resolve_local_computer_host_facts\n"
+            "from branespace.app.runtime.computer.host import resolve_local_computer_host_facts\n"
         )
         host_resolution = "    facts = resolve_local_computer_host_facts()\n"
         import_marker = "import time\n"

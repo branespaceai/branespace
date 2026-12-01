@@ -115,9 +115,12 @@ class MemoryManagerServiceTests(unittest.TestCase):
 
         self.assertTrue(operation.revoked)
         self.assertEqual(
-            operation.corpus_binding.owner, MemoryCorpusOwner("ai.branespace.memory.local_vector", "scope-1")
+            operation.corpus_binding.owner,
+            MemoryCorpusOwner("ai.branespace.memory.local_vector", "scope-1"),
         )
-        self.assertEqual(operation.corpus_binding.action, MemoryForgetAction(action_id, "memory-1", 1))
+        self.assertEqual(
+            operation.corpus_binding.action, MemoryForgetAction(action_id, "memory-1", 1)
+        )
         self.assertEqual(
             operation.prepared_provider_id,
             "ai.branespace.memory.local_vector.item_forget",
@@ -428,17 +431,23 @@ class _PatchedInvocation:
     def __enter__(self):
         module = "branespace.app.services.memory.management.service"
 
-        def prepare(*, mounted_runtime, provider_id, capability_name, operation_binding_digest, **_):
+        def prepare(
+            *, mounted_runtime, provider_id, capability_name, operation_binding_digest, **_
+        ):
             registry = mounted_runtime.loading_result.active_capabilities
-            provider, = (
-                item for item in registry.descriptors_for(capability_name) if item.provider_id == provider_id
+            (provider,) = (
+                item
+                for item in registry.descriptors_for(capability_name)
+                if item.provider_id == provider_id
             )
             self._operation.prepared_provider_id = provider_id
-            return SimpleNamespace(binding=SimpleNamespace(
-                provider_plugin_id=provider.provider_plugin_id,
-                capability_name=provider.capability_name,
-                operation_binding_digest=operation_binding_digest,
-            ))
+            return SimpleNamespace(
+                binding=SimpleNamespace(
+                    provider_plugin_id=provider.provider_plugin_id,
+                    capability_name=provider.capability_name,
+                    operation_binding_digest=operation_binding_digest,
+                )
+            )
 
         def open_database(_prepared, *, corpus_binding):
             self._operation.corpus_binding = corpus_binding
