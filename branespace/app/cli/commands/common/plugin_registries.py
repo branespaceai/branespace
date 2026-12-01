@@ -517,6 +517,9 @@ def run_registry_acquisition(args: argparse.Namespace, *, storage_provider=None)
     from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
     try:
+        from branespace.app.runtime.registry_acquisition.profile import (
+            RegistryInstallSourceConflict,
+        )
         from branespace.app.services.extensions.registry_acquisition.commands import (
             acquire_plugin,
             probe_acquisition,
@@ -551,6 +554,8 @@ def run_registry_acquisition(args: argparse.Namespace, *, storage_provider=None)
             "Registry acquisition outcome unknown",
             ValueError("Inspect the current source revision and receipt before retrying."),
         )
+    except RegistryInstallSourceConflict as exc:
+        return _print_failure("Registry acquisition rejected", exc)
     except ValueError, RuntimeError, OSError:
         return _print_failure(
             "Registry acquisition rejected",

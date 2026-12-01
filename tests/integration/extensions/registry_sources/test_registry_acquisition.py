@@ -1,5 +1,6 @@
 """Disposable selected-database rehearsal with real signed HTTP downloads."""
 
+import json
 import os
 import shutil
 import tempfile
@@ -9,9 +10,18 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest, source_path_for_io
-from branespace.app.runtime.registry_acquisition.profile import AcquisitionRejected, digest
+from branespace.app.runtime.registry_acquisition.profile import (
+    AcquisitionRejected,
+    RegistryInstallSourceConflict,
+    digest,
+)
 from branespace.app.runtime.registry_acquisition.transport import RegistryFetcher
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.extensions.registry_acquisition.commands import (
     acquire_plugin,
     probe_acquisition,
@@ -35,6 +45,7 @@ from tests.unit.app.services.registry_acquisition.repository_fixture import (
     REGISTRY,
     VERSION,
     SignedRepository,
+    example_package,
 )
 
 from .test_plugin_registry_source_services import _discovery, _FakeTransport, _json_response
@@ -155,6 +166,165 @@ class RegistryAcquisitionTests(unittest.TestCase):
             self.assertEqual(after[name], before[name])
         self.assertEqual(after["metadata"], renewed.high_water)
         self.assertEqual(after["metadata"]["targets"]["version"], 2)
+
+    def install_local_release(self, version, *, local_root=None):
+        local_root = local_root or self.home / "starter"
+        local_plugin = local_root / PLUGIN
+        for name, data in self.repository.contents.items():
+            target = local_plugin / name
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_bytes(data)
+        manifest_path = local_plugin / "plugin.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["version"] = version
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
+        args = dict(
+            home=self.home,
+            plugin_id=PLUGIN,
+            plugin_source_roots=(local_root,),
+            storage_provider=provider,
+            command_origin="local.cli",
+        )
+        install_plugin(**args)
+        enable_plugin(**args)
+        self.assertTrue(activate_plugin(**args).activated)
+        with self.provider.session(readonly=True) as db:
+            return db.lifecycle.get(PLUGIN)
+
+    def test_registry_install_preserves_an_enabled_local_source_before_download(self):
+        self.trust()
+        requests = list(self.repository.requests)
+        for local_version in ("0.0.9", VERSION):
+            with self.subTest(local_version=local_version):
+                before = self.install_local_release(local_version)
+                with self.assertRaises(RegistryInstallSourceConflict):
+                    self.acquire()
+                self.assertEqual(self.repository.requests, requests)
+                with self.provider.session(readonly=True) as db:
+                    self.assertEqual(db.lifecycle.get(PLUGIN), before)
+                    state = read_state(db, db.registry_sources.get(self.source_id))
+                    self.assertEqual(state.receipts, {})
+
+    def test_source_under_registry_storage_without_a_receipt_remains_a_local_install(self):
+        from branespace.app.runtime.registry_acquisition.custody import PackageCustody
+
+        self.trust()
+        unowned = PackageCustody(self.home).source_root("e" * 64)
+        before = self.install_local_release(VERSION, local_root=unowned)
+        requests = list(self.repository.requests)
+        with self.assertRaises(RegistryInstallSourceConflict):
+            self.acquire()
+        self.assertEqual(self.repository.requests, requests)
+        with self.provider.session(readonly=True) as db:
+            self.assertEqual(db.lifecycle.get(PLUGIN), before)
+
+    def test_local_install_after_acquisition_prevents_replacement_and_reconciliation(self):
+        from branespace.app.services.extensions.management.lifecycle.admission import (
+            PluginLifecycleAdmission,
+        )
+
+        self.trust()
+        admission = PluginLifecycleAdmission()
+        original = admission.change_plugin
+        local = None
+
+        def competing_install(operation, *args):
+            nonlocal local
+            local = self.install_local_release(VERSION)
+            return original(operation, *args)
+
+        with (
+            patch.object(admission, "change_plugin", side_effect=competing_install),
+            self.assertRaises(RegistryInstallSourceConflict),
+        ):
+            acquire_plugin(
+                **self.arguments(),
+                plugin_id=PLUGIN,
+                version=VERSION,
+                fetcher_factory=test_fetcher,
+                lifecycle_admission=admission,
+            )
+        requests = list(self.repository.requests)
+        with self.assertRaises(RegistryInstallSourceConflict):
+            reconcile_install(**self.arguments(), plugin_id=PLUGIN, version=VERSION)
+        self.assertEqual(self.repository.requests, requests)
+        with self.provider.session(readonly=True) as db:
+            self.assertIsNotNone(local)
+            self.assertEqual(db.lifecycle.get(PLUGIN), local)
+            state = read_state(db, db.registry_sources.get(self.source_id))
+            self.assertIn((PLUGIN, VERSION), state.receipts)
+
+    def test_cli_and_http_report_the_existing_local_source(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        from fastapi.testclient import TestClient
+
+        from branespace.app.cli.main import main
+        from branespace.app.server.features.extensions.plugin_registry_sources.composition import (
+            AppPluginRegistrySourceEndpoint,
+        )
+        from branespace.app.services.extensions.management.lifecycle.admission import (
+            PluginLifecycleAdmission,
+        )
+        from tests.integration.extensions.registry.test_http_plugin_registry_sources import (
+            AUTHORIZATION,
+            PATH,
+            route_app,
+        )
+
+        self.trust()
+        original = self.install_local_release(VERSION)
+        revision = self.source().revision
+        error = StringIO()
+        with redirect_stderr(error):
+            code = main(
+                [
+                    "plugin-registries",
+                    "install",
+                    self.source_id,
+                    PLUGIN,
+                    "--version",
+                    VERSION,
+                    "--expected-revision",
+                    revision,
+                    "--home",
+                    str(self.home),
+                ]
+            )
+        self.assertNotEqual(code, 0)
+        self.assertIn(str(RegistryInstallSourceConflict()), error.getvalue())
+        endpoint = AppPluginRegistrySourceEndpoint(
+            app_home=self.home,
+            storage_provider=self.provider,
+            lifecycle_admission=PluginLifecycleAdmission(),
+        )
+        with TestClient(route_app(endpoint)) as client:
+            response = client.post(
+                f"{PATH}/{self.source_id}/acquisition/install",
+                headers=AUTHORIZATION,
+                json={"plugin_id": PLUGIN, "version": VERSION, "expected_revision": revision},
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn(str(RegistryInstallSourceConflict()), response.text)
+        with self.provider.session(readonly=True) as db:
+            self.assertEqual(db.lifecycle.get(PLUGIN), original)
+
+    def test_a_registry_owned_install_can_take_an_explicit_new_package(self):
+        self.trust()
+        self.acquire()
+        self.repository.package, self.repository.release, self.repository.contents = (
+            example_package("0.1.1")
+        )
+        self.repository.publish(version=2)
+        result = acquire_plugin(
+            **self.arguments(), plugin_id=PLUGIN, version="0.1.1", fetcher_factory=test_fetcher
+        )
+        self.assertEqual(result["state"], "installed")
+        self.assertEqual(result["version"], "0.1.1")
+        with self.provider.session(readonly=True) as db:
+            self.assertEqual(db.lifecycle.get(PLUGIN).version, "0.1.1")
 
     def test_acquisition_requires_separate_trust(self):
         with self.assertRaises(AcquisitionAuthorityError):

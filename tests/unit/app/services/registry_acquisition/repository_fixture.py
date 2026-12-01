@@ -19,11 +19,11 @@ METADATA = "/api/registry/v1/tuf/metadata/"
 TARGETS = "/api/registry/v1/tuf/targets/"
 
 
-def example_package():
+def example_package(version=VERSION):
     manifest = {
         "id": PLUGIN,
         "name": "Registry test skill",
-        "version": VERSION,
+        "version": version,
         "type": "skill",
         "entrypoints": {},
         "capabilities": {},
@@ -54,7 +54,7 @@ def example_package():
         "profile": PROFILE,
         "registryId": REGISTRY,
         "pluginId": PLUGIN,
-        "version": VERSION,
+        "version": version,
         "name": manifest["name"],
         "manifestSha256": digest(contents["plugin.json"]),
         "package": {

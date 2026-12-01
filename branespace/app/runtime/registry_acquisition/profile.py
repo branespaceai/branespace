@@ -22,6 +22,15 @@ class AcquisitionRejected(ValueError):
     """Content-free rejection suitable for the trusted local command surface."""
 
 
+class RegistryInstallSourceConflict(AcquisitionRejected):
+    """The selected plugin is already owned by a local installation source."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This plugin is already installed from a local source. Use that source to update it."
+        )
+
+
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

@@ -69,6 +69,9 @@ class AppPluginRegistrySourceEndpoint:
         self._lifecycle_admission = lifecycle_admission
 
     def acquisition(self, *, operation: str, source_id: str, **values) -> dict:
+        from branespace.app.runtime.registry_acquisition.profile import (
+            RegistryInstallSourceConflict,
+        )
         from branespace.app.services.extensions.registry_acquisition.commands import (
             acquire_plugin,
             probe_acquisition,
@@ -111,6 +114,8 @@ class AppPluginRegistrySourceEndpoint:
             raise PluginRegistrySourceEndpointConflict(
                 "Registry acquisition authority changed."
             ) from None
+        except RegistryInstallSourceConflict as exc:
+            raise PluginRegistrySourceEndpointRejected(str(exc)) from None
         except ValueError:
             raise PluginRegistrySourceEndpointRejected(
                 "Registry signing, compatibility or package verification failed."

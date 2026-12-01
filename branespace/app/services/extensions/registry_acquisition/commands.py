@@ -13,11 +13,10 @@ from tuf.api.exceptions import DownloadError
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.runtime.registry_acquisition.custody import PackageCustody
 from branespace.app.runtime.registry_acquisition.profile import (
-    MAX_RELEASE,
     METADATA_LIMITS,
     AcquisitionRejected,
+    RegistryInstallSourceConflict,
     digest,
-    release_document,
     sha,
     token,
 )
@@ -42,6 +41,8 @@ from branespace.kernel.services.extensions.registry_acquisition.facts import (
 )
 from branespace.kernel.services.extensions.registry_acquisition.service import commit_fact
 from branespace.release_identity import __version__
+
+from .sources import has_installed_registry_receipt, receipt_release
 
 POLICY = CommandPolicy(
     descriptors=tuple(
@@ -70,6 +71,12 @@ def _read(provider, source_id, expected_revision):
         state = read_state(session, source)
         history = session.history.current()
     return source, state, history.history_id
+
+
+def _require_registry_install_source(session, custody, plugin_id):
+    installed = session.lifecycle.get(plugin_id)
+    if installed is not None and not has_installed_registry_receipt(session, custody, installed):
+        raise RegistryInstallSourceConflict()
 
 
 def _bootstrap(fetcher):
@@ -246,6 +253,8 @@ def acquire_plugin(
         source, state, history_id = _read(provider, source_id, expected_revision)
         state.require_history(history_id)
         custody = PackageCustody(app_home)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            _require_registry_install_source(session, custody, plugin_id)
         retained = {
             role: custody.blob(item["sha256"], METADATA_LIMITS[role])
             for role, item in state.high_water.items()
@@ -354,27 +363,6 @@ def reconcile_install(
         return result
 
 
-def receipt_release(home, source, receipt):
-    custody = PackageCustody(home)
-    raw = custody.blob(receipt["release_sha256"], MAX_RELEASE)
-    release = release_document(
-        raw,
-        registry_id=source.document.registry_id,
-        plugin_id=receipt["plugin_id"],
-        version=receipt["version"],
-    )
-    root = custody.source_root(receipt["package_sha256"])
-    if (
-        str(root) != receipt["source_root"]
-        or str(root / release["pluginId"] / "plugin.json") != receipt["manifest_path"]
-        or release["package"]["sha256"] != receipt["package_sha256"]
-        or release["manifestSha256"] != receipt["manifest_sha256"]
-    ):
-        raise AcquisitionRejected("Canonical receipt disagrees with local package custody.")
-    custody.verify_tree(release)
-    return release
-
-
 def _install(
     provider, home, source, history_id, receipt, command_origin, actor_id, lifecycle_admission=None
 ):
@@ -399,6 +387,7 @@ def _install(
                 raise AcquisitionRejected(
                     "Acquisition receipt changed before lifecycle installation."
                 )
+            _require_registry_install_source(session, PackageCustody(home), receipt["plugin_id"])
 
         service = PluginLifecycleService(
             lifecycle=session.lifecycle,

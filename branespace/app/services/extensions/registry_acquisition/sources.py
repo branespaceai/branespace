@@ -3,10 +3,33 @@
 from pathlib import Path
 
 from branespace.app.runtime.registry_acquisition.custody import PackageCustody
-from branespace.app.runtime.registry_acquisition.profile import AcquisitionRejected
+from branespace.app.runtime.registry_acquisition.profile import (
+    MAX_RELEASE,
+    AcquisitionRejected,
+    release_document,
+)
 from branespace.kernel.services.extensions.registry_acquisition.facts import read_state
 
-from .commands import receipt_release
+
+def receipt_release(home, source, receipt):
+    custody = PackageCustody(home)
+    raw = custody.blob(receipt["release_sha256"], MAX_RELEASE)
+    release = release_document(
+        raw,
+        registry_id=source.document.registry_id,
+        plugin_id=receipt["plugin_id"],
+        version=receipt["version"],
+    )
+    root = custody.source_root(receipt["package_sha256"])
+    if (
+        str(root) != receipt["source_root"]
+        or str(root / release["pluginId"] / "plugin.json") != receipt["manifest_path"]
+        or release["package"]["sha256"] != receipt["package_sha256"]
+        or release["manifestSha256"] != receipt["manifest_sha256"]
+    ):
+        raise AcquisitionRejected("Canonical receipt disagrees with local package custody.")
+    custody.verify_tree(release)
+    return release
 
 
 def _source_states(session):
@@ -51,6 +74,33 @@ def _has_release_receipt(state, custody, activation):
     )
 
 
+def _matching_receipts(record, states):
+    for source, state in states:
+        receipt = state.receipts.get((record.plugin_id, record.version))
+        if (
+            receipt is not None
+            and receipt["source_root"] == record.source_root
+            and receipt["manifest_path"] == record.manifest_path
+        ):
+            yield source, receipt
+
+
+def has_installed_registry_receipt(session, custody, record):
+    root = Path(record.source_root)
+    if not root.is_relative_to(custody.root / "packages"):
+        return False
+    current_history = session.history.current().history_id
+    states = (
+        (source, state)
+        for source, state in _source_states(session)
+        if state.history_id == current_history
+    )
+    return any(
+        custody.source_root(receipt["package_sha256"]) == root
+        for _, receipt in _matching_receipts(record, states)
+    )
+
+
 def acquired_source_roots(home: Path, roots, *, storage_provider):
     owned = PackageCustody(home).root / "packages"
     with storage_provider.session(readonly=True) as session, session.read_snapshot():
@@ -64,15 +114,7 @@ def acquired_source_roots(home: Path, roots, *, storage_provider):
         states = list(_source_states(session))
     acquired = []
     for record in installed:
-        matches = [
-            (source, state.receipts[(record.plugin_id, record.version)])
-            for source, state in states
-            if (record.plugin_id, record.version) in state.receipts
-            and state.receipts[(record.plugin_id, record.version)]["source_root"]
-            == record.source_root
-            and state.receipts[(record.plugin_id, record.version)]["manifest_path"]
-            == record.manifest_path
-        ]
+        matches = list(_matching_receipts(record, states))
         if not matches:
             raise AcquisitionRejected(
                 "An installed registry source has no canonical acquisition receipt."
