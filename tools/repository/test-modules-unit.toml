@@ -333,6 +333,7 @@
 "tests.unit.release.web_shell_browser.test_web_shell_browser_parent_death" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_primitives" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_process_custody" = "unit"
+"tests.unit.release.web_shell_browser.test_webdriver_script_arguments" = "unit"
 "tests.unit.release.web_shell_delivery.linux.test_archive" = "unit"
 "tests.unit.release.web_shell_delivery.linux.test_coordinates" = "unit"
 "tests.unit.release.web_shell_delivery.linux.test_dnf4_package" = "unit"
