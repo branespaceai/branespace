@@ -11,6 +11,7 @@ on:
       - "!codex/rd-registry-portable-20261130"
       - "!codex/rd-registry-reviewed-posix-20261130"
       - "!codex/rd-final-registry-seven-20261130"
+      - "!codex/rd-final-registry-84-20261201"
   workflow_dispatch:
     inputs:
       extended_regression:
