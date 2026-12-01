@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager
+from itertools import chain, repeat
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -16,7 +17,11 @@ from branespace.app.runtime.web_shell.processes import (
     _child,
     _shutdown_children,
 )
-from branespace.app.runtime.web_shell.protocol import WebShellCoreReadyV2
+from branespace.app.runtime.web_shell.protocol import (
+    WebShellCoreReadyV2,
+    receive_core_ready_v2_frame,
+    send_core_ready_v2_frame,
+)
 from branespace.app.runtime.web_shell.release_custody import MaterializedWebShell
 from branespace.bootstrap.home.installed_runtime import (
     InstalledRuntimeMetadata,
@@ -83,6 +88,21 @@ class _FakeControlListener:
         self.closed = True
 
 
+def _paired_frame_after(
+    delay: float, _descriptor: int, *, shell_origin: str, timeout_seconds: float
+):
+    read_fd, write_fd = os.pipe()
+    send_core_ready_v2_frame(
+        write_fd,
+        WebShellCoreReadyV2(core_origin="http://127.0.0.1:49153", initial_trusted_launch=None),
+    )
+    with patch("branespace.app.runtime.web_shell.protocol.time") as clock:
+        clock.monotonic.side_effect = chain((0.0,), repeat(delay))
+        return receive_core_ready_v2_frame(
+            read_fd, shell_origin=shell_origin, timeout_seconds=timeout_seconds
+        )
+
+
 @contextmanager
 def _paired_restart(case: TestCase):
     with tempfile.TemporaryDirectory() as temporary:
@@ -94,8 +114,16 @@ def _paired_restart(case: TestCase):
         materialized_root.mkdir()
         materialized = MaterializedWebShell(root=materialized_root)
         core = _sleeping_child("Core")
-        shell = _sleeping_child("Shell")
-        case.addCleanup(_shutdown_children, [core, shell])
+        shell = None
+        case.addCleanup(_shutdown_children, [core])
+
+        def start_shell(*_args, **_kwargs):
+            nonlocal shell
+            case.assertIsNone(shell)
+            shell = _sleeping_child("Shell")
+            case.addCleanup(_shutdown_children, [shell])
+            return shell, 1002
+
         with (
             patch(
                 "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
@@ -126,7 +154,7 @@ def _paired_restart(case: TestCase):
             ),
             patch(
                 "branespace.app.runtime.web_shell.supervisor._spawn_shell",
-                return_value=(shell, 1002),
+                side_effect=start_shell,
             ),
             patch(
                 "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
@@ -144,4 +172,5 @@ def _paired_restart(case: TestCase):
         case.assertFalse(spawn_core.call_args.kwargs["issue_initial_pairing"])
         case.assertEqual(load_installed_runtime_metadata(app_home), metadata)
         case.assertIsNotNone(core.process.poll())
-        case.assertIsNotNone(shell.process.poll())
+        if shell is not None:
+            case.assertIsNotNone(shell.process.poll())

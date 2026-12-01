@@ -11,6 +11,7 @@ import time
 import unittest
 from collections import deque
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -47,6 +48,7 @@ from branespace.app.runtime.web_shell.processes import (
 from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReadyV2,
+    WebShellProtocolError,
 )
 from branespace.app.runtime.web_shell.release_custody import MaterializedWebShell
 from branespace.app.runtime.web_shell.supervisor import (
@@ -65,6 +67,7 @@ from branespace.bootstrap.home.paths import ensure_home
 from tests.unit.app.runtime.web_shell_supervisor_fixtures import (
     _FakeControlListener,
     _FakeListener,
+    _paired_frame_after,
     _paired_restart,
     _sleeping_child,
     _spec,
@@ -471,10 +474,31 @@ class WebShellSupervisorTests(unittest.TestCase):
 
     def test_foreground_open_navigates_once_to_ready_paired_origin(self) -> None:
         trusted = Mock()
-        with _paired_restart(self) as (spec, probe):
+        with (
+            _paired_restart(self) as (spec, probe),
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
+                side_effect=partial(_paired_frame_after, 45.0),
+            ),
+        ):
             opener = Mock(side_effect=lambda origin: probe.assert_called_once_with(49152))
             with start_web_shell(spec, trusted_launch_sink=trusted, paired_origin_sink=opener):
                 pass
+        opener.assert_called_once_with(SHELL_ORIGIN)
+        trusted.assert_not_called()
+
+        with (
+            _paired_restart(self) as (spec, probe),
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
+                side_effect=partial(_paired_frame_after, 61.0),
+            ),
+            self.assertRaises(WebShellLaunchError) as refused,
+        ):
+            start_web_shell(spec, trusted_launch_sink=trusted, paired_origin_sink=opener)
+        self.assertIsInstance(refused.exception.__cause__, WebShellProtocolError)
+        self.assertEqual(str(refused.exception.__cause__), "Web Shell ready frame timed out.")
+        probe.assert_not_called()
         opener.assert_called_once_with(SHELL_ORIGIN)
         trusted.assert_not_called()
 
