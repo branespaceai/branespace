@@ -19,6 +19,8 @@ class SQLServerSharedMediaTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.directory = self.root / "shared"
         self.directory.mkdir(mode=0o770)
+        # macOS can inherit a different group from the temporary directory.
+        os.chown(self.directory, -1, os.getgid())
         self.directory.chmod(0o2770)
         self.location = SQLServerMediaLocation(
             self.directory, "/sql-backup", str(os.getuid()), str(os.getgid())
