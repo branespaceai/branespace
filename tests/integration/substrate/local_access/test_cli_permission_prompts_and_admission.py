@@ -15,7 +15,6 @@ from tests.support.substrate.cli import (
     permission_grants_and_event_types,
     write_cli_low_risk_handlerless_fixture,
 )
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class BranespaceCliTests(LocalCliTestCase):
@@ -24,7 +23,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -76,7 +75,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             self.run_cli(["init", "--home", str(app_home)])
             self.install_enable_activate(
                 app_home,
@@ -126,7 +125,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             self.run_cli(["init", "--home", str(app_home)])
             self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
             before_recovery_grants, before_recovery_event_types = permission_grants_and_event_types(
@@ -189,7 +188,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             self.run_cli(["init", "--home", str(app_home)])
             self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
             self.run_cli(
@@ -246,7 +245,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             self.run_cli(["init", "--home", str(app_home)])
             self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
             grant_command = [
@@ -327,7 +326,7 @@ class BranespaceCliTests(LocalCliTestCase):
             ("--prompt-id", "prompt-1"),
             ("--request-id", "request-1"),
             ("--idempotency-key", "idem-1"),
-            ("--source-root", str(PROJECT_ROOT / "plugins")),
+            ("--source-root", str(CONFORMANCE_PLUGIN_SOURCE_ROOT)),
         )
 
         for flag, value in forbidden_args:
@@ -386,33 +385,60 @@ class BranespaceCliTests(LocalCliTestCase):
             )
             self.assertIn("provider_omitted_count: 0", stdout)
 
+    def _inspect_probe(self, command: str, action: str, home: Path) -> tuple[int, str, str]:
+        return self.run_cli(
+            [
+                command,
+                action,
+                "--home",
+                str(home),
+                "--caller-plugin-id",
+                "ai.branespace.system.caller_probe",
+                "--capability-name",
+                "system.provider_probe.observe",
+                "--plugin-source-root",
+                str(CONFORMANCE_PLUGIN_SOURCE_ROOT),
+            ]
+        )
+
+    def _assert_missing_storage_recovery(self, command: str, action: str) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            unbound = ensure_home(root / "unbound")
+            self.assertEqual(
+                self._inspect_probe(command, action, unbound),
+                (
+                    1,
+                    "",
+                    "Branespace storage recovery required: "
+                    "Core storage binding has not been initialized.\n",
+                ),
+            )
+            self.assertFalse(database_path(unbound).exists())
+
+            initialized = root / "initialized"
+            code, stdout, stderr = self.run_cli(["init", "--home", str(initialized)])
+            self.assertEqual(code, 0, stdout + stderr)
+            before = permission_grants_and_event_types(initialized)
+            database = database_path(initialized)
+            preserved = database.rename(root / "preserved.sqlite")
+            self.assertEqual(
+                self._inspect_probe(command, action, initialized),
+                (
+                    1,
+                    "",
+                    "Branespace storage recovery required: "
+                    "Selected Core store is missing; recovery is required.\n",
+                ),
+            )
+            self.assertFalse(any(database.parent.glob(f"{database.name}*")))
+            preserved.rename(database)
+            self.assertEqual(permission_grants_and_event_types(initialized), before)
+
     def test_capability_admissions_inspect_reports_missing_database_unavailable(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            plugin_source_root = PROJECT_ROOT / "plugins"
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "capability-admissions",
-                    "inspect",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    "ai.branespace.system.caller_probe",
-                    "--capability-name",
-                    "system.provider_probe.observe",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Capability admission: unavailable", stdout)
-            self.assertIn("reason: database unavailable (database missing)", stdout)
-            self.assertFalse(database_path(app_home).exists())
+        self._assert_missing_storage_recovery("capability-admissions", "inspect")
 
     def test_capability_admissions_inspect_rejects_invalid_input(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -534,35 +560,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_capability_invocations_preflight_reports_missing_database_unavailable(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            plugin_source_root = PROJECT_ROOT / "plugins"
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "capability-invocations",
-                    "preflight",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    "ai.branespace.system.caller_probe",
-                    "--capability-name",
-                    "system.provider_probe.observe",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Capability invocation preflight: unavailable", stdout)
-            self.assertIn("reason: database unavailable (database missing)", stdout)
-            self.assertIn("command_allowed: yes", stdout)
-            self.assertIn("admission_state: unavailable", stdout)
-            self.assertIn("handler_ready: unknown", stdout)
-            self.assertIn("selected_provider_handler_registered: unknown", stdout)
-            self.assertIn("provider_handler_count: 0", stdout)
-            self.assertFalse(database_path(app_home).exists())
+        self._assert_missing_storage_recovery("capability-invocations", "preflight")
 
     def test_capability_invocations_preflight_rejects_invalid_input(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
