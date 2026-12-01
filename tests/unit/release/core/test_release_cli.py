@@ -367,10 +367,15 @@ class ReleaseToolCliTests(unittest.TestCase):
                     ("run", "fast", "-v", "--parallel"),
                     ("first-stable-focused", "-v", "--parallel"),
                 ],
+                [900, 2_700, 17_100],
             ),
-            ("first-stable-remaining", [("first-stable-remaining", "-v", "--parallel")]),
+            (
+                "first-stable-remaining",
+                [("first-stable-remaining", "-v", "--parallel")],
+                [18_000],
+            ),
         )
-        for scope, commands in cases:
+        for scope, commands, timeouts in cases:
             with (
                 self.subTest(scope=scope),
                 patch.object(non_live, "validate_release_inputs") as validate,
@@ -391,6 +396,11 @@ class ReleaseToolCliTests(unittest.TestCase):
                     ],
                 )
                 self.assertTrue(all(item.kwargs["stream_output"] for item in run.call_args_list))
+                self.assertEqual(
+                    [item.kwargs["timeout_seconds"] for item in run.call_args_list], timeouts
+                )
+                if scope == "first-stable-blocking":
+                    self.assertEqual(sum(timeouts) + non_live.AGGREGATE_ENVELOPE_SECONDS, 21_600)
                 self.assertEqual(artifact.call_args.kwargs["artifact_directory"], artifacts)
                 self.assertEqual(artifact.call_args.kwargs["runtime_pin"], runtime)
                 self.assertEqual(artifact.call_args.kwargs["dependency_wheelhouse"], wheelhouse)
@@ -413,7 +423,7 @@ class ReleaseToolCliTests(unittest.TestCase):
             patch.object(non_live, "qualified_dev_environment") as dev,
             redirect_stderr(io.StringIO()),
         ):
-            for scope, _ in cases:
+            for scope, _, _ in cases:
                 self.assertEqual(release.main((*args, "--scope", scope)), 2)
             dev.assert_not_called()
 

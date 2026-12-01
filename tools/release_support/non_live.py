@@ -33,6 +33,7 @@ _TEST_CHILD_UMASK = 0o022
 INVENTORY_PHASE_TIMEOUT_SECONDS = 900
 FAST_PHASE_TIMEOUT_SECONDS = 1_800
 EXTENDED_PHASE_TIMEOUT_SECONDS = 18_000
+_FIRST_STABLE_FAST_EXTRA_SECONDS = 900
 AGGREGATE_ENVELOPE_SECONDS = 900
 CORE_NON_LIVE_GATE_TIMEOUT_SECONDS = (
     INVENTORY_PHASE_TIMEOUT_SECONDS
@@ -41,20 +42,20 @@ CORE_NON_LIVE_GATE_TIMEOUT_SECONDS = (
     + AGGREGATE_ENVELOPE_SECONDS
 )
 _INVENTORY = ("inventory", ("validate",), INVENTORY_PHASE_TIMEOUT_SECONDS)
-_FAST = ("fast", ("run", "fast", "-v", "--parallel"), FAST_PHASE_TIMEOUT_SECONDS)
+_FAST_ARGUMENTS = ("run", "fast", "-v", "--parallel")
 _PHASES_BY_SCOPE = {
     "full": (
         _INVENTORY,
-        _FAST,
+        ("fast", _FAST_ARGUMENTS, FAST_PHASE_TIMEOUT_SECONDS),
         ("extended", ("run", "extended", "-v", "--parallel"), EXTENDED_PHASE_TIMEOUT_SECONDS),
     ),
     "first-stable-blocking": (
         _INVENTORY,
-        _FAST,
+        ("fast", _FAST_ARGUMENTS, FAST_PHASE_TIMEOUT_SECONDS + _FIRST_STABLE_FAST_EXTRA_SECONDS),
         (
             "first-stable-focused",
             ("first-stable-focused", "-v", "--parallel"),
-            EXTENDED_PHASE_TIMEOUT_SECONDS,
+            EXTENDED_PHASE_TIMEOUT_SECONDS - _FIRST_STABLE_FAST_EXTRA_SECONDS,
         ),
     ),
     "first-stable-remaining": (
