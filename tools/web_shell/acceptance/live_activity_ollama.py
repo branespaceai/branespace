@@ -442,6 +442,11 @@ class ScriptedOllama:
         with self._server.lock:
             return self._server.generate_request_count
 
+    def metadata_request_counts(self) -> tuple[int, int]:
+        self._require_open()
+        with self._server.lock:
+            return self._server.tags_request_count, self._server.show_request_count
+
     def observation(self) -> OllamaObservation:
         self._require_open()
         with self._server.lock:
@@ -629,7 +634,15 @@ def _valid_generate_request(value: dict[str, object], *, model_id: str) -> bool:
         and set(value) <= {"model", "prompt", "stream", "think", "options"}
         and (
             options is None
-            or (type(options) is dict and set(options) <= {"num_predict", "temperature", "top_p"})
+            or (
+                type(options) is dict
+                and set(options) <= {"num_ctx", "num_predict", "temperature", "top_p"}
+                and (
+                    "num_ctx" not in options
+                    or type(options["num_ctx"]) is int
+                    and options["num_ctx"] == SCRIPTED_CONTEXT_LENGTH
+                )
+            )
         )
     )
 

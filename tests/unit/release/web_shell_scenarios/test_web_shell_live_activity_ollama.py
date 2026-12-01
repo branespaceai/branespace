@@ -252,6 +252,20 @@ class ScriptedOllamaTests(unittest.TestCase):
 
     def test_invalid_or_unexpected_requests_cannot_become_pass_observations(self) -> None:
         with scripted_ollama(model_id=MODEL_ID, model_digest=MODEL_DIGEST) as peer:
+            for invalid_context in (8193, True, "8192"):
+                denied, _ = _raw_request(
+                    peer.base_url,
+                    "/api/generate",
+                    json.dumps(
+                        {
+                            "model": MODEL_ID,
+                            "prompt": "public synthetic input",
+                            "stream": True,
+                            "options": {"num_ctx": invalid_context, "num_predict": 64},
+                        }
+                    ).encode(),
+                )
+                self.assertEqual(denied, 400)
             status, _body = _raw_request(
                 peer.base_url,
                 "/api/generate",
@@ -314,7 +328,7 @@ def _capture_generate(
                     "prompt": "private-prompt",
                     "stream": True,
                     "think": False,
-                    "options": {"num_predict": 64},
+                    "options": {"num_ctx": 8192, "num_predict": 64},
                 },
                 separators=(",", ":"),
             ).encode("utf-8"),

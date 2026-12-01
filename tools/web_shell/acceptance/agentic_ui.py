@@ -42,8 +42,36 @@ _ASSISTANT_CONTENT = (
 _ASSISTANT_OUTPUT = f"{_ACTIVE} .agentic-session-message--assistant .agentic-markdown"
 _LIVE_OUTPUT = f"{_ACTIVE} .agentic-session-live-output"
 _CORE_STATUS_LABEL = f'{_ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'
-_HISTORY_CONTROLS = f"{_ACTIVE} .agentic-history-card button"
+_ACTIVITY_SUMMARY = f"{_ACTIVE} details.agentic-live-activity:not([open]) > summary"
+_RESUME_OBSERVER = """
+if (window.__branespaceLiveResumeSeen) return false;
+const path = '/api/v1/agent-sessions/' + arguments[0] + '/stream';
+const turn = arguments[1];
+const fetchRequest = window.fetch;
+const state = {resumed: false};
+window.fetch = function(input, init) {
+  const url = new URL(input instanceof Request ? input.url : input, location.origin);
+  const response = fetchRequest.call(this, input, init);
+  if (url.origin === location.origin && url.pathname === path &&
+      url.searchParams.getAll('activity_after').some(value => {
+        const [id, seq] = value.split(':');
+        return id === turn && /^[1-9][0-9]*$/.test(seq);
+      })) {
+    response.then(r => {state.resumed = r.ok;}, () => {});
+  }
+  return response;
+};
+window.__branespaceLiveResumeSeen = () => {
+  if (state.resumed) {
+    window.fetch = fetchRequest;
+    delete window.__branespaceLiveResumeSeen;
+  }
+  return state.resumed;
+};
+return true;
+"""
 _LIVE_ACTIVITY_WAIT_SECONDS = 30.0
+_LIVE_BUFFER_ITEMS = 512
 _CANONICAL_STATES = frozenset(
     {
         "queued",
@@ -677,35 +705,54 @@ class LiveActivityUi:
         return "LiveActivityUi(agentic=<private>)"
 
     def wait_core_status(self) -> None:
-        self._wait(
-            lambda: any(
+        def present() -> bool:
+            closed = self.agentic.driver.find_css_all(_ACTIVITY_SUMMARY)
+            if closed:
+                self.agentic.driver.click(closed[0])
+            return any(
                 self.agentic.driver.element_text(element).strip() == "Core"
                 for element in self.agentic.driver.find_css_all(_CORE_STATUS_LABEL)
-            ),
-            label="Core live status",
+            )
+
+        self._wait(present, label="Core live status")
+
+    def revisit_session_tab(self) -> None:
+        ui = self.agentic
+        selected = ui._control(_SELECTED_TAB)
+        tab_id = ui.driver.element_attribute(selected, "id")
+        session_id = ui.session_id()
+        if not tab_id:
+            raise WebShellAcceptanceError("live-activity selected tab was unavailable")
+        others = ui.driver.find_css_all(f"{_TAB}[aria-selected='false']")
+        if others:
+            ui.driver.click(others[0])
+            self._wait(
+                lambda: ui.driver.element_attribute(ui._control(_SELECTED_TAB), "id") != tab_id,
+                label="live-activity tab departure",
+            )
+        else:
+            ui.open_new_session()
+        ui.driver.click(
+            ui._control(
+                _TAB, matches=lambda item: ui.driver.element_attribute(item, "id") == tab_id
+            )
         )
+        ui.wait_session(session_id)
 
     def reconnect_current_stream(self) -> None:
-        control = next(
-            (
-                element
-                for element in self.agentic.driver.find_css_all(_HISTORY_CONTROLS)
-                if self.agentic.driver.element_text(element).strip() == "Refresh"
-            ),
-            None,
+        ui = self.agentic
+        session_id = ui.session_id()
+        region = ui._control(f"{_ACTIVE} details.agentic-live-activity[data-turn-id]")
+        turn_id = ui.driver.element_attribute(region, "data-turn-id")
+        if not turn_id or not ui.driver.execute_script(
+            _RESUME_OBSERVER, arguments=(session_id, turn_id)
+        ):
+            raise WebShellAcceptanceError("live-activity selected stream was unavailable")
+        self.revisit_session_tab()
+        self._wait(
+            lambda: ui.driver.execute_script("return window.__branespaceLiveResumeSeen();") is True,
+            label="same-turn activity cursor replay",
         )
-        if control is None or self._disabled(control):
-            raise WebShellAcceptanceError("live-activity reconnect action was unavailable")
-        self.agentic.driver.click(control)
-        observed_busy = False
-
-        def completed() -> bool:
-            nonlocal observed_busy
-            disabled = self._disabled(control)
-            observed_busy = observed_busy or disabled
-            return observed_busy and not disabled
-
-        self._wait(completed, label="live-activity stream reconnect")
 
     def wait_provisional_exact(self, expected: str) -> None:
         _private_text(expected)
@@ -726,7 +773,7 @@ class LiveActivityUi:
             if value is None or not value or set(value) != {unit}:
                 return False
             observed_count = len(value)
-            return observed_count < original_count
+            return observed_count == _LIVE_BUFFER_ITEMS
 
         self._wait(observed, label="evicted provisional model output")
         return observed_count
@@ -752,9 +799,10 @@ class LiveActivityUi:
             raise WebShellAcceptanceError("live-activity provisional projection was ambiguous")
         if not elements:
             return None
-        value = self.agentic.driver.element_text(elements[0])
-        if not value:
-            raise WebShellAcceptanceError("live-activity provisional projection was empty")
+        value = self.agentic.driver.element_property(elements[0], "textContent")
+        rendered = self.agentic.driver.element_text(elements[0])
+        if type(value) is not str or not value or rendered.strip() != value.strip():
+            raise WebShellAcceptanceError("live-activity provisional output was not visible")
         return value
 
     def _wait(self, predicate: Callable[[], bool], *, label: str) -> None:
@@ -765,12 +813,6 @@ class LiveActivityUi:
             if time.monotonic() >= deadline:
                 raise WebShellAcceptanceError(f"{label} timed out")
             time.sleep(POLL_SECONDS)
-
-    def _disabled(self, element: WebDriverElement) -> bool:
-        value = self.agentic.driver.element_property(element, "disabled")
-        if type(value) is not bool:
-            raise WebShellAcceptanceError("live-activity control state was invalid")
-        return value
 
 
 def _private_text(value: object) -> str:

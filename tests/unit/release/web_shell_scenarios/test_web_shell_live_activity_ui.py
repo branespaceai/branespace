@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from dataclasses import dataclass
 from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 from tools.web_shell.acceptance.agentic_ui import AgenticUi, LiveActivityUi
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
@@ -10,7 +11,7 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcc
 ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"
 LIVE_OUTPUT = f"{ACTIVE} .agentic-session-live-output"
 CORE_STATUS = f'{ACTIVE} [data-activity-kind="status"] .agentic-session-activity__label'
-HISTORY_CONTROLS = f"{ACTIVE} .agentic-history-card button"
+ACTIVITY_SUMMARY = f"{ACTIVE} details.agentic-live-activity:not([open]) > summary"
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,8 @@ class _Driver:
         return self.text[element]
 
     def element_property(self, element: _Element, name: str) -> object:
+        if name == "textContent":
+            return self.text[element]
         if name != "disabled":
             raise AssertionError("unexpected property")
         values = self.disabled[element]
@@ -55,25 +58,38 @@ class LiveActivityUiTests(unittest.TestCase):
         root = _Element("root")
         output = _Element("output")
         core = _Element("core")
-        refresh = _Element("refresh")
+        summary = _Element("summary")
         driver.elements = {
             ACTIVE: (root,),
             LIVE_OUTPUT: (output,),
             CORE_STATUS: (core,),
-            HISTORY_CONTROLS: (refresh,),
+            ACTIVITY_SUMMARY: (summary,),
         }
         driver.text = {
             root: "Core private-stream-marker",
             output: "private-stream-marker",
             core: "Core",
-            refresh: "Refresh",
+            summary: "Activity",
         }
-        driver.disabled[refresh] = [False, True, False]
+        driver.disabled[summary] = [False]
         ui = _ui(driver)
 
         ui.wait_core_status()
         ui.wait_provisional_exact("private-stream-marker")
-        ui.reconnect_current_stream()
+        agentic = Mock(spec=AgenticUi)
+        agentic._control.side_effect = ("live", "selected", "original-tab")
+        agentic.session_id.return_value = "session-a"
+        agentic.driver.element_attribute.side_effect = ("same-turn", "first-tab")
+        agentic.driver.find_css_all.return_value = ()
+        agentic.driver.execute_script.side_effect = (True, False, True)
+        LiveActivityUi(agentic).reconnect_current_stream()
+        agentic.open_new_session.assert_called_once_with()
+        agentic.driver.click.assert_called_once_with("original-tab")
+        agentic.wait_session.assert_called_once_with("session-a")
+        observed = agentic.driver.execute_script.call_args_list
+        self.assertIn("activity_after", observed[0].args[0])
+        self.assertEqual(observed[0].kwargs["arguments"], ("session-a", "same-turn"))
+        self.assertEqual(observed[-1], call("return window.__branespaceLiveResumeSeen();"))
         driver.text[output] = "x" * 512
         self.assertEqual(ui.wait_evicted_unit_output(unit="x", original_count=520), 512)
         self.assertNotIn("private-stream-marker", repr(ui))

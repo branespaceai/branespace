@@ -248,8 +248,20 @@ def _run_cli(
     *,
     private_root: Path,
     environment: Mapping[str, str],
+    private_arguments: bool = False,
 ) -> bytes:
     command = (str(python), "-I", "-B", "-m", "branespace", *arguments)
+    input_bytes = None
+    if private_arguments:
+        # Keep synthetic conversation text out of OS process listings while
+        # running the installed package's complete, normal CLI entry point.
+        program = (
+            "import json,runpy,sys\n"
+            "sys.argv = ['branespace', *json.load(sys.stdin)]\n"
+            "runpy.run_module('branespace', run_name='__main__', alter_sys=True)\n"
+        )
+        command = (str(python), "-I", "-B", "-c", program)
+        input_bytes = json.dumps(arguments).encode("utf-8")
     try:
         result = run_captured_process_result(
             command,
@@ -260,6 +272,7 @@ def _run_cli(
             maximum_stdout_bytes=MAX_CLI_OUTPUT_BYTES,
             maximum_stderr_bytes=MAX_CLI_OUTPUT_BYTES,
             child_umask=0o077,
+            input_bytes=input_bytes,
         )
     except ReleaseValidationError as exc:
         raise WebShellAcceptanceError("installed Web Shell setup failed") from exc

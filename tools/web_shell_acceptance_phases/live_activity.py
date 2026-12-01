@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 from tools.web_shell.acceptance.agentic_ui import AgenticUi, LiveActivityUi
@@ -17,6 +17,7 @@ from tools.web_shell.acceptance.live_activity_ollama import (
     scripted_ollama,
     truncated_scenario,
 )
+from tools.web_shell.acceptance.live_model_session import BasicSessionCommands, authorize_basic_text
 from tools.web_shell.acceptance.phase_contracts import (
     AcceptanceContext,
     phase_evidence,
@@ -32,7 +33,11 @@ from tools.web_shell.runtime_harness.runtime import (
 _HAPPY_FIRST = "A genuine streamed "
 _HAPPY_FINAL = "A genuine streamed response."
 _EVICTION_DELTA_COUNT = 520
-_MAX_PROVIDER_METADATA_REQUESTS = 64
+_MAX_METADATA_READS_PER_STEP = 64
+# Reopening the complete tab layout for each admission uses up to 209 tags reads
+# in the installed Shell. The focused tab return also reads profile readiness.
+_MAX_TOTAL_TAGS_READS = 256
+_MAX_TOTAL_SHOW_READS = 64
 _PROVIDER_SCENARIO_COUNT = 6
 _PROVISIONAL_ONLY = "provisional only"
 _MALFORMED_BODY = "{not-json}"
@@ -60,6 +65,25 @@ class _BeforeLossOutcome:
     process_loss_session_id: str
 
 
+@dataclass(slots=True)
+class _MetadataReads:
+    peer: ScriptedOllama
+    previous: tuple[int, int] = (0, 0)
+    by_step: dict[str, tuple[int, int]] = field(default_factory=dict)
+
+    def checkpoint(self, step: str) -> None:
+        current = self.peer.metadata_request_counts()
+        tags = current[0] - self.previous[0]
+        show = current[1] - self.previous[1]
+        if not (
+            0 <= tags <= _MAX_METADATA_READS_PER_STEP and 0 <= show <= _MAX_METADATA_READS_PER_STEP
+        ):
+            raise WebShellAcceptanceError("live-activity metadata exceeded its operation budget")
+        earlier = self.by_step.get(step, (0, 0))
+        self.by_step[step] = (earlier[0] + tags, earlier[1] + show)
+        self.previous = current
+
+
 def run(context: AcceptanceContext) -> Mapping[str, object]:
     model_id, model_digest = _locked_inference_coordinate(context)
     with (
@@ -75,11 +99,15 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
         if profile.model_id != model_id or profile.endpoint_kind != "scripted_loopback":
             raise WebShellAcceptanceError("live-activity installed profile was invalid")
 
+        reads = _MetadataReads(peer)
+        commands = BasicSessionCommands.review(context.installed_python, workspace, profile)
         with workspace.launch() as product:
             with _visited_agentic_product(browser, product) as ui:
-                ui.wait_authority_required()
-                ui.authorize()
-                outcome = _exercise_before_core_loss(ui, peer, model_id=model_id)
+                authorize_basic_text(ui, commands)
+                reads.checkpoint("setup")
+                outcome = _exercise_before_core_loss(
+                    ui, peer, model_id=model_id, commands=commands, metadata=reads
+                )
             hard_loss = product.force_core_loss()
 
         peer.release("process_loss")
@@ -95,7 +123,6 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                 expected_session_id=outcome.process_loss_session_id,
             ) as restarted,
         ):
-            restarted.wait_authority_active()
             if (
                 restarted.wait_latest_state(
                     {"outcome_unknown"},
@@ -122,6 +149,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                 raise WebShellAcceptanceError("live-activity Core loss redispatched provider work")
 
         lifecycle = workspace.require_quiescent()
+        reads.checkpoint("navigation")
         observation = peer.observation()
         session = browser.evidence()
 
@@ -130,8 +158,8 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
     if (
         observation.generate_request_count != _PROVIDER_SCENARIO_COUNT
         or observation.completed_scenario_count != _PROVIDER_SCENARIO_COUNT
-        or not 1 <= observation.tags_request_count <= _MAX_PROVIDER_METADATA_REQUESTS
-        or not 1 <= observation.show_request_count <= _MAX_PROVIDER_METADATA_REQUESTS
+        or not 1 <= observation.tags_request_count <= _MAX_TOTAL_TAGS_READS
+        or not 1 <= observation.show_request_count <= _MAX_TOTAL_SHOW_READS
     ):
         raise WebShellAcceptanceError("live-activity provider protocol count was invalid")
 
@@ -150,10 +178,25 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             "client_disconnect_count": observation.client_disconnect_count,
             "completed_reconciliation_count": 2,
             "core_status_visible": True,
-            "fresh_product_generation_count": result.launch_count,
+            "fresh_product_generation_count": result.launch_count + 1,
+            "fresh_launcher_count": result.launch_count,
             "generate_request_count": observation.generate_request_count,
             "hard_loss_outcome_unknown": True,
             "hard_loss_redispatch_count": 0,
+            "metadata_setup_tags": reads.by_step["setup"][0],
+            "metadata_setup_show": reads.by_step["setup"][1],
+            "metadata_navigation_tags": reads.by_step["navigation"][0],
+            "metadata_navigation_show": reads.by_step["navigation"][1],
+            "metadata_peak_turn_tags": max(
+                value[0]
+                for key, value in reads.by_step.items()
+                if key not in {"navigation", "setup"}
+            ),
+            "metadata_peak_turn_show": max(
+                value[1]
+                for key, value in reads.by_step.items()
+                if key not in {"navigation", "setup"}
+            ),
             "metadata_show_request_count": observation.show_request_count,
             "metadata_tags_request_count": observation.tags_request_count,
             "orphan_child_count": result.hard_loss.orphan_child_count,
@@ -174,11 +217,13 @@ def _exercise_before_core_loss(
     peer: ScriptedOllama,
     *,
     model_id: str,
+    commands: BasicSessionCommands,
+    metadata: _MetadataReads,
 ) -> _BeforeLossOutcome:
     live = LiveActivityUi(ui)
 
     peer.enqueue(happy_scenario(model_id=model_id))
-    previous = _submit(ui, "Exercise live replay and exact durable reconciliation.")
+    previous = _submit(ui, commands, "Exercise live replay and exact durable reconciliation.")
     peer.wait_held("happy")
     live.wait_core_status()
     live.wait_provisional_exact(_HAPPY_FIRST)
@@ -194,9 +239,11 @@ def _exercise_before_core_loss(
         raise WebShellAcceptanceError("live-activity durable reconciliation changed output")
     live.wait_no_provisional_output()
 
+    metadata.checkpoint("happy")
     _new_session(ui)
+    metadata.checkpoint("navigation")
     peer.enqueue(eviction_scenario(model_id=model_id, delta_count=_EVICTION_DELTA_COUNT))
-    previous = _submit(ui, "Exercise bounded live buffer loss and final reconciliation.")
+    previous = _submit(ui, commands, "Exercise bounded live buffer loss and final reconciliation.")
     peer.wait_held("eviction")
     live.wait_provisional_exact("x" * _EVICTION_DELTA_COUNT)
     eviction_request_count = peer.request_count()
@@ -221,9 +268,11 @@ def _exercise_before_core_loss(
     if ui.latest_output() != "x" * _EVICTION_DELTA_COUNT:
         raise WebShellAcceptanceError("live-activity final output did not survive reload")
 
+    metadata.checkpoint("eviction")
     _new_session(ui)
+    metadata.checkpoint("navigation")
     peer.enqueue(malformed_scenario())
-    previous = _submit(ui, "Exercise malformed provider stream closure.")
+    previous = _submit(ui, commands, "Exercise malformed provider stream closure.")
     peer.wait_completed("malformed")
     _require_terminal(
         ui,
@@ -235,9 +284,11 @@ def _exercise_before_core_loss(
     if ui.output_count() != 0:
         raise WebShellAcceptanceError("malformed live stream produced durable output")
 
+    metadata.checkpoint("malformed")
     _new_session(ui)
+    metadata.checkpoint("navigation")
     peer.enqueue(truncated_scenario(model_id=model_id))
-    previous = _submit(ui, "Exercise truncated provider stream closure.")
+    previous = _submit(ui, commands, "Exercise truncated provider stream closure.")
     peer.wait_held("truncated")
     live.wait_provisional_exact(_PROVISIONAL_ONLY)
     peer.release("truncated")
@@ -252,9 +303,11 @@ def _exercise_before_core_loss(
     if ui.output_count() != 0:
         raise WebShellAcceptanceError("truncated live stream produced durable output")
 
+    metadata.checkpoint("truncated")
     _new_session(ui)
+    metadata.checkpoint("navigation")
     peer.enqueue(held_terminal_scenario(model_id=model_id, name="cancellation"))
-    previous = _submit(ui, "Exercise cancellation fencing after provider dispatch.")
+    previous = _submit(ui, commands, "Exercise cancellation fencing after provider dispatch.")
     peer.wait_held("cancellation")
     live.wait_provisional_exact(_PROVISIONAL_ONLY)
     cancellation_request_count = peer.request_count()
@@ -268,29 +321,35 @@ def _exercise_before_core_loss(
     live.wait_no_provisional_output()
     live.require_private_fragments_absent((_PROVISIONAL_ONLY,))
 
+    metadata.checkpoint("cancellation")
     process_loss_session_id = _new_session(ui)
+    metadata.checkpoint("navigation")
     peer.enqueue(held_terminal_scenario(model_id=model_id, name="process_loss"))
-    previous = _submit(ui, "Exercise process-generation loss after provider dispatch.")
+    previous = _submit(ui, commands, "Exercise process-generation loss after provider dispatch.")
     peer.wait_held("process_loss")
     live.wait_provisional_exact(_PROVISIONAL_ONLY)
     ui.wait_latest_state({"running"}, previous_turn_count=previous)
 
+    metadata.checkpoint("process_loss")
     return _BeforeLossOutcome(
         buffer_delta_count=observed_delta_count,
         process_loss_session_id=process_loss_session_id,
     )
 
 
-def _submit(ui: AgenticUi, goal: str) -> int:
+def _submit(ui: AgenticUi, commands: BasicSessionCommands, goal: str) -> int:
     if ui.transcript().states:
         raise WebShellAcceptanceError("live-activity scenario session was not fresh")
-    ui.set_goal(goal)
-    return ui.submit()
+    session_id = ui.session_id()
+    commands.submit(session_id, goal)
+    # The HTTP stream closes when the visible conversation has no active turn.
+    # Read the turn just admitted by the CLI and attach the real browser observer.
+    LiveActivityUi(ui).revisit_session_tab()
+    return 0
 
 
 def _new_session(ui: AgenticUi) -> str:
     session_id = ui.open_new_session()
-    ui.wait_authority_active()
     if ui.transcript().states:
         raise WebShellAcceptanceError("live-activity new session was not empty")
     return session_id

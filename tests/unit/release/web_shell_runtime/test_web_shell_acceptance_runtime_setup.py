@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
@@ -139,6 +140,25 @@ class InstalledWebShellRuntimeSetupTests(unittest.TestCase):
                 environment={},
             )
         self.assertNotIn(private, str(raised.exception))
+
+        with (
+            tempfile.TemporaryDirectory() as raw,
+            patch.object(
+                runtime_setup,
+                "run_captured_process_result",
+                return_value=SimpleNamespace(returncode=0, stdout=b"ok"),
+            ) as process,
+        ):
+            arguments = ("agent-sessions", "submit", "--goal-text", private)
+            runtime_setup._run_cli(
+                Path("/installed/python"),
+                arguments,
+                private_root=Path(raw),
+                environment={},
+                private_arguments=True,
+            )
+        self.assertNotIn(private, str(process.call_args.args[0]))
+        self.assertEqual(json.loads(process.call_args.kwargs["input_bytes"]), list(arguments))
 
 
 def _lock() -> dict[str, object]:
