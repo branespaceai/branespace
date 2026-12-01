@@ -30,7 +30,8 @@ from tools.web_shell.runtime_harness.runtime import (
     installed_web_shell_workspace,
 )
 
-_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
+_ENGINE_PLUGIN_ID = "ai.branespace.core.agentic_engine"
+_LIFECYCLE_PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
 _SETTINGS_DRAFT = '{"max_moves":3}'
 
 
@@ -160,17 +161,7 @@ def exercise_restarted_system(ui: ProductUi) -> RestartedSystemObservation:
     """Prove process-local runtime truth and all three disjoint profile families."""
 
     open_system(ui)
-    ui.click("#system-tab-plugins")
-    ui.wait_element("#system-panel-plugins:not([hidden])")
-    ui.click_text_prefix("Installed", root="#system-panel-plugins")
-    ui.set_value(
-        '#system-panel-plugins:not([hidden]) input[type="search"]',
-        _COMPUTER_PLUGIN_ID,
-    )
-    ui.wait_text(
-        "#plugin-catalog-results .plugin-card__summary",
-        "loaded in this Core process",
-    )
+    _require_restarted_plugin(ui)
 
     ui.click("#system-tab-profiles")
     ui.wait_element("#system-panel-profiles:not([hidden])")
@@ -192,6 +183,16 @@ def exercise_restarted_system(ui: ProductUi) -> RestartedSystemObservation:
 
 
 def _exercise_health(ui: ProductUi) -> tuple[int, int, LifecycleMetrics]:
+    ui.wait_control(
+        '#system-panel-overview .system-overview-stat[aria-label^="Running: "]',
+        matches=lambda item: (
+            (ui.driver.element_attribute(item, "aria-label") or "")
+            .removeprefix("Running: ")
+            .isdigit()
+        ),
+    )
+    metrics = ui.lifecycle_metrics()
+    ui.click("#system-tab-health")
     state = ui.wait_attribute(
         ".system-health",
         "data-node-health-state",
@@ -199,8 +200,7 @@ def _exercise_health(ui: ProductUi) -> tuple[int, int, LifecycleMetrics]:
     )
     if state not in {"healthy", "degraded"}:
         raise WebShellAcceptanceError("System health state was unavailable")
-    checks = ui.wait_count_at_least(".system-health__checks li", 1)
-    metrics = ui.lifecycle_metrics()
+    checks = ui.wait_count_at_least('table[aria-label="Node health checks"] tbody tr', 1)
     ui.configure_fetch_observer(
         method="GET",
         path="/api/v1/status",
@@ -222,45 +222,43 @@ def _exercise_settings_conflict(
     workspace: InstalledWebShellWorkspace,
     ui: ProductUi,
 ) -> int:
-    ui.click("#system-tab-settings")
-    panel = "#system-panel-settings:not([hidden])"
-    ui.wait_element(panel)
-    ui.click('button[aria-label="Agentic Engine settings"]')
-    plugin_id = ui.selected_settings_plugin_id()
-    revision = ui.active_settings_revision()
-    editor = f'{panel} textarea[aria-label^="Complete settings document"]'
+    ui.click("#system-tab-plugins")
+    ui.set_value('#system-panel-plugins:not([hidden]) input[type="search"]', _ENGINE_PLUGIN_ID)
+    ui.open_plugin(_ENGINE_PLUGIN_ID)
+    ui.click_text("Open settings", root=".plugin-detail-dialog[data-expanded]")
+    panel = ".system-module-dialog[data-expanded]"
+    ui.click_text("Settings document", root=panel)
+    editor = f'{panel} textarea[aria-label="Complete settings document"]'
+    ui.wait_control(editor)
     ui.set_value(editor, _SETTINGS_DRAFT)
     advance_settings_revision(
         context,
         workspace,
-        plugin_id=plugin_id,
-        expected_revision=revision,
+        plugin_id=_ENGINE_PLUGIN_ID,
+        expected_revision=None,
     )
-    path = f"/api/v1/plugin-settings/{plugin_id}"
+    path = f"/api/v1/plugin-settings/{_ENGINE_PLUGIN_ID}"
     ui.configure_fetch_observer(
         method="PUT",
         path=path,
         ambiguous_after_response=False,
     )
-    ui.click_text("Save current revision", root=panel)
-    ui.wait_text(panel, "newer settings revision")
+    ui.click_text("Save settings", root=panel)
+    ui.wait_text(panel, "Core has a newer revision. Your draft was preserved.")
     requests = ui.request_count(method="PUT", path=path)
     _require_single_request(requests, "stale settings replacement")
     if ui.value(editor) != _SETTINGS_DRAFT:
         raise WebShellAcceptanceError("System settings conflict discarded the operator draft")
+    ui.click(f'{panel} button[aria-label="Close module settings"]')
+    ui.wait_hidden(panel)
     return requests
 
 
 def _exercise_plugin_lifecycle(ui: ProductUi) -> None:
-    ui.click("#system-tab-plugins")
-    panel = "#system-panel-plugins:not([hidden])"
-    ui.wait_element(panel)
-    ui.click_text_prefix("Available", root=panel)
-    ui.set_value(f'{panel} input[type="search"]', _COMPUTER_PLUGIN_ID)
-    ui.open_plugin(_COMPUTER_PLUGIN_ID)
-    dialog = "dialog.plugin-detail-dialog"
+    dialog = _open_lifecycle_plugin(ui, "available")
     ui.wait_definition_field(dialog, "Source", "Yes")
     ui.wait_definition_field(dialog, "Installed", "No")
+    ui.wait_definition_field(dialog, "Runtime", "Not loaded")
 
     ui.click_text("Install", root=dialog)
     ui.wait_definition_field(dialog, "Installed", "Yes")
@@ -268,11 +266,36 @@ def _exercise_plugin_lifecycle(ui: ProductUi) -> None:
     ui.wait_definition_field(dialog, "Enabled", "Yes")
     ui.click_text("Activate", root=dialog)
     ui.click_text("Confirm activation", root=dialog)
-    ui.wait_definition_field(dialog, "Activated", "Yes")
-    ui.wait_definition_field(dialog, "Runtime", "Not loaded")
-    ui.wait_text(panel, "Restart Core to reconcile the process-local runtime")
-    ui.click('button[aria-label="Close plugin details"]')
+    ui.wait_definition_field(dialog, "Activation", "Activated")
+    # Activation may already load the runtime here. The next process must load it independently.
+    _return_from_plugin_details(ui, dialog)
+
+
+def _require_restarted_plugin(ui: ProductUi) -> None:
+    dialog = _open_lifecycle_plugin(ui, "installed")
+    ui.wait_definition_field(dialog, "Activation", "Activated")
+    ui.wait_definition_field(dialog, "Runtime", "Loaded")
+    _return_from_plugin_details(ui, dialog)
+
+
+def _return_from_plugin_details(ui: ProductUi, dialog: str) -> None:
+    ui.click(f'{dialog} button[aria-label="Close plugin details"]')
     ui.wait_hidden(dialog)
+    if ui.count(".system-modal[data-expanded]") == 0:
+        open_system(ui)
+
+
+def _open_lifecycle_plugin(ui: ProductUi, view: str) -> str:
+    ui.click("#system-tab-plugins")
+    panel = "#system-panel-plugins:not([hidden])"
+    ui.wait_element(panel)
+    ui.click(f'{panel} .br-segmented__item:has(input[value="{view}"]) .br-segmented__label')
+    ui.set_value(f'{panel} input[type="search"]', _LIFECYCLE_PLUGIN_ID)
+    ui.open_plugin(_LIFECYCLE_PLUGIN_ID)
+    dialog = ".plugin-detail-dialog[data-expanded]"
+    ui.click_text("Technical details", root=dialog)
+    ui.wait_definition_field(dialog, "Plugin ID", _LIFECYCLE_PLUGIN_ID)
+    return dialog
 
 
 def _exercise_registry(

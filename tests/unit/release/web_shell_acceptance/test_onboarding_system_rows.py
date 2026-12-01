@@ -349,12 +349,12 @@ class ProductUiParsingTests(unittest.TestCase):
     def test_lifecycle_metrics_accept_exact_distinct_closed_projection(self) -> None:
         driver = _MetricsDriver(
             (
-                "12 Discovered",
-                "5 Installed",
-                "4 Activated",
-                "3 Runtime loaded",
-                "2 Settings schemas",
-                "6 Contract profiles",
+                "Discovered: 12",
+                "Installed: 5",
+                "Activated: 4",
+                "Running: 3",
+                "Settings schemas: 2",
+                "Capability profiles: 6",
             )
         )
 
@@ -363,20 +363,49 @@ class ProductUiParsingTests(unittest.TestCase):
         self.assertEqual(observed.discovered, 12)
         self.assertEqual(observed.runtime_loaded, 3)
 
+    def test_optional_runtime_is_installed_then_loaded_in_a_fresh_system_view(self) -> None:
+        ui = Mock(spec=ProductUi)
+        first, restarted = ".live-plugin", ".restarted-plugin"
+        with patch.object(
+            system, "_open_lifecycle_plugin", side_effect=(first, restarted)
+        ) as opened:
+            system._exercise_plugin_lifecycle(ui)
+            system._require_restarted_plugin(ui)
+        self.assertEqual(
+            [item.args[1] for item in opened.call_args_list], ["available", "installed"]
+        )
+        self.assertEqual(
+            [item.args for item in ui.wait_definition_field.call_args_list],
+            [
+                (first, "Source", "Yes"),
+                (first, "Installed", "No"),
+                (first, "Runtime", "Not loaded"),
+                (first, "Installed", "Yes"),
+                (first, "Enabled", "Yes"),
+                (first, "Activation", "Activated"),
+                (restarted, "Activation", "Activated"),
+                (restarted, "Runtime", "Loaded"),
+            ],
+        )
+        self.assertEqual(
+            [(item.args[0], item.kwargs["root"]) for item in ui.click_text.call_args_list],
+            [(label, first) for label in ("Install", "Enable", "Activate", "Confirm activation")],
+        )
+
     def test_lifecycle_metrics_reject_duplicate_or_zero_stage(self) -> None:
         for values in (
             (
-                "12 Discovered",
-                "5 Installed",
-                "4 Activated",
-                "3 Runtime loaded",
-                "2 Discovered",
+                "Discovered: 12",
+                "Installed: 5",
+                "Activated: 4",
+                "Running: 3",
+                "Discovered: 2",
             ),
             (
-                "12 Discovered",
-                "5 Installed",
-                "4 Activated",
-                "0 Runtime loaded",
+                "Discovered: 12",
+                "Installed: 5",
+                "Activated: 4",
+                "Running: 0",
             ),
         ):
             with (
@@ -552,11 +581,13 @@ class _MetricsDriver:
         self._values = dict(zip(self._elements, values, strict=True))
 
     def find_css_all(self, selector: str) -> tuple[WebDriverElement, ...]:
-        if selector != ".system-metric":
+        if selector != "#system-panel-overview .system-overview-stat":
             raise AssertionError("unexpected selector")
         return self._elements
 
-    def element_text(self, element: WebDriverElement) -> str:
+    def element_attribute(self, element: WebDriverElement, name: str) -> str:
+        if name != "aria-label":
+            raise AssertionError("unexpected attribute")
         return self._values[element]
 
 

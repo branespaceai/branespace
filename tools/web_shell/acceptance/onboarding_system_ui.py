@@ -117,13 +117,6 @@ _FETCH_COUNT_SCRIPT = "".join(
         "return state.count;",
     )
 )
-_CARD_BUTTON_SCRIPT = "".join(
-    (
-        "for(const card of document.querySelectorAll('article.plugin-card')){",
-        "const code=card.querySelector('code');if(code?.textContent?.trim()===arguments[0])",
-        "return card.querySelector('button.plugin-card__open');}return null;",
-    )
-)
 _REGISTRY_FIELD_SCRIPT = "".join(
     (
         "const root=document.querySelector('.registry-subdialog');if(!root)return null;",
@@ -136,17 +129,10 @@ _REGISTRY_FIELD_SCRIPT = "".join(
 _DEFINITION_FIELD_SCRIPT = "".join(
     (
         "const root=document.querySelector(arguments[0]);if(!root)return null;",
-        "for(const term of root.querySelectorAll('dt')){",
-        "if(term.textContent?.trim()===arguments[1])",
-        "return term.parentElement?.querySelector('dd')?.textContent?.trim()??null;}",
+        "for(const row of root.querySelectorAll('table[aria-label=\"Technical details\"] tr')){",
+        "if(row.querySelector('th')?.textContent?.trim()===arguments[1])",
+        "return row.querySelector('td')?.textContent?.trim()??null;}",
         "return null;",
-    )
-)
-_SETTINGS_PLUGIN_ID_SCRIPT = "".join(
-    (
-        "const item=document.querySelector('.settings-plugin-list__item--active');",
-        "const described=item?.getAttribute('aria-describedby');",
-        "return described?document.getElementById(described)?.textContent?.trim()??null:null;",
     )
 )
 _VISIBLE_BUTTON_FRAGMENT_COUNT_SCRIPT = "".join(
@@ -409,12 +395,6 @@ class ProductUi:
             label="installed product definition field",
         )
 
-    def selected_settings_plugin_id(self) -> str:
-        value = self.driver.execute_script(_SETTINGS_PLUGIN_ID_SCRIPT)
-        if type(value) is not str or _PLUGIN_ID.fullmatch(value) is None:
-            raise WebShellAcceptanceError("settings plugin identity was unavailable")
-        return value
-
     def registry_source_id(self) -> str:
         rows = self.driver.find_css_all(".registry-inventory tbody tr")
         values = tuple(
@@ -440,12 +420,15 @@ class ProductUi:
     def open_plugin(self, plugin_id: str) -> None:
         if _PLUGIN_ID.fullmatch(plugin_id) is None:
             raise WebShellAcceptanceError("plugin identity was invalid")
-        element = self._wait(
-            lambda: self._card_button(plugin_id),
-            label="plugin lifecycle card",
-        )
+        element = self.wait_control(f'#plugin-catalog-results button[data-plugin-id="{plugin_id}"]')
+        label = self.driver.element_attribute(element, "aria-label")
+        if not isinstance(label, str) or not label.startswith("Open details for "):
+            raise WebShellAcceptanceError("plugin lifecycle card identity was unavailable")
         self.driver.click(element)
-        self.wait_text(".plugin-detail-dialog", plugin_id)
+        self.wait_control(
+            ".plugin-detail-dialog[data-expanded] .br-dialog-window__title",
+            text=label.removeprefix("Open details for "),
+        )
 
     def registry_revision(self) -> str:
         value = self.registry_field("Revision")
@@ -459,13 +442,13 @@ class ProductUi:
 
     def lifecycle_metrics(self) -> LifecycleMetrics:
         matches: list[tuple[str, int]] = []
-        for element in self.driver.find_css_all(".system-metric"):
-            text = self.driver.element_text(element)
-            match = re.fullmatch(r"(\d+)\s+(Discovered|Installed|Activated|Runtime loaded)", text)
+        for element in self.driver.find_css_all("#system-panel-overview .system-overview-stat"):
+            label = self.driver.element_attribute(element, "aria-label")
+            match = re.fullmatch(r"(Discovered|Installed|Activated|Running): (\d+)", label or "")
             if match is not None:
-                matches.append((match.group(2), int(match.group(1))))
+                matches.append((match.group(1), int(match.group(2))))
         values = dict(matches)
-        expected = {"Discovered", "Installed", "Activated", "Runtime loaded"}
+        expected = {"Discovered", "Installed", "Activated", "Running"}
         if (
             len(matches) != len(expected)
             or set(values) != expected
@@ -476,16 +459,8 @@ class ProductUi:
             discovered=values["Discovered"],
             installed=values["Installed"],
             activated=values["Activated"],
-            runtime_loaded=values["Runtime loaded"],
+            runtime_loaded=values["Running"],
         )
-
-    def active_settings_revision(self) -> str | None:
-        value = self.text(".settings-revision").strip()
-        if value == "new document":
-            return None
-        if _REVISION.fullmatch(value) is None:
-            raise WebShellAcceptanceError("settings revision was invalid")
-        return value
 
     def _visible_element(self, selector: str) -> WebDriverElement | None:
         try:
@@ -521,14 +496,6 @@ class ProductUi:
             return None
         if not isinstance(value, WebDriverElement):
             raise WebShellAcceptanceError("installed product action result was invalid")
-        return value
-
-    def _card_button(self, plugin_id: str) -> WebDriverElement | None:
-        value = self.driver.execute_script(_CARD_BUTTON_SCRIPT, arguments=(plugin_id,))
-        if value is None:
-            return None
-        if not isinstance(value, WebDriverElement):
-            raise WebShellAcceptanceError("plugin lifecycle action was invalid")
         return value
 
     def _optional_definition_field(self, root: str, label: str) -> str | None:
