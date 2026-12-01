@@ -42,7 +42,7 @@ curl -fsSL --proto '=https' --max-time 30 "$base/SHA256SUMS" -o "$stage/SHA256SU
 curl -fsSL --proto '=https' --max-time 30 "$base/SHA256SUMS.gpg" -o "$stage/SHA256SUMS.gpg"
 gpgv --status-fd=1 --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg "$stage/SHA256SUMS.gpg" "$stage/SHA256SUMS" | grep -F 'VALIDSIG 843938DF228D22F7B3742BC0D94AA3F0EFE21092 '
 grep -Fx "$digest *$iso" "$stage/SHA256SUMS"
-curl -fsSL --proto '=https' --max-time 240 "$base/$iso" -o "$stage/media.iso"
+curl -fsSL --proto '=https' --connect-timeout 20 --max-time 720 "$base/$iso" -o "$stage/media.iso"
 printf '%s  %s\n' "$digest" "$stage/media.iso" | sha256sum --strict -c -
 sudo mount -o loop,ro "$stage/media.iso" "$stage/cd"
 cat "$stage/cd/.disk/info"

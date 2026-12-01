@@ -9,39 +9,13 @@ on:
 permissions:
   contents: read
 jobs:
-  stage-fixed-input:
-    if: github.repository == 'branespaceai/branespace' && github.event.repository.private
-    permissions:
-      contents: write
-    runs-on: ubuntu-24.04
-    timeout-minutes: 4
-    outputs:
-      artifact: ${{ steps.retain.outputs.artifact-id }}
-    steps:
-      - name: Read and verify the one unpublished input without checking out source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/rd-ubuntu-resolute-producer.tar"
-          gh api "/repos/branespaceai/branespace/releases/assets/817621600" --header 'Accept: application/octet-stream' > "$archive"
-          test "$(stat -c %s "$archive")" = 202772480
-          printf '%s  %s\n' 29b5537cd4e8b7173455b1fae0de55743a834ff65d9b88901e53220a847cb2f8 "$archive" | sha256sum --strict -c -
-      - id: retain
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: resolute-native-fixed-input
-          path: ${{ runner.temp }}/rd-ubuntu-resolute-producer.tar
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
   native-producer:
-    needs: stage-fixed-input
     if: github.repository == 'branespaceai/branespace' && github.event.repository.private
     permissions:
       contents: read
+      actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 19
+    timeout-minutes: 26
     steps:
       - name: Read the diagnostic guest
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -62,7 +36,10 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.stage-fixed-input.outputs.artifact }}
+          artifact-ids: 15495255241
+          repository: branespaceai/branespace
+          run-id: 46661402921
+          github-token: ${{ github.token }}
           digest-mismatch: error
           path: ${{ runner.temp }}/native-immutable
       - name: Install Ubuntu's signed media and virtualization tools
