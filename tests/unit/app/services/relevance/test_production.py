@@ -250,6 +250,10 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             ),
         )
 
+    def production_resolver(self):
+        planner = self.lifecycle_composition().maintenance_runtime.service._planner
+        return planner._complete_provider_plan.__self__
+
     def test_query_recovery_rechecks_local_dependencies_without_provider_callbacks(self):
         prefix = "branespace.app.services.relevance.runtime.query_recovery."
         binding = SimpleNamespace(
@@ -264,10 +268,8 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             activated_provider=SimpleNamespace(plugin_id="example.vector"),
         )
         selected = SimpleNamespace(binding=binding, facts=facts, authority_scope=object())
-        resolver = object.__new__(_ProductionRelevanceResolver)
-        resolver._app_home = Path("/unused")
+        resolver = self.production_resolver()
         resolver._storage = MagicMock()
-        resolver._plugin_source_roots = ()
         resolver._current_planner_facts = MagicMock(return_value=facts)
         resolver._select_embedding = MagicMock(side_effect=AssertionError("no metadata calls"))
         resolver._invoke_planner = MagicMock(side_effect=AssertionError("no planner calls"))
@@ -295,11 +297,12 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             ),
         }
         with ExitStack() as stack:
-            stack.enter_context(patch(prefix + "planner_configuration"))
-            readers = {
-                name: stack.enter_context(patch(prefix + name, return_value=value))
-                for name, value in initial.items()
-            }
+            readers = {}
+            for name, value in initial.items():
+                owner = prefix
+                if name == "configuration_facts_for_session":
+                    owner = "branespace.app.services.relevance.runtime.planner_facts."
+                readers[name] = stack.enter_context(patch(owner + name, return_value=value))
             maintenance = stack.enter_context(
                 patch(prefix + "require_relevance_host_projection_maintenance_authorization")
             )
@@ -320,6 +323,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 authority_scope=selected.authority_scope,
                 binding_digest=binding.digest,
                 storage=resolver._storage,
+                selected=resolver._storage.read.return_value.__enter__.return_value,
             )
             drift = {
                 "lifecycle": (
@@ -381,7 +385,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             )
 
     def test_old_job_is_retired_before_requiring_new_target_maintenance_permission(self):
-        planner = object.__new__(RelevanceHostProjectionPlanner)
+        planner = self.lifecycle_composition().maintenance_runtime.service._planner
         item = SimpleNamespace(source_plugin_id="example.records")
         planner._prepare_record_authorization = MagicMock(
             return_value=SimpleNamespace(
@@ -400,8 +404,10 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 target_generation=SimpleNamespace(generation=1),
             )
         )
+        grant = MagicMock(side_effect=AssertionError("obsolete work must not read the new grant"))
         with self.assertRaises(RelevanceHostProjectionRouteDrifted):
-            planner.prepare_for_record(record, require_maintenance_authorization=MagicMock())
+            planner.prepare_for_record(record, require_maintenance_authorization=grant)
+        grant.assert_not_called()
         planner.complete_authorization_route.assert_not_called()
 
     def test_stale_settings_are_actionable_without_weakening_active_release_matching(self) -> None:
@@ -589,15 +595,14 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         activated_record = _activated_record()
         coordinate = _coordinate(activated_source)
         resolver = object.__new__(_ProductionRelevanceResolver)
-        resolver._app_home = Path("/tmp/production-relevance-cardinality-test")
-        resolver._storage = MagicMock()
-        storage = resolver._storage.read.return_value.__enter__.return_value
+        storage = MagicMock()
         store = storage.source.domain_records
         store.count_active_records_for_declarations.return_value = (3000,)
         item_bound = resolver._source_item_upper_bound(
             source=activated_source,
             activated_records=(activated_record,),
             source_coordinate=coordinate,
+            storage=storage,
         )
 
         self.assertEqual(item_bound, 6000)
@@ -651,7 +656,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         planner._complete_provider_plan.assert_not_called()
 
     def test_missing_maintenance_grant_stops_before_source_count_or_ranking(self) -> None:
-        resolver = object.__new__(_ProductionRelevanceResolver)
+        resolver = self.production_resolver()
         selected = MagicMock()
         resolver._revalidate_embedding_preplan = MagicMock(return_value=selected)
         resolver._source_item_upper_bound = MagicMock(
@@ -664,7 +669,8 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             side_effect=AssertionError("provider must not run without authority")
         )
 
-        def deny() -> None:
+        def deny(storage) -> None:
+            storage.source.session.require_coherent_read()
             raise RelevanceHostProjectionMaintenanceUnavailable("maintenance permission is needed")
 
         source_value = MagicMock(source_plugin_id="example.records")
@@ -689,8 +695,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         resolver._invoke_planner.assert_not_called()
 
     def test_source_mutation_between_coordinate_and_count_is_safe_replanning(self):
-        composition = self.lifecycle_composition()
-        resolver = composition.maintenance_runtime.service._planner._complete_provider_plan.__self__
+        resolver = self.production_resolver()
         activated_source = source(
             semantic_facets=(
                 replace(
@@ -731,18 +736,22 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 source_coordinate=coordinate,
                 generation=1,
                 embedding_preplan=MagicMock(),
-                require_maintenance_authorization=lambda: None,
+                require_maintenance_authorization=lambda storage: (
+                    storage.source.session.require_coherent_read()
+                ),
             )
         resolver._ranking_request.assert_not_called()
         resolver._invoke_planner.assert_not_called()
-        self.assertEqual(
-            resolver._source_item_upper_bound(
-                source=activated_source,
-                activated_records=(_activated_record(),),
-                source_coordinate=replace(coordinate, corpus_revision=1),
-            ),
-            0,
-        )
+        with resolver._storage.read() as storage:
+            self.assertEqual(
+                resolver._source_item_upper_bound(
+                    source=activated_source,
+                    activated_records=(_activated_record(),),
+                    source_coordinate=replace(coordinate, corpus_revision=1),
+                    storage=storage,
+                ),
+                0,
+            )
 
     def test_ranking_revalidation_rejects_same_space_target_or_binding_drift(
         self,
@@ -779,13 +788,12 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         resolver._invoke_planner.assert_not_called()
 
     def test_query_binding_requires_maintenance_grant_at_open_and_release(self) -> None:
-        resolver = object.__new__(_ProductionRelevanceResolver)
-        resolver._app_home = Path("/tmp/production-relevance-query-authority-test")
-        resolver._plugin_source_roots = ()
-        resolver._vault = None
-        resolver._mounted_runtime = object()
+        resolver = self.production_resolver()
         resolver._storage = MagicMock()
         selected = MagicMock()
+        selected.facts.runtime_snapshot = resolver._mounted_runtime.loading_result_for_host(
+            app_home=resolver._app_home, source_roots=resolver._plugin_source_roots
+        )
         selected.target.digest = _digest("1")
         selected.binding.digest = _digest("2")
         selected.binding.payload = {"binding": "exact"}
@@ -853,6 +861,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 source_manifest_digest=sealed_route.source_manifest_digest,
                 source_runtime_artifact_revision=sealed_route.source_runtime_artifact_revision,
                 storage_session=resolver._storage.open.return_value.__enter__.return_value.source.session,
+                _activation_candidates=selected.facts.runtime_snapshot._publication_metadata.materialize_activation_candidates(),
             )
             self.assertEqual(
                 prepare_binding.call_args.kwargs["semantic_facets"],
