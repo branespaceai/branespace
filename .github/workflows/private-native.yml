@@ -1,0 +1,42 @@
+name: Private signed Homebrew lifecycle
+on:
+  push:
+    branches: [codex/homebrew-native-6d39f1f5a57f-checkout]
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private == true
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Reassemble the independently verified stapled image from four private Git objects
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test ! -e packet/0.1.0-1/Branespace.dmg
+          cat stapled-input/image.part-000 stapled-input/image.part-001 stapled-input/image.part-002 stapled-input/image.part-003 > packet/0.1.0-1/Branespace.dmg
+          printf '%s  %s\n' 'b9ba6cf2c23ed45a2e3a69182eaf4218f76cf74b6a536c1985e2f2c51b71054d' 'packet/0.1.0-1/Branespace.dmg' | shasum -a 256 -c -
+      - name: Install, reinstall and remove the selected Cask on an empty native runner
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/managed-proof"
+          python3 -I -S -B operator/hosted_lifecycle.py --selection "$GITHUB_WORKSPACE/packet/selection.json" --selection-sha256 '6d39f1f5a57f0d20661ccc308bf5b238a69afd88a01c09fca7ff66c0e18df493' > "$RUNNER_TEMP/managed-proof/observed.json"
+          cp packet/selection.json "$RUNNER_TEMP/managed-proof/selection.json"
+          sw_vers -buildVersion > "$RUNNER_TEMP/managed-proof/macos-build.txt"
+          shasum -a 256 "$RUNNER_TEMP/managed-proof/observed.json"
+      - name: Retain the original path-free native observation and selected package receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-homebrew-native-${{ github.run_id }}
+          path: ${{ runner.temp }}/managed-proof/
+          if-no-files-found: error
+          retention-days: 7
