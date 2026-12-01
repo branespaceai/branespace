@@ -64,6 +64,5 @@ def build_library(destination: Path, *, workspace: Path) -> None:
         ],
         workspace=workspace,
         label="dnf4-transaction-build",
-        timeout=60,
     )
     destination.chmod(0o644)

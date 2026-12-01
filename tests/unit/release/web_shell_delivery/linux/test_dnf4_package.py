@@ -12,12 +12,37 @@ from unittest.mock import patch
 from shell.package_managers.dnf4 import rpm as dnf4
 from tests.unit.release.web_shell_delivery.linux.package_fixture import LinuxPackageFixture
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.release_foundation.process import CapturedProcessResult
 from tools.web_shell.delivery import linux_package as package
 from tools.web_shell.delivery import linux_package_inspection as inspection
 from tools.web_shell.delivery.linux_package_payload import inventory, inventory_digest
 
 
 class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
+    def test_native_helper_compiler_has_time_for_all_three_cpp_sources(self):
+        destination = self.root / "transaction.so"
+        observed = {}
+
+        def capture(command, *, label, timeout_seconds, **options):
+            observed[label] = timeout_seconds
+            if label == "dnf4-transaction-build":
+                sources = [Path(arg).name for arg in command if arg.endswith(".cpp")]
+                self.assertEqual(sources, ["operation.cpp", "manager_session.cpp", "rpm_stage.cpp"])
+                self.assertEqual(command[-2:], ["-o", str(destination)])
+                destination.touch()
+            return CapturedProcessResult(0, b"", b"")
+
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch(
+                "tools.web_shell.native.commands.run_captured_process_result", side_effect=capture
+            ),
+        ):
+            dnf4.build.build_library(destination, workspace=self.root)
+        self.assertEqual(observed.pop("dnf4-transaction-build"), 180)
+        self.assertIn("dnf4-cleanup-build", observed)
+        self.assertEqual(set(observed.values()), {30})
+
     def test_enterprise_spec_separates_the_exact_isa_and_five_helper_files(self):
         for machine, isa in (("arm64", "aarch-64"), ("x86_64", "x86-64")):
             facts = package.coordinates(self.app, package_name="branespace", package_revision=1)
