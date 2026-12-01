@@ -60,6 +60,8 @@ print('FROZEN_GUI_FEED',json.dumps({key:selected[key] for key in ('core','plugin
 PYREAD
     timeout 25 snap wait system seed.loaded
     snap list firefox
+    /opt/branespace/runtime/bin/python3.14 -I -S -B /mnt/braneq/startup_observer.py > /run/brane-core-startup-observation 2>/dev/null &
+    observer=$!
     systemctl restart display-manager.service
     end=$((SECONDS+600))
     while [ ! -e /home/braneqa/brane-gui-exit ] && [ "$SECONDS" -lt "$end" ]; do sleep 2; done
@@ -70,6 +72,26 @@ PYREAD
     if [ ! -e /home/braneqa/brane-gui-exit ];then
         echo "Ordinary GUI witness did not finish within its guest deadline"
         return 3
+    fi
+    wait "$observer" || true
+    cat /run/brane-core-startup-observation
+    if ! grep -Fxq '0' /home/braneqa/brane-gui-exit &&
+        grep -Fxq 'INSTALLED_CORE_STOP_CONFIRMED' /home/braneqa/brane-gui-log &&
+        grep -Eq '^NORMAL_NATIVE_PROCESS exited desktop-open .*exit_code 1$' /home/braneqa/brane-gui-log &&
+        ! grep -Fxq 'INSTALLED_GRAPHICAL_SHELL_PAIRED_AND_REOPENED' /home/braneqa/brane-gui-log; then
+        # A separate mount namespace preserves the saved absolute path on an independent copy.
+        # The installed GUI has already failed and the scenario's own status stays red.
+        target=/var/tmp/brane-graphical-work/phase-control-home
+        test ! -e "$target"
+        test -d /home/braneqa/.branespace
+        cp -a --reflink=auto /home/braneqa/.branespace "$target"
+        /usr/bin/unshare --mount --propagation private -- /bin/bash -eu -c '
+            mount --bind /var/tmp/brane-graphical-work/phase-control-home /home/braneqa/.branespace
+            exec runuser -u braneqa -- /usr/bin/timeout 115 /opt/branespace/runtime/bin/python3.14 -I -B /mnt/braneq/measure_ready.py
+        ' >/dev/null 2>&1 || true
+        if [ -f /home/braneqa/brane-qa-copy-startup.jsonl ];then
+            sed -n '1,200s/^/UBUNTU_ISOLATED_READY_CONTROL /p' /home/braneqa/brane-qa-copy-startup.jsonl
+        fi
     fi
     return "$(cat /home/braneqa/brane-gui-exit)"
 }
