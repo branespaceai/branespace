@@ -64,8 +64,9 @@ _RELATED_SUMMARY = f"{_RELATED} > .spatial-alternative__summary"
 _RELATED_BUTTON = f"{_RELATED} .spatial-alternative__item"
 _READER_TARGET = ".spatial-reader-semantic-card"
 _MODE = ".spatial-control--primary"
-_SYSTEM_MENU = "[aria-label='Open System menu']"
-_SYSTEM_DIALOG = "dialog.system-modal[open][aria-modal='true']"
+_SYSTEM_MENU = "button[aria-label='Open System menu']"
+_OPEN_MENU = ".system-menu__content[role='menu'][data-expanded]"
+_SYSTEM_DIALOG = ".system-modal[role='dialog'][aria-modal='true'][data-expanded]"
 _RESOURCE_CUSTODY_SCRIPT = "".join(
     (
         "return location.hash===''&&performance.getEntriesByType('resource').every(entry=>",
@@ -312,25 +313,11 @@ class FixedAccessibilityProbe:
         self._focus_element_by_keyboard(opener)
         self.driver.press_key(WebDriverKey.ENTER)
 
-        settings_menu = self.driver.find_css(".system-menu__settings > summary")
-        self._focus_element_by_keyboard(settings_menu)
+        self._focus_menu_item_by_keyboard(menu_name="System options", item_name="Settings")
+        self.driver.press_key(WebDriverKey.ARROW_RIGHT)
+        self._focus_menu_item_by_keyboard(menu_name="Settings", item_name="All settings")
         self.driver.press_key(WebDriverKey.ENTER)
-
-        def all_settings() -> WebDriverElement | None:
-            for element in self.driver.find_css_all(".system-menu button"):
-                if self.driver.element_text(element).strip() == "All settings":
-                    return element
-            return None
-
-        settings = self._wait_value(all_settings, label="All settings action")
-        self._focus_element_by_keyboard(settings)
-        self.driver.press_key(WebDriverKey.ENTER)
-        self._wait(
-            lambda: self._exists(_SYSTEM_DIALOG),
-            label="System modal",
-        )
-        if not self._active_inside(_SYSTEM_DIALOG):
-            raise WebShellAcceptanceError("Web Shell modal did not acquire focus")
+        self._wait(lambda: self._active_inside(_SYSTEM_DIALOG), label="System modal focus")
         tab_count = len(self.driver.find_css_all(f"{_SYSTEM_DIALOG} button"))
         if not 1 <= tab_count <= 64:
             raise WebShellAcceptanceError("Web Shell modal focus inventory is invalid")
@@ -341,21 +328,37 @@ class FixedAccessibilityProbe:
         self.driver.press_key(WebDriverKey.TAB, modifiers=(WebDriverKey.SHIFT,))
         if not self._active_inside(_SYSTEM_DIALOG):
             raise WebShellAcceptanceError("Web Shell reverse modal focus escaped")
+        # A tooltip opened by a preceding Tab owns Escape until its exit animation ends.
+        close = self.driver.find_css(f"{_SYSTEM_DIALOG} button[aria-label='Close system settings']")
+        self._focus_element_by_keyboard(close)
+        self._wait(
+            lambda: not self._exists("[role='tooltip']:is([data-expanded],[data-closed])"),
+            label="Settings tooltip dismissal",
+        )
         self.driver.press_key(WebDriverKey.ESCAPE)
         self._wait(
             lambda: not self._exists(_SYSTEM_DIALOG),
             label="System modal dismissal",
         )
-        restored = self._mapping(
-            self.driver.execute_script(
-                "return {systemFocus: document.activeElement?.matches(arguments[0]) === true};",
-                arguments=(_SYSTEM_MENU,),
-            ),
-            label="modal focus restoration",
+        self._wait(lambda: self.driver.active_element() == opener, label="modal focus restoration")
+        return _observation_digest(
+            {"forward_steps": tab_count + 2, "reverse_steps": 1, "systemFocus": True}
         )
-        if restored != {"systemFocus": True}:
-            raise WebShellAcceptanceError("Web Shell modal did not restore focus")
-        return _observation_digest({"forward_steps": tab_count + 2, "reverse_steps": 1, **restored})
+
+    def _focus_menu_item_by_keyboard(self, *, menu_name: str, item_name: str) -> None:
+        menu = f"{_OPEN_MENU}[aria-label='{menu_name}']"
+        self._wait(lambda: self._active_inside(menu), label=f"{menu_name} menu focus")
+        items = self.driver.find_css_all(f"{menu} [role='menuitem']")
+        if not 1 <= len(items) <= MAX_KEYBOARD_STEPS:
+            raise WebShellAcceptanceError("Web Shell keyboard menu inventory is invalid")
+        targets = [item for item in items if self.driver.element_text(item).strip() == item_name]
+        if len(targets) != 1:
+            raise WebShellAcceptanceError("Web Shell keyboard menu action is unavailable")
+        for _step in range(len(items) + 1):
+            if self.driver.active_element() == targets[0]:
+                return
+            self.driver.press_key(WebDriverKey.ARROW_DOWN)
+        raise WebShellAcceptanceError("Web Shell keyboard menu action was unreachable")
 
     def _spatial_exit_restoration(self) -> str:
         mode = self._available_mode_control()

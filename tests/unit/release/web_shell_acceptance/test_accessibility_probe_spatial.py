@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from tools.web_shell.acceptance.accessibility_fixture import (
     ACCESSIBILITY_FIXTURE_SCENARIOS,
@@ -14,6 +14,7 @@ from tools.web_shell.spatial_probe.spatial_semantics_inventory import (
     SpatialTargetInventory,
 )
 from tools.web_shell_acceptance_phases import accessibility as accessibility_phase
+from tools.web_shell_browser_support.web_shell_browser import WebDriverElement, WebDriverKey
 
 _DIGEST = "sha256:" + ("a" * 64)
 
@@ -34,6 +35,45 @@ def _session(identifier: str, *, reduced_motion: bool) -> dict[str, object]:
         "origin_cache_storage_postcondition_empty": True,
         "reduced_motion": reduced_motion,
     }
+
+
+class AccessibilityMenuProbeTests(unittest.TestCase):
+    def test_arrow_keys_focus_the_exact_action_in_the_open_menu(self) -> None:
+        driver = Mock()
+        probe = FixedAccessibilityProbe(
+            SimpleNamespace(driver=driver), motion_mode="ordinary_motion"
+        )
+        items = [WebDriverElement(str(index), 0) for index in range(3)]
+        driver.find_css_all.return_value = items
+        driver.element_text.side_effect = ("Notification Center", "Modules", "Settings")
+        driver.active_element.side_effect = items
+        driver.execute_script.return_value = True
+
+        probe._focus_menu_item_by_keyboard(menu_name="System options", item_name="Settings")
+
+        scope = ".system-menu__content[role='menu'][data-expanded][aria-label='System options']"
+        driver.find_css_all.assert_called_once_with(f"{scope} [role='menuitem']")
+        self.assertEqual(driver.execute_script.call_args.kwargs["arguments"], (scope,))
+        self.assertEqual(driver.press_key.call_args_list, [call(WebDriverKey.ARROW_DOWN)] * 2)
+        driver.click.assert_not_called()
+
+    def test_missing_or_duplicate_submenu_action_cannot_select_another_item(self) -> None:
+        for labels in (("Profiles", "Plugins"), ("All settings", "All settings")):
+            with self.subTest(labels=labels):
+                driver = Mock()
+                probe = FixedAccessibilityProbe(
+                    SimpleNamespace(driver=driver), motion_mode="ordinary_motion"
+                )
+                driver.execute_script.return_value = True
+                driver.find_css_all.return_value = [WebDriverElement(str(i), 0) for i in range(2)]
+                driver.element_text.side_effect = labels
+                with self.assertRaisesRegex(WebShellAcceptanceError, "menu action is unavailable"):
+                    probe._focus_menu_item_by_keyboard(
+                        menu_name="Settings", item_name="All settings"
+                    )
+
+                driver.press_key.assert_not_called()
+                driver.click.assert_not_called()
 
 
 class AccessibilitySpatialProbeTests(unittest.TestCase):
