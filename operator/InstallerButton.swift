@@ -72,6 +72,19 @@ func visibleButton(_ app: NSRunningApplication, _ title: String = "Install in Ap
 }
 
 func delay() { RunLoop.current.run(until: Date().addingTimeInterval(0.20)) }
+func installerSignal(_ category: String) {
+    FileHandle.standardOutput.write(Data(("install_observation_" + category + "\n").utf8))
+}
+func responseCategory(_ status: AXError) -> String {
+    switch status {
+    case .success: return "ax_acknowledged"
+    case .cannotComplete: return "ax_cannot_complete"
+    case .invalidUIElement: return "ax_element_retired"
+    case .actionUnsupported: return "ax_action_unsupported"
+    case .apiDisabled: return "ax_access_disabled"
+    default: return "ax_other_response"
+    }
+}
 func applications() -> [NSRunningApplication] {
     NSRunningApplication.runningApplications(withBundleIdentifier: productID).filter { !$0.isTerminated }
 }
@@ -125,8 +138,13 @@ while Date() < deadline {
         let synced = fsync(fd)
         Darwin.close(fd)
         guard written == bytes.count, synced == 0 else {finish("unrecorded_action",78)}
-        guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
-            else { finish("press_outcome_unconfirmed",79) }
+        // The native button synchronously copies the signed app before its
+        // hosting process exits. Its AX acknowledgement can be lost even if
+        // Launch Services opens the copied app. Issue the one action once,
+        // then determine its effect only by observing the new process.
+        AXUIElementSetMessagingTimeout(button, 15)
+        let response = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        installerSignal(responseCategory(response))
         clickedPID = candidate.processIdentifier
         break
     }
@@ -142,5 +160,25 @@ while Date() < reopenDeadline {
         finish("pressed_once_and_new_installed_app_running", 0)
     }
     delay()
+}
+let remaining = applications()
+installerSignal(FileManager.default.fileExists(atPath: installed.path) ? "target_present" : "target_absent")
+installerSignal(remaining.contains { $0.processIdentifier == sourcePID } ? "source_running" : "source_closed")
+installerSignal(remaining.contains { $0.processIdentifier != sourcePID && $0.bundleURL?.standardizedFileURL.path == installed.path }
+                ? "destination_process_present" : "destination_process_absent")
+let publishedErrorTitles = [
+    "Installation could not finish": "copy_refused",
+    "Installed, but could not open": "reopen_refused",
+    "Branespace could not start": "native_entry_refused"
+]
+for app in remaining where (isMountedInstaller(app) || app.bundleURL?.standardizedFileURL.path == installed.path)
+    && matchesSubject(app, distribution) {
+    let ax = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(ax, 2)
+    guard let windows = readAttribute(ax, kAXWindowsAttribute) as? [AXUIElement], windows.count <= 4 else { continue }
+    for window in windows {
+        let elements = descendants(window, stopAtWebAreas: true)
+        for (title, category) in publishedErrorTitles where has(elements, title) { installerSignal(category) }
+    }
 }
 finish("press_recorded_installed_launch_unconfirmed",79)

@@ -175,11 +175,23 @@ def main():
             native_env["BRANESPACE_TEST_MOUNT"]=str(volume)
             run(["/usr/bin/open",source],env=native_env)
             result["finder_launch_services"]=True
-            button=run([binary,"press",s["distribution"],mark],env=native_env,wait=235,tested=False)
+            button=run([binary,"press",s["distribution"],mark],env=native_env,wait=260,tested=False)
+            lines=button.stdout.decode("ascii","replace").splitlines()
+            allowed={"ax_acknowledged","ax_cannot_complete","ax_element_retired","ax_action_unsupported",
+                     "ax_access_disabled","ax_other_response","target_present","target_absent","source_running",
+                     "source_closed","destination_process_present","destination_process_absent","copy_refused",
+                     "reopen_refused","native_entry_refused"}
+            result["installer_action_readback"]=[word.removeprefix("install_observation_") for word in lines
+                if word in {"install_observation_"+category for category in allowed}]
+            closed={"pressed_once_and_new_installed_app_running","press_recorded_installed_launch_unconfirmed",
+                    "unrecorded_action","button_unavailable_before_press","already_attempted_or_unrecordable"}
+            result["installer_final_category"]=lines[-1] if lines and lines[-1] in closed else "observer_stopped"
             if button.returncode==77 and not mark.exists():
                 result["state"]="button_unavailable_before_press"
                 return 77
-            check(button.returncode==0 and button.stdout.strip()==b"pressed_once_and_new_installed_app_running" and
+            check(button.returncode==0 and lines[-1:]==["pressed_once_and_new_installed_app_running"] and
+                  len(result["installer_action_readback"])==1 and
+                  result["installer_action_readback"][0].startswith("ax_") and
                   mark.read_bytes()==(s["distribution"]+"\n").encode(),"native_press_or_reopen_unconfirmed")
             result["pressed_count"]=1
             result["installed_running"]=True
