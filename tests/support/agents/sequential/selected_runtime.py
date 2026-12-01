@@ -11,6 +11,8 @@ from contextlib import ExitStack
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -21,6 +23,7 @@ from branespace.app.server.features.agents.agent_runs.sequential_composition imp
 from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
+from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.services.agents.debugging.capture import AgentModelInputCaptureStore
 from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
 from branespace.app.services.agents.runs.core.model_authority import (
@@ -31,7 +34,6 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.artifac
     SequentialGeneratedArtifactHandoff,
 )
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
-    SequentialHttpCancellationCommand,
     SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpOperationApprovalDecisionCommand,
 )
@@ -510,7 +512,7 @@ class SelectedStandardAgentFixture:
             self.assertEqual(response.json()["state"], "pending")
             self.assertIn("no-store", response.headers["cache-control"])
             if decision == "cancel":
-                return self.cancel_pending_computer(packet, outcomes, failures, finished)
+                return self.cancel_pending_computer(client, packet, outcomes, failures, finished)
             command = SequentialHttpOperationApprovalDecisionCommand(
                 schema_id="agent.run.computer_operation_approval_decision.v1",
                 schema_version=1,
@@ -598,6 +600,7 @@ class SelectedStandardAgentFixture:
             execution_lanes=lanes,
             shell_origin=SHELL_ORIGIN,
         )
+        self.other_run_control = Mock()
         return self.stack.enter_context(
             TestClient(
                 create_asgi_app(
@@ -607,35 +610,78 @@ class SelectedStandardAgentFixture:
                             authority_scope=self.authority
                         ),
                         sequential_agent_runs_http_endpoint=endpoint,
+                        agent_session_endpoint=AppAgentSessionEndpoint(
+                            service=self.service,
+                            worker=None,
+                            sequential_control=self.runner,
+                            function_tool_control=self.other_run_control,
+                        ),
                     )
                 )
             )
         )
 
-    def cancel_pending_computer(self, packet, outcomes, failures, finished):
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            delegation = storage.sequential_delegations.get(packet.plan.payload["delegation_id"])
-        self.service.cancel_turn(
-            session_id=self.claimed.conversation_id,
-            turn_id=self.claimed.turn_id,
-            authority_scope=self.authority,
-            idempotency_key="cancel-pending-computer",
-            command_origin="local.http",
-        )
-        cancelled = self.runner._command_coordinator.cancel(
-            command=SequentialHttpCancellationCommand(
-                job_id=delegation.scope.job_id,
-                run_id=delegation.scope.run_id,
-                expected_delegation_revision=delegation.revision,
-            ),
-            verified_authority_scope=self.authority,
-            idempotency_key="cancel-computer-run",
-        )
-        self.assertEqual(cancelled.state.value, "cancelled", cancelled)
+    def cancel_pending_computer(self, client, packet, outcomes, failures, finished):
+        session_id = self.claimed.conversation_id
+        turn_id = self.claimed.turn_id
+        path = f"/api/v1/agent-sessions/{session_id}/turns/{turn_id}/cancel"
+        headers = {
+            "Origin": SHELL_ORIGIN,
+            "Idempotency-Key": "cancel-pending-computer",
+            **onboarding.fixture.AUTHORIZATION,
+        }
+        runner = self.runner
+        coordinator = type(runner._command_coordinator)
+        deliver = type(runner).notify_durable_cancellation_request
+
+        def deliver_after_refusal_checks(owner, *, session_id, turn_id):
+            active = owner._challenge_by_turn[turn_id]
+            other = str(uuid4())
+            deliver(owner, session_id=other, turn_id=turn_id)
+            deliver(owner, session_id=session_id, turn_id=other)
+            with patch.dict(
+                owner._challenge_by_turn, {turn_id: replace(active, invocation_id=other)}
+            ):
+                deliver(owner, session_id=session_id, turn_id=turn_id)
+            deliver(owner, session_id=session_id, turn_id=turn_id)
+
+        with (
+            patch.object(
+                coordinator, "cancel", autospec=True, side_effect=coordinator.cancel
+            ) as cancel,
+            patch.object(
+                type(runner),
+                "notify_durable_cancellation_request",
+                autospec=True,
+                side_effect=deliver_after_refusal_checks,
+            ) as notified,
+        ):
+            # A parked approval without the durable Stop has no cancellation authority.
+            deliver(runner, session_id=session_id, turn_id=turn_id)
+            cancel.assert_not_called()
+            response = client.post(path, headers=headers)
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertFalse(response.json()["duplicate"])
+            self.assertEqual(response.json()["turn"]["turn_id"], turn_id)
+            self.assertEqual(response.json()["turn"]["state"], "cancellation_requested")
+            duplicate = client.post(path, headers=headers)
+            self.assertEqual(duplicate.status_code, 202, duplicate.text)
+            self.assertTrue(duplicate.json()["duplicate"])
+            notified.assert_called_once()
+            cancel.assert_called_once()
+            self.other_run_control.notify_durable_cancellation_request.assert_not_called()
         self.assertTrue(finished.wait(30), "cancelled computer Run did not settle")
         if failures:
             raise failures[0]
         self.assertEqual(len(outcomes), 1)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            delegation = storage.sequential_delegations.get(packet.plan.payload["delegation_id"])
+            self.assertEqual(
+                storage.runtime.get_job(delegation.scope.job_id).state.value, "cancelled"
+            )
+            self.assertEqual(
+                storage.runtime.get_run(delegation.scope.run_id).state.value, "cancelled"
+            )
         return outcomes[0]
 
     def record_failed_turn(self, result):

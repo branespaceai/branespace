@@ -50,6 +50,8 @@ from branespace.kernel.domain.agents.sessions.session_run_limits import (
     captured_run_limits,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnAttachment,
     AgentSessionTurnValidationError,
 )
@@ -599,13 +601,21 @@ class AppAgentSessionEndpoint:
                 self._worker.wake()
             else:
                 notify(session_id=session_id, turn_id=turn_id)
-        if self._function_tool_control is not None:
-            # The durable request remains accepted; the owning Run publishes
-            # cancellation uncertainty through its canonical terminal state.
+        control = self._function_tool_control
+        if result.turn.execution_profile in {
+            AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+            AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+        }:
+            control = (
+                self._sequential_control
+                if not result.duplicate and result.turn.state == "cancellation_requested"
+                else None
+            )
+        if control is not None:
+            # The turn request is already durable. Only the original Run owner
+            # can prove whether its work stopped and commit the terminal result.
             with suppress(Exception):
-                self._function_tool_control.notify_durable_cancellation_request(
-                    session_id=session_id, turn_id=turn_id
-                )
+                control.notify_durable_cancellation_request(session_id=session_id, turn_id=turn_id)
         return _cancellation_projection(
             result,
             provider_failure_code=self._read_provider_failure_code(result.turn),

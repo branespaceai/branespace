@@ -22,6 +22,7 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.artifac
     SequentialGeneratedArtifactHandoff,
 )
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
+    SequentialHttpCancellationCommand,
     SequentialHttpOperationApprovalDecisionCommand,
     SequentialHttpOperationApprovalDecisionResult,
     SequentialHttpOperationApprovalQueryResult,
@@ -224,6 +225,15 @@ class AgentSessionSequentialControl(Protocol):
 
     def challenge_id_for_turn(self, *, turn_id: str) -> str | None: ...
 
+    def notify_durable_cancellation_request(self, *, session_id: str, turn_id: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _ConversationChallenge:
+    session_id: str
+    challenge_id: str
+    invocation_id: str
+
 
 class ProductionAgentSessionSequentialRunner:
     """Run one sealed conversation turn with no task-specific interpretation."""
@@ -269,7 +279,7 @@ class ProductionAgentSessionSequentialRunner:
             host_generation_id=host_generation_id,
         )
         self._lock = Lock()
-        self._challenge_by_turn: dict[str, str] = {}
+        self._challenge_by_turn: dict[str, _ConversationChallenge] = {}
 
     def revalidate_conversation_history_authority(
         self,
@@ -457,7 +467,9 @@ class ProductionAgentSessionSequentialRunner:
                     reason_code="sequential_turn_challenge_conflict",
                     outcome_unknown=True,
                 )
-            self._challenge_by_turn[claimed.turn_id] = challenge_id
+            self._challenge_by_turn[claimed.turn_id] = _ConversationChallenge(
+                claimed.conversation_id, challenge_id, prepared.plan.payload["invocation_id"]
+            )
         handoff_invocation_id: str | None = None
         construction = None
         constructed_output = None
@@ -624,8 +636,7 @@ class ProductionAgentSessionSequentialRunner:
         turn_id: str,
         presenter_session_id: str,
     ) -> SequentialHttpOperationApprovalQueryResult | None:
-        with self._lock:
-            challenge_id = self._challenge_by_turn.get(turn_id)
+        challenge_id = self.challenge_id_for_turn(turn_id=turn_id)
         if challenge_id is None:
             return None
         return self._challenge_custody.get_computer_operation_approval(
@@ -700,7 +711,59 @@ class ProductionAgentSessionSequentialRunner:
 
     def challenge_id_for_turn(self, *, turn_id: str) -> str | None:
         with self._lock:
-            return self._challenge_by_turn.get(turn_id)
+            owner = self._challenge_by_turn.get(turn_id)
+            return owner.challenge_id if owner is not None else None
+
+    def notify_durable_cancellation_request(self, *, session_id: str, turn_id: str) -> None:
+        """Forward a committed Stop only to this turn's original sequential Run."""
+        with self._lock:
+            owner = self._challenge_by_turn.get(turn_id)
+        if owner is None or owner.session_id != session_id:
+            return
+        with self._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            storage.history.require_current(self._expected_history)
+            turn = storage.personal_turns.require_personal_turn(
+                turn_id,
+                principal_scope=require_personal_scope(storage),
+                allowed_profiles=(
+                    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+                    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+                ),
+            )
+            if (
+                turn.conversation_id != session_id
+                or turn.state is not AgentSessionTurnState.CANCELLATION_REQUESTED
+                or turn.claimed_generation_id != self._host_generation_id
+            ):
+                return
+            challenge = storage.sequential_challenges.get(owner.challenge_id)
+            if (
+                challenge is None
+                or challenge.state is not SequentialRunSupervisedChallengeState.CONSUMED
+                or challenge.payload["invocation_id"] != owner.invocation_id
+            ):
+                return
+            delegation = storage.sequential_delegations.get(challenge.payload["delegation_id"])
+            if (
+                delegation is None
+                or delegation.scope.challenge_id != owner.challenge_id
+                or delegation.scope.invocation_id != owner.invocation_id
+                or delegation.scope.job_id != challenge.payload["job_id"]
+                or delegation.scope.run_id != challenge.payload["run_id"]
+            ):
+                return
+            command = SequentialHttpCancellationCommand(
+                job_id=delegation.scope.job_id,
+                run_id=delegation.scope.run_id,
+                expected_delegation_revision=delegation.revision,
+            )
+        # The command owner independently checks the live worker, authorization and
+        # exact revision. Its terminal result and event commit are authoritative.
+        self._command_coordinator.cancel(
+            command=command,
+            verified_authority_scope=self._authority_scope,
+            idempotency_key=f"conversation-stop-{turn_id}",
+        )
 
     def response_construction_review(self, **surface):
         return self._construction_reviews.response_construction_review(**surface)
@@ -739,8 +802,7 @@ class ProductionAgentSessionSequentialRunner:
         turn_id: str,
         command: SequentialHttpOperationApprovalDecisionCommand,
     ) -> SequentialHttpOperationApprovalDecisionResult | None:
-        with self._lock:
-            challenge_id = self._challenge_by_turn.get(turn_id)
+        challenge_id = self.challenge_id_for_turn(turn_id=turn_id)
         if challenge_id is None:
             return None
         return self._challenge_custody.decide_computer_operation_approval(
