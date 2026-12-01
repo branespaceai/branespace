@@ -383,12 +383,17 @@ class SpatialSemanticsProbe:
     ) -> str:
         if state not in {"refreshing", "degraded"}:
             raise WebShellAcceptanceError("Spatial stale state is invalid")
-        self.wait_state(state)
-        observed = self._require_inventory(
-            inventory,
-            state=state,
-            full=False,
-            navigation_enabled=False,
+        observed: dict[str, object] = {}
+
+        def saw_stale_state() -> bool:
+            nonlocal observed
+            observed = self._dom_snapshot()
+            return observed.get("projectionState") == state
+
+        # A later browser command can see the next frame after the stale view has gone.
+        self._wait(saw_stale_state, label=f"{state} projection state")
+        self._validate_inventory(
+            inventory, observed, state=state, full=False, navigation_enabled=False
         )
         if (
             observed.get("readerOperable") is not True
@@ -475,6 +480,20 @@ class SpatialSemanticsProbe:
         elif navigation_enabled:
             self._reveal_reader(inventory)
         observed = self._dom_snapshot()
+        self._validate_inventory(
+            inventory, observed, state=state, full=full, navigation_enabled=navigation_enabled
+        )
+        return observed
+
+    @staticmethod
+    def _validate_inventory(
+        inventory: SpatialTargetInventory,
+        observed: dict[str, object],
+        *,
+        state: str,
+        full: bool,
+        navigation_enabled: bool,
+    ) -> None:
         related = identity_inventory(observed.get("related"))
         reader = identity_inventory(observed.get("readerTargets"))
         visible_count = observed.get("visibleReaderTargetCount")
@@ -504,7 +523,6 @@ class SpatialSemanticsProbe:
             raise WebShellAcceptanceError(
                 "Spatial Related targets differ from the complete validated inventory"
             )
-        return observed
 
     def _reveal_reader(self, inventory: SpatialTargetInventory) -> None:
         slider = self._wait_value(lambda: self._optional(_SLIDER), label="reader relevance filter")

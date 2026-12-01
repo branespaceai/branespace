@@ -349,6 +349,81 @@ class SpatialInventoryTests(unittest.TestCase):
         )
 
 
+class SpatialStaleInventoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.inventory = SpatialTargetInventory(_identities())
+        related = [list(identity) for identity in self.inventory.identities]
+        self.degraded = {
+            "rootPresent": True,
+            "projectionState": "degraded",
+            "fullSpatial": False,
+            "related": related,
+            "readerTargets": related,
+            "visibleReaderTargetCount": len(related),
+            "allNativeButtons": True,
+            "allRelatedVisible": True,
+            "allRelatedDisabled": True,
+            "allRelatedNamed": True,
+            "allRelatedSummariesBounded": True,
+            "readerOperable": True,
+            "composerOperable": True,
+        }
+        self.driver = Mock()
+        self.probe = phase.SpatialSemanticsProbe(
+            SimpleNamespace(driver=self.driver, reduced_motion=False),
+        )
+
+    def test_stale_identity_and_actions_come_from_the_snapshot_that_observed_the_state(
+        self,
+    ) -> None:
+        # The next rendered frame can legitimately have already moved back to current.
+        frames = iter(
+            [
+                {**self.degraded, "projectionState": "refreshing"},
+                self.degraded,
+                {**self.degraded, "projectionState": "current", "allRelatedDisabled": False},
+            ]
+        )
+
+        def observe(script, **_):
+            frame = next(frames)
+            if script.startswith("return document.querySelector"):
+                return frame["projectionState"]
+            return frame
+
+        self.driver.execute_script.side_effect = observe
+        self.assertRegex(
+            self.probe.require_stale_inventory(self.inventory, state="degraded"),
+            r"^sha256:[0-9a-f]{64}$",
+        )
+        self.assertEqual(self.driver.execute_script.call_count, 2)
+        self.assertEqual(next(frames)["projectionState"], "current")
+
+    def test_wrong_eligible_snapshot_stops_before_a_later_valid_render(self) -> None:
+        ids = self.degraded["related"]
+        for change in (
+            {"related": ids[:-1]},
+            {"related": list(reversed(ids))},
+            {"readerTargets": [ids[-1], ids[0]]},
+            {"allRelatedDisabled": False},
+            {"allRelatedVisible": False},
+            {"visibleReaderTargetCount": len(ids) + 1},
+            {"allNativeButtons": False},
+            {"allRelatedNamed": False},
+            {"readerOperable": False},
+            {"composerOperable": False},
+        ):
+            with self.subTest(field=tuple(change)):
+                self.driver.execute_script.reset_mock()
+                self.driver.execute_script.side_effect = [
+                    {**self.degraded, **change},
+                    self.degraded,
+                ]
+                with self.assertRaises(WebShellAcceptanceError):
+                    self.probe.require_stale_inventory(self.inventory, state="degraded")
+                self.assertEqual(self.driver.execute_script.call_count, 1)
+
+
 class SpatialSignedReviewBindingTests(unittest.TestCase):
     def test_binds_only_signed_reduced_review_digests(self) -> None:
         observations = phase._reduced_review_observations(_review())
