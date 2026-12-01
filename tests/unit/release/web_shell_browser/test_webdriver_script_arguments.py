@@ -15,7 +15,7 @@ class WebDriverScriptArgumentTests(unittest.TestCase):
         self.scripts = 0
         self.reference = {protocol.ELEMENT_KEY: "private-element"}
         self.transport = patch.object(protocol, "_run_http_exchange", side_effect=self.exchange)
-        self.transport.start()
+        self.exchange_mock = self.transport.start()
         self.addCleanup(self.transport.stop)
         self.client = self.open_client()
 
@@ -92,3 +92,28 @@ class WebDriverScriptArgumentTests(unittest.TestCase):
             self.assertNotIn("private", str(error.exception))
         self.assertEqual(self.scripts, 0)
         self.assertEqual(self.client.execute_script("return arguments", arguments=()), [])
+
+    def test_script_source_keeps_javascript_lines_and_indentation_in_both_requests(self) -> None:
+        source = "// An ordinary line comment\r\n\treturn arguments[0];\n"
+        for execute, route in (
+            (self.client.execute_script, "sync"),
+            (self.client.execute_async_script, "async"),
+        ):
+            self.assertEqual(execute(source, arguments=("value",)), ["value"])
+            request = self.exchange_mock.call_args.kwargs
+            self.assertTrue(request["path"].endswith("/execute/" + route))
+            self.assertEqual(json.loads(request["body"]), {"script": source, "args": ["value"]})
+
+    def test_script_whitespace_does_not_admit_other_controls_or_change_key_input(self) -> None:
+        for execute in (self.client.execute_script, self.client.execute_async_script):
+            for source in ("", "return 1;\x00", "return 1;\x1b", "\ud800", "x" * (512 * 1024 + 1)):
+                with (
+                    self.subTest(source_length=len(source)),
+                    self.assertRaisesRegex(protocol.WebShellBrowserError, "^script is invalid$"),
+                ):
+                    execute(source)
+        element = self.client.find_css("textarea")
+        for value in ("one\ntwo", "one\rtwo", "one\ttwo"):
+            with self.assertRaisesRegex(protocol.WebShellBrowserError, "^key input is invalid$"):
+                self.client.send_keys(element, value)
+        self.assertEqual(self.scripts, 0)

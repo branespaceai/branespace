@@ -441,7 +441,7 @@ class WebDriverClient:
 
     def execute_script(self, script: str, *, arguments: Sequence[object] = ()) -> object:
         session_id = self._require_session()
-        _validate_bounded_text(script, label="script")
+        _validate_bounded_text(script, label="script", allowed_controls="\t\r\n")
         return self._decode_remote_value(
             self._request(
                 "script execution",
@@ -462,7 +462,7 @@ class WebDriverClient:
         timeout_seconds: float | None = None,
     ) -> object:
         session_id = self._require_session()
-        _validate_bounded_text(script, label="script")
+        _validate_bounded_text(script, label="script", allowed_controls="\t\r\n")
         return self._decode_remote_value(
             self._request(
                 "asynchronous script execution",
@@ -722,6 +722,7 @@ def _validate_bounded_text(
     *,
     label: str,
     allow_empty: bool = False,
+    allowed_controls: str = "",
 ) -> str:
     if not isinstance(value, str) or (not value and not allow_empty):
         raise WebShellBrowserError(f"{label} is invalid")
@@ -729,7 +730,9 @@ def _validate_bounded_text(
         encoded = value.encode("utf-8")
     except UnicodeEncodeError:
         raise WebShellBrowserError(f"{label} is invalid") from None
-    if len(encoded) > _MAX_TEXT_BYTES or any(ord(character) < 0x20 for character in value):
+    if len(encoded) > _MAX_TEXT_BYTES or any(
+        ord(character) < 0x20 and character not in allowed_controls for character in value
+    ):
         raise WebShellBrowserError(f"{label} is invalid")
     return value
 
