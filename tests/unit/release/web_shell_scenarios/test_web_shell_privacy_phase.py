@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import socket
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -7,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.web_shell.control import bind_installed_runtime_control
 from tools.compatibility.compatibility_primitives import canonical_json_bytes, sha256_bytes
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.first_stable_review import (
@@ -26,6 +29,7 @@ from tools.web_shell.runtime_harness.privacy_probe import (
     scan_payloads,
     scan_tree,
 )
+from tools.web_shell.runtime_harness.runtime_setup import installed_workspace_directory
 from tools.web_shell_acceptance_phases import compatibility_closeout, privacy_and_recovery
 
 _DIGEST = "sha256:" + ("1" * 64)
@@ -55,6 +59,23 @@ class WebShellPrivacyProbeTests(unittest.TestCase):
                 (b"Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345",),
                 (),
             )
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / "first").write_bytes(b"12345")
+            (root / "second").write_bytes(b"abc")
+            limits = {"_MAX_FILE_BYTES": 5, "_MAX_FILES": 2, "_MAX_TREE_BYTES": 8}
+            with patch.multiple(privacy_probe, **limits):
+                result = scan_tree("tree", root, ())
+                self.assertEqual((result["payload_count"], result["byte_count"]), (2, 8))
+                for name, value in limits.items():
+                    with (
+                        self.subTest(bound=name),
+                        patch.object(privacy_probe, name, value - 1),
+                        self.assertRaisesRegex(WebShellAcceptanceError, "safe boundary"),
+                    ):
+                        scan_tree("tree", root, ())
+                with self.assertRaisesRegex(WebShellAcceptanceError, "sensitive material"):
+                    scan_tree("tree", root, (b"abc",))
 
     def test_tree_scan_rejects_a_dangling_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -78,9 +99,26 @@ class WebShellPrivacyProbeTests(unittest.TestCase):
             force_parent_loss=Mock(return_value=clean),
             close=Mock(),
         )
+        root = Path(self.enterContext(installed_workspace_directory())).resolve()
+        home = root / "home"
+        home.mkdir(mode=0o700)
+        (home / "ordinary").write_bytes(b"one")
+        if os.name == "posix":
+            listener = bind_installed_runtime_control(home)
+            self.addCleanup(listener.close)
+            control = (listener.path, listener.path.lstat())
+            with self.assertRaisesRegex(WebShellAcceptanceError, "did not settle"):
+                privacy_probe._scan_tree("home", home, (), stopped_control=control)
+
+            def lose_parent():
+                listener.socket.close()
+                return clean
+
+            forced.force_parent_loss.side_effect = lose_parent
         products = iter((core, shell, forced))
         workspace = SimpleNamespace(
-            root=Path("/private/phase"),
+            root=root,
+            home=home,
             launch=lambda: next(products),
             require_quiescent=lambda: clean,
         )
@@ -89,7 +127,7 @@ class WebShellPrivacyProbeTests(unittest.TestCase):
             patch.object(privacy_probe, "_failed_startup", return_value=failed_scan),
             patch.object(privacy_probe, "_require_no_workspace_process"),
         ):
-            observed = privacy_probe.exercise_lifecycle(
+            observed, scanned = privacy_probe.exercise_lifecycle(
                 SimpleNamespace(),
                 workspace,
                 (),
@@ -111,6 +149,28 @@ class WebShellPrivacyProbeTests(unittest.TestCase):
             },
         )
         self.assertEqual(observed["orphan_child_count"], 0)
+        self.assertEqual((scanned["payload_count"], scanned["byte_count"]), (1, 3))
+        if os.name == "posix":
+            with self.assertRaisesRegex(WebShellAcceptanceError, "unsafe"):
+                scan_tree("logs", home, ())
+            with (
+                patch.object(privacy_probe, "_MAX_FILES", 1),
+                self.assertRaisesRegex(WebShellAcceptanceError, "safe boundary"),
+            ):
+                privacy_probe._scan_tree("home", home, (), stopped_control=control)
+            with self.assertRaisesRegex(WebShellAcceptanceError, "sensitive material"):
+                privacy_probe._scan_tree("home", home, (b"one",), stopped_control=control)
+            with socket.socket(socket.AF_UNIX) as unrelated:
+                unrelated.bind(str(home / "other.sock"))
+            with self.assertRaisesRegex(WebShellAcceptanceError, "unsafe"):
+                privacy_probe._scan_tree("home", home, (), stopped_control=control)
+            (home / "other.sock").unlink()
+            listener.path.rename(root / "previous")
+            with socket.socket(socket.AF_UNIX) as replaced:
+                replaced.bind(str(listener.path))
+                listener.path.chmod(0o600)
+            with self.assertRaisesRegex(WebShellAcceptanceError, "socket changed"):
+                privacy_probe._scan_tree("home", home, (), stopped_control=control)
 
     def test_failed_start_helpers_never_destructively_signal_after_reap(self) -> None:
         terminal = SimpleNamespace(pid=201, poll=Mock(return_value=1), wait=Mock())
@@ -202,7 +262,7 @@ class WebShellPrivacyProbeTests(unittest.TestCase):
             patch.object(
                 privacy_and_recovery,
                 "exercise_lifecycle",
-                return_value=lifecycle,
+                return_value=(lifecycle, surface),
             ),
             patch.object(privacy_and_recovery, "scan_tree", return_value=surface),
             patch.object(

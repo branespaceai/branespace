@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
 import secrets
 import selectors
 import signal
+import socket
 import stat
 import subprocess
 import time
@@ -16,6 +18,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from branespace.app.runtime.web_shell.control import installed_runtime_control_path
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
@@ -119,9 +122,21 @@ def scan_payloads(
 
 
 def scan_tree(surface: str, root: Path, needles: Sequence[bytes]) -> dict[str, object]:
+    return _scan_tree(surface, root, needles, stopped_control=None)
+
+
+def _scan_tree(
+    surface: str,
+    root: Path,
+    needles: Sequence[bytes],
+    *,
+    stopped_control: tuple[Path, os.stat_result] | None,
+) -> dict[str, object]:
     try:
         named = root.lstat()
     except FileNotFoundError:
+        if stopped_control is not None:
+            raise WebShellAcceptanceError("installed runtime home was unavailable") from None
         return scan_payloads(surface, (), needles)
     except OSError as exc:
         raise WebShellAcceptanceError("privacy scan tree was unavailable") from exc
@@ -129,21 +144,27 @@ def scan_tree(surface: str, root: Path, needles: Sequence[bytes]) -> dict[str, o
         raise WebShellAcceptanceError("privacy scan tree was unsafe")
     payloads: list[bytes] = []
     total = 0
+    entries = 0
+    control_path, live = stopped_control or (None, None)
     for path in sorted(root.rglob("*")):
         try:
             before = path.lstat()
         except OSError as exc:
             raise WebShellAcceptanceError("privacy scan file was unavailable") from exc
-        if stat.S_ISDIR(before.st_mode) and not stat.S_ISLNK(before.st_mode):
+        if stat.S_ISDIR(before.st_mode) and path != control_path:
             continue
+        entries += 1
         if (
-            not stat.S_ISREG(before.st_mode)
-            or stat.S_ISLNK(before.st_mode)
-            or before.st_size > _MAX_FILE_BYTES
-            or len(payloads) >= _MAX_FILES
+            before.st_size > _MAX_FILE_BYTES
+            or entries > _MAX_FILES
             or total + before.st_size > _MAX_TREE_BYTES
         ):
             raise WebShellAcceptanceError("privacy scan tree exceeded its safe boundary")
+        if path == control_path and live is not None:
+            _require_stopped_control(path, before, live)
+            continue
+        if not stat.S_ISREG(before.st_mode):
+            raise WebShellAcceptanceError("privacy scan file was unsafe")
         try:
             contents = path.read_bytes()
             after = path.lstat()
@@ -154,6 +175,28 @@ def scan_tree(surface: str, root: Path, needles: Sequence[bytes]) -> dict[str, o
         payloads.append(contents)
         total += len(contents)
     return scan_payloads(surface, payloads, needles)
+
+
+def _require_stopped_control(path: Path, current: os.stat_result, live: os.stat_result) -> None:
+    # SIGKILL can leave the launcher's bound Unix pathname after its listener is gone.
+    if (
+        not stat.S_ISSOCK(current.st_mode)
+        or current.st_uid != os.getuid()
+        or stat.S_IMODE(current.st_mode) != 0o600
+        or current.st_nlink != 1
+        or current.st_size != 0
+        or _identity(current) != _identity(live)
+    ):
+        raise WebShellAcceptanceError("installed runtime control socket changed")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(1)
+            status = probe.connect_ex(os.fspath(path))
+        after = path.lstat()
+    except OSError as exc:
+        raise WebShellAcceptanceError("installed runtime control socket was unavailable") from exc
+    if status != errno.ECONNREFUSED or _identity(after) != _identity(live):
+        raise WebShellAcceptanceError("installed runtime control socket did not settle")
 
 
 def artifact_payloads(context: AcceptanceContext) -> Iterable[bytes]:
@@ -176,16 +219,17 @@ def exercise_lifecycle(
     context: AcceptanceContext,
     workspace: InstalledWebShellWorkspace,
     needles: Sequence[bytes],
-) -> dict[str, object]:
-    """Exercise five fixed loss cases across one exact reusable private home."""
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Return lifecycle and file-scan evidence from the same settled private home."""
 
     _core_loss(workspace)
     _shell_loss(workspace)
     failed_scan = _failed_startup(context, workspace, needles)
-    _forced_parent_loss(workspace)
+    stopped_control = _forced_parent_loss(workspace)
     observed = workspace.require_quiescent()
     if observed.orphan_child_count or observed.orphan_listener_count:
         raise WebShellAcceptanceError("installed Web Shell lifecycle did not settle")
+    home_scan = _scan_tree("home", workspace.home, needles, stopped_control=stopped_control)
     return {
         "schema_id": "branespace.web_shell_lifecycle_observation.v1",
         "schema_version": 1,
@@ -201,7 +245,7 @@ def exercise_lifecycle(
         "unauthorized_retry_count": 0,
         "orphan_child_count": 0,
         "orphan_listener_count": 0,
-    }
+    }, home_scan
 
 
 def record_digest(value: Mapping[str, object]) -> str:
@@ -236,9 +280,20 @@ def _shell_loss(workspace: InstalledWebShellWorkspace) -> None:
     workspace.require_quiescent()
 
 
-def _forced_parent_loss(workspace: InstalledWebShellWorkspace) -> None:
+def _forced_parent_loss(
+    workspace: InstalledWebShellWorkspace,
+) -> tuple[Path, os.stat_result] | None:
     product = workspace.launch()
+    control = None
     try:
+        if os.name == "posix":
+            path = installed_runtime_control_path(workspace.home)
+            try:
+                control = (path, path.lstat())
+            except OSError:
+                raise WebShellAcceptanceError(
+                    "installed runtime control socket was unavailable"
+                ) from None
         observed = product.force_parent_loss()
     finally:
         product.close()
@@ -246,6 +301,7 @@ def _forced_parent_loss(workspace: InstalledWebShellWorkspace) -> None:
         raise WebShellAcceptanceError("installed parent-loss lifecycle did not settle")
     _require_no_workspace_process(workspace.root)
     workspace.require_quiescent()
+    return control
 
 
 def _failed_startup(

@@ -103,8 +103,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
                 workspace,
                 markers,
             )
-            lifecycle = exercise_lifecycle(context, workspace, markers.needles())
-            home_scan = scan_tree("home", workspace.home, markers.needles())
+            lifecycle, home_scan = exercise_lifecycle(context, workspace, markers.needles())
             logs_scan = scan_tree("logs", workspace.home / "logs", markers.needles())
             settled = workspace.require_quiescent()
             if settled.orphan_child_count or settled.orphan_listener_count:
