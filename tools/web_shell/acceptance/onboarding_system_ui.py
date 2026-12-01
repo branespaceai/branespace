@@ -380,7 +380,7 @@ class ProductUi:
             "return s?.method==='POST'&&s.path===arguments[0]&&s.count===1&&s.managedChange===true;"
         )
         self._wait(
-            lambda: self.driver.execute_script(script, arguments=(path,)) is True,
+            lambda: True if self.driver.execute_script(script, arguments=(path,)) is True else None,
             label="managed plugin lifecycle response",
         )
 

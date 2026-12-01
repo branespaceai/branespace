@@ -446,6 +446,21 @@ class ProductUiParsingTests(unittest.TestCase):
         ui = ProductUi(SimpleNamespace(driver=driver))
         with self.assertRaisesRegex(WebShellAcceptanceError, "count was invalid"):
             ui.request_count(method="PUT", path="/api/v1/plugin-settings/example")
+        managed_path = "/api/v1/plugins/ai.branespace.example/activate"
+        driver.execute_script.reset_mock()
+        driver.execute_script.side_effect = (False, None, True)
+        with patch.object(onboarding_system_ui.time, "sleep"):
+            ui.require_managed_plugin_change(managed_path)
+        self.assertEqual(driver.execute_script.call_count, 3)
+        driver.execute_script.side_effect = None
+        driver.execute_script.return_value = False
+        with (
+            patch.object(onboarding_system_ui.time, "monotonic", side_effect=(0, 1000)),
+            self.assertRaisesRegex(
+                WebShellAcceptanceError, "managed plugin lifecycle response timed out"
+            ),
+        ):
+            ui.require_managed_plugin_change(managed_path)
         for count in (0, 2):
             with (
                 self.subTest(count=count),
