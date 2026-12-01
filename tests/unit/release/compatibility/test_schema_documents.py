@@ -18,9 +18,10 @@ from tools.compatibility.operator_documents import (
     bundle_documents_for,
     require_schema_dependencies,
 )
+from tools.compatibility.provider_snapshot_provenance import PROVENANCE_RELATIVE_ROOT
 from tools.compatibility.schema_documents import load_release_schema
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.source_coordinates import SourcePin
+from tools.release_foundation.source_coordinates import PROJECT_BY_ROLE, SourcePin
 from tools.release_lock_creation.git_capture import ExactRepository
 from tools.release_lock_creation.orchestration import _capture_operator_documents
 from tools.release_support.bundle import BundleRepository, _verify_operator_document_sources
@@ -78,15 +79,32 @@ class ReleaseSchemaDocumentTests(unittest.TestCase):
             _git(source, "add", "--all")
             _git(source, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "operator docs")
             commit = _git(source, "rev-parse", "HEAD").stdout.strip()
-            documents = _capture_operator_documents(
-                ExactRepository("core", "branespace", source, commit)
-            )
-            lock = {"operator_documents": documents}
+            core = ExactRepository("core", "branespace", source, commit)
+            # Select the plugin revision independently of the official archive inventory under test.
+            provenance = REPOSITORY_ROOT / PROVENANCE_RELATIVE_ROOT / "provider.ollama.json"
+            origin = json.loads(provenance.read_bytes())["origin"]
+            pins = {
+                role: SourcePin(origin["repository_id"], origin["commit"], project).as_dict()
+                for role, project in PROJECT_BY_ROLE.items()
+                if role != "core"
+            }
+            pins["core"] = core.source_pin.as_dict()
+            documents = _capture_operator_documents(core, pins)
+            with self.assertRaisesRegex(CompatibilityLockError, "locked plugin source"):
+                _capture_operator_documents(
+                    core, {**pins, "memory": {**pins["memory"], "commit": commit}}
+                )
+            lock = {"source_pins": pins, "operator_documents": documents}
             repositories = {"core": BundleRepository("core", source, commit)}
             _verify_operator_document_sources(bundle, lock=lock, repositories=repositories)
             for role in REFERENCED_SCHEMA_ROLES:
                 retained = documents.pop(role)
-                with self.subTest(role=role), self.assertRaises(ReleaseValidationError):
+                with (
+                    self.subTest(role=role),
+                    self.assertRaisesRegex(
+                        ReleaseValidationError, "schema dependency is not pinned"
+                    ),
+                ):
                     _verify_operator_document_sources(bundle, lock=lock, repositories=repositories)
                 documents[role] = retained
 
