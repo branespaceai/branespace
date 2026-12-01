@@ -18,7 +18,8 @@ $prior=@(Get-ChildItem -LiteralPath $env:ProgramFiles -Force | Where-Object {
 if ($prior.Count) {throw 'The fixed application path already contains state; nothing will be changed.'}
 $existing=& $choco list --exact branespace --limit-output
 if ($LASTEXITCODE -ne 0 -or $existing) {throw 'A Branespace package already exists or its inventory is unavailable.'}
-$work=Join-Path $env:RUNNER_TEMP ('brane-chocolatey-'+[guid]::NewGuid().ToString('N'))
+# The package fixtures use the same NTFS directory checks as the installed updater.
+$work=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('brane-chocolatey-'+[guid]::NewGuid().ToString('N'))
 $feed=Join-Path $work 'feed'
 $null=New-Item -ItemType Directory -Path $work,$feed
 $utf8=[Text.UTF8Encoding]::new($false)

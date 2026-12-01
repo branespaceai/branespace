@@ -4,7 +4,8 @@ param([string]$Directory,[hashtable]$Selection,
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST -cne '1' -or $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows') {throw 'Disposable Windows CI only.'}
-$work=Join-Path $env:RUNNER_TEMP ('brane-updater-'+[guid]::NewGuid().ToString('N'))
+# The updater prepares private NTFS directories. The runner's temp drive may use ReFS.
+$work=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('brane-updater-'+[guid]::NewGuid().ToString('N'))
 $parent=Join-Path $env:ProgramFiles ('BranespaceUpdaterRnD-'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $work,$parent
 $acl=[Security.AccessControl.DirectorySecurity]::new()
