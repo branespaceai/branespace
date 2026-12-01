@@ -6,7 +6,7 @@ src="$RUNNER_TEMP/resolve-public-source"
 mkdir -m 755 "$src"; mkdir -m 700 "$work"
 grep -m1 '^vendor_id' /proc/cpuinfo
 grep -m1 '^model name' /proc/cpuinfo
-grep -q '^vendor_id[[:space:]]*: GenuineIntel$' /proc/cpuinfo
+grep -Eq '^vendor_id[[:space:]]*: (GenuineIntel|AuthenticAMD)$' /proc/cpuinfo
 [[ $(uname -m) == x86_64 ]]
 baseline=b750232f96215b4871e9038984eb3c1fc6c321b75adf2041d7ca84e929df4668
 curl --proto '=https' -fSs --retry 2 -o "$work/previous.deb" "https://branespace.ai/downloads/linux/production/apt/ubuntu/26.04/x86_64/pool/$baseline.deb"
