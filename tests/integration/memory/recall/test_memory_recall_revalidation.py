@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import gc
-import tempfile
 import unittest
 import warnings
-from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -29,10 +27,10 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.support.memory.operations.recall_invocation import (
-    _build_fixture,
     _memory_events,
     _outcome_payload,
     _provider_call_count,
+    recall_fixture,
 )
 
 _PROMPT_SENTINEL = "private recall revalidation prompt 197c9"
@@ -44,8 +42,7 @@ class _OuterFlowInterrupt(BaseException):
 
 class MemoryRecallRevalidationTests(unittest.TestCase):
     def test_initial_outer_authority_denial_prevents_intent_and_provider_attempt(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             revalidate = Mock(return_value="authority_denied")
 
             result = _invoke(fixture, revalidate_outer_flow=revalidate)
@@ -62,9 +59,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
             ("exception", Mock(side_effect=RuntimeError("private outer detail"))),
         )
         for label, revalidate in cases:
-            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _build_fixture(Path(tmpdir))
-
+            with self.subTest(case=label), recall_fixture() as fixture:
                 result = _invoke(fixture, revalidate_outer_flow=revalidate)
 
                 self.assertEqual(result.invocation_state, "unavailable")
@@ -74,8 +69,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
                 self.assertEqual(_memory_events(fixture), ())
 
     def test_async_outer_revalidation_is_closed_without_warning_or_attempt(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
 
             async def revalidate() -> None:
                 return None
@@ -97,8 +91,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
     def test_final_outer_authority_denial_records_reveal_denied_without_response(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             revalidate = Mock(side_effect=(None, None, "authority_denied"))
 
             result = _invoke(fixture, revalidate_outer_flow=revalidate)
@@ -113,8 +106,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
             )
 
     def test_exact_memory_grant_revoked_at_final_reveal_denies_response(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             revalidation_count = 0
 
             def revalidate() -> None:
@@ -142,8 +134,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
             )
 
     def test_final_outer_unavailability_records_revalidation_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             revalidate = Mock(side_effect=(None, None, "unavailable"))
 
             result = _invoke(fixture, revalidate_outer_flow=revalidate)
@@ -158,8 +149,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
             )
 
     def test_runtime_stopped_during_final_revalidation_withholds_response(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             revalidation_count = 0
 
             def revalidate() -> None:
@@ -180,8 +170,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
             )
 
     def test_uncertain_intent_fact_prevents_provider_and_is_not_retried(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             with patch.object(
                 recall_execution,
                 "_record_memory_operation_intent",
@@ -196,8 +185,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
             self.assertEqual(_memory_events(fixture), ())
 
     def test_uncertain_success_fact_suppresses_provider_response_without_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             with patch.object(
                 recall_outcomes,
                 "_record_memory_operation_outcome",
@@ -215,8 +203,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
             )
 
     def test_outer_base_exception_after_intent_interrupts_and_is_reraised(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             interrupt = _OuterFlowInterrupt("private outer interruption")
             revalidate = Mock(side_effect=(None, interrupt))
             with (
@@ -239,8 +226,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
             )
 
     def test_database_freeze_base_exception_after_gate_denial_is_reraised(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             interrupt = _OuterFlowInterrupt("private database interruption")
             revalidate = Mock(side_effect=(None, "authority_denied"))
             with (

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
+import tempfile
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
@@ -43,6 +47,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CONTRACT_ID,
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
@@ -73,15 +78,16 @@ class _Fixture:
     retained_context_key: str
 
 
-def _build_fixture(root: Path) -> _Fixture:
-    app_home = initialized_home(root)
+def _build_fixture(
+    root: Path, app_home: Path, storage_provider: ConversationStorageProvider
+) -> _Fixture:
     source_root = root / "plugins"
     mode_path = root / "provider-mode.txt"
     call_log_path = root / "provider-calls.log"
     retained_context_key = f"_branespace_recall_context_{uuid4().hex}"
     mode_path.write_text("empty_success\n", encoding="utf-8")
 
-    _write_contract_steward(source_root)
+    write_memory_contract_steward(source_root)
     _write_caller(source_root)
     _write_provider(
         source_root,
@@ -97,6 +103,7 @@ def _build_fixture(root: Path) -> _Fixture:
 
     runtime = load_plugin_runtime_providers(
         home=app_home,
+        storage_provider=storage_provider,
         plugin_source_roots=(source_root,),
     )
     if MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID in {
@@ -131,7 +138,7 @@ def _build_fixture(root: Path) -> _Fixture:
         selection=selection,
     )
     grant_memory_recall_authority(
-        storage_provider=runtime._publication_metadata.storage_provider,
+        storage_provider=storage_provider,
         home=app_home,
         caller_plugin_id=CALLER_PLUGIN_ID,
         selection=selection,
@@ -149,7 +156,21 @@ def _build_fixture(root: Path) -> _Fixture:
     )
 
 
-def _write_contract_steward(source_root: Path) -> None:
+@contextmanager
+def recall_fixture(build=_build_fixture):
+    """Keep the selected store open through provider teardown and terminal event recording."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        home = initialized_home(root)
+        with closing(select_core_storage(home)) as selected:
+            fixture = build(root, home, selected.conversation_storage())
+            try:
+                yield fixture
+            finally:
+                asyncio.run(fixture.mounted_runtime.stop())
+
+
+def write_memory_contract_steward(source_root: Path) -> None:
     plugin_dir = source_root / "core.memory"
     plugin_dir.mkdir(parents=True)
     shutil.copy2(CORE_MEMORY_MANIFEST, plugin_dir / "plugin.json")
@@ -165,7 +186,7 @@ def _write_caller(source_root: Path) -> None:
     reference = _contract_reference()
     _write_json(
         plugin_dir / "plugin.json",
-        _base_manifest(
+        memory_fixture_manifest(
             plugin_id=CALLER_PLUGIN_ID,
             plugin_type="feature",
             entrypoints={},
@@ -192,15 +213,9 @@ def _write_provider(
 ) -> None:
     plugin_dir = source_root / "memory_recall_provider"
     plugin_dir.mkdir(parents=True)
-    migration_path = plugin_dir / "migrations" / "001_memory.sql"
-    migration_path.parent.mkdir(parents=True)
-    migration_path.write_text(
-        "CREATE TABLE recall_fixture (fixture_key TEXT PRIMARY KEY NOT NULL);\n",
-        encoding="utf-8",
-    )
     _write_json(
         plugin_dir / "plugin.json",
-        _base_manifest(
+        memory_fixture_manifest(
             plugin_id=PROVIDER_PLUGIN_ID,
             plugin_type="provider",
             entrypoints={"python": "runtime:register"},
@@ -215,7 +230,6 @@ def _write_provider(
                 "requires": [],
             },
             runtime_artifacts=["runtime.py"],
-            migrations=["migrations/001_memory.sql"],
         ),
     )
     (plugin_dir / "runtime.py").write_text(
@@ -360,14 +374,13 @@ def register(context):
 """
 
 
-def _base_manifest(
+def memory_fixture_manifest(
     *,
     plugin_id: str,
     plugin_type: str,
     entrypoints: dict[str, str],
     capabilities: dict[str, object],
     runtime_artifacts: list[str] | None = None,
-    migrations: list[str] | None = None,
 ) -> dict[str, object]:
     manifest: dict[str, object] = {
         "id": plugin_id,
@@ -381,7 +394,7 @@ def _base_manifest(
         "event_types": [],
         "projections": [],
         "streams": [],
-        "migrations": [] if migrations is None else migrations,
+        "migrations": [],
         "settings_schema": {},
     }
     if runtime_artifacts is not None:

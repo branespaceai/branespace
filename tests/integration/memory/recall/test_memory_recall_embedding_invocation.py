@@ -3,12 +3,11 @@ from __future__ import annotations
 import asyncio
 import builtins
 import json
-import shutil
 import struct
-import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
@@ -17,7 +16,6 @@ from uuid import uuid4
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
 import branespace.app.services.memory.operation_invocations.recall_context as recall_invocations_recall_context_1
 import branespace.app.services.memory.operation_invocations.recall_execution as recall_invocations_recall_execution_2
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
@@ -107,6 +105,11 @@ from branespace.kernel.ports.memory.corpus import (
     MemoryObservationIdentity,
     MemoryRetainedItem,
 )
+from tests.support.memory.operations.recall_invocation import (
+    memory_fixture_manifest,
+    recall_fixture,
+    write_memory_contract_steward,
+)
 from tests.support.models.embedding_provider import (
     FIXTURE_MODEL_ID,
     _embedding_runtime_source,
@@ -124,10 +127,6 @@ from tests.support.models.embedding_provider import (
     _write_provider_plugin as _write_embedding_provider_plugin,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
-
-CORE_MEMORY_MANIFEST = PROJECT_ROOT / "plugins" / "core.memory" / "plugin.json"
 
 CALLER_PLUGIN_ID = "ai.branespace.fixture.memory_recall_embedding_caller"
 MEMORY_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.memory_recall_embedding_provider"
@@ -523,19 +522,8 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
             )
 
 
-@contextmanager
 def _fixture(*, retain_item: bool = False):
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        home = initialized_home(root)
-        with closing(select_core_storage(home)) as selected:
-            fixture = _build_fixture(
-                root, home, selected.conversation_storage(), retain_item=retain_item
-            )
-            try:
-                yield fixture
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+    return recall_fixture(partial(_build_fixture, retain_item=retain_item))
 
 
 def _build_fixture(
@@ -548,7 +536,7 @@ def _build_fixture(
     retained_callbacks_key = f"_branespace_memory_callbacks_{uuid4().hex}"
     mode_path.write_text("success\n", encoding="utf-8")
 
-    _write_memory_contract_steward(source_root)
+    write_memory_contract_steward(source_root)
     _copy_models_contract_steward(source_root)
     _write_caller(source_root)
     _write_memory_provider(
@@ -720,22 +708,12 @@ def _revoke_embedding_authority(fixture: _Fixture) -> None:
     )
 
 
-def _write_memory_contract_steward(source_root: Path) -> None:
-    plugin_dir = source_root / "core.memory"
-    plugin_dir.mkdir(parents=True)
-    shutil.copy2(CORE_MEMORY_MANIFEST, plugin_dir / "plugin.json")
-    manifest_path = plugin_dir / "plugin.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest["entrypoints"] != {} or manifest.get("runtime_artifacts", []) != []:
-        raise AssertionError("contract steward fixture must remain source-only")
-
-
 def _write_caller(source_root: Path) -> None:
     plugin_dir = source_root / "memory_recall_embedding_caller"
     plugin_dir.mkdir(parents=True)
     _write_json(
         plugin_dir / "plugin.json",
-        _base_manifest(
+        memory_fixture_manifest(
             plugin_id=CALLER_PLUGIN_ID,
             plugin_type="feature",
             entrypoints={},
@@ -764,7 +742,7 @@ def _write_memory_provider(
     plugin_dir.mkdir(parents=True)
     _write_json(
         plugin_dir / "plugin.json",
-        _base_manifest(
+        memory_fixture_manifest(
             plugin_id=MEMORY_PROVIDER_PLUGIN_ID,
             plugin_type="provider",
             entrypoints={"python": "runtime:register"},
@@ -926,34 +904,6 @@ def register(context):
         contract_digest={MEMORY_RECALL_CONTRACT_DIGEST!r},
     )
 """
-
-
-def _base_manifest(
-    *,
-    plugin_id: str,
-    plugin_type: str,
-    entrypoints: dict[str, str],
-    capabilities: dict[str, object],
-    runtime_artifacts: list[str] | None = None,
-) -> dict[str, object]:
-    manifest: dict[str, object] = {
-        "id": plugin_id,
-        "name": plugin_id,
-        "version": "0.1.0",
-        "type": plugin_type,
-        "entrypoints": entrypoints,
-        "capabilities": capabilities,
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-    if runtime_artifacts is not None:
-        manifest["runtime_artifacts"] = runtime_artifacts
-    return manifest
 
 
 def _memory_contract_reference() -> dict[str, str]:

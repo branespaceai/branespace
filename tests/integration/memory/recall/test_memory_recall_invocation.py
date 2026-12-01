@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import builtins
 import gc
-import tempfile
 import unittest
 import warnings
-from pathlib import Path
 
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _CertifiedUnpinnedMemoryRecallParticipant,
@@ -45,12 +43,12 @@ from tests.support.memory.operations.recall_invocation import (
     _PROVIDER_ERROR_SENTINEL,
     _PROVIDER_INTERRUPT_SENTINEL,
     _RECALLED_SENTINEL,
-    _build_fixture,
     _Fixture,
     _memory_events,
     _outcome_payload,
     _provider_call_count,
     _provider_calls,
+    recall_fixture,
 )
 
 _OPERATION_ID = "9f4602f6-eab2-4886-b416-84cd6aa4aed2"
@@ -62,9 +60,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
     def test_empty_model_free_recall_succeeds_without_a_database_or_embedding_call(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="empty_success")
 
             self.assertEqual(result.invocation_state, "succeeded")
@@ -82,9 +78,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
     def test_synchronous_provider_exception_is_sanitized_and_recorded_as_failed(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="ordinary_exception")
 
             self.assertEqual(result.invocation_state, "provider_failed")
@@ -100,9 +94,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
             self.assertEqual(_provider_call_count(fixture), 1)
 
     def test_malformed_provider_response_is_never_released(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="malformed_response")
 
             self.assertEqual(result.invocation_state, "response_invalid")
@@ -117,9 +109,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
             self.assertEqual(_provider_call_count(fixture), 1)
 
     def test_non_empty_recall_requires_one_proven_private_database_read(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="nonempty_without_database")
 
             self.assertEqual(result.invocation_state, "response_invalid")
@@ -135,9 +125,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
             )
 
     def test_provider_base_exception_is_reraised_with_an_intent_only_prefix(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             with self.assertRaises(BaseException) as raised:
                 _invoke(fixture, mode="base_exception")
 
@@ -151,8 +139,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
             self.assertEqual(_provider_call_count(fixture), 1)
 
     def test_provider_context_retained_past_return_is_revoked(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             try:
                 result = _invoke(fixture, mode="retain_context")
                 retained = getattr(builtins, fixture.retained_context_key)
@@ -174,9 +161,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
                     delattr(builtins, fixture.retained_context_key)
 
     def test_memory_facts_are_ordered_closed_and_never_persist_recall_content(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="empty_success")
 
             events = _memory_events(fixture)
@@ -218,9 +203,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
     def test_embed_query_argument_without_a_dependency_is_a_sticky_provider_failure(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="embed_query_argument")
 
             _assert_provider_failed(self, fixture, result)
@@ -234,9 +217,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
             self.assertEqual(_embedding_events(fixture), ())
 
     def test_embed_query_without_a_dependency_is_a_sticky_provider_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="embed_query_without_dependency")
 
             _assert_provider_failed(self, fixture, result)
@@ -252,9 +233,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
     def test_caught_nested_database_transaction_remains_a_sticky_provider_failure(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="nested_database_transaction")
 
             _assert_provider_failed(self, fixture, result)
@@ -269,9 +248,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
             self.assertEqual(_embedding_events(fixture), ())
 
     def test_awaitable_result_is_closed_only_after_context_revocation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             result = _invoke(fixture, mode="awaitable_result")
 
             _assert_provider_failed(self, fixture, result)
@@ -285,8 +262,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
             self.assertEqual(_embedding_events(fixture), ())
 
     def test_awaitable_close_base_exception_is_reraised_with_intent_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with recall_fixture() as fixture:
             close_error_key = fixture.retained_context_key + "_close_error"
             try:
                 with self.assertRaises(BaseException) as raised:
@@ -340,9 +316,7 @@ class MemoryRecallInvocationTests(unittest.TestCase):
     def test_caught_async_database_callback_is_closed_and_sticky_provider_failed(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with recall_fixture() as fixture:
             with warnings.catch_warnings(record=True) as caught_warnings:
                 warnings.simplefilter("always", RuntimeWarning)
                 result = _invoke(fixture, mode="async_database_callback")
