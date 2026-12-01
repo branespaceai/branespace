@@ -126,6 +126,8 @@ describe("RegistryManager trusted interaction boundary", () => {
 
     await waitFor(() => listPluginRegistries.mock.calls.length === 1);
     expect(document.body.textContent).toContain("https://registry.branespace.ai");
+    const help = button(document.body, "About plugin sources").closest("[data-ui-tooltip]");
+    expect(help?.getAttribute("data-ui-tooltip")).toContain("install signed plugins");
     expect(probePluginRegistry).not.toHaveBeenCalled();
     expect(listPluginRegistryCatalog).not.toHaveBeenCalled();
 
@@ -143,11 +145,8 @@ describe("RegistryManager trusted interaction boundary", () => {
     expect(proof?.textContent).toContain("Presented key fingerprints");
     expect(proof?.textContent).not.toContain("Trusted key fingerprints");
     expect(proof?.textContent).toContain(FINGERPRINT);
-    expect(proof?.textContent).toContain("no out-of-band release pin");
-    expect(proof?.textContent).toContain("exact presented identity");
-    expect(proof?.textContent).toContain(
-      "not publisher, release, or package authentication",
-    );
+    expect(proof?.textContent).toContain("exact registry identity for browsing");
+    expect(proof?.textContent).toContain("confirm the package signing root separately");
     expect(document.body.textContent).toContain("Browsing only");
 
     button(document.body, "Confirm and add registry").click();
@@ -595,7 +594,8 @@ describe("RegistryManager trusted interaction boundary", () => {
 
     button(document.body, "Check registry").click();
     await waitFor(() => probePluginRegistry.mock.calls.length === 1);
-    expect(document.body.textContent).toContain("exact presented identity");
+    expect(document.body.textContent).toContain("exact registry identity for browsing");
+    expect(document.body.textContent).toContain("confirm the package signing root separately");
     button(document.body, "Confirm and add").click();
 
     await waitFor(() => addPluginRegistry.mock.calls.length === 1);

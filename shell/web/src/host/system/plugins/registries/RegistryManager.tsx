@@ -18,6 +18,9 @@ import {
 
 import { OnboardingRegistryTable } from "./OnboardingRegistryTable";
 
+const officialRegistryConfirmation =
+  "Confirming saves this exact registry identity for browsing. To install signed plugins, confirm the package signing root separately.";
+
 function RegistryRowAction(props: {
   readonly label: string;
   readonly registryName: string;
@@ -324,7 +327,7 @@ export function RegistryManager(props: RegistryManagerProps) {
                   </dl>
                   <UiAlert severity="warning">
                     {candidate().kind === "official"
-                      ? "Core has no out-of-band release pin for this registry. Confirmation trusts this exact presented identity for metadata browsing only."
+                      ? officialRegistryConfirmation
                       : "Confirmation pins this custom registry's exact presented identity for metadata browsing only. This is trust on first use."}
                   </UiAlert>
                 </div>
@@ -601,7 +604,7 @@ export function RegistryManager(props: RegistryManagerProps) {
             Continue with local plugin sources only
           </Button>
         </Show>
-        <UiTooltip material="glass" label="Next checks the registry you selected. You can review its endpoint and identity before confirming it for catalog browsing. Plugin downloads are not available yet; setup uses plugin files already supplied to this Branespace installation. The local-only option skips registry contact for this session.">
+        <UiTooltip material="glass" label="Next checks the selected registry so you can review its address and identity. Setup uses local plugin files. After setup, open the registry catalog to install signed plugins. Choose local sources only to skip the registry check.">
           {(tooltipId) => <Button variant="quiet" class="br-icon-button"
             aria-label="About plugin sources" aria-describedby={tooltipId}><InfoIcon /></Button>}
         </UiTooltip>
@@ -657,10 +660,7 @@ export function RegistryManager(props: RegistryManagerProps) {
               }
             >
               <UiAlert severity="warning">
-                Core has no out-of-band release pin for this official registry.
-                Confirmation trusts the exact presented identity for metadata
-                browsing only; it is not publisher, release, or package
-                authentication.
+                {officialRegistryConfirmation}
               </UiAlert>
             </Show>
             <Show when={props.onContinueActionChange === undefined}>
