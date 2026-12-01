@@ -233,6 +233,92 @@ class AgenticUiTests(unittest.TestCase):
         self.assertEqual(len(driver.scripts), 2)
         self.assertTrue(driver.scripts[0].startswith("return "))
 
+    def test_stale_turn_is_requeried_without_repeating_send(self) -> None:
+        driver = _Driver()
+        ui = _ui(driver)
+        send, old, current = map(_Element, ("send", "removed state", "current state"))
+        driver.elements[f"{ACTIVE} button.agentic-run-action[aria-label='Send message']"] = (send,)
+        driver.properties[(send, "disabled")] = False
+        previous = ui.submit()
+        driver.elements[STATE] = (old,)
+        driver.attributes[(current, "data-state")] = "completed"
+        attribute = driver.element_attribute
+
+        def read(element, name):
+            if element == old:
+                driver.elements[STATE] = (current,)
+                raise WebDriverProtocolError(
+                    operation="attribute", error_code="stale element reference"
+                )
+            return attribute(element, name)
+
+        with (
+            patch.object(driver, "element_attribute", side_effect=read) as queried,
+            patch.object(
+                driver, "element_text", side_effect=AssertionError("unnecessary text read")
+            ),
+            patch("time.sleep"),
+        ):
+            self.assertEqual(
+                ui.wait_latest_state({"completed"}, previous_turn_count=previous), "completed"
+            )
+        self.assertEqual(
+            [call.args for call in queried.call_args_list],
+            [(old, "data-state"), (current, "data-state")],
+        )
+        self.assertEqual(driver.clicks, [send])
+
+    def test_turn_wait_times_out_on_stale_wrong_states_and_wrong_counts(self) -> None:
+        for case in ("stale", "running", "missing", "extra"):
+            with self.subTest(case=case):
+                driver = _Driver()
+                ui = _ui(driver)
+                count = {"missing": 0, "extra": 2}.get(case, 1)
+                elements = tuple(_Element(str(index)) for index in range(count))
+                driver.elements[STATE] = elements
+                state = "running" if case == "running" else "completed"
+                driver.attributes = {(element, "data-state"): state for element in elements}
+                error = WebDriverProtocolError(
+                    operation="attribute", error_code="stale element reference"
+                )
+                with (
+                    patch.object(
+                        driver,
+                        "element_attribute",
+                        wraps=driver.element_attribute,
+                        side_effect=error if case == "stale" else None,
+                    ),
+                    patch("time.monotonic", side_effect=[0.0, 0.05, 0.1]),
+                    patch("time.sleep") as sleep,
+                    self.assertRaisesRegex(WebShellAcceptanceError, "exact turn state timed out"),
+                ):
+                    ui.wait_latest_state({"completed"}, previous_turn_count=0, timeout_seconds=0.1)
+                sleep.assert_called_once()
+                self.assertEqual(driver.clicks, [])
+
+    def test_turn_wait_rejects_an_invalid_state_or_other_protocol_error_immediately(self) -> None:
+        driver = _Driver()
+        ui = _ui(driver)
+        state = _Element("state")
+        driver.elements[STATE] = (state,)
+        driver.attributes[(state, "data-state")] = "unrecognized"
+        with (
+            patch("time.sleep") as sleep,
+            self.assertRaisesRegex(WebShellAcceptanceError, "state projection was invalid"),
+        ):
+            ui.wait_latest_state({"completed"}, previous_turn_count=0)
+        sleep.assert_not_called()
+        error = WebDriverProtocolError(operation="attribute", error_code="invalid session id")
+        with (
+            patch.object(driver, "element_attribute", side_effect=error),
+            patch("time.sleep") as sleep,
+            self.assertRaises(WebDriverProtocolError) as raised,
+        ):
+            ui.wait_latest_state({"completed"}, previous_turn_count=0)
+        self.assertIs(raised.exception, error)
+        sleep.assert_not_called()
+        self.assertEqual(driver.clicks, [])
+
     def test_stop_requires_one_visible_enabled_control_for_the_active_workspace(self) -> None:
         driver = _Driver()
         ui = _ui(driver)

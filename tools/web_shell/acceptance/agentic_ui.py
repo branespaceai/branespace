@@ -167,13 +167,17 @@ class AgenticUi:
             raise WebShellAcceptanceError("Agentic active tab title was invalid")
         return title
 
-    def transcript(self) -> Transcript:
+    def _turn_states(self) -> tuple[str, ...]:
         states = tuple(
             self.driver.element_attribute(element, "data-state") or ""
             for element in self.driver.find_css_all(_STATE)
         )
         if any(state not in _CANONICAL_STATES for state in states):
             raise WebShellAcceptanceError("Agentic turn state projection was invalid")
+        return states
+
+    def transcript(self) -> Transcript:
+        states = self._turn_states()
         return Transcript(
             user=tuple(
                 self.driver.element_text(element)
@@ -237,10 +241,17 @@ class AgenticUi:
 
         def observed() -> bool:
             nonlocal found
-            transcript = self.transcript()
-            if len(transcript.states) != previous_turn_count + 1:
+            try:
+                states = self._turn_states()
+            except WebDriverProtocolError as exc:
+                if exc.error_code != "stale element reference":
+                    raise
+                # A render detached a turn between the CSS and attribute reads.
+                # Discard this sample; the next poll selects fresh elements.
                 return False
-            found = transcript.states[-1]
+            if len(states) != previous_turn_count + 1:
+                return False
+            found = states[-1]
             return found in allowed
 
         self._wait(
