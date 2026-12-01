@@ -1,0 +1,43 @@
+{
+  "core": "7090bd59cf6956125ba3679070330ab82a862c18",
+  "distribution": {
+    "architecture": "x86_64",
+    "channel": "production",
+    "compatibility_sha256": "sha256:aaf5d3914b0efb7e73ffba438d3474e4f050e88748c964e49016f48b05dfbd2f",
+    "installation_owner": "chocolatey",
+    "origin": "https://branespace.ai",
+    "platform": "windows",
+    "revision": 1,
+    "schema": "branespace.application_distribution.v1",
+    "signer_sha256": [
+      "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af"
+    ],
+    "track": "stable",
+    "version": "0.1.0"
+  },
+  "manifest_sha256": "4ed6e6ac78e470b457dea3650c03cd0f6490a495c183f060c431b42ba2648369",
+  "native_client": {
+    "architecture": "x86_64",
+    "browser": "edge",
+    "kind": "client",
+    "operating_system": "windows",
+    "packaging_host_selection_sha256": "714ba1a19575507bc32f3a12c82b449ce016602263651c3ec5a17ff9113a3e5b",
+    "python": "3.14.8",
+    "version": "10.0.22631"
+  },
+  "payload": {
+    "architecture": "x86_64",
+    "archive_bytes": 98315924,
+    "archive_sha256": "33d8b7f30ae232316c824e934aa8dfe6df2fd49a46cdeb5f28c5182714bbc386",
+    "compatibility_sha256": "aaf5d3914b0efb7e73ffba438d3474e4f050e88748c964e49016f48b05dfbd2f",
+    "installer_bytes": 298256,
+    "installer_sha256": "5a5ee6da71cba937f73819a2ce416699a4a6caa1d70d648c8c44a9dbac9c0237",
+    "schema": "branespace.windows_download.v1",
+    "version": "0.1.0"
+  },
+  "schema": "branespace.private_owner_catalog_selection.v1",
+  "signature_limit": 1,
+  "signed_shared_run": 46463544981,
+  "signer_sha256": "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af",
+  "tag": "internal-windows-sign-chocolatey-catalog-4ed6e6ac78e470b4"
+}

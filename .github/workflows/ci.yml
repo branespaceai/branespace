@@ -1,0 +1,98 @@
+name: Private Windows production catalog
+run-name: Exact Windows catalog / ${{ inputs.focused_check }}
+on:
+  workflow_dispatch:
+    inputs:
+      focused_check:
+        description: Check the private Environment or sign the selected Windows catalog
+        type: choice
+        default: policy-check
+        required: true
+        options:
+          - policy-check
+          - sign-owner-catalog
+permissions: {}
+concurrency:
+  group: internal-windows-sign-chocolatey-catalog-4ed6e6ac78e470b4
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository_id == '1416971183' &&
+      github.repository == 'branespaceai/branespace' && github.event.repository.private == true &&
+      github.ref_type == 'tag' && github.ref == 'refs/tags/internal-windows-sign-chocolatey-catalog-4ed6e6ac78e470b4' &&
+      github.run_attempt == 1 && github.actor_id == '288442531' && github.triggering_actor == 'ivansivak86' &&
+      (inputs.focused_check == 'policy-check' || inputs.focused_check == 'sign-owner-catalog')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the frozen tag and exact production manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -B release_guard.py policy
+          echo '4ed6e6ac78e470b457dea3650c03cd0f6490a495c183f060c431b42ba2648369  payload.json' | sha256sum -c -
+      - name: Admit only the one designated catalog signature
+        if: inputs.focused_check == 'sign-owner-catalog'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B release_guard.py wait
+  policy:
+    needs: verify
+    if: inputs.focused_check == 'policy-check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: windows-signing
+    steps:
+      - run: echo 'The exact private catalog tag entered the signing Environment.'
+  sign:
+    needs: verify
+    if: inputs.focused_check == 'sign-owner-catalog'
+    runs-on: windows-2025
+    timeout-minutes: 7
+    environment: windows-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Recheck the selected manifest and single bound run
+        id: arm
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -I -B release_guard.py confirm
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          . ./tools/web_shell/windows/signing/payload_catalog.ps1
+          $null=CapturePayloadManifest (Join-Path $env:GITHUB_WORKSPACE 'payload.json') '4ed6e6ac78e470b457dea3650c03cd0f6490a495c183f060c431b42ba2648369'
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value ('run_id='+$env:GITHUB_RUN_ID)
+      - name: Sign and timestamp the exact application catalog once
+        shell: pwsh
+        env:
+          BRANESPACE_APPROVED_RUN: ${{ steps.arm.outputs.run_id }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+        run: |
+          & ./tools/web_shell/windows/signing/probe.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'branespace-owner-catalog') -PayloadManifest (Join-Path $env:GITHUB_WORKSPACE 'payload.json') -PayloadManifestSha256 '4ed6e6ac78e470b457dea3650c03cd0f6490a495c183f060c431b42ba2648369'
+      - name: Retain the signed catalog, original manifest and bounded status privately
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-owner-catalog-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 21
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/branespace-owner-catalog/payload/
+            ${{ runner.temp }}/branespace-owner-catalog/result.json
