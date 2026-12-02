@@ -86,6 +86,7 @@
 "tests.unit.app.development.test_stop_dev_services" = "unit"
 "tests.unit.app.development.test_storage_runtime_admission" = "unit"
 "tests.unit.app.inspection.test_application_updates" = "unit"
+"tests.unit.app.inspection.test_legacy_workspace" = "unit"
 "tests.unit.app.runtime.test_agent_run_worker_context" = "unit"
 "tests.unit.app.runtime.test_declared_contract_catalog" = "unit"
 "tests.unit.app.runtime.test_plugin_registry_http" = "unit"
