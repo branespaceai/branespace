@@ -1,5 +1,5 @@
 # Windows Server, public release inputs, empty disposable host.
-param([ValidateSet('Upgrade','MissingInventory','FreshInstall')][string]$Scenario='Upgrade')
+param([ValidateSet('Upgrade','MissingInventory','FreshInstall','BoundedInstall')][string]$Scenario='Upgrade')
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:ProgramFiles 'Branespace'
 $inventory = Join-Path $env:ProgramFiles '.Branespace.branespace-consumers'
@@ -24,6 +24,25 @@ function Receive-Release([string]$name, [string]$url, [string]$digest) {
     return $file
 }
 $h1 = Receive-Release 'H1' 'https://branespace.ai/install.ps1' '72db1bef53a539f5ecfead22908cdbae9bfe256acf357b7aad8bdbeeb3af43de'
+if ($Scenario -eq 'BoundedInstall') {
+    $ProgressPreference = 'SilentlyContinue'
+    $source = Join-Path $env:RUNNER_TEMP 'branespace-verified-hotfix1'
+    $null = New-Item -ItemType Directory -Path $source
+    $base = 'https://branespace.ai/downloads/windows/production/0.1.0/x86_64/2'
+    foreach ($name in @('payload.json','payload.cat','BranespaceInstaller.exe','application.zip')) {
+        Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri ($base+'/'+$name) -OutFile (Join-Path $source $name)
+    }
+    $selection = @{
+        ExpectedVersion = '0.1.0'
+        ExpectedArchitecture = 'x86_64'
+        ExpectedCompatibilitySha256 = 'c4c81a95c97982632a328f5b16bc39b593c51d1164b3a7e2cd50a609f1b5e542'
+        ExpectedArchiveSha256 = '4bd2bf22b3d0884a99ab6c9cd415769c9f5087e39c1d47477d48c57ceb50bbbc'
+        ExpectedArchiveBytes = 95305389
+        AllowedSignerSha256 = @($publisher.ToLowerInvariant())
+    }
+    & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix
+    return
+}
 if ($Scenario -eq 'MissingInventory') {
     # A fixture for an existing protected installation with missing registration
     # metadata. Do not remove a real catalog, lock, or pending record to simulate it.

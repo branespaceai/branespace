@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 param([string]$Directory,[hashtable]$Selection,
-      [Security.Cryptography.X509Certificates.X509Certificate2]$Certificate)
+      [Security.Cryptography.X509Certificates.X509Certificate2]$Certificate, [switch]$PublishedHotfix)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST -cne '1' -or
@@ -100,8 +100,19 @@ function Installer([string]$name,[string[]]$arguments,[int]$expected,[string]$me
 try {
     Add-Type -AssemblyName System.IO.Compression
     Seal $stage $true;Seal $commandRoot $true
-    Copy-Item -LiteralPath (Join-Path $Directory 'BranespaceInstaller.exe') -Destination $stage
-    Seal (Join-Path $stage 'BranespaceInstaller.exe') $false
+    if ($PublishedHotfix) {
+        foreach ($name in @('payload.json','payload.cat','BranespaceInstaller.exe','application.zip')) {
+            $inputFile = [IO.File]::OpenRead((Join-Path $Directory $name))
+            try {
+                $outputFile = [IO.File]::Open((Join-Path $stage $name), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try { $inputFile.CopyTo($outputFile); $outputFile.Flush($true) } finally { $outputFile.Dispose() }
+            } finally { $inputFile.Dispose() }
+            Seal (Join-Path $stage $name) $false
+        }
+    } else {
+        Copy-Item -LiteralPath (Join-Path $Directory 'BranespaceInstaller.exe') -Destination $stage
+        Seal (Join-Path $stage 'BranespaceInstaller.exe') $false
+    }
     $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     $vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
     if ($LASTEXITCODE -ne 0 -or -not $vs) {throw 'Compiler unavailable.'}
@@ -116,6 +127,32 @@ try {
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{0}\application_files.c" "{0}\application_lease.c" "{0}\application_recovery.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\owner_channel.c" "{1}\owner_launch.c" "{1}\owner_inspection.c" "{1}\owner_preparation.c" "{1}\owner_group.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) {throw 'Extraction compilation failed.'}
+    if ($PublishedHotfix) {
+        $chosen = $Selection
+        $destination = Join-Path $commandRoot 'Branespace'
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $process = StartExtract $destination 'initial'
+        try {
+            $output = $process.StandardOutput.ReadToEndAsync()
+            $errors = $process.StandardError.ReadToEndAsync()
+            if (!$process.WaitForExit(430000) -or !$output.Wait(2000) -or !$errors.Wait(2000)) {throw 'Published first-install observation expired.'}
+            $seconds = [int]$timer.Elapsed.TotalSeconds
+            Write-Host ('Full-payload first install took ' + $seconds + ' seconds. ' + $output.Result + $errors.Result)
+            if ($process.ExitCode -ne 0 -or $output.Result -notmatch 'authenticated-payload' -or
+                $output.Result -notmatch 'extraction-result=0') {throw 'Full-payload first installation failed.'}
+        } finally { $process.Dispose() }
+        $id = 'de584783-0a80-4ac6-862f-dd6c9bd5825b'
+        $receipt = $destination + '.branespace-installed.' + $id
+        $expectedReceipt = "branespace.windows_initial_install.v1`n$id`n$($chosen.ExpectedArchiveSha256)`n"
+        $wheel = Join-Path $destination 'release\core.whl'
+        if ([IO.File]::ReadAllText($receipt) -cne $expectedReceipt -or
+            (Test-Path -LiteralPath (Join-Path $commandRoot '.Branespace.branespace-update-pending')) -or
+            (Get-FileHash -LiteralPath $wheel).Hash -ine 'bcd4d375a2eb971743487607b37b2ba9bce1947e8ec3eaf8781ad182f44d7f0f') {
+            throw 'Full-payload first-install receipt, hold or Core digest differs.'
+        }
+        Write-Host 'Native first install completed with the public Core hash, original signed catalog and pinned publisher. Receipt verified, inventory empty and pending hold cleared.'
+        return
+    }
     $installerBuild=Join-Path $work 'installer-build'
     $null=& ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory $installerBuild
     Copy-Item -LiteralPath (Join-Path $installerBuild 'BranespaceInstaller.exe') -Destination (Join-Path $stage 'BranespaceInstaller.exe') -Force
@@ -369,6 +406,8 @@ try {
     Extract 'candidate-signed-wrong-architecture-refused' 75 (Join-Path $stage 'candidate-x86') 'candidate'
     Write-Host (([ordered]@{qualified=$false;candidate_entry_executed=$false;native_installer_executed=$true;instance_opened=$false;passed=$true;checks=@($checks)})|ConvertTo-Json -Depth 4)
 } finally {
-    if ([IO.Directory]::Exists($stage)) {Remove-Item -LiteralPath $stage -Recurse -Force}
-    if ([IO.Directory]::Exists($commandRoot)) {Remove-Item -LiteralPath $commandRoot -Recurse -Force}
+    if (!$PublishedHotfix) {
+        if ([IO.Directory]::Exists($stage)) {Remove-Item -LiteralPath $stage -Recurse -Force}
+        if ([IO.Directory]::Exists($commandRoot)) {Remove-Item -LiteralPath $commandRoot -Recurse -Force}
+    }
 }

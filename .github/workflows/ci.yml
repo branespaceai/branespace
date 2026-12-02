@@ -40,7 +40,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-signing, windows-signing-nuget, windows-signing-chocolatey, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-inventory-observe, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-early-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-signing, windows-signing-nuget, windows-signing-chocolatey, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-inventory-observe, windows-first-install-bound, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-early-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -50,6 +50,23 @@ concurrency:
   cancel-in-progress: ${{ inputs.focused_check != 'windows-signing' && inputs.focused_check != 'windows-signing-nuget' && inputs.focused_check != 'windows-signing-chocolatey' && inputs.focused_check != 'windows-signing-payload' && inputs.focused_check != 'windows-signing-application' && !(inputs.focused_check == 'windows-application' && inputs.signing_access_only == false) }}
 
 jobs:
+  released-windows-extraction-bound:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-first-install-bound' }}
+    name: Windows / full Hotfix 1 archive with the corrected first-install timeout
+    runs-on: windows-2025
+    timeout-minutes: 9
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Verify the full release contents, first-install receipt and cleared hold
+        shell: powershell
+        env:
+          BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST: '1'
+        run: ./tests/unit/release/web_shell_delivery/windows_package/published_inventory_rehearsal.ps1 -Scenario BoundedInstall
+
   released-windows-observe:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-inventory-observe' }}
     name: Windows / public Hotfix 1 / ${{ matrix.scenario }}
