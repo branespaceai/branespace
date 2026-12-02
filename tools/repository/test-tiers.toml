@@ -1,6 +1,6 @@
 schema_version = 4
-test_count = 33829
-test_id_sha256 = "ca503a9bd838aa7a0f8ae08e29921761d2fb3f84dfafa4b492758e9dfaec865f"
+test_count = 33839
+test_id_sha256 = "278f1c7510d33d98912d0e4c763d4a571ca7e0928b47ff6c02f290dced54aa1e"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 # The blocking integration selection uses complete modules so class and worker fixtures stay intact.
 first_stable_modules = [
@@ -9,6 +9,7 @@ first_stable_modules = [
   "tests.integration.agents.runs.invocation.test_conversation_history_egress_authority",  # History disclosure scope, revocation and callback admission.
   "tests.integration.agents.runs.sequential.admission.test_selected_preparation",  # Standard pending presenter, cancellation and lost approval acknowledgment.
   "tests.integration.agents.runs.sequential.computer.test_operation_approval_ceremony",  # Bound action approval and one-use consent.
+  "tests.integration.agents.runs.sequential.computer.test_reviewed_shell_selection",  # Per-command review stays bound to the selected Windows program and Computer.
   "tests.integration.agents.runs.sequential.computer.test_web_operation_approval",  # Approval presented and consumed through the web surface.
   "tests.integration.agents.runs.sequential.execution.test_cancellation_race_classification",  # Terminal and uncertain cancellation outcomes.
   "tests.integration.agents.runs.sequential.http.test_commands",  # Sequential HTTP owner and no-owner cancellation races.
@@ -62,28 +63,28 @@ test_count = 8110
 test_id_sha256 = "955e279baad9ddf601c55dc8f03a284d11af38d2de244d9a067b714f02b82a00"
 
 [lanes.integration]
-test_count = 24624
-test_id_sha256 = "a47cb818e3cb0e2345014bba5ad95feef19fb4702dbd3bb0057ea52c2b1035ba"
+test_count = 24634
+test_id_sha256 = "b754d7354baabfc5e8b7d170433ba88527ffa948bf788623e76fb30541e27f2c"
 
 [lanes.system]
 test_count = 1094
 test_id_sha256 = "4c86415f29a265bbf665cd349d2e318b7c7dd86890a1cd913220d5dfcb7a11de"
 
 [lanes.extended]
-test_count = 25718
-test_id_sha256 = "476b281b639c3d16e950ba607e5e96cea61a299d5cc4b415b4f671ffdae56fb8"
+test_count = 25728
+test_id_sha256 = "06252e46759d5db3b50f2ae0e03378bdaa9ea82cd9733700737d5f4c42d397bd"
 
 [lanes.live]
 test_count = 1
 test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"
 
 [lanes.first-stable-focused]
-test_count = 278
-test_id_sha256 = "7a73531986c3bc84465389027f60e1889be11607296bf2692d35e4a5b66c4368"
+test_count = 287
+test_id_sha256 = "6b5fe9d22de3259be4b16e35e14e9df2e280f6b98c4db5e68b051014eebeb353"
 
 [lanes.first-stable-remaining]
-test_count = 25440
-test_id_sha256 = "032e5afab6373075fcd675a6c0b8f01d16385eb6a6f8800db4fb01f86353264c"
+test_count = 25441
+test_id_sha256 = "defa1dbba784acaf9d61a651988a32039d0f8d7fbaa834984e59129fb012db46"
 
 [fast_support]
 "tests.support.capabilities.capability_contract_fixture" = "contract"
