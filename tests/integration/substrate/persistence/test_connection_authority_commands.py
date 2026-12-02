@@ -485,6 +485,9 @@ class ConnectionAuthorityContract:
 
             runtime_session = session
 
+            def runtime_catalog_facts(self, *, expected_history=None):
+                raise ConversationStorageError("synthetic private diagnostic")
+
         with self.assertRaises(
             contract_resolution.ConnectionContractResolutionUnavailable
         ) as caught:
@@ -680,6 +683,7 @@ class ConnectionAuthorityContract:
 
 class SQLiteConnectionAuthorityTests(ConnectionAuthorityContract, unittest.TestCase):
     setUp = runtime.SQLiteRuntimeStorageTests.setUp
+    reopen = runtime.SQLiteRuntimeStorageTests.reopen
 
     def test_embedding_authority_cli_composes_storage_and_persists_grant_and_revoke(self):
         import io
