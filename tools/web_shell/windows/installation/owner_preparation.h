@@ -40,10 +40,11 @@ void bw_owner_preparation_release(BwOwnerPreparation *owner);
  * account is inspected/prepared before a reservation or stop. Stop succeeds
  * only after all accounts confirm, both native image gates are claimed, and
  * every required private backup is captured and verified before publication.
- * Channel waits during open/prepare/stop share two minutes; synchronous native
+ * Normal open stages the second inert candidate under the archive's time limit
+ * before starting any account. Recovery uses its original staged files.
+ * Channel waits during open/prepare/stop then share two minutes; synchronous native
  * calls, including COM, are not preemptible. Backup has a separate two-minute
  * idle wait renewed only by exact liveness frames, not a total archive-size limit.
- * Prepare materializes a second inert candidate before stopping instances;
  * Publish moves the held new files into place and retains the old tree. Failure
  * retains both pending holds and its rename journal for explicit repair.
  * After publication, Admit asks every ordinary participant to admit only its

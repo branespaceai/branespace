@@ -190,11 +190,11 @@ int wmain(int count, wchar_t **args) {
     phase = "candidate";
     if (FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.branespace-worker.%hs", application, transport)) ||
         !bw_disjoint_applications(worker, payload_directory)) goto done;
-    candidate = bw_candidate_prepare(payload, worker, 120000);
+    candidate = bw_candidate_prepare(payload, worker, BW_EXTRACT_MAX_MS);
     if (!candidate) goto done;
     notice("candidate-ready");
     if (request.repair) { printf("repair-attempt=%s\n", transport); fflush(stdout); }
-    phase = "owner-inspection";
+    phase = request.repair ? "owner-inspection" : "staging-and-owner-inspection";
     group = request.repair ? bw_owner_group_recover(inventory, candidate, request.id, transport) :
         bw_owner_group_open(inventory, candidate, request.id);
     if (!group) goto done;
