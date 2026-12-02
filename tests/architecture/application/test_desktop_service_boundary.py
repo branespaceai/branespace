@@ -163,8 +163,9 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
             "Private instance/service readers keep current-user custody",
             (ROOT / ".github/SECURITY.md").read_text(),
         )
+        desktop = ROOT / "branespace/app/runtime/desktop"
         consumers = set()
-        for path in (ROOT / "branespace/app/runtime/desktop").glob("*.py"):
+        for path in desktop.glob("*.py"):
             for node in ast.walk(ast.parse(path.read_text())):
                 if (
                     isinstance(node, ast.ImportFrom)
@@ -178,10 +179,44 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
                     )
                 ):
                     consumers.add(path.name)
+                    if path.name == "replacement.py":
+                        self.assertIsNone(node.module)
+                        self.assertEqual(
+                            [a.asname for a in node.names if a.name == "inputs"], [None]
+                        )
         self.assertEqual(
-            consumers, {"application.py", "bundles.py", "catalog.py", "launchd.py", "systemd.py"}
+            consumers,
+            {
+                "application.py",
+                "bundles.py",
+                "catalog.py",
+                "launchd.py",
+                "replacement.py",
+                "systemd.py",
+            },
         )
-        bundle_tree = ast.parse((ROOT / "branespace/app/runtime/desktop/bundles.py").read_text())
+        # A legacy workspace review may read only the candidate's public signing metadata.
+        replacement = ast.parse((desktop / "replacement.py").read_text())
+        references = [
+            n for n in ast.walk(replacement) if isinstance(n, ast.Name) and n.id == "inputs"
+        ]
+        self.assertEqual(len(references), 1)
+        verifier = next(
+            node
+            for node in replacement.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_verify_legacy_applications"
+        )
+        self.assertEqual(
+            [
+                ast.unparse(node)
+                for node in ast.walk(verifier)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.value is references[0]
+            ],
+            ["inputs.read_bytes(worker / 'Contents/Info.plist')"],
+        )
+        bundle_tree = ast.parse((desktop / "bundles.py").read_text())
         # The package participant needs only a root-owned read. Keep shared
         # admission out of personal fingerprint/copy/exchange implementations.
         shared_readers = {

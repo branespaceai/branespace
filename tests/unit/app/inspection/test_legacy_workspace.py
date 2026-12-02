@@ -155,6 +155,18 @@ class LegacyWorkspaceTests(unittest.TestCase):
         self.assertEqual(load(self.paths), self.selected)
 
     def test_changed_authority_or_active_runtime_refuses_without_enrollment(self):
+        for bundle in (self.old.parents[1], self.worker):
+            with (
+                self.subTest(writable_bundle=bundle),
+                tempfile.NamedTemporaryFile(dir=bundle) as item,
+            ):
+                os.fchmod(item.fileno(), 0o666)
+                with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"):
+                    self.inspect()
+                self.code.assert_not_called()
+                self.old_process.assert_not_called()
+                self.assertFalse(self.paths.selection.exists())
+                self.assertFalse(self.paths.update_only.exists())
         digest = self.inspect()["expected_update"]
         self.proof["pairings"] = hashlib.sha256(b"different").hexdigest()
         with self.assertRaisesRegex(DesktopServiceError, "update_selection_changed"):
@@ -185,11 +197,20 @@ class LegacyWorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(DesktopServiceError, "update_selection_changed"):
             self.remember(digest)
         self.old_process.side_effect = previous_run
-        with (
-            patch.object(replacement.bundles, "fingerprint", side_effect=["old", "new", "changed"]),
-            self.assertRaisesRegex(DesktopServiceError, "update_selection_changed"),
-        ):
-            self.inspect()
+
+        def change_bundle_during_review(bundle):
+            def observe(*args, **kwargs):
+                (bundle / "added-during-review").touch()
+                return previous_run(*args, **kwargs)
+
+            return observe
+
+        for bundle in (self.old.parents[1], self.worker):
+            with self.subTest(changed_bundle=bundle):
+                self.old_process.side_effect = change_bundle_during_review(bundle)
+                with self.assertRaisesRegex(DesktopServiceError, "update_selection_changed"):
+                    self.inspect()
+        self.old_process.side_effect = previous_run
         self.assertFalse(self.paths.update_only.exists())
         self.assertFalse(self.paths.selection.exists())
 
