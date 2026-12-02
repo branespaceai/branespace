@@ -182,6 +182,24 @@ class NonLiveWorkerTests(unittest.TestCase):
             with patch.object(module.Fixture, "test_pass", fails):
                 self.assertFalse(workers.run_checked(_suite(module), ids, 1)["passed"])
 
+            def writes_diagnostic(_test):
+                """An optional short description."""
+                print("diagnostic emitted during the test", file=sys.stderr)
+
+            with (
+                patch.object(module.Fixture, "test_pass", writes_diagnostic),
+                contextlib.redirect_stderr(io.StringIO()) as output,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertTrue(
+                    workers.run_selection(
+                        _suite(module), ids[module.__name__], 2, 1, eligible=set()
+                    )
+                )
+            lines = output.getvalue().splitlines()
+            self.assertIn("diagnostic emitted during the test", lines)
+            self.assertIn(f"{module.Fixture('test_pass')} ... ok", lines)
+
     def test_worker_refuses_crossed_discovery_before_any_test_starts(self):
         name = "tests.integration.computer.persistence.test_sqlite_quarantine"
         with tempfile.TemporaryDirectory() as tmp:

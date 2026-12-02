@@ -45,7 +45,7 @@ def partition(by_module, *, eligible, workers):
 
 
 class WorkerOutput:
-    """Emit complete unittest lines so adjacent workers' names and outcomes stay together."""
+    """Keep unittest result lines intact when workers or tests also write diagnostics."""
 
     def __init__(self, stream):
         self.stream = stream
@@ -112,9 +112,12 @@ def run_checked(suites, by_module, verbosity, *, stream=None):
             name = identifier.rsplit(".", 1)[0]
             fixture_ids.setdefault(f"setUpClass ({name})", set()).add(identifier)
     suite = tiers._filtered_combined_suite(module_suites=suites, included_ids=expected)
+    if verbosity >= 2 and stream is None:
+        stream = WorkerOutput(sys.stderr)
     result = unittest.TextTestRunner(
         stream=stream,
         verbosity=verbosity,
+        descriptions=verbosity < 2,
         resultclass=partial(CoverageResult, expected, fixture_ids),
     ).run(suite)
     if result.started or result.completed != expected:
