@@ -50,6 +50,21 @@ concurrency:
   cancel-in-progress: ${{ inputs.focused_check != 'windows-signing' && inputs.focused_check != 'windows-signing-nuget' && inputs.focused_check != 'windows-signing-chocolatey' && inputs.focused_check != 'windows-signing-payload' && inputs.focused_check != 'windows-signing-application' && !(inputs.focused_check == 'windows-application' && inputs.signing_access_only == false) }}
 
 jobs:
+  released-windows-inventory:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-download' }}
+    name: Windows / published installer inventory rehearsal
+    runs-on: windows-2025
+    timeout-minutes: 9
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install GA, update to Hotfix 1 and observe a held inventory lock
+        shell: powershell
+        run: ./tests/unit/release/web_shell_delivery/windows_package/published_inventory_rehearsal.ps1
+
   change-scope:
     name: Select regression scope
     runs-on: ubuntu-24.04
