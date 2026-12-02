@@ -11,6 +11,10 @@ from branespace.app.runtime.plugins.sources import (
     discover_source_plugins,
 )
 from branespace.app.runtime.storage.selection import conversation_storage_scope
+from branespace.app.services.agents.chat_onboarding.profile import (
+    chat_state,
+    previous_computer_stage_current,
+)
 from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetResult,
 )
@@ -62,7 +66,6 @@ from branespace.kernel.services.extensions.plugins.connection_type_catalog impor
     DeclaredPluginConnectionTypeCatalog,
 )
 
-from .chat_profile import chat_state, previous_computer_stage_current
 from .dtos import (
     OnboardingDefaultSelectionResult,
     OnboardingPluginResult,

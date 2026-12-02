@@ -11,12 +11,8 @@ from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.services.extensions.runtime.loading.dtos import PluginRuntimeLoadState
-from branespace.kernel.domain.agents.presets.composition_presets import (
-    AgentRunCompositionPresetDocument,
-)
-
-from .command_errors import OnboardingCommandError
-from .provider_catalog import (
+from branespace.app.services.onboarding.command_errors import OnboardingCommandError
+from branespace.app.services.onboarding.provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     COMPACTION_PLUGIN_ID,
@@ -24,6 +20,9 @@ from .provider_catalog import (
     COMPACTION_STEWARD_PLUGIN_ID,
     COMPUTER_RESOURCES_STEWARD_PLUGIN_ID,
     ONBOARDING_PROVIDERS,
+)
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    AgentRunCompositionPresetDocument,
 )
 
 WINDOWS_COMPUTER = "ai.branespace.provider.computer.local_windows"

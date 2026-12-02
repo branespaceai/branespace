@@ -27,7 +27,16 @@ from branespace.kernel.domain.substrate.secrets import (
 from branespace.surfaces.http.features.governance.secrets.schemas import (
     ConnectionOnboardingCommandResponse,
 )
-from tests.integration.governance.secrets.http_secret_fixtures import (
+from tests.support.connections.fixtures import (
+    LOCAL_HTTP_EVENT_ORIGIN,
+    OPENAI_CONNECTION_TYPE_ID,
+    PLUGIN_SOURCE_ROOTS,
+    activate_openai_plugin,
+    initialized_home,
+    read_events,
+)
+from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.secrets.http_secret_fixtures import (
     AUTHORIZATION,
     IDEMPOTENCY,
     FakeSecretCommand,
@@ -38,15 +47,6 @@ from tests.integration.governance.secrets.http_secret_fixtures import (
     valid_connection_onboard_body,
     valid_secret_store_body,
 )
-from tests.support.connections.fixtures import (
-    LOCAL_HTTP_EVENT_ORIGIN,
-    OPENAI_CONNECTION_TYPE_ID,
-    PLUGIN_SOURCE_ROOTS,
-    activate_openai_plugin,
-    initialized_home,
-    read_events,
-)
-from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.secrets.local_http import RecordingSecretVault
 from tests.support.substrate.home import sqlite_storage_provider
 

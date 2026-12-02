@@ -20,9 +20,27 @@ from branespace.app.services.extensions.runtime.mounted.onboarding_expansion imp
     OnboardingRuntimeExpansionError,
     expand_mounted_onboarding_runtime,
 )
+from branespace.app.services.onboarding.command_errors import (
+    OnboardingCommandError,
+    OnboardingCommandOutcomeUnknown,
+)
+from branespace.app.services.onboarding.command_values import _require_role_support
+from branespace.app.services.onboarding.commands import (
+    APPLY_ONBOARDING_COMMAND,
+    ONBOARDING_ACTOR_ID,
+    _ensure_plugin_activated,
+    _ensure_plugin_enabled,
+    _require_onboarding_command,
+)
+from branespace.app.services.onboarding.plugin_readiness import (
+    require_current_onboarding_runtime,
+    require_plugin_sources,
+)
+from branespace.app.services.onboarding.provider_catalog import onboarding_provider_definition
+from branespace.app.services.onboarding.queries import OnboardingQueryError, inspect_onboarding
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
-from .chat_profile import (
+from .profile import (
     CHAT_CONVERSATIONS,
     CHAT_RUNTIME,
     CHAT_SOURCES,
@@ -30,18 +48,6 @@ from .chat_profile import (
     chat_only_account,
     chat_preset_id,
 )
-from .command_errors import OnboardingCommandError, OnboardingCommandOutcomeUnknown
-from .command_values import _require_role_support
-from .commands import (
-    APPLY_ONBOARDING_COMMAND,
-    ONBOARDING_ACTOR_ID,
-    _ensure_plugin_activated,
-    _ensure_plugin_enabled,
-    _require_onboarding_command,
-)
-from .plugin_readiness import require_current_onboarding_runtime, require_plugin_sources
-from .provider_catalog import onboarding_provider_definition
-from .queries import OnboardingQueryError, inspect_onboarding
 
 
 def apply_chat_only(

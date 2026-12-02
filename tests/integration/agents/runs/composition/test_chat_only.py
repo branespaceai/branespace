@@ -14,6 +14,13 @@ from branespace.app.runtime.computer import platforms, windows_host
 from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactError
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
+from branespace.app.services.agents.chat_onboarding import commands as chat_commands
+from branespace.app.services.agents.chat_onboarding import profile as chat_profile
+from branespace.app.services.agents.chat_onboarding.profile import (
+    CHAT_RUNTIME,
+    WINDOWS_COMPUTER,
+    chat_document,
+)
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
     delete_agent_run_composition_preset,
@@ -21,12 +28,6 @@ from branespace.app.services.agents.composition_presets import (
     set_default_agent_run_composition_preset,
 )
 from branespace.app.services.extensions.management.lifecycle import activate_plugin
-from branespace.app.services.onboarding import chat_only
-from branespace.app.services.onboarding.chat_profile import (
-    CHAT_RUNTIME,
-    WINDOWS_COMPUTER,
-    chat_document,
-)
 from branespace.app.services.onboarding.provider_catalog import onboarding_provider_definition
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -255,8 +256,9 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             self.assertEqual(projection["chat_only_state"], "profile_configured")
             self.assertNotEqual(projection["readiness_state"], "ready")
             self.assertIsNone(projection["default_embedding"])
-            with patch(
-                "branespace.app.services.onboarding.chat_profile.verify_plugin_runtime_artifact_stage",
+            with patch.object(
+                chat_profile,
+                "verify_plugin_runtime_artifact_stage",
                 side_effect=PluginRuntimeArtifactError("unavailable stage"),
             ):
                 counts = self.durable_counts()
@@ -341,8 +343,9 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
     def test_unknown_default_write_is_reported_once_and_explicit_retry_reuses_profile(self):
         with self.server() as client:
             self.prepare(client)
-            with patch(
-                "branespace.app.services.onboarding.chat_only.set_default_agent_run_composition_preset",
+            with patch.object(
+                chat_commands,
+                "set_default_agent_run_composition_preset",
                 side_effect=TransactionCommitOutcomeUnknownError("unconfirmed"),
             ) as write:
                 refused = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
@@ -364,17 +367,17 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             self.assertEqual(after["default"]["preset_id"], accepted.json()["inference_preset_id"])
             self.assertEqual(self.durable_counts()[1:], (0, 0, 0))
             counts = self.durable_counts()
-            real_read = chat_only.inspect_onboarding
+            real_read = chat_commands.inspect_onboarding
             reads = []
 
             def unavailable_confirmation(**kwargs):
                 reads.append(None)
                 if len(reads) == 2:
-                    raise chat_only.OnboardingQueryError("indeterminate confirmation")
+                    raise chat_commands.OnboardingQueryError("indeterminate confirmation")
                 return real_read(**kwargs)
 
             with patch.object(
-                chat_only, "inspect_onboarding", side_effect=unavailable_confirmation
+                chat_commands, "inspect_onboarding", side_effect=unavailable_confirmation
             ):
                 unknown = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
             self.assertEqual(unknown.status_code, 503)

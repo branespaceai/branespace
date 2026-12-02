@@ -24,6 +24,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "results.py",
         }
         specialized_private_modules_by_package = {
+            Path("app/services/agents/chat_onboarding"): {
+                "__init__.py",
+                "commands.py",
+                "profile.py",
+            },
             Path("app/services/construction_flows"): {
                 "__init__.py",
                 "claims.py",

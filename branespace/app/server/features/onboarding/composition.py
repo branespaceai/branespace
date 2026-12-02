@@ -5,6 +5,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from branespace.app.runtime.storage.selection import close_selected_storage
+from branespace.app.services.agents.chat_onboarding.commands import apply_chat_only
+from branespace.app.services.agents.chat_onboarding.profile import chat_only_account
 from branespace.app.services.agents.tools.native.provider_options import (
     list_available_agent_tool_provider_options,
 )
@@ -25,8 +27,6 @@ from branespace.app.services.onboarding import (
     inspect_onboarding,
     prepare_onboarding_provider,
 )
-from branespace.app.services.onboarding.chat_only import apply_chat_only
-from branespace.app.services.onboarding.chat_profile import chat_only_account
 from branespace.app.services.onboarding.storage import (
     OnboardingStorage,
     select_onboarding_storage,
