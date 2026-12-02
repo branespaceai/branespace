@@ -15,10 +15,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from dataclasses import replace
 from uuid import uuid4
-from branespace.app.runtime.custody.homebrew.checkpoint import Checkpoint
+from branespace.app.runtime.custody.homebrew.checkpoint import Checkpoint, digest
 from branespace.app.runtime.custody.homebrew.storage import StoragePlans
 from branespace.app.runtime.custody.registrations import RegisteredConsumer
-from branespace.app.runtime.desktop import application
+from branespace.app.runtime.desktop import application, launchd
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadata, persist_installed_runtime_metadata
@@ -37,7 +37,7 @@ spec = WebShellLaunchSpec(**{key: resources / 'release' / name for key, name in 
     expected_compatibility_record_sha256='sha256:' + 'a' * 64, app_home=home,
     plugin_source_roots=(resources / 'plugins',))
 selected = DesktopSelection(spec, identity.installation_id, resources / 'runtime/bin/python3.14')
-consumer = RegisteredConsumer(paths, selected, 'b' * 64)
+consumer = RegisteredConsumer(paths, selected, digest(launchd.definition(paths, selected)))
 checkpoint = Checkpoint(paths, str(uuid4()))
 checkpoint.capture(SimpleNamespace(consumers=(consumer,), require_current=lambda: None), (home,), 'c' * 64)
 checkpoint.advance('captured', 'detaching')

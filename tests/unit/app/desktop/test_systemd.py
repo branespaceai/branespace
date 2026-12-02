@@ -117,6 +117,28 @@ class RunningRetirementTests(NormalDirectUpdateFixture, unittest.TestCase):
 
 
 class SystemdUserServiceTests(unittest.TestCase):
+    def test_remembered_workspace_requires_a_genuinely_absent_login_unit(self):
+        paths, _ = prepared(self, platform="linux")
+        service = SystemdUserService(paths)
+        absent = state(paths, LoadState="not-found", FragmentPath="")
+        with patch.object(service, "_state", return_value=absent) as observed:
+            service.require_absent()
+            for key, value in (
+                ("LoadState", "loaded"),
+                ("FragmentPath", str(paths.unit)),
+                ("DropInPaths", "/etc/systemd/user/override.conf"),
+                ("NeedDaemonReload", "yes"),
+                ("ActiveState", "activating"),
+                ("MainPID", "374"),
+                ("ControlGroup", "/user.slice/retained.service"),
+            ):
+                observed.return_value = {**absent, key: value}
+                with (
+                    self.subTest(key=key),
+                    self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+                ):
+                    service.require_absent()
+
     def test_registration_owns_and_retires_its_empty_timeout_mask(self):
         paths, selected = prepared(self, platform="linux")
         agent = SystemdUserService(paths)

@@ -75,6 +75,24 @@ class PendingWindowsParticipantFixture(PendingWindowsRecoveryFixture):
         return status, responses
 
 
+class UpdateOnlyWindowsPendingParticipantTests(PendingWindowsParticipantFixture):
+    update_only_workspace = True
+
+    def test_pending_stopped_update_finishes_with_only_task_inspection(self):
+        original = database_path(self.home).read_bytes()
+        with patch.object(native_resume.WindowsPackageRecoveryCustody, "_reserve_origin") as origin:
+            status, replies = self.protocol(
+                ("prepare", "stop", "backup", "admit", "select", "publish", "complete")
+            )
+        self.assertEqual((status, replies[-1]), (0, "completed"))
+        self.assertEqual(database_path(self.home).read_bytes(), original)
+        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+        self.start.assert_not_called()
+        self.idle.assert_not_called()
+        origin.assert_not_called()
+
+
 class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
     def test_early_idle_repair_rechecks_checkpoint_and_preserves_instance(self):
         self.phase("stopped")

@@ -304,6 +304,8 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
             "Only verified completion or explicit repair clears that hold",
             "neither execute user-supplied commands nor load candidate Python as root",
             "restart only previously running instances",
+            "Turning it off retains update participation and removes the login job",
+            "Enrollment alone grants no storage maintenance or service startup",
             "No second approval or manual Resume is required for compatible success",
             "Private instance data remains until a separate explicit deletion action",
         ):

@@ -13,7 +13,7 @@ from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
 from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 
-from .files import DesktopServiceError, directory, json_bytes, read_json, write_bytes
+from .files import DesktopServiceError, directory, json_bytes, read_bytes, read_json, write_bytes
 
 SCHEMA = "branespace.desktop_service.v1"
 _PATH_FIELDS = (
@@ -77,6 +77,10 @@ class ServicePaths:
         return self.directory / "state.json"
 
     @property
+    def update_only(self) -> Path:
+        return self.directory / "update-only.json"
+
+    @property
     def plist(self) -> Path:
         if self.platform != "darwin":
             raise DesktopServiceError("macos_user_required")
@@ -88,13 +92,13 @@ class ServicePaths:
             raise DesktopServiceError("linux_user_required")
         return self.user_home / ".config/systemd/user" / (self.label + ".service")
 
-    def prepare(self) -> None:
+    def prepare(self, *, login: bool = True) -> None:
         if self.platform == "win32":
             directory(self.directory, private=True, create=True)
             return
         directory(self.user_home)
         parents = (
-            (".local", ".local/state", ".local/state/branespace", ".config", ".config/systemd")
+            (".local", ".local/state", ".local/state/branespace")
             if self.platform == "linux"
             else (
                 "Library",
@@ -106,7 +110,11 @@ class ServicePaths:
             directory(self.user_home / suffix, create=True)
         directory(self.directory.parent, private=True, create=True)
         directory(self.directory, private=True, create=True)
-        directory((self.unit if self.platform == "linux" else self.plist).parent, create=True)
+        if login:
+            if self.platform == "linux":
+                for suffix in (".config", ".config/systemd"):
+                    directory(self.user_home / suffix, create=True)
+            directory((self.unit if self.platform == "linux" else self.plist).parent, create=True)
 
 
 def paths_for(home: Path, *, macos_only: bool = False) -> ServicePaths:
@@ -226,3 +234,55 @@ def load(paths: ServicePaths) -> DesktopSelection:
 
 def save(paths: ServicePaths, selection: DesktopSelection) -> None:
     write_bytes(paths.selection, json_bytes(selection.payload()))
+
+
+def workspace_definition(paths: ServicePaths, selection: DesktopSelection) -> bytes:
+    """Private choice to participate in updates without an OS login job."""
+    return json_bytes(
+        {
+            "schema": "branespace.desktop_update_workspace.v1",
+            "registration_id": paths.label,
+            "installation_id": selection.installation_id,
+        }
+    )
+
+
+def update_only(paths: ServicePaths, selection: DesktopSelection) -> bool:
+    try:
+        raw = read_bytes(paths.update_only)
+    except FileNotFoundError:
+        return False  # Existing selections are login registrations.
+    if raw != workspace_definition(paths, selection):
+        raise DesktopServiceError("registration_changed")
+    return True
+
+
+def require_no_login_definition(paths: ServicePaths, selection: DesktopSelection) -> None:
+    if paths.platform == "win32":
+        from .windows import WindowsUserTask
+
+        WindowsUserTask(paths).require_absent(selection)
+        return
+    expected = (
+        (paths.plist,)
+        if paths.platform != "linux"
+        else (
+            paths.unit,
+            paths.unit.parent / "default.target.wants" / paths.unit.name,
+        )
+    )
+    for path in expected:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise DesktopServiceError("registration_changed")
+    if paths.platform == "linux":
+        from .systemd import SystemdUserService
+
+        SystemdUserService(paths).require_absent()
+    else:
+        from .launchd import LaunchAgent
+
+        if LaunchAgent(paths).registered():
+            raise DesktopServiceError("registration_changed")

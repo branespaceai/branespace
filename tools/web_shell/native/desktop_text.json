@@ -1,5 +1,8 @@
 {
   "messages": {
+    "package_owner_repair_required": "Use the original installation method to restore or repair this app, then check for updates. Your workspace is retained.",
+    "storage_review_required": "Choose Review storage to check the existing database before opening this workspace.",
+    "foreground_runtime_active": "After your work finishes, choose Stop for the open workspace and try again.",
     "browser_pairing_required": "Finish pairing in the browser first. If the link expired, choose Pair this browser.",
     "registration_changed": "This app does not match the registered instance. Open the matching installed app before changing its service.",
     "installation_changed": "The selected instance changed. Reopen its matching installed app. Your data has been retained.",
@@ -48,11 +51,11 @@
   "states": {
     "setup_required": [
       "Welcome to Branespace",
-      "Set up your instance in the browser and choose its database. Then return here to enable background startup."
+      "Choose your database in the browser. Background startup is optional."
     ],
     "foreground": [
-      "Finish setting up",
-      "Complete browser pairing, then enable or resume background startup. Branespace will restart once and reconnect your workspace."
+      "Your workspace is open",
+      "Finish pairing in your browser. You can use this workspace with background startup off."
     ],
     "prepared": [
       "Background startup is off",
@@ -64,7 +67,7 @@
     ],
     "setting_up": [
       "Complete setup in your browser",
-      "Choose your database and finish pairing. Keep this window open until you enable background startup."
+      "Keep this window open while you choose your database and pair your browser."
     ],
     "reviewing_storage": [
       "Review storage in your browser",

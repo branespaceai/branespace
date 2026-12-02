@@ -410,6 +410,26 @@ class InstalledBackupCLITests(unittest.TestCase):
         self.assertEqual(result["service_state"], "stopped")
         self.assertEqual((self.stops, self.starts), (0, 0))
 
+    def test_remembered_foreground_workspace_keeps_its_standalone_backup_authority(self):
+        from branespace.app.runtime.desktop import management
+        from branespace.app.runtime.desktop.files import write_bytes
+        from branespace.app.runtime.desktop.selection import workspace_definition
+
+        write_bytes(self.paths.update_only, workspace_definition(self.paths, self.selection))
+        with (
+            self.installed(active=False),
+            patch.object(management, "require_no_login_definition") as require_absent,
+        ):
+            code, result, errors = self.cli("--admission-directory", self.external)
+        self.assertEqual(code, 0, errors)
+        self.assertEqual(result["service_state"], "unregistered")
+        require_absent.assert_called_once_with(self.paths, self.selection)
+        self.assertEqual((self.stops, self.starts), (0, 0))
+        self.assertFalse((self.paths.directory / "recovery").exists())
+        self.verify_completion(
+            personal_restore.verify_personal_backup(home=self.home, backup_directory=self.directory)
+        )
+
     def test_existing_destination_is_rejected_before_pausing_service(self):
         self.directory.mkdir()
         (self.directory / "retained").write_text("Existing backup")

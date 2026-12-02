@@ -174,7 +174,7 @@ class DesktopCliTests(unittest.TestCase):
         storage.assert_not_called()
         self.assertFalse(paths.selection.exists())
 
-    def test_desktop_disable_uses_existing_removal_without_storage_admission(self):
+    def test_desktop_disable_retains_update_participation_without_storage_admission(self):
         paths, selected = prepared(self)
         LaunchAgent(paths).publish(selected)
         output = io.StringIO()
@@ -184,6 +184,7 @@ class DesktopCliTests(unittest.TestCase):
             patch.object(application.management, "_stop") as stop,
             patch.object(application, "stop_foreground") as foreground,
             patch.object(application, "running_origin", return_value=None),
+            patch.object(LaunchAgent, "registered", return_value=False),
             patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
             contextlib.redirect_stdout(output),
         ):
@@ -208,7 +209,7 @@ class DesktopCliTests(unittest.TestCase):
                 "background_registered": False,
             },
         )
-        self.assertFalse(paths.selection.exists())
+        self.assertTrue(application.update_only(paths, application.load(paths)))
         self.assertFalse(paths.plist.exists())
         self.assertTrue(paths.home.is_dir())
         stop.assert_called_once_with(paths)

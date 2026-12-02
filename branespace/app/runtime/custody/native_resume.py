@@ -135,6 +135,7 @@ def _decode(raw):
 
 def _selected(paths, value):
     from branespace.app.runtime.desktop.management import manager
+    from branespace.app.runtime.desktop.selection import update_only
 
     selection = load(paths)
     current = _read(paths)
@@ -144,6 +145,7 @@ def _selected(paths, value):
         current is None
         or current["phase"] != "selected"
         or not current["was_running"]
+        or update_only(paths, selection)
         or current["update_id"] != value["update_id"]
         or current["installation_id"] != selection.installation_id
         or current["after_sha256"] != _sha256(json_bytes(selection.payload()))
@@ -243,6 +245,7 @@ WINDOWS_PACKAGE_COMPLETION_SECONDS = 100
 
 def _windows_selected(paths, *, request=None):
     """Read exact update authority; ordinary login alone cannot resume a hold."""
+    from branespace.app.runtime.desktop.selection import update_only
     from branespace.app.runtime.desktop.windows import WindowsUserTask
 
     from .application import windows_update_completion
@@ -251,6 +254,7 @@ def _windows_selected(paths, *, request=None):
     selection, evidence = load(paths), _read(paths)
     if (
         paths.platform != "win32"
+        or update_only(paths, selection)
         or evidence is None
         or evidence["phase"] != "selected"
         or not evidence["was_running"]
@@ -524,6 +528,7 @@ class WindowsPackageRecoveryCustody:
         self.plans = pending.plans
 
     def acquire(self):
+        from branespace.app.runtime.desktop.selection import update_only
         from branespace.app.runtime.web_shell.installed_endpoints import (
             _acquire_installed_runtime_lock,
         )
@@ -537,6 +542,8 @@ class WindowsPackageRecoveryCustody:
         ):
             if not needed:
                 continue
+            if plan.was_running and update_only(consumer.paths, consumer.selection):
+                raise DesktopServiceError("update_registration_changed")
             home = consumer.paths.home
             gate = self.stack.enter_context(ExitStack())
             self.runner_gates[home] = gate
@@ -555,9 +562,9 @@ class WindowsPackageRecoveryCustody:
                 self.listeners[home] = self._reserve_origin(plan)
 
     def require_selection(self, consumer, plan):
-        from branespace.app.runtime.desktop.windows import WindowsUserTask
+        from branespace.app.runtime.desktop.management import require_participant
 
-        WindowsUserTask(consumer.paths).require_retirement_ready(plan.after)
+        require_participant(consumer.paths, plan.after, retiring=True)
         if capture_settled_binding(consumer.paths.home, wait=True) != plan.storage_after:
             raise DesktopServiceError("storage_selection_changed")
 
@@ -609,13 +616,13 @@ class _WindowsPendingRecoveryCustody(WindowsPackageRecoveryCustody):
     """Fresh locks at either recorded binding; never infer stopped state from files."""
 
     def require_selection(self, consumer, plan):
-        from branespace.app.runtime.desktop.windows import WindowsUserTask
+        from branespace.app.runtime.desktop.management import require_participant
         from branespace.bootstrap.storage.maintenance import capture_maintenance_state
 
         current = next(
             item for item in self.snapshot._current_consumers if item.paths == consumer.paths
         )
-        WindowsUserTask(consumer.paths).require_retirement_ready(current.selection)
+        require_participant(consumer.paths, current.selection, retiring=True)
         index = self.plans.index(plan)
         if capture_maintenance_state(consumer.paths.home) != (
             self.pending.bindings[index],

@@ -70,7 +70,7 @@ def create_backup(
     try:
         paths = paths_for(home)
         require_no_registration_update(paths)
-        selection = load(paths)
+        selection = management.login_selection(paths)
     except FileNotFoundError:
         selection = None
     except DesktopServiceError as error:

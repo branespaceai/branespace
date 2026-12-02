@@ -1900,6 +1900,13 @@ or executable commands; same-user coordinators retain runtime/storage authority.
 Uninstall retires exact startup registrations and retains private data. Downloads,
 channel trust, new permissions, replay and automatic schema rollback are separate.
 
+The owner-approved 2026-12-02 ADR-162 clarification makes successful native
+Personal setup or Open remember that OS user's selected workspace for installation
+updates. Turning off Start at login retains this participation. An explicit native
+update may maintain a stopped remembered workspace under ADR-175 and leaves it
+stopped. Foreground work that cannot settle postpones the update. Shared installers
+continue to address only protected registrations through their ordinary OS users.
+
 This coordinated ADR-162/175 amendment passes the admission gate: ordinary native
 updates force the choice now (**concrete pressure**); package custody and bounded
 maintenance delegation are **durable**, independent of a manager or platform

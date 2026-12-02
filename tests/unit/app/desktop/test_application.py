@@ -229,33 +229,151 @@ class DesktopApplicationTests(unittest.TestCase):
         sentinel.write_bytes(b"instance data")
         before = {p: p.read_bytes() for p in paths.home.rglob("*") if p.is_file()}
         phases = []
-        remove = application.management._remove_registration
+        disable = application.management.disable_login
 
         def phase(name):
-            def run(actual):
+            def run(actual, *args):
                 self.assertEqual(actual, paths)
                 self.assertTrue(is_locked(paths.directory / "operator.lock"))
                 phases.append(name)
                 if name == "remove":
-                    remove(actual)
+                    disable(actual, *args)
 
             return run
 
         with (
             patch.object(application.management, "_stop", side_effect=phase("service")),
             patch.object(application, "stop_foreground", side_effect=phase("foreground")),
-            patch.object(
-                application.management, "_remove_registration", side_effect=phase("remove")
-            ),
+            patch.object(LaunchAgent, "registered", return_value=False),
+            patch.object(application.management, "disable_login", side_effect=phase("remove")),
             patch.object(application, "select_core_storage") as storage,
         ):
             application.disable_background(paths, selected.spec)
         self.assertEqual(phases, ["service", "foreground", "remove"])
-        self.assertFalse(paths.selection.exists())
+        self.assertEqual(load(paths), selected)
+        self.assertTrue(application.update_only(paths, selected))
         self.assertFalse(paths.plist.exists())
         self.assertTrue((paths.directory / "operator.lock").exists())
         self.assertEqual({p: p.read_bytes() for p in paths.home.rglob("*") if p.is_file()}, before)
         storage.assert_not_called()
+
+    def test_prepared_open_remembers_only_the_selected_workspace_without_start_at_login(self):
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+
+        paths, selected = self.unregistered()
+        initialize_selected_core(paths.home)
+        origin = "http://127.0.0.1:49152"
+        opener = Mock()
+        with (
+            patch.object(DesktopSelection, "verify_release") as verify,
+            patch.object(application, "running_origin", return_value=origin),
+            patch.object(LaunchAgent, "registered", return_value=False),
+            patch.object(
+                LaunchAgent, "start", side_effect=AssertionError("unexpected login start")
+            ),
+        ):
+            self.assertTrue(application.open_running(paths, selected.spec, open_url=opener))
+            before = (paths.selection.stat().st_ino, paths.update_only.stat().st_ino)
+            self.assertTrue(application.open_running(paths, selected.spec, open_url=opener))
+            self.assertEqual(
+                before, (paths.selection.stat().st_ino, paths.update_only.stat().st_ino)
+            )
+            self.assertEqual(load(paths), selected)
+            self.assertTrue(application.update_only(paths, selected))
+            self.assertFalse(application.observation(paths, selected.spec)["start_at_login"])
+            self.assertIsNone(application.management.login_selection(paths))
+            self.assertFalse(paths.plist.exists())
+            self.assertEqual(verify.call_count, 2)
+        self.assertEqual([call.args for call in opener.call_args_list], [(origin,), (origin,)])
+
+    def test_managed_or_loaded_workspace_cannot_gain_personal_update_registration(self):
+        from branespace.bootstrap.storage import maintenance
+
+        paths, selected = self.unregistered()
+        with (
+            patch.object(maintenance, "capture_settled_binding") as binding,
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(LaunchAgent, "registered", return_value=True),
+        ):
+            binding.return_value.profile = "managed-model.v1"
+            application.management.remember(paths, selected.spec)
+            self.assertFalse(paths.selection.exists())
+            binding.return_value.profile = "personal-core.v1"
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                application.management.remember(paths, selected.spec)
+            self.assertFalse(paths.selection.exists())
+            self.assertFalse(paths.update_only.exists())
+
+    def test_cancelled_native_setup_never_enrolls_and_ready_setup_enrolls_before_wait(self):
+        from branespace.app.runtime.web_shell import supervisor
+
+        paths, selected = self.unregistered()
+        receipt = []
+        session = contextlib.nullcontext()
+        with patch.object(supervisor, "start_web_shell", return_value=None) as start:
+            arguments = dict(
+                trusted_launch_sink=lambda _launch: None,
+                on_ready=lambda: receipt.append("ready"),
+            )
+            self.assertEqual(supervisor.launch_web_shell(selected.spec, **arguments), 0)
+            self.assertEqual(receipt, [])
+            session.wait = lambda: receipt.append("wait") or 0
+            start.return_value = session
+            self.assertEqual(supervisor.launch_web_shell(selected.spec, **arguments), 0)
+            self.assertEqual(receipt, ["ready", "wait"])
+
+    def test_returning_to_uncertain_enrollment_reads_original_ack_without_a_second_write(self):
+        from branespace.bootstrap.storage import maintenance
+
+        paths, selected = self.unregistered()
+        shared = Mock()
+        # The protected actor committed activation before its reply was lost.
+        shared.activate.side_effect = DesktopServiceError("service_operation_unverified")
+        shared.phase.return_value = "active"
+        with (
+            patch.object(maintenance, "capture_settled_binding") as binding,
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(LaunchAgent, "registered", return_value=False),
+            patch.object(
+                application.SharedPackageRegistration, "for_selection", return_value=shared
+            ),
+        ):
+            binding.return_value.profile = "personal-core.v1"
+            with self.assertRaisesRegex(DesktopServiceError, "service_operation_unverified"):
+                application.management.remember(paths, selected.spec)
+            self.assertTrue(application.update_only(paths, load(paths)))
+            original = paths.selection.read_bytes()
+            application.management.remember(paths, selected.spec)
+            self.assertEqual(paths.selection.read_bytes(), original)
+            shared.prepare.assert_called_once_with()
+            shared.activate.assert_called_once_with()
+            self.assertFalse(paths.plist.exists())
+
+    def test_busy_or_substituted_selection_never_gains_an_update_role(self):
+        from branespace.bootstrap.storage import maintenance
+
+        paths, selected = self.unregistered()
+        with (
+            patch.object(maintenance, "capture_settled_binding") as binding,
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(LaunchAgent, "registered", return_value=False),
+            patch.object(
+                application.management.SharedPackageRegistration, "for_selection"
+            ) as shared,
+        ):
+            binding.return_value.profile = "personal-core.v1"
+            with (
+                locked(paths.directory / "operator.lock"),
+                self.assertRaisesRegex(DesktopServiceError, "service_busy"),
+            ):
+                application.management.remember(paths, selected.spec)
+            self.assertFalse(paths.update_only.exists())
+            write_bytes(paths.update_only, b"wrong installation\n")
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                application.management.remember(paths, selected.spec)
+            self.assertFalse(paths.selection.exists())
+            self.assertEqual(paths.update_only.read_bytes(), b"wrong installation\n")
+            shared.assert_not_called()
 
     def test_disable_uncertain_shutdown_retains_registration_without_retry(self):
         for stage in ("service", "foreground"):
@@ -273,7 +391,7 @@ class DesktopApplicationTests(unittest.TestCase):
                     "stop_foreground",
                     side_effect=error if stage == "foreground" else None,
                 ) as foreground,
-                patch.object(application.management, "_remove_registration") as remove,
+                patch.object(application.management, "disable_login") as remove,
                 self.assertRaisesRegex(DesktopServiceError, "service_stop_unverified"),
             ):
                 application.disable_background(paths, selected.spec)
@@ -299,7 +417,7 @@ class DesktopApplicationTests(unittest.TestCase):
             patch.object(application, "locked", side_effect=change_before_lock),
             patch.object(application.management, "_stop") as stop,
             patch.object(application, "stop_foreground") as foreground,
-            patch.object(application.management, "_remove_registration") as remove,
+            patch.object(application.management, "disable_login") as remove,
             self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
         ):
             application.disable_background(paths, selected.spec)

@@ -511,8 +511,7 @@ class DesktopWindow:
         if self.foreground is not None and self.foreground.poll() is None:
             self.dialogs.showinfo(
                 "Branespace updates",
-                message + "\nStop the workspace opened by this window, or enable background "
-                "startup, before updating.",
+                message + "\nAfter your work finishes, choose Stop, then check for updates again.",
                 parent=self.root,
             )
             return

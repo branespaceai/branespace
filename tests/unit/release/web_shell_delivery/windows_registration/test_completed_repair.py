@@ -21,18 +21,24 @@ from branespace.app.runtime.custody import (
 from branespace.app.runtime.custody import (
     direct_repair,
     direct_update,
+    native_resume,
     registration_update,
     registrations,
     storage,
 )
-from branespace.app.runtime.desktop import application, runner, windows
+from branespace.app.runtime.desktop import application, management, runner, windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     json_bytes,
     read_json,
     write_bytes,
 )
-from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
+from branespace.app.runtime.desktop.selection import (
+    DesktopSelection,
+    ServicePaths,
+    save,
+    workspace_definition,
+)
 from branespace.app.runtime.inspection import windows_update
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell.installed_endpoints import (
@@ -51,6 +57,8 @@ from branespace.data_layer.sqlite.database.manager import database_path
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native Windows uses the owner fixture")
 class CompletedWindowsRepairFixture(unittest.TestCase):
+    update_only_workspace = False
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.app, self.home = self.root / "application", self.root / "instance"
@@ -100,16 +108,45 @@ class CompletedWindowsRepairFixture(unittest.TestCase):
             False,
         )
         save(self.paths, self.before)
+        if self.update_only_workspace:
+            write_bytes(self.paths.update_only, workspace_definition(self.paths, self.before))
         runner.record(self.paths, "stopped", attempts=[])
         for module in (windows_update, registrations):
             self.enterContext(patch.object(module, "sys", SimpleNamespace(platform="win32")))
         self.enterContext(patch.object(windows, "user_paths", return_value=(user, local)))
         self.enterContext(patch.object(windows, "user_sid", return_value="S-1-5-21-1000"))
         self.enterContext(patch.object(windows, "definition", return_value=b"inert native task"))
-        self.enterContext(patch.object(windows, "task_names", return_value=(self.paths.label,)))
-        self.enterContext(patch.object(windows.WindowsUserTask, "require_definition"))
+        self.enterContext(
+            patch.object(
+                windows,
+                "task_names",
+                return_value=() if self.update_only_workspace else (self.paths.label,),
+            )
+        )
+        if self.update_only_workspace:
+            self.scheduler = self.enterContext(
+                patch.object(
+                    windows,
+                    "_task_request",
+                    return_value={
+                        "registered": False,
+                        "enabled": False,
+                        "state": 0,
+                        "instances": 0,
+                    },
+                )
+            )
+        else:
+            self.enterContext(patch.object(windows.WindowsUserTask, "require_definition"))
         self.idle = self.enterContext(
-            patch.object(windows.WindowsUserTask, "require_retirement_ready")
+            patch.object(
+                windows.WindowsUserTask,
+                "require_retirement_ready",
+                autospec=True,
+                side_effect=windows.WindowsUserTask.require_retirement_ready
+                if self.update_only_workspace
+                else None,
+            )
         )
         self.enterContext(patch.object(InstalledRuntimeCustody, "require_windows"))
         self.enterContext(patch.object(application, "app_spec", return_value=self.after.spec))
@@ -200,6 +237,7 @@ class CompletedWindowsRepairFixture(unittest.TestCase):
     def shared(self, paths, selected):
         shared = object.__new__(registrations.SharedPackageRegistration)
         shared._command, shared._registration = self.app / "bin/Branespace.exe", paths.label
+        shared._retirement_prefix = None
         shared._facts = registrations._registration_facts(paths, selected, "S-1-5-21-1000")
         return shared
 
@@ -238,6 +276,206 @@ class CompletedWindowsRepairFixture(unittest.TestCase):
         return direct_repair.repair_completed_package_update(
             self.paths, self.after.spec, apply=apply, expected_update=expected
         )
+
+
+class UpdateOnlyWindowsRepairTests(CompletedWindowsRepairFixture):
+    update_only_workspace = True
+
+    def restore_prior_registration_without_package_transaction(self):
+        (self.paths.directory / "registration-update.json").unlink()
+        write_bytes(self.paths.selection, json_bytes(self.before.payload()), replace=True)
+        self.enterContext(
+            patch(
+                "branespace.app.runtime.desktop.selection.runtime_path",
+                return_value=self.before.interpreter,
+            )
+        )
+        return self.enterContext(patch.object(application, "stop_foreground"))
+
+    def test_only_explicit_reviewed_ready_clears_the_personal_foreground_hold(self):
+        stop = self.restore_prior_registration_without_package_transaction()
+        original_data = database_path(self.home).read_bytes()
+        opened = Mock()
+        with (
+            patch.object(
+                registrations.SharedPackageRegistration, "for_selection", return_value=None
+            ),
+            patch.object(DesktopSelection, "verify_release"),
+            patch.object(management, "_origin", return_value=None),
+        ):
+            status = application.observation(self.paths, self.after.spec)
+            self.assertEqual(status["state"], "app_update_required")
+            self.assertFalse(status["start_at_login"])
+            reviewed = application.app_update_review_spec(
+                self.paths, self.after.spec, expected_update=status["expected_update"]
+            )
+            self.assertTrue(reviewed.storage_setup)
+            with self.assertRaisesRegex(DesktopServiceError, "storage_review_required"):
+                application.open_running(self.paths, self.after.spec, open_url=opened)
+            with self.assertRaisesRegex(DesktopServiceError, "update_review_required"):
+                management.remember(self.paths, self.after.spec)
+            self.assertEqual(runner.read_state(self.paths)["reason"], runner.UPDATE_REVIEW_PENDING)
+            management.remember(self.paths, self.after.spec, reviewed=True)
+            self.assertEqual(runner.read_state(self.paths)["reason"], "")
+            self.assertFalse(direct_update._running(self.paths))
+        self.assertEqual(
+            self.paths.update_only.read_bytes(), workspace_definition(self.paths, self.after)
+        )
+        self.assertEqual(database_path(self.home).read_bytes(), original_data)
+        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+        self.start.assert_not_called()
+        opened.assert_not_called()
+        stop.assert_called_once_with(self.paths)
+
+    def test_replaced_shared_foreground_bundle_preserves_both_owner_records(self):
+        stop = self.restore_prior_registration_without_package_transaction()
+        files = (
+            self.paths.selection,
+            self.paths.update_only,
+            self.paths.state,
+            database_path(self.home),
+        )
+        originals = [path.read_bytes() for path in files]
+        with self.assertRaisesRegex(DesktopServiceError, "package_owner_repair_required"):
+            application.observation(self.paths, self.after.spec)
+        with self.assertRaisesRegex(DesktopServiceError, "package_owner_repair_required"):
+            application.app_update_review_spec(
+                self.paths,
+                self.after.spec,
+                expected_update=application._update_digest(self.before, self.after),
+            )
+        self.assertEqual([path.read_bytes() for path in files], originals)
+        self.assertEqual(self.public, self.original_public)
+        self.assertEqual(self.changes, 0)
+        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+        stop.assert_not_called()
+        self.start.assert_not_called()
+
+    def test_native_account_inventory_requires_both_workspace_and_login_registrations(self):
+        other_home = self.root / "other-instance"
+        initialize_selected_core(other_home)
+        metadata = persist_installed_runtime_metadata(
+            other_home,
+            InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued(),
+        )
+        other = replace(self.paths, home=other_home)
+        other.directory.mkdir(mode=0o700)
+        selected = replace(
+            self.after,
+            spec=replace(self.after.spec, app_home=other_home),
+            installation_id=metadata.installation_id,
+        )
+        save(other, selected)
+        self.scheduler.side_effect = lambda paths, operation, selection: {
+            "registered": paths == other,
+            "enabled": paths == other,
+            "state": 3 if paths == other else 0,
+            "instances": 0,
+        }
+        workspace = self.shared(self.paths, self.after)._record("active")
+        login = self.shared(other, selected)._record("active")
+        with (
+            patch(
+                "branespace.app.runtime.desktop.inputs_windows.shared_directory", return_value=True
+            ),
+            patch.object(windows, "task_names", return_value=(other.label,)),
+        ):
+            for rejected in (
+                (login,),
+                (workspace,),
+                (workspace, workspace),
+                (workspace, login.replace(b"S-1-5-21-1000", b"S-1-5-21-9999")),
+            ):
+                with (
+                    self.subTest(records=len(rejected)),
+                    self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+                    registrations.registered_package_consumers(self.paths, self.app, rejected),
+                ):
+                    self.fail("An incomplete or foreign account inventory was accepted")
+            with registrations.registered_package_consumers(
+                self.paths, self.app, (workspace, login)
+            ) as snapshot:
+                self.assertEqual(
+                    {consumer.paths for consumer in snapshot.consumers}, {self.paths, other}
+                )
+        self.assertEqual(self.changes, 0)
+        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+
+    def test_stopped_workspace_repairs_without_starting_or_registering_a_task(self):
+        original = (database_path(self.home).read_bytes(), self.paths.state.read_bytes())
+        with patch.object(native_resume.WindowsPackageRecoveryCustody, "_reserve_origin") as origin:
+            review = self.repair()
+            self.assertEqual(review["running_instances"], 0)
+            result = self.repair(apply=True, expected=review["expected_update"])
+        self.assertEqual((result["state"], result["restarted_instances"]), ("updated", 0))
+        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.assertEqual(self.changes, 1)
+        self.assertEqual(
+            (database_path(self.home).read_bytes(), self.paths.state.read_bytes()), original
+        )
+        self.assertEqual(
+            self.paths.update_only.read_bytes(), workspace_definition(self.paths, self.after)
+        )
+        self.assertEqual(self.public.splitlines()[1], b"S-1-5-21-1000")
+        self.assertTrue(self.scheduler.called)
+        for request in self.scheduler.call_args_list:
+            self.assertIn(
+                request.args,
+                [(self.paths, "inspect", self.before), (self.paths, "inspect", self.after)],
+            )
+        self.idle.assert_not_called()
+        self.start.assert_not_called()
+        self.admit.assert_not_called()
+        origin.assert_not_called()
+
+    def test_registered_task_blocks_update_only_repair_before_public_change(self):
+        self.scheduler.return_value = {"registered": True}
+        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+            self.repair()
+        self.assertEqual(self.changes, 0)
+        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "publishing")
+        self.start.assert_not_called()
+
+    def test_running_journal_cannot_restart_a_workspace_without_login(self):
+        self.plan = replace(self.plan, was_running=True)
+        self.journal("selected")
+        with self.assertRaisesRegex(DesktopServiceError, "update_registration_changed"):
+            native_resume._windows_selected(self.paths)
+        self.start.assert_not_called()
+        self.assertEqual(self.changes, 0)
+
+    def test_other_windows_principal_cannot_publish_the_stopped_repair(self):
+        review = self.repair()
+        with (
+            patch.object(
+                registrations.SharedPackageRegistration,
+                "_process_owner",
+                return_value="S-1-5-21-9999",
+            ),
+            self.assertRaises(direct_update.DirectUpdateIncomplete) as denied,
+        ):
+            self.repair(apply=True, expected=review["expected_update"])
+        self.assertEqual(str(denied.exception.__cause__), "registration_changed")
+        self.assertEqual(self.public, self.original_public)
+        self.assertEqual(self.changes, 0)
+        self.start.assert_not_called()
+
+    def test_removal_preserves_workspace_and_only_retires_its_public_record(self):
+        review = self.repair()
+        self.repair(apply=True, expected=review["expected_update"])
+        original = database_path(self.home).read_bytes()
+        self.scheduler.reset_mock()
+        management.remove(self.paths)
+        self.assertEqual(self.public, b"")
+        self.assertEqual(self.changes, 3)  # Update CAS, retirement intent, retirement completion.
+        self.assertFalse(self.paths.selection.exists())
+        self.assertFalse(self.paths.update_only.exists())
+        self.assertEqual(database_path(self.home).read_bytes(), original)
+        self.assertEqual(
+            {call.args for call in self.scheduler.call_args_list},
+            {(self.paths, "inspect", self.after)},
+        )
+        self.start.assert_not_called()
 
 
 class CompletedWindowsRepairTests(CompletedWindowsRepairFixture):

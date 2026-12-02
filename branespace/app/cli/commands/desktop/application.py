@@ -6,6 +6,7 @@ import argparse
 import json
 import signal
 from collections.abc import Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -50,6 +51,8 @@ _REASONS = frozenset(
         "application_guard_unavailable",
         "application_candidate_unverified",
         "storage_selection_changed",
+        "storage_review_required",
+        "package_owner_repair_required",
         "replacement_changed",
         "replacement_shared_app",
         "replacement_unverified",
@@ -181,6 +184,12 @@ def run_app_command(args) -> int:
                     setup_launch_sink=open_browser,
                     recovery_launch_sink=None if review else open_browser,
                     paired_origin_sink=None if review else open_browser,
+                    on_ready=partial(
+                        management.remember,
+                        paths,
+                        replace(spec, storage_setup=False),
+                        reviewed=review,
+                    ),
                 )
                 if code:
                     raise DesktopServiceError("startup_failed")

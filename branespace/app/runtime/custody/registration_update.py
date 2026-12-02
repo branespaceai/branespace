@@ -442,8 +442,8 @@ def complete_windows_stopped_registration_update(
     Public publication is read back, never repeated. A running instance requires
     the separate listener-preserving restart path; this cannot mark it finished.
     """
+    from branespace.app.runtime.desktop.management import require_participant
     from branespace.app.runtime.desktop.runner import read_state
-    from branespace.app.runtime.desktop.windows import WindowsUserTask
     from branespace.app.runtime.web_shell.installed_endpoints import InstalledRuntimeCustody
 
     if (
@@ -479,7 +479,7 @@ def complete_windows_stopped_registration_update(
             or selected_core_binding(home) != plan.storage_after
         ):
             raise DesktopServiceError("update_registration_changed")
-        WindowsUserTask(paths).require_retirement_ready(plan.after)
+        require_participant(paths, plan.after, retiring=True)
         shared = SharedPackageRegistration.for_selection(paths, plan.after)
         if shared is None:
             raise DesktopServiceError("invalid_update_registration")

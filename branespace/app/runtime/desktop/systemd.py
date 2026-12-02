@@ -351,3 +351,17 @@ class SystemdUserService:
             or state["ControlGroup"]
         ):
             raise DesktopServiceError("service_stop_unverified")
+
+    def require_absent(self) -> None:
+        """Check the current user's manager for an orphaned or cached login unit."""
+        state = self._state()
+        if (
+            state["LoadState"] != "not-found"
+            or state["FragmentPath"]
+            or state["DropInPaths"]
+            or state["NeedDaemonReload"] != "no"
+            or state["ActiveState"] != "inactive"
+            or state["MainPID"] != "0"
+            or state["ControlGroup"]
+        ):
+            raise DesktopServiceError("registration_changed")

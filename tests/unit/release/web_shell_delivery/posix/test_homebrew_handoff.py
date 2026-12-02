@@ -12,11 +12,13 @@ from branespace.app.runtime.custody.homebrew.attach import Attach
 from branespace.app.runtime.custody.homebrew.checkpoint import (
     HOLD,
     Checkpoint,
+    digest,
     require_no_handoff,
 )
 from branespace.app.runtime.custody.registrations import RegisteredConsumer
 from branespace.app.runtime.desktop import application, launchd
 from branespace.app.runtime.desktop.files import DesktopServiceError, json_bytes, write_bytes
+from branespace.app.runtime.desktop.selection import workspace_definition
 from branespace.bootstrap.storage.binding import CoreStorageBinding
 from tests.unit.app.desktop.fixtures import prepared
 
@@ -35,7 +37,9 @@ class PrivateHandoffTests(unittest.TestCase):
             str(uuid4()),
             "a" * 64,
         )
-        self.consumer = RegisteredConsumer(self.paths, self.selection, "b" * 64)
+        self.consumer = RegisteredConsumer(
+            self.paths, self.selection, digest(launchd.definition(self.paths, self.selection))
+        )
         self.snapshot = SimpleNamespace(consumers=(self.consumer,), require_current=lambda: None)
         self.checkpoint = Checkpoint(self.paths, str(uuid4()))
         self.enterContext(
@@ -61,6 +65,17 @@ class PrivateHandoffTests(unittest.TestCase):
     def test_captured_checkpoint_cannot_authorize_attach(self):
         with self.assertRaisesRegex(DesktopServiceError, "repair_required"):
             self.checkpoint.bind("d" * 64)
+
+    def test_requires_a_known_definition_and_never_resumes_a_foreground_only_workspace(self):
+        marker = digest(workspace_definition(self.paths, self.selection))
+        for definition, running in (("b" * 64, ()), (marker, (self.paths.home,))):
+            with self.subTest(definition=definition):
+                checkpoint = Checkpoint(self.paths, str(uuid4()))
+                saved = replace(self.consumer, definition_sha256=definition)
+                snapshot = SimpleNamespace(consumers=(saved,), require_current=lambda: None)
+                with self.assertRaisesRegex(DesktopServiceError, "invalid_homebrew_handoff"):
+                    checkpoint.capture(snapshot, running, "c" * 64)
+                self.assertFalse((checkpoint.path / "intent.json").exists())
 
     def test_first_candidate_cannot_be_rebound_by_old_rollback_hook(self):
         self.detached()
@@ -249,6 +264,45 @@ class AttachmentWorkflowTests(unittest.TestCase):
         self.agent.start.assert_not_called()
         self.assertTrue(self.paths.selection.exists())
         self.assertTrue(self.paths.plist.exists())
+
+    def remember_stopped_workspace(self):
+        (self.paths.directory / HOLD).unlink()
+        marker = workspace_definition(self.paths, self.selection)
+        write_bytes(self.paths.update_only, marker)
+        consumer = replace(self.consumer, definition_sha256=digest(marker))
+        self.checkpoint = Checkpoint(self.paths, str(uuid4()))
+        snapshot = SimpleNamespace(consumers=(consumer,), require_current=lambda: None)
+        self.checkpoint.capture(snapshot, (), "c" * 64)
+        self.paths.update_only.unlink()
+        PrivateHandoffTests.detached(self)
+
+    def test_remembered_workspace_is_restored_without_a_login_item_even_after_repair(self):
+        self.remember_stopped_workspace()
+        worker = self.attach()
+        self.assertEqual(
+            self.paths.update_only.read_bytes(), workspace_definition(self.paths, self.after)
+        )
+        self.assertFalse(self.paths.plist.exists())
+        worker.close()
+        self.request.mode = "repair"
+        worker = self.attach()
+        self.assertEqual(worker.finish(), "completed")
+        self.assertFalse(self.paths.plist.exists())
+        self.agent.publish.assert_not_called()
+        self.agent.start.assert_not_called()
+        self.shared.require_active.assert_called()
+
+    def test_remembered_workspace_refuses_an_unexpected_login_item_during_repair(self):
+        self.remember_stopped_workspace()
+        worker = self.attach()
+        worker.close()
+        write_bytes(self.paths.plist, launchd.definition(self.paths, self.after))
+        self.request.mode = "repair"
+        with self.assertRaises(DesktopServiceError):
+            self.attach()
+        self.assertTrue(self.paths.plist.exists())
+        self.shared.activate.assert_not_called()
+        self.agent.start.assert_not_called()
 
     def test_native_file_hold_prohibits_registration_activation_and_restart(self):
         worker = self.attach()
