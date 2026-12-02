@@ -9,7 +9,8 @@ if ($env:BRANESPACE_DISPOSABLE_WINDOWS_GATE_TEST -cne '1' -or
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $userSid = $identity.User
 $identity.Dispose()
-$work = Join-Path $env:RUNNER_TEMP ('brane-lease-' + [Guid]::NewGuid().ToString('N'))
+# The personal entry checks exercise the same fixed NTFS contract as the launcher.
+$work = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('brane-lease-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $work
 $shared = Join-Path $env:ProgramFiles ('BranespaceLeaseRnD-' + [Guid]::NewGuid().ToString('N'))
 $sharedService = $shared + '-service'
@@ -227,11 +228,26 @@ try {
     & $env:ComSpec /d /c $compile
     if ($LASTEXITCODE -ne 0) { throw 'Native fixture compilation failed.' }
     $result.stage = 'private-native-entry'
+    $runnerVolume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP))
+    $appVolume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($work))
+    Write-Host ('Startup custody fixture volumes: RUNNER_TEMP={0} {1}, application={2} {3}' -f $runnerVolume.Name,$runnerVolume.DriveFormat,$appVolume.Name,$appVolume.DriveFormat)
     $privateApp = Join-Path $work 'Personal Application'
     $privateExe = NewFixture $privateApp $false
     StartFixture $privateExe
     ExpectExit 0
     Record 'protected-personal-entry-acquires-native-custody'
+
+    if ($runnerVolume.DriveFormat -eq 'ReFS') {
+        $otherApp = Join-Path $env:RUNNER_TEMP ('brane-non-ntfs-' + [Guid]::NewGuid().ToString('N'))
+        try {
+            $otherExe = NewFixture $otherApp $false
+            StartFixture $otherExe
+            ExpectExit 71
+            Record 'refs-personal-entry-rejected-before-python'
+        } finally {
+            if ([IO.Directory]::Exists($otherApp)) { Remove-Item -LiteralPath $otherApp -Recurse -Force }
+        }
+    }
 
     $marker = Join-Path $work '.Personal Application.branespace-update-pending'
     [IO.File]::WriteAllText($marker, 'retained interrupted update')
@@ -854,6 +870,7 @@ try {
     foreach ($directory in @($shared,$sharedService,$guardShared,$guardRetained)) {
         if ([IO.Directory]::Exists($directory)) { Remove-Item -LiteralPath $directory -Recurse -Force }
     }
+    if ([IO.Directory]::Exists($work)) { Remove-Item -LiteralPath $work -Recurse -Force }
     $report = $result | ConvertTo-Json -Depth 4
     $report | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'windows-lease-result.json')
     Write-Host $report

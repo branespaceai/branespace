@@ -88,7 +88,9 @@ class WindowsQuietLauncherNativeTests(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(
-            self.enterContext(tempfile.TemporaryDirectory(prefix="bs-quiet-"))
+            self.enterContext(
+                tempfile.TemporaryDirectory(prefix="bs-quiet-", dir=os.environ["LOCALAPPDATA"])
+            )
         ).resolve()
         self.app = self.root / "application Čeněk & café"
         from branespace.app.runtime.plugins.artifact_windows_native import WindowsArtifactApi
