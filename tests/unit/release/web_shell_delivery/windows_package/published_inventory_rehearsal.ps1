@@ -1,5 +1,5 @@
 # Windows Server, public release inputs, empty disposable host.
-param([ValidateSet('Upgrade','MissingInventory','FreshInstall','BoundedInstall')][string]$Scenario='Upgrade')
+param([ValidateSet('Upgrade','MissingInventory','FreshInstall','BoundedInstall')][string]$Scenario='Upgrade', [switch]$SlowWorker)
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:ProgramFiles 'Branespace'
 $inventory = Join-Path $env:ProgramFiles '.Branespace.branespace-consumers'
@@ -40,7 +40,7 @@ if ($Scenario -eq 'BoundedInstall') {
         ExpectedArchiveBytes = 95305389
         AllowedSignerSha256 = @($publisher.ToLowerInvariant())
     }
-    & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix
+    & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix -SlowWorker:$SlowWorker
     return
 }
 if ($Scenario -eq 'MissingInventory') {

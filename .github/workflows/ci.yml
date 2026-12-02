@@ -52,7 +52,7 @@ concurrency:
 jobs:
   released-windows-extraction-bound:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-first-install-bound' }}
-    name: Windows / full Hotfix 1 archive with the corrected first-install timeout
+    name: Windows / full Hotfix 1 archive across the old two-minute limit
     runs-on: windows-2025
     timeout-minutes: 9
     permissions:
@@ -65,7 +65,7 @@ jobs:
         shell: powershell
         env:
           BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST: '1'
-        run: ./tests/unit/release/web_shell_delivery/windows_package/published_inventory_rehearsal.ps1 -Scenario BoundedInstall
+        run: ./tests/unit/release/web_shell_delivery/windows_package/published_inventory_rehearsal.ps1 -Scenario BoundedInstall -SlowWorker
 
   released-windows-observe:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-inventory-observe' }}

@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 param([string]$Directory,[hashtable]$Selection,
-      [Security.Cryptography.X509Certificates.X509Certificate2]$Certificate, [switch]$PublishedHotfix)
+      [Security.Cryptography.X509Certificates.X509Certificate2]$Certificate, [switch]$PublishedHotfix, [switch]$SlowWorker)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST -cne '1' -or
@@ -121,13 +121,27 @@ try {
     $installation=(Resolve-Path './tools/web_shell/windows/installation').Path
     $launchers=(Resolve-Path './tools/web_shell/windows/launchers').Path
     $source=Join-Path $PSScriptRoot 'extract_probe.c';$script:probe=Join-Path $work 'ExtractProbe.exe'
+    $resourceDirectory = $installation
+    if ($SlowWorker -and $PublishedHotfix) {
+        # Only the disposable probe is delayed. Build the actual installer below
+        # from unmodified release sources. Never sign or distribute this probe.
+        $resourceDirectory = Join-Path $work 'slow-resource'
+        $null = [IO.Directory]::CreateDirectory($resourceDirectory)
+        $timedScript = Join-Path $resourceDirectory 'extract.ps1'
+        $original = [IO.File]::ReadAllText((Join-Path $installation 'extract.ps1'))
+        [IO.File]::WriteAllText($timedScript, "[Threading.Thread]::Sleep(125000)`n" + $original, $utf8)
+        $resource = '170 RCDATA "' + $timedScript.Replace('\','/') + '"'
+        [IO.File]::WriteAllText((Join-Path $resourceDirectory 'extract.rc'), $resource + "`r`n", [Text.ASCIIEncoding]::new())
+    }
     $build=Join-Path $work 'build.cmd'
     [IO.File]::WriteAllText($build,(@('@echo off',('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),'if errorlevel 1 exit /b %errorlevel%',
-        ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),'if errorlevel 1 exit /b %errorlevel%',
+        ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $resourceDirectory,$work),'if errorlevel 1 exit /b %errorlevel%',
         ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{0}\application_files.c" "{0}\application_lease.c" "{0}\application_recovery.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\owner_channel.c" "{1}\owner_launch.c" "{1}\owner_inspection.c" "{1}\owner_preparation.c" "{1}\owner_group.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) {throw 'Extraction compilation failed.'}
     if ($PublishedHotfix) {
+        $actualBuild = & ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory (Join-Path $work 'actual-installer')
+        if (!(Test-Path -LiteralPath $actualBuild.executable -PathType Leaf)) {throw 'The actual installer failed to compile.'}
         $chosen = $Selection
         $destination = Join-Path $commandRoot 'Branespace'
         $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -138,6 +152,7 @@ try {
             if (!$process.WaitForExit(430000) -or !$output.Wait(2000) -or !$errors.Wait(2000)) {throw 'Published first-install observation expired.'}
             $seconds = [int]$timer.Elapsed.TotalSeconds
             Write-Host ('Full-payload first install took ' + $seconds + ' seconds. ' + $output.Result + $errors.Result)
+            if ($SlowWorker -and $seconds -lt 125) {throw 'The controlled slow extraction did not cross the old deadline.'}
             if ($process.ExitCode -ne 0 -or $output.Result -notmatch 'authenticated-payload' -or
                 $output.Result -notmatch 'extraction-result=0') {throw 'Full-payload first installation failed.'}
         } finally { $process.Dispose() }
