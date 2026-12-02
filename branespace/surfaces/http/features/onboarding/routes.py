@@ -28,6 +28,8 @@ from branespace.surfaces.http.features.onboarding.schemas import (
     NativeToolOptionsResponse,
     OnboardingApplyRequest,
     OnboardingApplyResponse,
+    OnboardingChatOnlyRequest,
+    OnboardingChatOnlyResponse,
     OnboardingProviderPreparationRequest,
     OnboardingProviderPreparationResponse,
     OnboardingRejectedResponse,
@@ -269,6 +271,39 @@ async def post_onboarding_prepare_provider(
     return JSONResponse(
         content=response.model_dump(mode="json"),
         headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/apply-chat-only", response_model=OnboardingChatOnlyResponse)
+async def post_chat_only(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    command = _require_command(services)
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="Chat-only setup request is invalid.")
+    try:
+        body = await parse_bounded_json_body(
+            request, maximum_bytes=2048, reject_duplicate_keys=True
+        )
+        selection = OnboardingChatOnlyRequest.model_validate(body)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Chat-only setup request is invalid.") from None
+    try:
+        preset_id = await run_in_threadpool(command.apply_chat_only, **selection.model_dump())
+    except OnboardingCommandOutcomeUnknown:
+        raise HTTPException(
+            status_code=503,
+            detail="Onboarding outcome is unknown; refetch authoritative state and do not retry.",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    except OnboardingCommandRejected as exc:
+        return _rejected_response(exc)
+    response = OnboardingChatOnlyResponse(inference_preset_id=preset_id)
+    return JSONResponse(
+        content=response.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
     )
 
 

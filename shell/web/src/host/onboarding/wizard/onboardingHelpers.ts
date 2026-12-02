@@ -1,6 +1,7 @@
+import { basicProfileAuthoritySelection, completeBasicAuthority } from "../../../modules/agentic/profiles/basicAuthority";
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput } from "../../../contracts/agents/agentic";
-import type { OnboardingProviderStatus } from "../../../contracts/onboarding/onboarding";
+import type { OnboardingDefaultSelection, OnboardingProviderStatus } from "../../../contracts/onboarding/onboarding";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
 import { onboardingFailureMessage } from "../../../bridge/onboarding/onboardingProjections";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../../modules/agentic/profiles/catalog";
@@ -69,6 +70,7 @@ export function messageWithoutSecrets(
 export function createOnboardingProfileAuthorization(options: {
   active: Accessor<boolean>;
   host: Accessor<AgenticHostOperations | undefined>;
+  chatDefault: Accessor<OnboardingDefaultSelection | null | undefined>;
   changed: () => void;
 }) {
   const [authority, setAuthority] = createSignal<ModelOnlyRunAuthority>();
@@ -84,6 +86,7 @@ export function createOnboardingProfileAuthorization(options: {
   createEffect(() => {
     const active = options.active();
     const host = options.host();
+    options.chatDefault();
     sequence += 1;
     controller?.abort();
     setAuthority(undefined); setSelection(undefined); setBusy(false);
@@ -102,7 +105,24 @@ export function createOnboardingProfileAuthorization(options: {
     setBusy(true); setError(undefined); setAuthority(undefined); setSelection(undefined);
     try {
       const view = host?.bindAgenticView({ moduleId: "ai.branespace.shell.onboarding", viewId: "onboarding-permissions" });
-      if (!view?.listSequentialCompositionPresets) throw new Error();
+      if (!view) throw new Error();
+      const chatDefault = options.chatDefault();
+      if (chatDefault !== undefined) {
+        if (!chatDefault) throw new Error();
+        const catalog = await view.listModelOnlyCompositionPresets({ signal: current.signal });
+        if (request !== sequence || current.signal.aborted) return false;
+        const preset = catalog.presets.find(item => item.presetId === catalog.defaultPresetId &&
+          item.presetId === chatDefault.presetId && item.modelProviderId === chatDefault.providerId &&
+          item.modelProviderPluginId === chatDefault.providerPluginId && item.modelId === chatDefault.modelId);
+        if (!preset || preset.availability !== "available" || !preset.compactionProviderId) throw new Error();
+        const exact = basicProfileAuthoritySelection(preset);
+        const inspected = await view.inspectModelOnlyRunAuthority({ selection: exact, signal: current.signal });
+        if (request !== sequence || current.signal.aborted) return false;
+        if (inspected.executionProfile !== exact.executionProfile || !completeBasicAuthority(preset, inspected)) throw new Error();
+        setName(preset.displayName); setSelection(exact); setAuthority(inspected);
+        return authorityIsActiveForExecutionProfile(inspected, exact.executionProfile);
+      }
+      if (!view.listSequentialCompositionPresets) throw new Error();
       const [companions, profiles] = await Promise.all([
         view.listModelOnlyCompositionPresets({ signal: current.signal }),
         view.listSequentialCompositionPresets({ signal: current.signal }),
@@ -150,6 +170,15 @@ export function createOnboardingProfileAuthorization(options: {
     setBusy(true); setError(undefined);
     try {
       const view = host.bindAgenticView({ moduleId: "ai.branespace.shell.onboarding", viewId: "onboarding-permissions" });
+      if (options.chatDefault() !== undefined) {
+        const currentDefault = await view.readChatOnlyPresetId?.({ signal: current.signal });
+        if (request !== sequence || current.signal.aborted) return;
+        if (!currentDefault || currentDefault !== exact.presetId) {
+          setAuthority(undefined); setSelection(undefined);
+          setError("The saved chat profile changed. Reopen setup to review its current permissions.");
+          return;
+        }
+      }
       const inspected = await view.inspectModelOnlyRunAuthority({ selection: exact, signal: current.signal });
       if (request !== sequence || current.signal.aborted) return;
       if (inspected.bindingDigest !== reviewed.bindingDigest ||

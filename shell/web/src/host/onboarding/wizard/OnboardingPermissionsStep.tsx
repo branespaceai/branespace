@@ -59,6 +59,7 @@ export function OnboardingPermissionsStep(props: { model: Model }) {
   return <section class="onboarding__panel permission-review" aria-labelledby="onboarding-step-permissions">
     <header class="onboarding__panel-heading permission-review__heading">
       <h3 id="onboarding-step-permissions">Review permissions</h3>
+      <Show when={model.chatOnly()}><p>Your Basic Inference Profile is saved for text chat. Computer access is unavailable on this Windows account.</p></Show>
       <span role="status" aria-live="polite">{review.commandError() ? "Refresh to check progress"
         : !model.profileAuthorization.authority() && model.busy() ? "Checking permissions…"
         : model.profileAuthorization.authority() && !review.readIssue() ? `${review.rows().filter(item => item.allowed).length} of ${keys().length} decisions complete` : undefined}</span>
@@ -90,7 +91,7 @@ export function OnboardingPermissionsStep(props: { model: Model }) {
     <Show when={model.profileAuthorization.busy()}><UiLoadingIndicator label="Checking current profile permissions…" variant="linear" /></Show>
     <Show when={!review.busy() && review.readIssue()}>{issue => <UiAlert severity="warning">{issue()}</UiAlert>}</Show>
     <Show when={review.commandError()}>{error => <UiAlert severity="error">{error().message}</UiAlert>}</Show>
-    <Show when={review.ready()}><p class="permission-review__ready" role="status">Your permissions are ready. Related items appear as indexing completes.</p></Show>
+    <Show when={review.ready()}><p class="permission-review__ready" role="status">{model.chatOnly() ? "Ready for chat" : "Your permissions are ready. Related items appear as indexing completes."}</p></Show>
   </section>;
 }
 

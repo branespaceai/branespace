@@ -38,6 +38,7 @@ export interface OnboardingReadinessBlocker {
 
 export interface OnboardingSnapshot {
   readonly state: "needs_setup" | "configured";
+  readonly chatOnlyState: "unavailable" | "available" | "profile_configured";
   readonly hasDefaultPreset: boolean;
   readonly hasDefaultEmbeddingPreset: boolean;
   readonly defaultInference: OnboardingDefaultSelection | null;
@@ -352,6 +353,11 @@ export interface OnboardingOperations {
     readonly secretValues: Readonly<Record<string, string>>;
     readonly signal?: AbortSignal;
   }): Promise<OnboardingProviderPreparationResult>;
+  applyChatOnlyOnboarding(input: {
+    readonly providerKey: string;
+    readonly modelId: string;
+    readonly signal?: AbortSignal;
+  }): Promise<ChatOnlyApplyResult>;
   applyOnboarding(input: {
     readonly inference: OnboardingRoleInput;
     readonly embedding: OnboardingRoleInput;
@@ -450,6 +456,11 @@ export interface OnboardingRoleInput {
   readonly modelId: string;
   readonly settings: Readonly<Record<string, JsonValue>>;
   readonly secretValues: Readonly<Record<string, string>>;
+}
+
+export interface ChatOnlyApplyResult {
+  readonly state: "profile_configured";
+  readonly inferencePresetId: string;
 }
 
 export interface OnboardingApplyResult {

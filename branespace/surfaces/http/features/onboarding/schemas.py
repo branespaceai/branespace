@@ -142,6 +142,19 @@ class NativeToolCheckResponse(BaseModel):
     state: Literal["supported", "not_confirmed", "outcome_unknown", "unavailable", "access_denied"]
 
 
+class OnboardingChatOnlyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    provider_key: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=255)
+
+
+class OnboardingChatOnlyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: Literal[1] = 1
+    state: Literal["profile_configured"] = "profile_configured"
+    inference_preset_id: str = Field(pattern=r"^preset_[0-9a-f]{32}$")
+
+
 class OnboardingApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -282,6 +295,7 @@ class OnboardingResponse(BaseModel):
     ollama_download_url: str
     foundations: list[OnboardingPluginResponse]
     providers: list[OnboardingProviderResponse]
+    chat_only_state: Literal["unavailable", "available", "profile_configured"] = "unavailable"
 
     @classmethod
     def from_result(cls, result: OnboardingProjection) -> OnboardingResponse:

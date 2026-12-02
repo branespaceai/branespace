@@ -642,6 +642,7 @@ export type SpatialSemanticNeighborhoodQueryOptions =
     };
 
 export interface AgenticViewOperations {
+  readChatOnlyPresetId?(options?: { signal?: AbortSignal }): Promise<string | null>;
   readSavedNativeTools?(selections: readonly NativeToolSelection[], signal: AbortSignal): Promise<readonly NativeToolOption[]>;
   readonly pendingInputs?: import("./pendingInputs").PendingInputOperations;
   readonly routing?: import("../routing/routingRuns").RoutingConversationOperations;

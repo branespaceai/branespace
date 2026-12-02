@@ -542,6 +542,7 @@ function onboardingOperations(
   const unexpected = vi.fn(() => Promise.reject(new Error("unexpected operation")));
   return {
     inspectOnboarding: overrides.inspectOnboarding ?? unexpected,
+    applyChatOnlyOnboarding: overrides.applyChatOnlyOnboarding ?? unexpected,
     prepareProvider: overrides.prepareProvider ?? unexpected,
     applyOnboarding: overrides.applyOnboarding ?? unexpected,
     onboardConnection: overrides.onboardConnection ?? unexpected,

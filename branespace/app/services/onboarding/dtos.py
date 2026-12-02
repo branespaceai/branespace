@@ -78,6 +78,7 @@ class OnboardingResult:
     ollama_download_url: str
     foundations: tuple[OnboardingPluginResult, ...]
     providers: tuple[OnboardingProviderResult, ...]
+    chat_only_state: Literal["unavailable", "available", "profile_configured"] = "unavailable"
 
 
 @dataclass(frozen=True, slots=True)

@@ -91,6 +91,7 @@ class OnboardingProjection:
     ollama_download_url: str
     foundations: tuple[OnboardingPluginProjection, ...]
     providers: tuple[OnboardingProviderProjection, ...]
+    chat_only_state: str = "unavailable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +192,8 @@ class OnboardingProviderPreparationProjection:
 
 
 class OnboardingCommand(Protocol):
+    def apply_chat_only(self, *, provider_key: str, model_id: str) -> str: ...
+
     def prepare_provider(
         self,
         *,

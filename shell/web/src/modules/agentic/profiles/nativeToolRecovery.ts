@@ -3,6 +3,7 @@ import { CONTEXTUAL_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY, TEXT_FUNCTION_TOOLS } 
 import type { NativeToolOption, NativeToolSelection } from "../../../contracts/onboarding/onboarding";
 import { savedNativeSelections } from "../../../host/system/profiles/nativeTools/nativeToolSelections";
 import { profileSupportsSequentialRun, type SelectableSequentialProfile } from "./catalog";
+import { BASIC_FAMILY } from "./basicAuthority";
 
 export type NativeTool = NativeToolSelection["capabilityName"];
 type ReadTools = NonNullable<AgenticViewOperations["readSavedNativeTools"]>;
@@ -36,6 +37,7 @@ export async function nativeToolRecovery(
   read: ReadTools, signal: AbortSignal, hasFiles: boolean, failed: readonly NativeTool[],
   onProblem?: (message: string) => void,
 ): Promise<{ message: string; candidate?: SelectableSequentialProfile } | undefined> {
+  if (source.preset.family === BASIC_FAMILY) return undefined;
   const bindings = savedNativeSelections(source.preset);
   const required = new Set(bindings.map(binding => binding.capabilityName));
   const problems = new Set(failed);
@@ -73,7 +75,7 @@ export async function nativeToolRecovery(
   const tools = toolNames([...required]);
   for (const choice of choices) {
     if (signal.aborted) return;
-    if (choice.preset.presetId === source.preset.presetId || !acceptsDraft(choice, hasFiles)) continue;
+    if (choice.preset.family === BASIC_FAMILY || choice.preset.presetId === source.preset.presetId || !acceptsDraft(choice, hasFiles)) continue;
     const selected = savedNativeSelections(choice.preset);
     if (![...required].every(tool => selected.some(item => item.capabilityName === tool))) continue;
     if (selected.some(item => problems.has(item.capabilityName) && bindings.some(original => sameBinding(item, original)))) continue;

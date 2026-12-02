@@ -4,6 +4,7 @@ import { FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionT
 import type { ArtifactCompositionController } from "../artifacts/composition/composition";
 import type { ProfileSelectionController } from "../profiles/selection";
 import { waitForRunControls } from "../turns/submission";
+import { BASIC_FAMILY } from "../profiles/basicAuthority";
 
 export async function captureQueuedPrompt(options: {
   profiles: ProfileSelectionController; artifacts: ArtifactCompositionController;
@@ -11,20 +12,27 @@ export async function captureQueuedPrompt(options: {
 }): Promise<PendingInputCommand> {
   const { profiles, artifacts, runControls, signal, text } = options;
   const routing = profiles.routing.selected, profile = profiles.selectedProfile;
-  if (!runControls || (!routing && !profile)) throw new Error("Choose an available profile and Run controls.");
-  const snapshot = await waitForRunControls(runControls, signal);
+  const basic = !routing && profile?.preset.family === BASIC_FAMILY ? profile.preset : undefined;
+  if ((!basic && !runControls) || (!routing && !profile)) throw new Error("Choose an available profile and Run controls.");
+  const snapshot = !basic && runControls ? await waitForRunControls(runControls, signal) : undefined;
   if (signal.aborted || routing !== profiles.routing.selected || profile !== profiles.selectedProfile)
     throw new Error("The profile changed while capturing this prompt.");
   const attachments = artifacts.submissionAttachments().map((a, index) => ({ position: index + 1, artifact_id: a.artifactId,
     artifact_version_id: a.versionId, content_object_id: a.contentObjectId,
     display_name: a.displayName, media_type: a.mediaType, size_bytes: a.contentSizeBytes }));
   const common = { goal: [{ type: "text", text }], attachments, attachment_egress_confirmed: attachments.length > 0 };
+  const identity = { input_id: crypto.randomUUID(), mode: "queue" as const };
+  if (basic) {
+    if (!profiles.currentAuthorityIsActive()) throw new Error("Review this profile’s model and conversation access before queueing.");
+    return { ...identity, family: "ordinary", submission: { ...common, preset_id: basic.presetId,
+      preset_revision: basic.revision, model_id: basic.modelId } };
+  }
+  if (!snapshot) throw new Error("Choose an available profile and Run controls.");
   const controls = { computer_allowance: snapshot.controls.computerAllowance,
     delegation_lifetime_seconds: snapshot.controls.delegationLifetimeSeconds };
   const construction = snapshot.controls.responseOperators === null ? {} : { response_construction: {
     schema_id: "agent.run.sequential.response_construction_selection.v1", schema_version: 1,
     operator_provider_ids: [...snapshot.controls.responseOperators] } };
-  const identity = { input_id: crypto.randomUUID(), mode: "queue" as const };
   if (routing) return { ...identity, family: "routing", submission: { ...common, ...controls, ...construction,
     router_profile_id: routing.profileId, expected_revision: routing.revision } };
   if (profile!.preset.family === FUNCTION_TOOL_FAMILY) {

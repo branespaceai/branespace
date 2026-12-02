@@ -4,12 +4,32 @@ import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contrac
 import { clearNode, type WorkspaceElements } from "../workspace/view";
 import { appendTechnicalFact } from "../workspace/feedback";
 import { renderAuthorityDormant } from "./presentation";
+import { BASIC_FAMILY, type BasicComposerPreset } from "./basicAuthority";
 
 export interface SelectableSequentialProfile {
-  readonly preset: SequentialCompositionPreset | FunctionToolProfile;
+  readonly preset: SequentialCompositionPreset | FunctionToolProfile | BasicComposerPreset;
   readonly companion: ModelOnlyCompositionPreset | undefined;
   readonly availability: "available" | "unavailable" | "indeterminate";
   readonly availabilityReason: string | null;
+}
+
+export function selectedChatOnlyProfile(
+  catalog: ModelOnlyCompositionPresetCatalog | null, confirmedId: string | null,
+): SelectableSequentialProfile | undefined {
+  if (!confirmedId || catalog?.defaultPresetId !== confirmedId) return undefined;
+  const basic = catalog.presets.find(preset => preset.presetId === confirmedId);
+  if (basic?.availability !== "available" || !basic.compactionProviderId || !basic.compactionProviderPluginId) return undefined;
+  return {
+    preset: { ...basic, family: BASIC_FAMILY, executionProfile: "agent.run.single_move.model_only.v1" },
+    companion: basic, availability: basic.availability, availabilityReason: basic.availabilityReason,
+  };
+}
+
+export function profileSupportsConversationRun(
+  profile: SelectableSequentialProfile,
+): profile is SelectableSequentialProfile & { readonly preset: BasicComposerPreset | SequentialCompositionPreset; readonly companion: ModelOnlyCompositionPreset } {
+  return profileSupportsSequentialRun(profile) ||
+    (profile.preset.family === BASIC_FAMILY && profile.availability === "available" && profile.companion !== undefined);
 }
 
 const RETAINED_SEQUENTIAL_PROFILE_REASON =
@@ -174,7 +194,7 @@ export function renderSelectedProfile(
   appendTechnicalFact(elements.technicalFacts, "Model provider", preset.modelProviderId);
   appendTechnicalFact(elements.technicalFacts, "Model plugin", preset.modelProviderPluginId);
   appendTechnicalFact(elements.technicalFacts, "Selected model", exactModelId);
-  appendTechnicalFact(elements.technicalFacts, "Autonomous profile", preset.presetId);
+  appendTechnicalFact(elements.technicalFacts, preset.family === BASIC_FAMILY ? "Basic Inference profile" : "Autonomous profile", preset.presetId);
   if (profile.companion !== undefined) {
     appendTechnicalFact(
       elements.technicalFacts,

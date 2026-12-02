@@ -96,6 +96,14 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     }
   }
 
+  function chooseOne(key: string) {
+    const item = provider(key);
+    if (!item || item.supportState !== "supported" || !providerId(item)) return;
+    for (const previous of selectedKeys()) if (previous !== key) toggle(previous, false);
+    toggle(key, true);
+    setDefaultKey(key);
+  }
+
   function fieldIssue(key: string, field: ProviderField): string | undefined {
     const item = provider(key);
     if (!item) return "This provider is unavailable.";
@@ -172,7 +180,7 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
 
   return {
     role, label, providerId, suggestions, sharesConnection, requiresConnection,
-    selectedKeys, defaultKey, providers, provider, selected, draft, settings, pendingSettings, secretValues, hydrate, toggle, patch,
+    selectedKeys, defaultKey, providers, provider, selected, draft, settings, pendingSettings, secretValues, hydrate, toggle, chooseOne, patch,
     setDefault: (key: string) => { if (selected(key)) setDefaultKey(key); },
     setField: (key: string, field: ProviderField, value: string) => field.startsWith("secret:")
       ? patch(key, { secrets: { ...draft(key).secrets, [field.slice(7)]: value } })

@@ -25,6 +25,8 @@ from branespace.app.services.onboarding import (
     inspect_onboarding,
     prepare_onboarding_provider,
 )
+from branespace.app.services.onboarding.chat_only import apply_chat_only
+from branespace.app.services.onboarding.chat_profile import chat_only_account
 from branespace.app.services.onboarding.storage import (
     OnboardingStorage,
     select_onboarding_storage,
@@ -253,6 +255,12 @@ class AppOnboardingReader:
                 plugin_source_roots=self._plugin_source_roots,
                 runtime_loaded_plugin_ids=self._runtime_loaded_plugin_ids,
                 mounted_runtime=self._mounted_runtime,
+                chat_only_eligible=chat_only_account(
+                    storage=self._storage,
+                    home=self._app_home,
+                    roots=self._plugin_source_roots,
+                    mounted_runtime=self._mounted_runtime,
+                ),
             )
         except OnboardingQueryError:
             raise OnboardingReaderUnavailable from None
@@ -260,6 +268,7 @@ class AppOnboardingReader:
             schema_version=result.schema_version,
             contribution_id=result.contribution_id,
             state=result.state,
+            chat_only_state=result.chat_only_state,
             has_default_preset=result.has_default_preset,
             has_default_embedding_preset=result.has_default_embedding_preset,
             default_inference=(
@@ -323,35 +332,13 @@ class AppOnboardingCommand:
         settings: dict[str, object],
         secret_values: dict[str, str],
     ) -> OnboardingProviderPreparationProjection:
-        try:
-            result = self._lifecycle_admission.change_plugin(
-                prepare_onboarding_provider,
-                storage_context=self._storage,
-                home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-                provider_key=provider_key,
-                settings=settings,
-                secret_values=secret_values,
-                runtime_loaded_plugin_ids=self._current_runtime_loaded_plugin_ids(),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                mounted_runtime=self._mounted_runtime,
-            )
-        except PluginLifecycleAgentActivity:
-            raise OnboardingCommandRejected(failure_code="plugin_agent_activity") from None
-        except PluginLifecycleAdmissionUnavailable:
-            raise OnboardingCommandRejected(failure_code="plugin_activity_unavailable") from None
-        except OnboardingCommandOutcomeUnknown as exc:
-            raise HttpOnboardingCommandOutcomeUnknown(
-                failure_code=exc.failure_code,
-                completed_steps=exc.completed_steps,
-                repair_plugin_ids=exc.repair_plugin_ids,
-            ) from None
-        except OnboardingCommandError as exc:
-            raise OnboardingCommandRejected(
-                failure_code=exc.failure_code,
-                completed_steps=exc.completed_steps,
-                repair_plugin_ids=exc.repair_plugin_ids,
-            ) from None
+        result = self._change(
+            prepare_onboarding_provider,
+            provider_key=provider_key,
+            settings=settings,
+            secret_values=secret_values,
+            runtime_loaded_plugin_ids=self._current_runtime_loaded_plugin_ids(),
+        )
         return OnboardingProviderPreparationProjection(
             schema_version=result.schema_version,
             state=result.state,
@@ -372,22 +359,39 @@ class AppOnboardingCommand:
         embedding_settings: dict[str, object],
         embedding_secret_values: dict[str, str],
     ) -> OnboardingApplyProjection:
+        result = self._change(
+            apply_onboarding,
+            inference_provider_key=inference_provider_key,
+            inference_model_id=inference_model_id,
+            inference_settings=inference_settings,
+            inference_secret_values=inference_secret_values,
+            embedding_provider_key=embedding_provider_key,
+            embedding_model_id=embedding_model_id,
+            embedding_settings=embedding_settings,
+            embedding_secret_values=embedding_secret_values,
+        )
+        return OnboardingApplyProjection(
+            schema_version=result.schema_version,
+            state=result.state,
+            completed_steps=result.completed_steps,
+            inference_preset_id=result.inference_preset_id,
+            embedding_preset_id=result.embedding_preset_id,
+            restart_required=result.restart_required,
+        )
+
+    def apply_chat_only(self, *, provider_key: str, model_id: str) -> str:
+        return self._change(apply_chat_only, provider_key=provider_key, model_id=model_id)
+
+    def _change(self, operation, **request):
         try:
-            result = self._lifecycle_admission.change_plugin(
-                apply_onboarding,
+            return self._lifecycle_admission.change_plugin(
+                operation,
                 storage_context=self._storage,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
-                inference_provider_key=inference_provider_key,
-                inference_model_id=inference_model_id,
-                inference_settings=inference_settings,
-                inference_secret_values=inference_secret_values,
-                embedding_provider_key=embedding_provider_key,
-                embedding_model_id=embedding_model_id,
-                embedding_settings=embedding_settings,
-                embedding_secret_values=embedding_secret_values,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 mounted_runtime=self._mounted_runtime,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                **request,
             )
         except PluginLifecycleAgentActivity:
             raise OnboardingCommandRejected(failure_code="plugin_agent_activity") from None
@@ -405,14 +409,6 @@ class AppOnboardingCommand:
                 completed_steps=exc.completed_steps,
                 repair_plugin_ids=exc.repair_plugin_ids,
             ) from None
-        return OnboardingApplyProjection(
-            schema_version=result.schema_version,
-            state=result.state,
-            completed_steps=result.completed_steps,
-            inference_preset_id=result.inference_preset_id,
-            embedding_preset_id=result.embedding_preset_id,
-            restart_required=result.restart_required,
-        )
 
     def _current_runtime_loaded_plugin_ids(self) -> tuple[str, ...]:
         if self._mounted_runtime is None:

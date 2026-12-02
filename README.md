@@ -53,7 +53,7 @@ curl -fsSLo install.sh https://branespace.ai/install.sh
 sudo bash install.sh --version 0.1.0
 ```
 
-On Windows, install from an administrator PowerShell window, then open Branespace from a standard user account. The Windows guide includes the signed PowerShell installer and Chocolatey instructions. [Windows installation guide](https://docs.branespace.ai/source-installation#windows)
+On Windows, install from 64-bit administrator PowerShell, then close it and open Branespace normally from File Explorer on your local desktop. For full setup with computer access, sign in with a standard Windows account outside the Administrators group. If you use an administrator account, choose **Chat only** when Personal setup offers it. You can chat with your model while computer access stays off. [Windows installation guide](https://docs.branespace.ai/source-installation#windows)
 
 ## Install from source
 

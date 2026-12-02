@@ -1,3 +1,4 @@
+import { basicProfileAuthoritySelection, completeBasicAuthority } from "../../../../modules/agentic/profiles/basicAuthority";
 import { Button } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
@@ -45,18 +46,8 @@ export function BasicProfileAccess(props: {
     untrack(() => void refresh());
   });
   onCleanup(() => { disposed = true; generation += 1; request?.abort(); releaseView(); props.onBusyChange?.(false); });
-  const selection = (withFiles: boolean): LegacyModelOnlyRunAuthorityInput => ({
-    ...(props.profile.compactionProviderId ? { presetId: props.profile.presetId, expectedPresetRevision: props.profile.revision } : {}),
-    agentProviderId: props.profile.agentProviderId, expectedAgentProviderPluginId: props.profile.agentProviderPluginId,
-    modelProviderId: props.profile.modelProviderId, expectedModelProviderPluginId: props.profile.modelProviderPluginId,
-    modelId: props.profile.modelId, executionProfile: withFiles
-      ? "agent.run.single_move.conversation_history.contextual.v1"
-      : "agent.run.single_move.conversation_history.model_only.v1",
-  });
-  const selections = () => (files() && !props.inputScope ? [false, true] : [files()]).map(selection);
-  const complete = (value: ModelOnlyRunAuthority) => ["leaf_model", "conversation_history",
-    ...(props.profile.compactionProviderId ? ["context_compaction", "compaction_summary"] : []),
-  ].every(kind => value.requiredGrants.some(item => item.kind === kind));
+  const selections = () => (files() && !props.inputScope ? [false, true] : [files()]).map(withFiles => basicProfileAuthoritySelection(props.profile, withFiles));
+  const complete = (value: ModelOnlyRunAuthority) => completeBasicAuthority(props.profile, value);
   const isAllowed = (value: Review) => complete(value.authority) && value.authority.conjunctionActive && value.authority.requiredGrants.every(item => item.state === "active");
   const allowed = () => !error() && !busy() && !!review()?.length && review()!.every(isAllowed);
   createEffect(() => {

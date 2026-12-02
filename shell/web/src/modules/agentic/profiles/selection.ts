@@ -10,7 +10,8 @@ import type { BoundedRequest } from "../lifecycle/requests";
 import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
 import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair, authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection, renderAuthority, renderAuthorityError, renderAuthorityPending, renderAuthorityProfileRepairRequired, renderProviderAccountCatalog, isToolExecutionProfile } from "./presentation";
 import { commandError, mutationOutcomeMayBeUnknown, queryError } from "../workspace/feedback";
-import { type SelectableSequentialProfile, profileSupportsSequentialRun, selectableSequentialProfiles, renderPresetCatalog, renderSelectedProfile } from "./catalog";
+import { type SelectableSequentialProfile, profileSupportsConversationRun, selectableSequentialProfiles, selectedChatOnlyProfile, renderPresetCatalog, renderSelectedProfile } from "./catalog";
+import { BASIC_FAMILY, completeBasicAuthority, type BasicComposerPreset } from "./basicAuthority";
 
 import { savedComposerProfile, saveComposerProfile } from "./preference";
 import { failedNativeTools, nativeToolRecovery, type NativeTool } from "./nativeToolRecovery";
@@ -21,7 +22,7 @@ const PROFILE_CATALOG_DEADLINE_MS = 20_000;
 const MODEL_CATALOG_DEADLINE_MS = 12_000;
 
 type ProfileOperations = Pick<AgenticViewOperations,
-  | "listSequentialCompositionPresets" | "listModelOnlyCompositionPresets"
+  | "listSequentialCompositionPresets" | "listModelOnlyCompositionPresets" | "readChatOnlyPresetId"
   | "listProviderAccountModels" | "listModelOptions" | "functionTools" | "readSavedNativeTools"
   | "inspectModelOnlyRunAuthority" | "grantModelOnlyRunAuthority"
   | "revokeModelOnlyRunAuthority" | "routing"
@@ -212,17 +213,18 @@ export class ProfileSelectionController {
       const sequentialRequest = appOpen ? Promise.resolve(null) : typeof listSequential === "function"
         ? listSequential({ signal: request.signal })
         : Promise.reject(new TypeError("Autonomous run profiles are unavailable."));
-      // Model-only presets provide companions for ordinary sequential profiles.
-      // A tool-only catalog has no consumer for their provider/model inspection.
-      const modelRequest = sequentialRequest.then(catalog => !catalog?.presets.length
-        ? null : operations.listModelOnlyCompositionPresets({ signal: request.signal }));
-      const [modelRead, sequentialRead, toolRead, routingRead] = await Promise.allSettled([
+      const chatOnlyRequest = appOpen ? Promise.resolve(null) : operations.readChatOnlyPresetId?.({ signal: request.signal }) ?? Promise.resolve(null);
+      const modelRequest = Promise.all([sequentialRequest.catch(() => null), chatOnlyRequest.catch(() => null)])
+        .then(([catalog, chatOnlyId]) => catalog?.presets.length || chatOnlyId
+          ? operations.listModelOnlyCompositionPresets({ signal: request.signal }) : null);
+      const [modelRead, sequentialRead, toolRead, routingRead, chatOnlyRead] = await Promise.allSettled([
         modelRequest,
         sequentialRequest,
         operations.functionTools
           ? listConversationFunctionToolProfiles(operations.functionTools, request.signal)
           : Promise.resolve([] as readonly FunctionToolProfile[]),
         appOpen ? undefined : this.routing.load(request.signal),
+        chatOnlyRequest,
       ]);
       request.finish();
       if (sequence !== this.#presetSequence || this.#disposed) {
@@ -231,12 +233,14 @@ export class ProfileSelectionController {
       const catalog = modelRead.status === "fulfilled" ? modelRead.value : null;
       const sequentialCatalog = sequentialRead.status === "fulfilled" ? sequentialRead.value : null;
       const toolProfiles = toolRead.status === "fulfilled" ? toolRead.value : null;
-      const failures = [modelRead, sequentialRead, toolRead, routingRead].filter(read => read.status === "rejected");
-      const defaultPresetId = sequentialCatalog?.defaultPresetId ?? null;
+      const failures = [modelRead, sequentialRead, toolRead, routingRead, chatOnlyRead].filter(read => read.status === "rejected");
+      const basic = selectedChatOnlyProfile(catalog, chatOnlyRead.status === "fulfilled" ? chatOnlyRead.value : null);
+      const defaultPresetId = basic?.preset.presetId ?? sequentialCatalog?.defaultPresetId ?? null;
       this.#profileChoices = [
+        ...(basic ? [basic] : []),
         ...(appOpen || sequentialCatalog?.presets.length === 0 ? [] : catalog !== null && sequentialCatalog !== null
           ? selectableSequentialProfiles(catalog, sequentialCatalog)
-          : this.#profileChoices.filter(choice => choice.preset.family !== FUNCTION_TOOL_FAMILY)
+          : this.#profileChoices.filter(choice => choice.preset.family !== FUNCTION_TOOL_FAMILY && choice.preset.family !== BASIC_FAMILY)
             .map(choice => ({ ...choice, availability: "unavailable" as const,
               availabilityReason: "This profile's catalog could not be refreshed. Refresh before sending." }))),
         ...(toolProfiles === null
@@ -283,7 +287,7 @@ export class ProfileSelectionController {
       let selectedId: string | null | undefined;
       if (routingId !== undefined) {
         selectedId = routingId;
-      } else if (preferredCompanionIsAmbiguous ||
+      } else if (preferredCompanionIsAmbiguous || (basic && preferredPresetId !== undefined && !preferredChoice) ||
         (failures.length > 0 && preferredPresetId !== undefined && preferredChoice === undefined)) {
         selectedId = null;
       } else if (preferredChoice !== undefined) {
@@ -407,7 +411,7 @@ export class ProfileSelectionController {
       this.options.onChange();
       if (
         this.#selectedProfile !== undefined &&
-        profileSupportsSequentialRun(this.#selectedProfile)
+        profileSupportsConversationRun(this.#selectedProfile)
       ) {
         await this.checkSavedModel(loadingSequence);
       }
@@ -424,7 +428,7 @@ export class ProfileSelectionController {
       elements === undefined ||
       operations === undefined ||
       profile === undefined ||
-      !profileSupportsSequentialRun(profile) ||
+      !profileSupportsConversationRun(profile) ||
       this.#disposed
     ) {
       return;
@@ -493,7 +497,7 @@ export class ProfileSelectionController {
       ) {
         if (
           this.#selectedModelId !== undefined &&
-          profileSupportsSequentialRun(profile)
+          profileSupportsConversationRun(profile)
         ) {
           await this.refreshAuthority(loadingSequence);
         } else {
@@ -517,7 +521,7 @@ export class ProfileSelectionController {
       profile === undefined ||
       companion === undefined ||
       modelId === undefined ||
-      !profileSupportsSequentialRun(profile) ||
+      !profileSupportsConversationRun(profile) ||
       this.#disposed
     ) {
       return;
@@ -597,7 +601,8 @@ export class ProfileSelectionController {
       profile === undefined ||
       companion === undefined ||
       modelId === undefined ||
-      !profileSupportsSequentialRun(profile) ||
+      !profileSupportsConversationRun(profile) ||
+      (profile.preset.family === BASIC_FAMILY && (!this.#authority || !completeBasicAuthority(profile.preset, this.#authority))) ||
       this.#authorityChanging ||
       this.options.isRunning() ||
       this.options.isUncertain()
@@ -674,7 +679,7 @@ export class ProfileSelectionController {
   }
 
   private async reconcileAuthorityAfterMutation(
-    profile: SelectableSequentialProfile & { readonly preset: SequentialCompositionPreset },
+    profile: SelectableSequentialProfile & { readonly preset: SequentialCompositionPreset | BasicComposerPreset },
     companion: ModelOnlyCompositionPreset,
     modelId: string,
     attachmentCount: number,
@@ -723,7 +728,7 @@ export class ProfileSelectionController {
   invalidateAuthorityForAttachmentProfileTransition(
     previousAttachmentCount: number,
   ): void {
-    const sequentialPreset = this.selectedSequentialPreset();
+    const sequentialPreset = this.selectedConversationPreset();
     if (sequentialPreset === undefined) return;
     const previousProfile = agentSessionExecutionProfile(
       sequentialPreset,
@@ -757,7 +762,7 @@ export class ProfileSelectionController {
       !this.#disposed &&
       this.#selectedProfile !== undefined &&
       this.#selectedModelId !== undefined &&
-      profileSupportsSequentialRun(this.#selectedProfile)
+      profileSupportsConversationRun(this.#selectedProfile)
     ) {
       void this.refreshAuthority();
     }
@@ -765,8 +770,9 @@ export class ProfileSelectionController {
 
   currentAuthorityIsActive(): boolean {
     if (this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY) return this.#functionToolProfiles?.ready === true;
-    const sequentialPreset = this.selectedSequentialPreset();
+    const sequentialPreset = this.selectedConversationPreset();
     if (sequentialPreset === undefined) return false;
+    if (sequentialPreset.family === BASIC_FAMILY && (!this.#authority || !completeBasicAuthority(sequentialPreset, this.#authority))) return false;
     return authorityIsActiveForExecutionProfile(
       this.#authority,
       agentSessionExecutionProfile(
@@ -776,9 +782,9 @@ export class ProfileSelectionController {
     );
   }
 
-  selectedSequentialPreset(): SequentialCompositionPreset | undefined {
+  selectedConversationPreset(): SequentialCompositionPreset | BasicComposerPreset | undefined {
     const profile = this.#selectedProfile;
-    return profile !== undefined && profileSupportsSequentialRun(profile)
+    return profile !== undefined && profileSupportsConversationRun(profile)
       ? profile.preset
       : undefined;
   }

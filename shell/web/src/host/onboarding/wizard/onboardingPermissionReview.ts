@@ -8,6 +8,7 @@ import { onboardingAccessRows, type OnboardingAccessRow } from "./onboardingAcce
 
 export function createOnboardingPermissionReview(options: {
   active: Accessor<boolean>;
+  profileOnly: Accessor<boolean>;
   focus: Accessor<RelevanceAuthorizationFocus | undefined>;
   operations: Accessor<RelevanceAuthorizationOperations | undefined>;
   profile: OnboardingProfileAuthorization;
@@ -23,12 +24,13 @@ export function createOnboardingPermissionReview(options: {
   const [selection, select] = createSignal<string>();
   let request: AbortController | undefined;
 
-  const rows = createMemo(() => onboardingAccessRows(options.profile.ready(), queries() ?? [], indexing() ?? []));
+  const rows = createMemo(() => onboardingAccessRows(options.profile.ready(), options.profileOnly() ? [] : queries() ?? [], options.profileOnly() ? [] : indexing() ?? []));
   const firstPending = () => rows().find(item => !item.allowed &&
     (item.kind === "profile" || item.kind === "embedding" || item.route.state === "permission_needed"))
     ?? rows().find(item => !item.allowed);
   const current = () => rows().find(item => item.key === selection()) ?? firstPending();
   const readIssue = () => {
+    if (options.profileOnly()) return;
     if (!options.operations()) return "Reconnect this browser to Branespace to review related-item permissions.";
     if (!focus()) return "Open a conversation to check its related-item permissions.";
     const queryRoutes = queries(), indexingRoutes = indexing();
@@ -42,7 +44,8 @@ export function createOnboardingPermissionReview(options: {
     request = undefined;
   }
   createEffect(() => {
-    const active = options.active(), operations = options.operations(), conversation = focus();
+    const active = options.active(), profileOnly = options.profileOnly();
+    const operations = profileOnly ? undefined : options.operations(), conversation = profileOnly ? undefined : focus();
     cancel();
     batch(() => {
       setQueries(undefined); setIndexing(undefined); setCommandError(undefined); select(undefined); setBusy(false);
@@ -52,7 +55,9 @@ export function createOnboardingPermissionReview(options: {
   onCleanup(cancel);
 
   async function refresh(operations = options.operations(), conversation = focus()): Promise<boolean> {
-    if (!operations || !options.active()) return false;
+    if (!options.active()) return false;
+    if (options.profileOnly()) return true;
+    if (!operations) return false;
     cancel();
     const controller = request = new AbortController();
     const signal = controller.signal;

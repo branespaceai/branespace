@@ -764,7 +764,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     const authorityHasActiveGrant = authorityHasAnyActiveGrant(this.#profiles.authority);
     const functionProfile = this.#profiles.selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY;
     if (functionProfile) elements.runDetails.hidden = !this.#profiles.toolProfiles?.requiresAttention;
-    const sequentialReady = routing || this.#profiles.selectedSequentialPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
+    const profileReady = routing || this.#profiles.selectedConversationPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
     const locked =
       this.#queue?.busy || this.#routingTurn?.running || (this.#routingTurn?.pending && !this.#queue?.available) ||
       this.#turns?.checkingControls ||
@@ -826,7 +826,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       !sessionsAvailable ||
       !presetSelected ||
       !modelSelected ||
-      !sequentialReady ||
+      !profileReady ||
       !(functionProfile ? canPrepareTools : authorityActive) ||
       (functionProfile && (
         (this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0) ||
@@ -840,7 +840,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         ? "Choose a run profile"
         : !modelSelected
           ? "This profile’s saved model is unavailable. Choose another profile or edit it in Settings → Profiles."
-          : !sequentialReady || this.#profiles.selectedProfile?.availability === "unavailable" || this.#profiles.authorityProfileRepairRequired
+          : !profileReady || this.#profiles.selectedProfile?.availability === "unavailable" || this.#profiles.authorityProfileRepairRequired
             ? "Review this run profile in Settings → Profiles"
             : !(functionProfile ? canPrepareTools : authorityActive)
               ? routing ? "Review routing access and destination Profiles" : functionProfile ? "Review this profile’s tool permissions" : "Authorize this exact profile before sending"

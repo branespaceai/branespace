@@ -27,6 +27,7 @@ export function onboardingOperations(
     inspectOnboarding: overrides.inspectOnboarding ?? unexpected,
     prepareProvider: overrides.prepareProvider ?? unexpected,
     applyOnboarding: overrides.applyOnboarding ?? unexpected,
+    applyChatOnlyOnboarding: overrides.applyChatOnlyOnboarding ?? unexpected,
     onboardConnection: overrides.onboardConnection ?? vi.fn(),
     listCompositionPresets: overrides.listCompositionPresets ?? vi.fn().mockResolvedValue({
       defaultPresetId: null,
@@ -134,6 +135,7 @@ export function onboardingSnapshot(
   });
   return {
     state: "needs_setup",
+    chatOnlyState: "unavailable",
     hasDefaultPreset: false,
     hasDefaultEmbeddingPreset: false,
     defaultInference: null,

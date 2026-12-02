@@ -198,7 +198,8 @@ export function createAgenticHostOperations(
   let active = true;
   const modelCatalog = sharedCatalogRead(signal => listModelOnlyCompositionPresets(client, signal));
   const sequentialCatalog = sharedCatalogRead(signal => getSequentialCompositionPresets(client, { signal }));
-  const nativeOptions = createOnboardingOperations(client).listNativeToolOptions!;
+  const onboarding = createOnboardingOperations(client);
+  const nativeOptions = onboarding.listNativeToolOptions!;
   const listSequentialCompositionPresets: RevocableAgenticHostOperations["listSequentialCompositionPresets"] =
     (options = {}) => sequentialCatalog.read(options.signal);
   const retainedComputerApprovals = new Map<
@@ -243,6 +244,12 @@ export function createAgenticHostOperations(
       const exactAttribution = validateAttribution(attribution);
       const routed = functionTools?.bindRoutingView?.(exactAttribution);
       const viewOperations: AgenticViewOperations = {
+        async readChatOnlyPresetId(options = {}) {
+          if (!active) throw new Error("Onboarding status is unavailable.");
+          const status = await onboarding.inspectOnboarding(options);
+          if (!active || options.signal?.aborted) throw new Error("Onboarding status is unavailable.");
+          return status.chatOnlyState === "profile_configured" ? status.defaultInference?.presetId ?? null : null;
+        },
         async readSavedNativeTools(selections, signal) {
           if (!active || signal.aborted) throw new Error("Saved tool support could not be read.");
           if (!Array.isArray(selections) || selections.length < 1 || selections.length > 2) throw new TypeError("Select exact saved tools.");

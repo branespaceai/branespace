@@ -1,16 +1,20 @@
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
+  Show,
   onCleanup,
   onMount,
   untrack,
 } from "solid-js";
 
+import { Button } from "@brane-uikit";
 import type {
   AgenticHostOperations,
 } from "../../../contracts/agents/agentic";
 import type {
+  ChatOnlyApplyResult,
   OnboardingApplyResult,
   OnboardingRoleInput,
   OnboardingOperations,
@@ -43,9 +47,9 @@ interface OnboardingWizardProps {
   relevanceAuthorizations?: RelevanceAuthorizationOperations;
   relevanceFocus?: RelevanceAuthorizationFocus;
   moduleName?: (pluginId: string) => string | undefined;
-  onAuthorizationChanged?: () => void;
+  onAuthorizationChanged?: (scope: "chat" | "standard") => void;
   openRequest?: number;
-  onConfigured?: (result: OnboardingApplyResult) => void;
+  onConfigured?: (result: OnboardingApplyResult | ChatOnlyApplyResult) => void;
   onOpenPluginRepair?: (pluginId: string) => void;
 }
 
@@ -53,6 +57,17 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [snapshot, setSnapshot] = createSignal<OnboardingSnapshot>();
   const inference = createProviderSelection(snapshot, "inference");
   const embedding = createProviderSelection(snapshot, "embedding", inference);
+  const [chatChoice, setChatChoice] = createSignal(false);
+  const [unconfirmedChat, setUnconfirmedChat] = createSignal(false);
+  const chatOnly = () => savedChat() || (chatChoice() && snapshot()?.chatOnlyState === "available");
+  const savedChat = () => snapshot()?.chatOnlyState === "profile_configured";
+  function chooseChatOnly() {
+    if (snapshot()?.chatOnlyState !== "available" || busy()) return;
+    if (inference.defaultKey()) inference.chooseOne(inference.defaultKey());
+    embedding.clearSecrets();
+    setChatChoice(true);
+    setError(undefined); setProgress(undefined);
+  }
   const [busy, setBusy] = createSignal(false);
   const [registryReady, setRegistryReady] = createSignal(false);
   const [localSourcesOnly, setLocalSourcesOnly] = createSignal(false);
@@ -68,13 +83,14 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const profileHost = createMemo(() => props.agenticHost);
   const relevanceOperations = createMemo(() => props.relevanceAuthorizations);
   const profileAuthorization = createOnboardingProfileAuthorization({
-    active: reviewingPermissions,
+    active: () => reviewingPermissions() || savedChat(),
+    chatDefault: () => chatOnly() ? savedChat() ? snapshot()?.defaultInference ?? null : null : undefined,
     host: profileHost,
-    changed: () => props.onAuthorizationChanged?.(),
+    changed: () => props.onAuthorizationChanged?.(chatOnly() ? "chat" : "standard"),
   });
   const permissionReview = createOnboardingPermissionReview({
-    active: reviewingPermissions, profile: profileAuthorization, focus: () => props.relevanceFocus,
-    operations: relevanceOperations, changed: () => props.onAuthorizationChanged?.(),
+    active: reviewingPermissions, profileOnly: chatOnly, profile: profileAuthorization, focus: () => props.relevanceFocus,
+    operations: relevanceOperations, changed: () => props.onAuthorizationChanged?.(chatOnly() ? "chat" : "standard"),
   });
   let controller: AbortController | undefined;
   let inspectionController: AbortController | undefined;
@@ -86,9 +102,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   );
   const missingSource = createMemo(() => {
     const candidates = [
-      ...(snapshot()?.foundations ?? []),
+      ...(chatOnly() ? [] : snapshot()?.foundations ?? []),
       ...inference.providers(),
-      ...embedding.providers(),
+      ...(chatOnly() ? [] : embedding.providers()),
     ];
     return candidates.filter(
       (plugin, index) =>
@@ -180,17 +196,33 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     try {
       const next = await operations.inspectOnboarding({ signal: current.signal });
       if (current.signal.aborted || inspectionController !== current) return undefined;
-      if (
-        !options.preserveExpanded &&
-        !(snapshot() === undefined && props.openRequest !== undefined)
-      ) {
-        // Runtime repair and available upgrades do not erase saved setup.
-        // Only missing configuration opens setup automatically; explicit opens stay open.
-        setExpanded(next.state === "needs_setup");
-      }
-      if (!options.preserveSelections) hydrateSelections(next);
-      setSnapshot(next);
-      setRepairPluginIds([]);
+      batch(() => {
+        if (
+          !options.preserveExpanded &&
+          !(snapshot() === undefined && props.openRequest !== undefined)
+        ) {
+          // Runtime repair and available upgrades do not erase saved setup.
+          // Offer the account-specific alternative after a partial standard setup, too.
+          setExpanded(next.chatOnlyState !== "profile_configured" && (next.state === "needs_setup" ||
+            (next.chatOnlyState === "available" && next.readinessState !== "ready")));
+        }
+        if (next.chatOnlyState === "profile_configured") {
+          setChatChoice(false);
+          if (!options.preserveSelections) setActiveStep(4);
+        } else if (savedChat() || (next.chatOnlyState === "unavailable" && chatChoice())) {
+          setActiveStep(0);
+          setChatChoice(false);
+        }
+        if (!options.preserveSelections) {
+          hydrateSelections(next);
+          if (unconfirmedChat()) {
+            setUnconfirmedChat(false);
+            if (next.chatOnlyState !== "profile_configured") { setChatChoice(false); setActiveStep(0); }
+          }
+        }
+        setSnapshot(next);
+        setRepairPluginIds([]);
+      });
       return next;
     } catch (caught) {
       if (current.signal.aborted || inspectionController !== current) return undefined;
@@ -473,6 +505,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   function stepIssue(step: OnboardingStepIndex): string | undefined {
     if (step === 0) {
+      if (snapshot()?.chatOnlyState === "available" && !chatOnly()) return "Choose Chat only to continue on this Windows account.";
       return registryStepReady()
         ? undefined
         : "Choose and enable a checked registry, or explicitly continue with local plugin sources only.";
@@ -485,7 +518,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         .map((plugin) => plugin.pluginId)
         .join(", ")}.`;
     }
-    if (step === 1) return inference.issue();
+    if (step === 1 || chatOnly()) return inference.issue();
     if (step === 2) {
       const inferenceIssue = inference.issue();
       return inferenceIssue ? `Review the Inference step before continuing. ${inferenceIssue}` : embedding.issue();
@@ -494,7 +527,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   }
 
   function goBack(): void {
-    const previous = Math.max(0, activeStep() - 1) as OnboardingStepIndex;
+    const previous = (chatOnly() && activeStep() === 3 ? 1 : Math.max(0, activeStep() - 1)) as OnboardingStepIndex;
     setError(undefined);
     setProgress(undefined);
     setActiveStep(previous);
@@ -503,6 +536,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   async function goNext(): Promise<void> {
     if (busy() || registryAction()?.busy) return;
     const current = activeStep();
+    if (current === 0 && snapshot()?.chatOnlyState === "available" && !chatOnly()) {
+      setError(stepIssue(0)); return;
+    }
     if (current === 0 && !registryStepReady()) {
       setError(undefined);
       if (!(await registryAction()?.advance())) return;
@@ -514,7 +550,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       setError(selection && selection.providers().length && selection.issue() === issue ? undefined : issue);
       return;
     }
-    const next = Math.min(3, current + 1) as OnboardingStepIndex;
+    const next = (chatOnly() && current === 1 ? 3 : Math.min(3, current + 1)) as OnboardingStepIndex;
     setError(undefined);
     setProgress(undefined);
     setActiveStep(next);
@@ -528,8 +564,26 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   function confirmCloseWizard(): void {
     if (busy() || registryAction()?.busy) return;
     clearSecretDrafts();
+    if (!savedChat()) setChatChoice(false);
     setCloseRequested(false);
     setExpanded(false);
+  }
+
+  async function checkChatSetup() {
+    if (busy() || !unconfirmedChat()) return;
+    setBusy(true);
+    try {
+      const current = await refresh({ preserveExpanded: true });
+      if (!current) return;
+      setUnconfirmedChat(false);
+      if (current.chatOnlyState === "profile_configured" && current.defaultInference) {
+        setActiveStep(4);
+        props.onConfigured?.({ state: "profile_configured", inferencePresetId: current.defaultInference.presetId });
+      } else {
+        setActiveStep(0); setChatChoice(false);
+        setProgress("Core has no current chat-only default. Review setup before choosing again.");
+      }
+    } finally { setBusy(false); }
   }
 
   async function finish() {
@@ -541,7 +595,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       operations === undefined ||
       current === undefined ||
       provider === undefined ||
-      embeddingProvider === undefined ||
+      (!chatOnly() && embeddingProvider === undefined) || unconfirmedChat() ||
       busy()
     ) {
       return;
@@ -556,7 +610,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       secretValues: selection.sharesConnection(item.providerKey) ? {} : selection.secretValues(item.providerKey),
     }));
     const inferenceInputs = roleInputs(inference);
-    const embeddingInputs = roleInputs(embedding);
+    const embeddingInputs = chatOnly() ? [] : roleInputs(embedding);
     clearSecretDrafts();
     setBusy(true);
     setError(undefined);
@@ -568,7 +622,32 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     controller?.abort();
     controller = new AbortController();
     let defaultsApplied = false;
+    let chatSubmitted = false;
+    let acknowledgedChatId: string | undefined;
     try {
+      if (chatOnly()) {
+        const selected = inferenceInputs[0];
+        if (!selected || inferenceInputs.length !== 1 || current.chatOnlyState !== "available") {
+          throw new Error("Refresh setup to check the selected chat profile.");
+        }
+        const { providerKey, modelId, settings, secretValues } = selected;
+        const hasChanges = Object.keys(settings).length > 0 || Object.keys(secretValues).length > 0;
+        if (!provider.runtimeLoaded || !provider.defaultConnectionAvailable || hasChanges) {
+          const prepared = await operations.prepareProvider({ providerKey, settings, secretValues, signal: controller.signal });
+          acknowledgeConnection(providerKey, settings, hasChanges);
+          if (prepared.restartRequired) throw new Error("Restart Branespace to load the saved provider, then review chat setup.");
+        }
+        chatSubmitted = true;
+        const result = await operations.applyChatOnlyOnboarding({ providerKey, modelId, signal: controller.signal });
+        acknowledgedChatId = result.inferencePresetId;
+        const observed = await refresh({ preserveExpanded: true });
+        if (observed?.chatOnlyState !== "profile_configured" || observed.defaultInference?.presetId !== result.inferencePresetId) {
+          throw new Error("The saved chat profile could not be verified. Reopen setup to check its current state.");
+        }
+        setActiveStep(4);
+        props.onConfigured?.(result);
+        return;
+      }
       const result = await applyProviderSetup({
         operations, snapshot: current, inference: inferenceInputs, embedding: embeddingInputs,
         inferenceDefault: inference.defaultKey(), embeddingDefault: embedding.defaultKey(),
@@ -593,8 +672,21 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         ...[...inferenceInputs, ...embeddingInputs].flatMap((row) => Object.values(row.secretValues)),
       ], "apply");
       setProgress(undefined);
-      await refresh({ preserveExpanded: true, preserveSelections: true });
+      const observed = await refresh({ preserveExpanded: true, preserveSelections: true });
       setExpanded(true);
+      if (chatSubmitted && !(caught instanceof OnboardingCommandRejectedError)) {
+        const actual = observed?.defaultInference, intended = inferenceInputs[0]!;
+        if (observed?.chatOnlyState === "profile_configured" && actual?.providerKey === intended.providerKey &&
+          actual.modelId === intended.modelId && (!acknowledgedChatId || acknowledgedChatId === actual.presetId)) {
+          setActiveStep(4);
+          props.onConfigured?.({ state: "profile_configured", inferencePresetId: actual.presetId });
+          return;
+        }
+        setUnconfirmedChat(true);
+        setActiveStep(3);
+        setError("The chat setup change could not be confirmed. Check the saved profile before continuing.");
+        return;
+      }
       if (caught instanceof OnboardingCommandRejectedError) setRepairPluginIds(caught.repairPluginIds);
       setError(defaultsApplied
         ? `Initial defaults were saved, but an additional provider profile could not be saved. ${failure} Review the selected providers before trying again.`
@@ -612,7 +704,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     try {
       const [profileReady, routesRead] = await Promise.all([profileAuthorization.refresh(), permissionReview.refresh()]);
       if (!reviewingPermissions()) return;
-      if (focus !== permissionReview.focus() || operations !== relevanceOperations() || host !== profileHost()) {
+      if (host !== profileHost() || (!chatOnly() && (focus !== permissionReview.focus() || operations !== relevanceOperations()))) {
         setError("The permission review changed. Check the current decisions before finishing.");
         return;
       }
@@ -622,7 +714,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         setError("Permissions changed while setup was open. Review the remaining permissions before finishing.");
         return;
       }
-      props.onAuthorizationChanged?.();
+      props.onAuthorizationChanged?.(chatOnly() ? "chat" : "standard");
       setExpanded(false);
     } catch {
       setError("Setup permissions could not be verified. Refresh them after reconnecting, or close setup and finish later.");
@@ -632,9 +724,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   }
 
   const viewModel = {
-    snapshot,
+    snapshot, chatOnly, chooseChatOnly, unconfirmedChat, checkChatSetup,
     operationsAvailable: () => props.operations !== undefined,
-    runtimeSetup: props.operations?.runtimeSetup,
+    get runtimeSetup() { return chatOnly() ? undefined : props.operations?.runtimeSetup; },
     prepareOllamaSetup: async () => {
       if (!props.operations) throw new Error("Onboarding is unavailable.");
       const result = await props.operations.prepareProvider({ providerKey: "ollama",
@@ -699,6 +791,13 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         retryAvailable={props.operations !== undefined}
         retry={() => void refresh()}
       />
+      <Show when={!expanded() && savedChat() && !profileAuthorization.busy()}>
+        <div class="status-message" role="status">
+          <Show when={profileAuthorization.ready()} fallback={<>
+            Chat profile saved. <Button variant="quiet" onClick={() => { setActiveStep(4); setExpanded(true); }}>Review chat permissions</Button>
+          </>}>Ready for chat</Show>
+        </div>
+      </Show>
       <OnboardingWizardView
         model={viewModel}
         managedContexts={props.managedContexts}

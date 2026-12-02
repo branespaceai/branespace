@@ -62,6 +62,7 @@ from branespace.kernel.services.extensions.plugins.connection_type_catalog impor
     DeclaredPluginConnectionTypeCatalog,
 )
 
+from .chat_profile import chat_state, previous_computer_stage_current
 from .dtos import (
     OnboardingDefaultSelectionResult,
     OnboardingPluginResult,
@@ -103,6 +104,7 @@ def inspect_onboarding(
     mounted_runtime: MountedPluginRuntime | None = None,
     executable_lookup: Callable[[str], str | None] = shutil.which,
     storage_provider=None,
+    chat_only_eligible: bool = False,
 ) -> OnboardingResult:
     """Acquire one configuration observation, then project detached facts.
 
@@ -131,6 +133,8 @@ def inspect_onboarding(
             activation_candidates=candidates,
             runtime_loaded_plugin_ids=frozenset(runtime_loaded_plugin_ids),
             executable_lookup=executable_lookup,
+            chat_only_eligible=chat_only_eligible
+            and previous_computer_stage_current(resolve_home(home), observation),
         )
     except (
         ConversationStorageError,
@@ -155,6 +159,7 @@ def project_onboarding_observation(
     activation_candidates,
     runtime_loaded_plugin_ids,
     executable_lookup,
+    chat_only_eligible=False,
 ) -> OnboardingResult:
     """Project supplied stored/source facts; no storage participant is accepted.
 
@@ -228,6 +233,9 @@ def project_onboarding_observation(
         raise OnboardingQueryError("onboarding status is temporarily unavailable.")
     return _project_onboarding_status(
         plugin_result=plugins,
+        chat_only_state=chat_state(observation, plugins, default_connections)
+        if chat_only_eligible
+        else "unavailable",
         connections=tuple(connection_record_result(record) for record in observation.connections),
         default_inference=(
             None
@@ -252,6 +260,7 @@ def project_onboarding_observation(
 def _project_onboarding_status(
     *,
     plugin_result,
+    chat_only_state="unavailable",
     connections,
     default_inference,
     default_embedding,
@@ -348,6 +357,7 @@ def _project_onboarding_status(
     )
     return OnboardingResult(
         schema_version=7,
+        chat_only_state=chat_only_state,
         contribution_id=ONBOARDING_CONTRIBUTION_ID,
         state="configured" if has_default and has_embedding_default else "needs_setup",
         has_default_preset=has_default,

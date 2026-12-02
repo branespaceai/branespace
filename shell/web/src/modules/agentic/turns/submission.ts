@@ -5,7 +5,8 @@ import type { AgenticViewOperations, AgentSessionTurn, AgentSessionTurnSubmissio
 import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
 import type { ArtifactCompositionController } from "../artifacts/composition/composition";
 import type { ProfileSelectionController } from "../profiles/selection";
-import { profileSupportsSequentialRun, type SelectableSequentialProfile } from "../profiles/catalog";
+import { profileSupportsConversationRun, type SelectableSequentialProfile } from "../profiles/catalog";
+import { BASIC_FAMILY } from "../profiles/basicAuthority";
 import type { FunctionToolRunControls } from "../functionTools/functionToolControls";
 import type { BoundedRequest } from "../lifecycle/requests";
 import { clearNode, type WorkspaceElements } from "../workspace/view";
@@ -217,6 +218,7 @@ export class TurnSubmissionController {
     if (!elements || !profile || this.#running || this.options.profiles.authorityChanging ||
       this.options.artifacts.importing || this.#uncertainLock || this.options.profiles.loading ||
       this.options.session.selected?.summary.activeTurnId != null || !elements.goal.value.trim()) return;
+    if (profile.preset.family === BASIC_FAMILY) return this.submitWithControls();
     if (!this.options.runControls) {
       this.renderRunControlsNotice("Run controls are unavailable. Your message has not been sent. Open Run controls to check the policy and response selection.");
       return;
@@ -284,7 +286,7 @@ export class TurnSubmissionController {
     this.options.onChange();
   }
 
-  private async submitWithControls(runControls: RunRequestControls): Promise<void> {
+  private async submitWithControls(runControls?: RunRequestControls): Promise<void> {
     const elements = this.options.getElements();
     const operations = durableSessionOperations(this.options.operations);
     const profile = this.options.profiles.selectedProfile;
@@ -299,7 +301,8 @@ export class TurnSubmissionController {
       profile === undefined ||
       (toolProfile === undefined && companion === undefined) ||
       modelId === undefined ||
-      (toolProfile === undefined && !profileSupportsSequentialRun(profile)) ||
+      (profile.preset.family !== BASIC_FAMILY && !runControls) ||
+      (toolProfile === undefined && !profileSupportsConversationRun(profile)) ||
       (toolProfile !== undefined && (toolOperations === undefined || toolSelection === undefined)) ||
       !(toolProfile ? this.options.profiles.toolProfiles?.canPrepareForRun : this.options.profiles.currentAuthorityIsActive()) ||
       this.#running ||
@@ -393,13 +396,15 @@ export class TurnSubmissionController {
           sessionId: session.summary.sessionId,
           presetId: companion.presetId,
           presetRevision: companion.revision,
-          sequentialPresetId: sequentialPreset.presetId,
-          sequentialPresetRevision: sequentialPreset.revision,
+          ...(sequentialPreset.family === BASIC_FAMILY ? {} : {
+            sequentialPresetId: sequentialPreset.presetId,
+            sequentialPresetRevision: sequentialPreset.revision,
+            runControls,
+          }),
           modelId,
           goalTextBlocks: [goal],
           attachments: submittedAttachments,
           attachmentEgressConfirmed: submittedAttachments.length > 0,
-          runControls,
           signal: request.signal,
         });
       }

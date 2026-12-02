@@ -61,7 +61,6 @@ import type { SystemModuleOpenRequest } from "../../composition/systemModules";
 import type { DomainRecordAuthorityOperations } from "../../contracts/records/domainRecordAuthorities";
 import type { RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
 import type {
-  OnboardingApplyResult,
   OnboardingOperations,
 } from "../../contracts/onboarding/onboarding";
 import {
@@ -272,10 +271,11 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
 
   const publishCoreConfigurationChange = (
     nextPreferredInferencePresetId?: string,
+    scope: "chat" | "standard" = "standard",
   ) => {
     setPreferredInferencePresetId(nextPreferredInferencePresetId);
     setCoreConfigurationRevision((revision) => revision + 1);
-    void indexing.refresh();
+    if (scope === "standard") void indexing.refresh();
   };
 
   onMount(() => {
@@ -752,14 +752,14 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           relevanceAuthorizations={props.relevanceAuthorizations}
           relevanceFocus={relevanceAuthorizationFocus()}
           moduleName={indexingName}
-          onAuthorizationChanged={() => {
-            publishCoreConfigurationChange();
-            setRelevanceAuthorizationRevision(revision => revision + 1);
+          onAuthorizationChanged={scope => {
+            publishCoreConfigurationChange(undefined, scope);
+            if (scope === "standard") setRelevanceAuthorizationRevision(revision => revision + 1);
           }}
           openRequest={onboardingRequest()}
           onOpenPluginRepair={openPluginDetails}
-          onConfigured={(result: OnboardingApplyResult) => {
-            publishCoreConfigurationChange(result.inferencePresetId);
+          onConfigured={result => {
+            publishCoreConfigurationChange(result.inferencePresetId, result.state === "profile_configured" ? "chat" : "standard");
           }}
         />
       </div>

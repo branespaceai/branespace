@@ -503,6 +503,7 @@ function operations(
       vi.fn().mockResolvedValue(snapshot(defaultConnectionAvailable)),
     prepareProvider: overrides.prepareProvider ?? unexpected,
     applyOnboarding: overrides.applyOnboarding ?? unexpected,
+    applyChatOnlyOnboarding: overrides.applyChatOnlyOnboarding ?? unexpected,
     onboardConnection: unexpected,
     listCompositionPresets: vi.fn().mockResolvedValue({
       defaultPresetId: null,
@@ -600,6 +601,7 @@ function snapshot(defaultConnectionAvailable: boolean): OnboardingSnapshot {
   });
   return {
     state: "needs_setup",
+    chatOnlyState: "unavailable",
     hasDefaultPreset: false,
     hasDefaultEmbeddingPreset: false,
     defaultInference: null,

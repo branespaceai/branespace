@@ -17,6 +17,7 @@ import { profileReasoningOperations } from "../models/profileReasoning";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   parseOnboarding,
+  parseChatOnlyApply,
   rejectOnboardingFailure,
   parsePresetList,
   parsePreset,
@@ -256,6 +257,12 @@ export function createOnboardingOperations(
         completedSteps: array(response.completed_steps).map(string),
         restartRequired: boolean(response.restart_required),
       };
+    },
+    async applyChatOnlyOnboarding(input: Parameters<OnboardingOperations["applyChatOnlyOnboarding"]>[0]) {
+      return parseChatOnlyApply(await client.post("/api/v1/onboarding/apply-chat-only", {
+        signal: input.signal, acceptedStatuses: [422], maxResponseBytes: MAX_RESPONSE_BYTES,
+        body: { provider_key: input.providerKey, model_id: input.modelId },
+      }));
     },
     async applyOnboarding(
       input: Parameters<OnboardingOperations["applyOnboarding"]>[0],

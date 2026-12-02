@@ -130,6 +130,7 @@ const commands: TrustedCommandOperations = {
       inspectOnboarding: vi.fn(),
       prepareProvider: vi.fn(),
       applyOnboarding: vi.fn(),
+      applyChatOnlyOnboarding: vi.fn(),
       onboardConnection: vi.fn(),
       listCompositionPresets: vi.fn(),
       createCompositionPreset: vi.fn(),

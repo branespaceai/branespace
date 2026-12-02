@@ -161,6 +161,7 @@ describe("trusted Web Shell session expiry", () => {
       "activatePlugin",
       "addPluginRegistry",
       "agentDebugger",
+      "applyChatOnlyOnboarding",
       "applyOnboarding",
       "authorizeFunctionToolGrants",
       "authorizeRemoteCatalog",
