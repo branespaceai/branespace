@@ -1083,6 +1083,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   running instances, preserving origins, bindings and data. Uninstall retires
   startup registrations before application removal and keeps private data.
   This approved implementation boundary is not evidence of a qualified updater.
+  Successful native Personal setup or Open records the selected workspace for
+  future, explicitly authorized installation updates under the same OS user.
+  Update participation alone cannot create a login job or start a stopped Core.
+  A shared installer receives only the ordinary participant's protected coordinates.
 - The approved Windows native-control boundary requires local-only named pipes with protected
   explicit current-user DACLs, remote-client rejection and first-instance exclusion.
   Each endpoint verifies its connected peer before authority-bearing data; clients

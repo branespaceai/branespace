@@ -34,7 +34,12 @@ class WindowsRunningRemovalNativeTests(NativeRetirementFixture):
         directory = services / "registered"
         create_private_directory(services)
         create_private_directory(directory)
-        paths = SimpleNamespace(home=self.home, directory=directory, platform="win32")
+        paths = SimpleNamespace(
+            home=self.home,
+            directory=directory,
+            update_only=directory / "update-only.json",
+            platform="win32",
+        )
         consumer = SimpleNamespace(
             paths=paths, selection=object(), evidence=lambda: {"fixture": True}
         )

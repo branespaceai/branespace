@@ -32,7 +32,7 @@ from branespace.bootstrap.home.installed_runtime import load_installed_runtime_m
 from . import inputs, management, runner
 from .catalog import catalog_roots
 from .files import DesktopServiceError, json_bytes, locked, registration_locked, write_bytes
-from .selection import DesktopSelection, ServicePaths, load, runtime_path, select
+from .selection import DesktopSelection, ServicePaths, load, runtime_path, select, update_only
 
 APP_SCHEMA = "branespace.desktop_app.v1"
 RELEASE_FILES = {
@@ -78,6 +78,7 @@ def app_spec(resources: Path, home: Path) -> WebShellLaunchSpec:
 
 
 def require_same_selection(paths: ServicePaths, spec: WebShellLaunchSpec) -> bool:
+    """Validate the saved selection and report whether it has a login registration."""
     try:
         selected = load(paths)
     except FileNotFoundError:
@@ -85,7 +86,7 @@ def require_same_selection(paths: ServicePaths, spec: WebShellLaunchSpec) -> boo
     selected.require_runtime()
     if selected.spec != spec:
         raise DesktopServiceError("registration_changed")
-    return True
+    return not update_only(paths, selected)
 
 
 def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
@@ -103,7 +104,7 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
         result = management.status(paths)
         return {
             **{key: result[key] for key in ("state", "reason", "start_at_login")},
-            "background_registered": True,
+            "background_registered": not update_only(paths, load(paths)),
         }
     try:
         registered = require_same_selection(paths, spec)
@@ -111,11 +112,12 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
         if str(error) != "registration_changed":
             raise
         old, replacement = _update_selection(paths, spec)
+        login = not update_only(paths, old)
         return {
             "state": "app_update_required",
             "reason": "",
-            "start_at_login": True,
-            "background_registered": True,
+            "start_at_login": login,
+            "background_registered": login,
             "expected_update": _update_digest(old, replacement),
         }
     if registered:
@@ -134,6 +136,13 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
         return {
             **{key: result[key] for key in ("state", "reason", "start_at_login")},
             "background_registered": True,
+        }
+    if runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING:
+        return {
+            "state": "needs_attention",
+            "reason": "storage_review_required",
+            "start_at_login": False,
+            "background_registered": False,
         }
     origin = running_origin(paths)
     config = paths.home / "config"
@@ -171,6 +180,8 @@ def open_running(
 ) -> bool:
     require_no_registration_update(paths)
     registered = require_same_selection(paths, spec)
+    if not registered and runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING:
+        raise DesktopServiceError("storage_review_required")
     origin = running_origin(paths)
     if origin is not None and registered:
         load(paths).verify_release()
@@ -182,7 +193,10 @@ def open_running(
         native_preparation_launch,
     )
 
-    open_url(native_preparation_launch(paths.home, shell_origin=origin) or origin)
+    preparation = native_preparation_launch(paths.home, shell_origin=origin)
+    if not registered and preparation is None:
+        management.remember(paths, spec, attached_origin=origin)
+    open_url(preparation or origin)
     return True
 
 
@@ -208,16 +222,32 @@ def storage_review_spec(paths: ServicePaths, spec: WebShellLaunchSpec) -> WebShe
 
 
 def disable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> None:
-    """Settle the selected workspace and remove only its login registration."""
-    if not require_same_selection(paths, spec):
+    """Settle the selected login job and retain its ordinary update participation."""
+    try:
+        load(paths)
+    except FileNotFoundError:
         return
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
         require_no_registration_update(paths)
-        if not require_same_selection(paths, spec):
-            return
+        login = require_same_selection(paths, spec)
+        selected = load(paths)
+        if not login:
+            try:
+                management.require_no_login_definition(paths, selected)
+            except DesktopServiceError as error:
+                if str(error) != "registration_changed":
+                    raise
+                # Resume an interrupted Disable only for the exact saved login job.
+                management.manager(paths).require_definition(selected)
+            else:
+                return
         management._stop(paths)
         stop_foreground(paths)
-        management._remove_registration(paths)
+        if runner.read_state(paths)["reason"] == runner.REGISTRATION_RETIRING:
+            # Finish a removal that the prior release already started.
+            management._remove_registration(paths)
+        else:
+            management.disable_login(paths, selected)
 
 
 def resume_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
@@ -255,7 +285,11 @@ def _update_selection(
         != spec
     ):
         raise DesktopServiceError("registration_changed")
-    management.manager(paths).require_definition(old)
+    management.require_participant(paths, old)
+    if update_only(paths, old) and SharedPackageRegistration.for_selection(paths, old) is not None:
+        # A shared native update owns the protected receipt and its private
+        # registration transition. Manually exchanged files confer neither.
+        raise DesktopServiceError("package_owner_repair_required")
     return old, replace(old, spec=spec)
 
 
@@ -277,7 +311,8 @@ def app_update_review_spec(
         if _update_digest(old, replacement) != expected_update:
             raise DesktopServiceError("update_selection_changed")
         replacement.verify_release()
-        management._stop(paths)
+        if not update_only(paths, old):
+            management._stop(paths)
         stop_foreground(paths)
         # Settlement may take time: do not publish against changed installation
         # identity, source files, or an out-of-band registration replacement.

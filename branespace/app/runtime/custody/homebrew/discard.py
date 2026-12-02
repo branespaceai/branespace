@@ -34,7 +34,7 @@ class DetachedProof:
                 or management.manager(paths).registered()
             ):
                 raise DesktopServiceError("homebrew_repair_required")
-            for path in (paths.selection, paths.plist):
+            for path in (paths.selection, paths.plist, paths.update_only):
                 try:
                     path.lstat()
                 except FileNotFoundError:

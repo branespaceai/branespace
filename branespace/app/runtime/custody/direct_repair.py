@@ -28,6 +28,7 @@ from branespace.app.runtime.desktop.files import (
     read_json,
     write_bytes,
 )
+from branespace.app.runtime.desktop.selection import update_only
 from branespace.app.runtime.storage.selection import selected_core_binding
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
@@ -174,7 +175,9 @@ def _plans(
             raise DesktopServiceError("invalid_update_registration")
         evidence = entry["evidence"]
         was_running = evidence.get("was_running")
-        if type(was_running) is not bool:
+        if type(was_running) is not bool or (
+            was_running and update_only(consumer.paths, consumer.selection)
+        ):
             raise DesktopServiceError("invalid_update_registration")
         journal, native, native_state = _read(consumer.paths), None, None
         completed = journal is not None and journal == {**evidence, "phase": "completed"}

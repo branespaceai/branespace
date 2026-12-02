@@ -272,9 +272,10 @@ def _pending_plan(consumer, entry, storage_intent, spec, installed, update_id, a
     from branespace.app.runtime.custody.direct_update import _replacement
     from branespace.app.runtime.custody.personal_backup import inspect_update_backup
     from branespace.app.runtime.custody.storage import inspect_selected_core_update
+    from branespace.app.runtime.desktop.management import require_participant
 
     home = consumer.paths.home
-    windows.WindowsUserTask(consumer.paths).require_retirement_ready(consumer.selection)
+    require_participant(consumer.paths, consumer.selection, retiring=True)
     with personal_storage_runtime(home, require_existing=True):
         binding, publication = capture_maintenance_state(home)
         plan = registration.RegistrationUpdatePlan.from_recovery(

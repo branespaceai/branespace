@@ -455,7 +455,12 @@ class WindowsRetirementNativeTests(NativeRetirementFixture):
             attempt = self.home / "fixture-attempt"
             create_private_directory(directory)
             create_private_directory(attempt)
-            paths = SimpleNamespace(home=self.home, directory=directory)
+            paths = SimpleNamespace(
+                home=self.home,
+                directory=directory,
+                update_only=directory / "update-only.json",
+                platform="win32",
+            )
             binding, selection = object(), object()
             group = SimpleNamespace(stop=lambda **kwargs: "stopped", observations=(observation,))
             snapshot = SimpleNamespace(

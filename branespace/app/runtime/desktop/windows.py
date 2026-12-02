@@ -570,6 +570,10 @@ class WindowsUserTask:
         if not self._request("inspect", selection)["registered"]:
             raise DesktopServiceError("registration_changed")
 
+    def require_absent(self, selection) -> None:
+        if self._request("inspect", selection)["registered"]:
+            raise DesktopServiceError("registration_changed")
+
     def require_retirement_ready(self, selection) -> None:
         """Observe the exact registered task as idle, without signalling it."""
         result = self._request("inspect", selection)

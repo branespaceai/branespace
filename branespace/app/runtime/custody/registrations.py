@@ -30,7 +30,14 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.inputs import directory as application_directory
-from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, parse
+from branespace.app.runtime.desktop.selection import (
+    DesktopSelection,
+    ServicePaths,
+    parse,
+    require_no_login_definition,
+    update_only,
+    workspace_definition,
+)
 
 _LABEL = re.compile(r"ai\.branespace\.desktop\.[0-9a-f]{24}")
 _RELEASE_PATHS = (
@@ -55,6 +62,9 @@ def _startup_definition(paths: ServicePaths, selection: DesktopSelection):
 
 
 def _registration_facts(paths: ServicePaths, selection: DesktopSelection, owner: str):
+    # The public record locates the same OS user, workspace and installed entry
+    # in either login mode. The private snapshot separately binds the actual
+    # login definition or the positive, no-login workspace definition.
     return (
         "branespace.windows_package_consumer.v1"
         if paths.platform == "win32"
@@ -390,6 +400,8 @@ def _capture(anchor: ServicePaths, application: Path, pending_update=None):
         except FileNotFoundError:
             # An interrupted unpublished entry or retired operator directory
             # is harmless only if it has no saved startup definition below.
+            if (entry / "update-only.json").is_symlink() or (entry / "update-only.json").exists():
+                raise DesktopServiceError("registration_changed") from None
             continue
         paths = ServicePaths(
             selected.spec.app_home, anchor.user_home, anchor.platform, anchor.local_state_home
@@ -412,7 +424,10 @@ def _capture(anchor: ServicePaths, application: Path, pending_update=None):
         if paths.home.is_relative_to(application):
             raise DesktopServiceError("registration_changed")
         selected.require_home()
-        if anchor.platform == "win32":
+        if update_only(paths, selected):
+            require_no_login_definition(paths, selected)
+            raw = workspace_definition(paths, selected)
+        elif anchor.platform == "win32":
             windows.WindowsUserTask(paths).require_definition(selected)
             raw = windows.definition(paths, selected)
         else:
@@ -433,7 +448,12 @@ def _capture(anchor: ServicePaths, application: Path, pending_update=None):
     # check by the installation owner before it prepares an update.
     startup_root = (anchor.unit if anchor.platform == "linux" else anchor.plist).parent
     suffix = ".service" if anchor.platform == "linux" else ".plist"
-    directory(startup_root)
+    try:
+        directory(startup_root)
+    except FileNotFoundError:
+        if consumers and all(update_only(item.paths, item.selection) for item in consumers):
+            return tuple(consumers)
+        raise
     for name in _names(startup_root):
         if (
             name.startswith("ai.branespace.desktop.")
@@ -650,11 +670,12 @@ class RegistrationSnapshot:
         self.require_current()
         if consumer not in self._current_consumers:
             raise DesktopServiceError("registration_changed")
-        definition = (
-            windows.definition(consumer.paths, replacement)
-            if consumer.paths.platform == "win32"
-            else _startup_definition(consumer.paths, replacement)[1]
-        )
+        if update_only(consumer.paths, replacement):
+            definition = workspace_definition(consumer.paths, replacement)
+        elif consumer.paths.platform == "win32":
+            definition = windows.definition(consumer.paths, replacement)
+        else:
+            definition = _startup_definition(consumer.paths, replacement)[1]
         if _digest(definition) != consumer.definition_sha256:
             raise DesktopServiceError("registration_changed")
         expected = tuple(

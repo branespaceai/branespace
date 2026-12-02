@@ -563,6 +563,59 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
                 1,
             )
 
+    def test_normal_update_admits_remembered_stopped_workspace_and_keeps_login_off(self):
+        from branespace.app.runtime.custody.registration_update import registration_update_pending
+        from branespace.app.runtime.desktop.systemd import SystemdUserService
+        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+        from branespace.data_layer.sqlite.database.manager import (
+            connect_readonly_database,
+            database_path,
+        )
+
+        paths = self.add_consumer(previous_core=True)
+        selected = load(paths)
+        startup = paths.unit if paths.platform == "linux" else paths.plist
+        startup.unlink()
+        paths.selection.unlink()
+        before = capture_settled_binding(paths.home)
+        database = database_path(paths.home)
+        inode = database.stat().st_ino
+        with contextlib.closing(connect_readonly_database(database)) as connection:
+            events = connection.execute("SELECT * FROM events ORDER BY rowid").fetchall()
+        with (
+            # The fixture release and native interpreter are synthetic. The
+            # participant, compiled file guard, SQLite and update journal are real.
+            patch.object(management, "select", return_value=selected),
+            patch.object(LaunchAgent, "registered", return_value=False),
+            patch.object(SystemdUserService, "require_absent"),
+            patch.object(management, "_start", side_effect=AssertionError("unexpected restart")),
+        ):
+            management.remember(paths, selected.spec)
+            management.remember(paths, selected.spec)
+            with (
+                patch.object(management, "_origin", return_value="http://127.0.0.1:49153"),
+                self.assertRaisesRegex(DesktopServiceError, "foreground_runtime_active"),
+            ):
+                self.inspect()
+            expected = self.inspect()
+            self.assertEqual((expected["instances"], expected["running_instances"]), (2, 0))
+            result = self.apply(expected["expected_update"])
+            self.assertEqual((result["state"], result["restarted_instances"]), ("updated", 0))
+            after = capture_settled_binding(paths.home)
+            self.assertEqual(
+                (after.identity, after.selection_revision),
+                (before.identity, before.selection_revision + 1),
+            )
+            self.assertNotEqual(after.artifact_digest, before.artifact_digest)
+            self.assertTrue(application.update_only(paths, load(paths)))
+            self.assertFalse(startup.exists())
+            self.assertFalse(registration_update_pending(paths))
+            self.assertEqual(database.stat().st_ino, inode)
+            with contextlib.closing(connect_readonly_database(database)) as connection:
+                final = connection.execute("SELECT * FROM events ORDER BY rowid").fetchall()
+            self.assertEqual(final[: len(events)], events)
+            self.assertEqual(len(final), len(events) + 1)
+
     def test_running_and_stopped_consumers_complete_in_one_operation(self):
         from branespace.app.runtime.custody.registration_update import registration_update_pending
         from branespace.bootstrap.storage.maintenance import capture_settled_binding

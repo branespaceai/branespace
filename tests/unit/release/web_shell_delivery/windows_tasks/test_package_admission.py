@@ -363,12 +363,7 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
 
     def completion_fixture(self):
         owner = self.published()
-        native_paths = SimpleNamespace(
-            platform="win32",
-            home=self.paths.home,
-            directory=self.paths.directory,
-            state=self.paths.state,
-        )
+        native_paths = self.paths
         self.snapshot.consumers = (SimpleNamespace(paths=native_paths, selection=self.plan.before),)
         self.snapshot._current_consumers = (
             SimpleNamespace(paths=native_paths, selection=self.plan.after),

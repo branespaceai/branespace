@@ -231,7 +231,9 @@ class SelectedResumeAuthorityTests(unittest.TestCase):
         temporary = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         root = temporary / "resume-authority"
         directory(root, private=True, create=True)
-        self.paths = SimpleNamespace(platform="win32", home=root, directory=root)
+        self.paths = SimpleNamespace(
+            platform="win32", home=root, directory=root, update_only=root / "update-only.json"
+        )
         self.selected = SimpleNamespace(
             installation_id=str(uuid4()),
             payload=lambda: {"fixture": "selected"},

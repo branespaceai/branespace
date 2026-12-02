@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from branespace.app.runtime.desktop import launchd
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     directory,
@@ -21,7 +22,12 @@ from branespace.app.runtime.desktop.files import (
     remove_file,
     write_bytes,
 )
-from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, parse
+from branespace.app.runtime.desktop.selection import (
+    DesktopSelection,
+    ServicePaths,
+    parse,
+    workspace_definition,
+)
 from branespace.bootstrap.storage.binding import CoreStorageBinding
 from branespace.bootstrap.storage.maintenance import capture_settled_binding
 
@@ -84,6 +90,18 @@ class SavedConsumer:
     storage: CoreStorageBinding
     evidence: dict
     was_running: bool
+    update_only: bool
+
+
+def _update_only(paths, selected, definition_sha256, was_running):
+    """Recover the enrollment mode from the same private definition verified at detach."""
+    if definition_sha256 == digest(workspace_definition(paths, selected)):
+        if was_running:
+            raise DesktopServiceError("invalid_homebrew_handoff")
+        return True
+    if definition_sha256 != digest(launchd.definition(paths, selected)):
+        raise DesktopServiceError("invalid_homebrew_handoff")
+    return False
 
 
 class Checkpoint:
@@ -105,11 +123,15 @@ class Checkpoint:
         for consumer in snapshot.consumers:
             require_no_handoff(consumer.paths)
             consumer.selection.require_home()
+            was_running = consumer.paths.home in running
+            _update_only(
+                consumer.paths, consumer.selection, consumer.definition_sha256, was_running
+            )
             value = {
                 "selection": consumer.selection.payload(),
                 "storage": json.loads(capture_settled_binding(consumer.paths.home).to_bytes()),
                 "evidence": consumer.evidence(),
-                "was_running": consumer.paths.home in running,
+                "was_running": was_running,
             }
             raw = json_bytes(value)
             label = consumer.paths.label
@@ -217,8 +239,12 @@ class Checkpoint:
                 or evidence["selection_sha256"] != digest(json_bytes(selected.payload()))
             ):
                 raise DesktopServiceError("invalid_homebrew_handoff")
-            sha256(evidence["definition_sha256"])
-            result.append(SavedConsumer(paths, selected, binding, evidence, value["was_running"]))
+            update_only = _update_only(
+                paths, selected, evidence["definition_sha256"], value["was_running"]
+            )
+            result.append(
+                SavedConsumer(paths, selected, binding, evidence, value["was_running"], update_only)
+            )
         return tuple(result)
 
     def fence(self):

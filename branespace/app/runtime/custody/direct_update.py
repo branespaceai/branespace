@@ -42,7 +42,7 @@ from branespace.app.runtime.desktop.files import (
     locked,
     write_bytes,
 )
-from branespace.app.runtime.desktop.selection import ServicePaths
+from branespace.app.runtime.desktop.selection import ServicePaths, update_only
 from branespace.app.runtime.storage.selection import _binding_descriptor, selected_core_binding
 from branespace.app.runtime.web_shell.control import WebShellControlError
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
@@ -229,8 +229,10 @@ def _inspect_consumer_plans(spec, snapshot, *, target, update_id, replace_unchan
             launcher, expected = platform._native_launcher(selected), _command(target)
         if launcher != expected:
             raise DesktopServiceError("registration_changed")
-        management.manager(paths).require_definition(selected)
+        management.require_participant(paths, selected)
         running = _running(paths)
+        if running and update_only(paths, selected):
+            raise DesktopServiceError("foreground_runtime_active")
         after = _replacement(selected, spec, target)
         with personal_storage_runtime(paths.home, require_existing=True):
             before_storage = capture_settled_binding(paths.home)

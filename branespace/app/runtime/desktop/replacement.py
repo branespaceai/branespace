@@ -22,7 +22,7 @@ from .files import (
     write_bytes,
 )
 from .launchd import LaunchAgent
-from .selection import DesktopSelection, ServicePaths, load, parse
+from .selection import DesktopSelection, ServicePaths, load, parse, update_only
 
 SCHEMA = "branespace.desktop_app_replacement.v1"
 
@@ -48,6 +48,8 @@ def _require_registration(paths: ServicePaths, *, digest: str) -> DesktopSelecti
         selected = load(paths)
     except FileNotFoundError as error:
         raise DesktopServiceError("service_registration_required") from error
+    if update_only(paths, selected):
+        raise DesktopServiceError("service_registration_required")
     selected.require_home()
     resources = destination(paths) / "Contents/Resources"
     if (

@@ -10,8 +10,15 @@ from branespace.app.runtime.desktop.files import (
     locked,
     read_bytes,
     registration_locked,
+    write_bytes,
 )
-from branespace.app.runtime.desktop.selection import load, save
+from branespace.app.runtime.desktop.selection import (
+    load,
+    require_no_login_definition,
+    save,
+    update_only,
+    workspace_definition,
+)
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.bootstrap.storage.runtime import (
     personal_storage_maintenance,
@@ -19,6 +26,29 @@ from branespace.bootstrap.storage.runtime import (
 )
 
 from .storage import StoragePlans
+
+
+def _publish_definition(saved, selected):
+    paths = saved.paths
+    if saved.update_only:
+        require_no_login_definition(paths, selected)
+        write_bytes(paths.update_only, workspace_definition(paths, selected))
+        return
+    if update_only(paths, selected):
+        raise DesktopServiceError("registration_changed")
+    try:
+        raw = read_bytes(paths.plist)
+    except FileNotFoundError:
+        management.manager(paths).publish(selected)
+    else:
+        if raw != launchd.definition(paths, selected):
+            raise DesktopServiceError("registration_changed")
+
+
+def _require_restored_definition(saved, selected):
+    if update_only(saved.paths, selected) != saved.update_only:
+        raise DesktopServiceError("registration_changed")
+    management.require_participant(saved.paths, selected)
 
 
 class Attach:
@@ -87,13 +117,14 @@ class Attach:
                 storage[paths.home] = self.runtime.enter_context(
                     personal_storage_maintenance(paths.home, require_existing=True)
                 )
-                if management.manager(paths).registered() and phase not in {
-                    "restarting",
-                    "completed",
-                }:
+                if management.manager(paths).registered() and (
+                    saved.update_only or phase not in {"restarting", "completed"}
+                ):
                     raise DesktopServiceError("service_stop_unverified")
+            if saved.update_only:
+                require_no_login_definition(paths, saved.selection)
             if phase in {"preparing", "prepared", "admitting"}:
-                for path in (paths.selection, paths.plist):
+                for path in (paths.selection, paths.plist, paths.update_only):
                     try:
                         path.lstat()
                     except FileNotFoundError:
@@ -138,17 +169,11 @@ class Attach:
                 else:
                     if previous != selected:
                         raise DesktopServiceError("registration_changed")
-                try:
-                    raw = read_bytes(paths.plist)
-                except FileNotFoundError:
-                    management.manager(paths).publish(selected)
-                else:
-                    if raw != launchd.definition(paths, selected):
-                        raise DesktopServiceError("registration_changed")
+                _publish_definition(saved, selected)
                 runner.record(paths, "stopped", attempts=[])
             if load(paths) != selected:
                 raise DesktopServiceError("registration_changed")
-            management.manager(paths).require_definition(selected)
+            _require_restored_definition(saved, selected)
         if phase == "admitted":
             self.checkpoint.advance("admitted", "selected")
         return "selected"
@@ -168,7 +193,7 @@ class Attach:
         for saved, plan in zip(self.consumers, self.plans.plans, strict=True):
             if load(saved.paths) != plan.after:
                 raise DesktopServiceError("registration_changed")
-            management.manager(saved.paths).require_definition(plan.after)
+            _require_restored_definition(saved, plan.after)
             shared = SharedPackageRegistration.for_selection(saved.paths, plan.after)
             if shared is None:
                 raise DesktopServiceError("package_registration_unavailable")

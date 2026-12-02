@@ -17,10 +17,26 @@ from branespace.app.runtime.web_shell.control import (
 )
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
-from .files import DesktopServiceError, is_locked, locked, registration_locked, remove_file
+from .files import (
+    DesktopServiceError,
+    is_locked,
+    locked,
+    registration_locked,
+    remove_file,
+    write_bytes,
+)
 from .launchd import LaunchAgent
 from .runner import REGISTRATION_RETIRING, UPDATE_REVIEW_PENDING, read_state, record
-from .selection import ServicePaths, load, save, select
+from .selection import (
+    DesktopSelection,
+    ServicePaths,
+    load,
+    require_no_login_definition,
+    save,
+    select,
+    update_only,
+    workspace_definition,
+)
 from .systemd import SystemdUserService
 from .windows import WindowsUserTask
 
@@ -29,6 +45,122 @@ def manager(paths: ServicePaths) -> LaunchAgent | SystemdUserService | WindowsUs
     if paths.platform == "win32":
         return WindowsUserTask(paths)
     return SystemdUserService(paths) if paths.platform == "linux" else LaunchAgent(paths)
+
+
+def require_participant(
+    paths: ServicePaths,
+    selected: DesktopSelection,
+    *,
+    retiring: bool = False,
+    settle: bool = False,
+) -> None:
+    """The package owns a workspace registration; an OS login job is optional."""
+    if update_only(paths, selected):
+        require_no_login_definition(paths, selected)
+    elif settle:
+        manager(paths).settle_retirement(selected)
+    elif retiring:
+        manager(paths).require_retirement_ready(selected)
+    else:
+        manager(paths).require_definition(selected)
+
+
+def login_selection(paths: ServicePaths) -> DesktopSelection | None:
+    """Preserve the ordinary foreground behavior of non-update operations."""
+    selected = load(paths)
+    if not update_only(paths, selected):
+        return selected
+    require_no_login_definition(paths, selected)
+    if read_state(paths)["reason"] == UPDATE_REVIEW_PENDING:
+        raise DesktopServiceError("update_review_required")
+    return None
+
+
+def remember(
+    paths: ServicePaths,
+    spec: WebShellLaunchSpec,
+    *,
+    attached_origin: str | None = None,
+    reviewed: bool = False,
+) -> None:
+    """Enroll only the exact, already opened Personal desktop workspace."""
+    from branespace.app.runtime.storage.selection import FULL_CORE_PROFILE, _binding_descriptor
+    from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+    from branespace.bootstrap.storage.maintenance import capture_settled_binding
+
+    if spec.app_home != paths.home:
+        raise DesktopServiceError("installation_changed")
+    # A setup or recovery page can be cancelled before Core is ready. This
+    # operation only runs after the entry point has observed a ready session.
+    binding = capture_settled_binding(paths.home, wait=True)
+    if binding.profile != FULL_CORE_PROFILE:
+        return
+    selected = select(spec)
+    if attached_origin is not None:
+        metadata = load_installed_runtime_metadata(paths.home)
+        if metadata is None or metadata.shell_origin != attached_origin:
+            raise DesktopServiceError("installation_changed")
+        # A previous release can still own the origin after files were replaced.
+        if (
+            _binding_descriptor(binding, paths.home, fresh=True).artifact_digest
+            != binding.artifact_digest
+        ):
+            raise DesktopServiceError("storage_review_required")
+    paths.prepare(login=False)
+    with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
+        require_no_registration_update(paths)
+        reason = read_state(paths)["reason"]
+        try:
+            current = load(paths)
+        except FileNotFoundError:
+            current = None
+        remembered = update_only(paths, selected)
+        if current is not None:
+            if current != selected:
+                raise DesktopServiceError("registration_changed")
+            if reason == REGISTRATION_RETIRING:
+                raise DesktopServiceError("package_registration_retiring")
+            if not remembered:
+                return
+        require_no_login_definition(paths, selected)
+        shared = SharedPackageRegistration.for_selection(paths, selected)
+        if reason == UPDATE_REVIEW_PENDING:
+            if not reviewed or current is None:
+                raise DesktopServiceError("update_review_required")
+            if shared is not None:
+                raise DesktopServiceError("package_owner_repair_required")
+            # Only a successful explicit native review may release this local
+            # re-registration latch. Package transaction holds were checked above.
+            if (
+                _binding_descriptor(binding, paths.home, fresh=True).artifact_digest
+                != binding.artifact_digest
+            ):
+                raise DesktopServiceError("storage_review_required")
+            record(paths, "stopped", attempts=[])
+        if current is not None and (shared is None or shared.phase() == "active"):
+            return
+        if shared is not None:
+            shared.prepare()
+        if reason == REGISTRATION_RETIRING:
+            # Private selection removal committed the prior retirement. Any
+            # remaining shared retirement would have refused preparation above.
+            record(paths, "stopped", attempts=[])
+        write_bytes(paths.update_only, workspace_definition(paths, selected))
+        save(paths, selected)
+        if shared is not None:
+            shared.activate()
+
+
+def disable_login(paths: ServicePaths, selected: DesktopSelection) -> None:
+    """Under both registration locks, remove the exact stopped login definition."""
+    shared = SharedPackageRegistration.for_selection(paths, selected)
+    if shared is not None:
+        shared.require_active()
+    agent = manager(paths)
+    agent.require_definition(selected)
+    write_bytes(paths.update_only, workspace_definition(paths, selected))
+    agent.remove()
+    require_no_login_definition(paths, selected)
 
 
 def _origin(paths: ServicePaths) -> str | None:
@@ -75,6 +207,8 @@ def install(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
         save(paths, selection)
         agent = manager(paths)
         agent.publish(selection)
+        if update_only(paths, selection):
+            remove_file(paths.update_only)
         if shared is not None:
             shared.activate()
         return _start(paths, agent)
@@ -90,6 +224,8 @@ def _start(
 ) -> dict[str, object]:
     require_no_registration_update(paths)
     selection = load(paths)
+    if update_only(paths, selection):
+        raise DesktopServiceError("service_registration_required")
     selection.verify_release()
     if read_state(paths)["reason"] == REGISTRATION_RETIRING:
         raise DesktopServiceError("package_registration_retiring")
@@ -144,6 +280,16 @@ def status(paths: ServicePaths) -> dict[str, object]:
                 if retiring
                 else "package_registration_incomplete",
             }
+    if update_only(paths, selection):
+        require_no_login_definition(paths, selection)
+        pending = registration_update_pending(paths)
+        return {
+            "state": "needs_attention" if pending else "prepared",
+            "registered": False,
+            "start_at_login": False,
+            "origin": None,
+            "reason": "update_incomplete" if pending else "",
+        }
     agent.require_definition(selection)
     registered = agent.registered()
     active = _runner_active(paths)
@@ -192,7 +338,13 @@ def _stop(paths: ServicePaths) -> None:
 def remove(paths: ServicePaths) -> None:
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
         require_no_registration_update(paths)
-        _stop(paths)
+        selected = load(paths)
+        if update_only(paths, selected):
+            require_participant(paths, selected)
+            if _runner_active(paths) or _origin(paths) is not None:
+                raise DesktopServiceError("foreground_runtime_active")
+        else:
+            _stop(paths)
         _remove_registration(paths)
 
 
@@ -215,9 +367,12 @@ def _remove_registration(paths: ServicePaths, *, retirement_prefix=None) -> None
             # Windows reservation stays held through task and record removal.
             record(paths, "needs_attention", attempts=[], reason=REGISTRATION_RETIRING)
             shared.retire()
-        manager(paths).remove()
+        if update_only(paths, selected):
+            require_no_login_definition(paths, selected)
+        else:
+            manager(paths).remove()
         if shared is not None:
             shared.remove_retired()
         # Keep lock identities. No Core home, installed artifact or binding is removed.
-        for path in (paths.selection, paths.state):
+        for path in (paths.selection, paths.update_only, paths.state):
             remove_file(path)

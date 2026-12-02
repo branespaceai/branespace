@@ -233,7 +233,7 @@ class _WindowsPackagePreparation:
         return "ready"
 
     def stop(self):
-        from branespace.app.runtime.desktop import windows
+        from branespace.app.runtime.desktop import management
         from branespace.app.runtime.desktop.files import locked
         from branespace.app.runtime.web_shell.installed_endpoints import (
             _acquire_installed_runtime_lock,
@@ -291,12 +291,12 @@ class _WindowsPackagePreparation:
             for consumer, plan in zip(
                 preparation.snapshot.consumers, preparation.plans, strict=True
             ):
-                # Never cancel a Scheduler task to manufacture stopped readiness.
-                agent = windows.WindowsUserTask(consumer.paths)
                 deadline = time.monotonic() + 5
                 while True:
                     try:
-                        agent.require_retirement_ready(consumer.selection)
+                        management.require_participant(
+                            consumer.paths, consumer.selection, retiring=True
+                        )
                     except DesktopServiceError as error:
                         if str(error) != "service_stop_unverified" or time.monotonic() >= deadline:
                             raise
@@ -699,6 +699,7 @@ class _PackageOwnerRetirement:
         )
         from branespace.app.runtime.desktop import management, runner
         from branespace.app.runtime.desktop.files import locked
+        from branespace.app.runtime.desktop.selection import update_only
         from branespace.app.runtime.web_shell.installed_endpoints import (
             _acquire_installed_runtime_lock,
         )
@@ -709,16 +710,17 @@ class _PackageOwnerRetirement:
         for consumer in self.snapshot.consumers:
             paths = consumer.paths
             require_no_registration_update(paths)
-            agent = management.manager(paths)
-            agent.require_definition(consumer.selection)
+            management.require_participant(paths, consumer.selection)
             if management._runner_active(paths):
+                if update_only(paths, consumer.selection):
+                    raise DesktopServiceError("foreground_runtime_active")
                 running.append(paths.home)
             else:
                 if runner.read_state(paths)["state"] in {"starting", "running"}:
                     raise DesktopServiceError("service_stop_unverified")
                 self.custody.enter_context(locked(paths.directory / "runner.lock"))
                 self.custody.enter_context(_acquire_installed_runtime_lock(paths.home))
-                agent.require_retirement_ready(consumer.selection)
+                management.require_participant(paths, consumer.selection, retiring=True)
         self.running = tuple(running)
         if running:
             self.group = InstanceUpdateGroup(
@@ -797,11 +799,10 @@ class _PackageOwnerRetirement:
         # verifies stopped state and leaves disable/reload to registration removal.
         # Settle every native manager before removing the first registration.
         for consumer in self.snapshot.consumers:
-            agent = management.manager(consumer.paths)
             deadline = time.monotonic() + 5
             while True:
                 try:
-                    agent.settle_retirement(consumer.selection)
+                    management.require_participant(consumer.paths, consumer.selection, settle=True)
                     break
                 except DesktopServiceError as error:
                     if (

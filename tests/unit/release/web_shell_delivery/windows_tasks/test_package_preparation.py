@@ -19,7 +19,14 @@ from uuid import uuid4
 from branespace.app.runtime.custody import direct_update, registrations, updates
 from branespace.app.runtime.custody.registration_update import RegistrationUpdatePlan
 from branespace.app.runtime.desktop import application, windows
-from branespace.app.runtime.desktop.files import DesktopServiceError, is_locked, locked, read_json
+from branespace.app.runtime.desktop.files import (
+    DesktopServiceError,
+    is_locked,
+    locked,
+    read_json,
+    write_bytes,
+)
+from branespace.app.runtime.desktop.selection import workspace_definition
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
@@ -35,7 +42,10 @@ from tests.unit.app.desktop.fixtures import prepared
 )
 class PackagePreparationTests(unittest.TestCase):
     def setUp(self):
-        self.paths, self.selected = prepared(self, platform=sys.platform)
+        paths, self.selected = prepared(self, platform=sys.platform)
+        # Exercise Windows manager dispatch over the same private fixture files.
+        self.paths = replace(paths, platform="win32", local_state_home=paths.directory.parents[2])
+        self.assertEqual(self.paths.directory, paths.directory)
         initialize_selected_core(self.paths.home)
         self.binding = maintenance.capture_settled_binding(self.paths.home)
         self.update = str(uuid4())
@@ -366,6 +376,22 @@ class PackagePreparationTests(unittest.TestCase):
             idle.assert_called_once_with(self.selected)
             self.assert_released()
 
+    def test_update_only_stopped_protocol_observes_no_task_and_preserves_storage(self):
+        write_bytes(self.paths.update_only, workspace_definition(self.paths, self.selected))
+        original = database_path(self.paths.home).read_bytes()
+        with (
+            patch("branespace.app.runtime.custody.application.windows_update_reservation"),
+            patch.object(windows, "_task_request", return_value={"registered": False}) as scheduler,
+            patch.object(updates, "InstanceUpdateGroup") as group,
+        ):
+            _, replies, _, attempt = self.protocol(["prepare", "stop"])
+        self.assertEqual(replies[:3], ["inspected", "ready", "stopped"])
+        self.assertEqual(read_json(attempt / "state.json")["phase"], "stopped")
+        scheduler.assert_called_once_with(self.paths, "inspect", self.selected)
+        group.assert_not_called()
+        self.assertEqual(database_path(self.paths.home).read_bytes(), original)
+        self.assert_released()
+
     def test_backup_gate_cannot_be_skipped_or_replayed(self):
         for ending, phase in (
             (["admit"], "stopped"),
@@ -583,7 +609,7 @@ class WindowsPrivateSelectionDefinitionTests(unittest.TestCase):
             selected,
             spec=replace(selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64),
         )
-        native_paths = SimpleNamespace(platform="win32", selection=paths.selection)
+        native_paths = replace(paths, platform="win32", local_state_home=paths.directory.parents[2])
         consumer = registrations.RegisteredConsumer(
             native_paths, selected, hashlib.sha256(b"native definition").hexdigest()
         )

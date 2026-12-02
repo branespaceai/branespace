@@ -293,7 +293,12 @@ except WindowsBootstrapBusyError:
         self.assertFalse(files.is_locked(lock))
 
     def test_runner_records_settlement_and_recovery_latch_in_private_native_files(self):
-        paths = SimpleNamespace(directory=self.root, state=self.path, platform="win32")
+        paths = SimpleNamespace(
+            directory=self.root,
+            state=self.path,
+            update_only=self.root / "update-only.json",
+            platform="win32",
+        )
         application = self.root / "application"
         files.directory(application, private=True, create=True)
         selection = SimpleNamespace(
@@ -755,7 +760,11 @@ Add-Type -TypeDefinition $request.source -OutputAssembly $request.output -Output
         self.assertFalse(windows._task_request(self.paths, "remove", self.selection)["registered"])
 
     def test_registration_is_exact_idempotent_and_removes_without_touching_instance(self):
+        task = windows.WindowsUserTask(self.paths)
+        task.require_absent(self.selection)
         original = windows._task_request(self.paths, "publish", self.selection)
+        with self.assertRaisesRegex(files.DesktopServiceError, "^registration_changed$"):
+            task.require_absent(self.selection)
         self.assertTrue(original["registered"])
         self.assertTrue(original["enabled"])
         self.assertEqual(original["instances"], 0)
@@ -783,6 +792,8 @@ $null=$f.RegisterTaskDefinition($name,$d,20,$owner,$null,3,$t.GetSecurityDescrip
         self.assert_changed_task_refused()
 
     def assert_changed_task_refused(self):
+        with self.assertRaisesRegex(files.DesktopServiceError, "^registration_changed$"):
+            windows.WindowsUserTask(self.paths).require_absent(self.selection)
         for operation in ("inspect", "publish", "start", "cancel", "remove"):
             with (
                 self.subTest(operation=operation),

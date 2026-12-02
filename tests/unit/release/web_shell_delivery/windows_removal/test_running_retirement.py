@@ -36,7 +36,12 @@ class RunningRetirementTests(unittest.TestCase):
         self.operation = "b9e6149a-8324-4fab-aa59-037e3fe1a955"
         self.prefix = prefix_for(self.app, self.operation)
         self.digest = hashlib.sha256(self.prefix).hexdigest()
-        paths = SimpleNamespace(home=self.home, directory=self.home / "service", platform="win32")
+        paths = SimpleNamespace(
+            home=self.home,
+            directory=self.home / "service",
+            update_only=self.home / "service/update-only.json",
+            platform="win32",
+        )
         self.consumer = SimpleNamespace(paths=paths, selection=object())
         self.snapshot = SimpleNamespace(
             _application=self.app,

@@ -691,6 +691,7 @@ def launch_web_shell(
     setup_launch_sink: Callable[[str], None] | None = None,
     recovery_launch_sink: Callable[[str], None] | None = None,
     paired_origin_sink: Callable[[str], None] | None = None,
+    on_ready: Callable[[], None] | None = None,
 ) -> int:
     """Verify, start, disclose once, and supervise one exact Core/Shell pair."""
 
@@ -704,6 +705,8 @@ def launch_web_shell(
     if session is None:
         return 0
     with session:
+        if on_ready is not None:
+            on_ready()
         return session.wait()
 
 

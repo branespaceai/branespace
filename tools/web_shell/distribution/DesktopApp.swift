@@ -212,21 +212,21 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             switch state {
             case "setup_required":
                 heading.stringValue = "Welcome to Branespace"
-                detail.stringValue = "Set up your instance in your browser and choose its database. Then return here to enable background startup."
+                detail.stringValue = "Choose your database in the browser. Background startup is optional."
             case "prepared":
                 heading.stringValue = "Background startup is off"
                 detail.stringValue = "Open your workspace to use Branespace. You can enable background startup again here."
             case "foreground":
-                heading.stringValue = startAtLogin ? "Ready to resume background startup" : "Finish setting up"
+                heading.stringValue = startAtLogin ? "Ready to resume background startup" : "Your workspace is open"
                 detail.stringValue = startAtLogin
                     ? "Your workspace is open. Resume background startup to finish; Branespace will restart once and reconnect your browser."
-                    : "Complete browser pairing, then enable background startup. Branespace will restart once and reconnect your workspace."
+                    : "Finish pairing in your browser. You can use this workspace with background startup off."
             case "running":
                 heading.stringValue = "Branespace is running"
                 detail.stringValue = "Your workspace is ready in your browser. You can close this app; Branespace will keep running and start when you sign in to your Mac."
             case "setting_up":
                 heading.stringValue = "Complete setup in your browser"
-                detail.stringValue = "Choose your database and finish pairing. Keep this app open until you enable background startup."
+                detail.stringValue = "Keep this app open while you choose your database and pair your browser."
             case "reviewing_storage":
                 heading.stringValue = "Review storage in your browser"
                 detail.stringValue = "Review the saved database and confirm any required update there. Then open Branespace in the browser and return here to finish. Keep this app open during the review."
@@ -265,6 +265,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "Your backup completed, but Branespace could not restart. Choose Open Branespace to try starting this instance again."
         case "browser_pairing_required":
             return "Finish pairing in the browser first. If the link expired, choose Pair this browser and try again."
+        case "foreground_runtime_active":
+            return "After your work finishes, choose Stop for the open workspace and try again."
+        case "storage_review_required":
+            return "Choose Review storage to check the existing database before opening this workspace."
+        case "package_owner_repair_required":
+            return "Use the original installation method to restore or repair this app, then check for updates. Your workspace is retained."
         case "registration_changed", "installation_changed":
             return "This app does not match the registered instance. Open the matching installed app before changing its service. Your data has been retained."
         case "service_registration_required":
@@ -372,7 +378,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 alert.informativeText += "\n\nUpdate will verify the download, restart idle running instances and preserve your databases and browser pairing. Active work postpones installation."
                 alert.addButton(withTitle: "Update")
                 alert.addButton(withTitle: "Later")
-            } else { alert.addButton(withTitle: "OK") }
+            } else {
+                if reply["status"] as? String == "available" && self.foreground?.isRunning == true {
+                    alert.informativeText += "\n\nAfter your work finishes, choose Stop, then check for updates again."
+                }
+                alert.addButton(withTitle: "OK")
+            }
             alert.beginSheetModal(for: self.window) { response in
                 if canUpdate && response == .alertFirstButtonReturn, let proposal { self.acquireUpdate(proposal) }
             }

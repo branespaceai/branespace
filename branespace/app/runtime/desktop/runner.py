@@ -10,7 +10,7 @@ from contextlib import suppress
 from branespace.app.runtime.web_shell.supervisor import start_web_shell
 
 from .files import DesktopServiceError, json_bytes, locked, read_json, write_bytes
-from .selection import ServicePaths, load
+from .selection import ServicePaths, load, update_only
 
 START_LIMIT = 3
 START_WINDOW_SECONDS = 60
@@ -108,6 +108,9 @@ def _run_owned(
     attempts: list[float] = []
     try:
         selection = load(paths)
+        if update_only(paths, selection):
+            # A remembered workspace never authorizes an OS login launch.
+            return 0
         if expected_selection is not None and selection != expected_selection:
             raise DesktopServiceError("registration_changed")
         selection.require_runtime()
