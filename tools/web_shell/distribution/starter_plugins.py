@@ -1,4 +1,4 @@
-"""Copy the onboarding source set from explicit, exact local Git inputs.
+"""Copy the onboarding source set from pinned Git catalogs or explicit plugin.json paths.
 
 No download, dependency installation, plugin import or lifecycle mutation occurs.
 The audit inventory describes these R&D bundle inputs; it is not a release receipt.
@@ -47,6 +47,16 @@ def _inventory(source: PluginSource) -> dict[PurePosixPath, bool]:
 
 def _manifests(source: PluginSource, files: set[PurePosixPath]) -> list[PurePosixPath]:
     catalog = PurePosixPath("." if source.catalog == "." else safe_relative(source.catalog))
+    if catalog.name == "plugin.json":
+        if catalog not in files:
+            raise ReleaseValidationError(
+                "explicit starter manifest is absent from the pinned source"
+            )
+        if any(parent / "plugin.json" in files for parent in catalog.parent.parents):
+            raise ReleaseValidationError(
+                "explicit starter manifest is nested inside another plugin"
+            )
+        return [catalog]
     result = []
     for path in sorted(files):
         if path.name != "plugin.json" or not path.is_relative_to(catalog):
@@ -171,6 +181,10 @@ def capture_starter_plugins(
                 probe.chmod(0o600)
                 manifest = load_plugin_manifest(probe, phase=ManifestValidationPhase.SOURCE)
                 if manifest.id not in required:
+                    if PurePosixPath(source.catalog).name == "plugin.json":
+                        raise ReleaseValidationError(
+                            "explicit starter manifest is outside the selected set"
+                        )
                     continue
                 if manifest.id in records:
                     raise ReleaseValidationError("starter plugin identity has multiple sources")
