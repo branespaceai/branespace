@@ -93,7 +93,7 @@ class BootCredentialClaimTests(unittest.TestCase):
 
     def test_factory_rejects_unsupported_platform_without_fallback(self):
         with (
-            patch("sys.platform", "win32"),
+            patch("sys.platform", "freebsd"),
             self.assertRaises(SecretBackendPreconditionUnavailable),
         ):
             default_boot_credential_vault()

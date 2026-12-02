@@ -195,7 +195,7 @@ class WindowsBootstrapDirectory:
                     raise CoreStorageUnavailable(_ERROR)
             return contents
 
-    def remove(self, filename: str, max_bytes: int) -> None:
+    def remove(self, filename: str, max_bytes: int, *, expected: bytes | None = None) -> None:
         """Delete only the retained private file; a failed deletion is not retried."""
         self.require()
         _component(filename)
@@ -204,11 +204,15 @@ class WindowsBootstrapDirectory:
                 self.handle, filename, directory=False, removable=True, exclusive=True
             )
         except FileNotFoundError:
+            if expected is not None:
+                raise CoreStorageUnavailable(_ERROR) from None
             return
         with ExitStack() as stack:
             stack.callback(self.api.close, handle)
             facts = _private(self.api, handle)
             if facts.directory or not 0 < facts.size <= max_bytes:
+                raise CoreStorageUnavailable(_ERROR)
+            if expected is not None and self.api.read(handle, max_bytes) != expected:
                 raise CoreStorageUnavailable(_ERROR)
             # Validation and disposition use this exact native handle while
             # write/delete sharing is denied.
@@ -257,11 +261,20 @@ class WindowsBootstrapDirectory:
 
 
 @contextmanager
-def private_directory(path: Path):
+def private_directory(path: Path, *, missing_ok: bool = False):
     """Retain an existing private directory and its no-reparse ancestors."""
     api = WindowsBootstrapApi()
     try:
-        with _absolute(api, path) as root:
+        with ExitStack() as stack:
+            try:
+                root = stack.enter_context(_absolute(api, path))
+            except FileNotFoundError:
+                if not missing_ok:
+                    raise
+                root = None
+            if root is None:
+                yield None
+                return
             directory = WindowsBootstrapDirectory(api, root)
             try:
                 directory.require()
