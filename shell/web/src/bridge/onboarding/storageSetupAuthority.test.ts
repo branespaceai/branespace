@@ -33,6 +33,49 @@ describe("native setup authority", () => {
     await expect(redeemStorageSetupAuthority(launch, { fetchImpl, now: () => now })).rejects.toBeInstanceOf(StorageSetupUnavailable);
     expect(fetchImpl).toHaveBeenCalledTimes(2); expect(persistence).not.toHaveBeenCalled();
   });
+  test("a slow initial inspection finishes once within its grant and mutations retain their own deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(now);
+      vi.spyOn(AbortSignal, "timeout").mockImplementation(milliseconds => {
+        const timer = new AbortController();
+        setTimeout(() => timer.abort(), milliseconds);
+        return timer.signal;
+      });
+      let finishInspect!: (response: Response) => void;
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(reply()).mockImplementation((path, init) =>
+        new Promise((resolve, reject) => {
+          init!.signal!.addEventListener("abort", () => reject(new Error("request expired")), { once: true });
+          if (path === "/api/v1/storage-setup/inspect") finishInspect = resolve;
+        }));
+      const session = await redeemStorageSetupAuthority(captured(), { fetchImpl });
+      const inspection = session.request("inspect", {});
+      await vi.advanceTimersByTimeAsync(125_000);
+      expect(fetchImpl.mock.calls[1]![1]!.signal!.aborted).toBe(false);
+      finishInspect(reply({ state: "blank" }));
+      await expect(inspection).resolves.toEqual({ state: "blank" });
+      const uncertain = expect(session.request("prepare", {})).rejects.toMatchObject({ uncertain: true });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await uncertain;
+      vi.setSystemTime(now + 15 * 60_000 - 1_000);
+      const expired = expect(session.request("inspect", {})).rejects.toMatchObject({ uncertain: false });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expired;
+      expect(fetchImpl.mock.calls.map(([path]) => path)).toEqual([
+        "/api/v1/storage-setup/authority-handoff", "/api/v1/storage-setup/inspect",
+        "/api/v1/storage-setup/prepare", "/api/v1/storage-setup/inspect",
+      ]);
+    } finally { vi.useRealTimers(); }
+  });
+  test("closing setup cancels a pending catalog inspection", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(reply()).mockImplementationOnce((_path, init) =>
+      new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("closed")), { once: true })));
+    const session = await redeemStorageSetupAuthority(captured(), { fetchImpl, now: () => now });
+    const closed = expect(session.request("inspect", {})).rejects.toMatchObject({ uncertain: false });
+    session.dispose();
+    await closed;
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
   test.each(["absent", "invalid"] as const)("does not contact any service for a %s grant", async state => {
     const fetchImpl = vi.fn<typeof fetch>();
     await expect(redeemStorageSetupAuthority({ state }, { fetchImpl })).rejects.toBeInstanceOf(StorageSetupUnavailable);

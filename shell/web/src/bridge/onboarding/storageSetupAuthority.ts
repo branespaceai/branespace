@@ -2,6 +2,7 @@ import { isCanonicalBase64Url32, type CapturedStorageSetupFragment } from "../..
 import { postJson } from "../transport/apiClient";
 
 const OPERATIONS = ["inspect", "prepare", "test-connection", "create", "reconcile", "cleanup", "abandon", "maintain", "continue"] as const;
+const MAX_AUTHORITY_LIFETIME_MS = 15 * 60_000;
 export type StorageSetupOperation = typeof OPERATIONS[number];
 
 /** Setup-only transport. It never exposes or persists its native authority. */
@@ -53,6 +54,7 @@ export async function redeemStorageSetupAuthority(
   let expiry: number;
   let renewalExpiry: number;
   let disposed = false;
+  const inspectionLifetime = new AbortController();
 
   function timestamp(value: unknown): number {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)) throw new StorageSetupUnavailable();
@@ -72,7 +74,7 @@ export async function redeemStorageSetupAuthority(
       const nextExpiry = timestamp(value.expires_at);
       const nextRenewalExpiry = timestamp(value.renewal_expires_at);
       const currentTime = now();
-      if (nextExpiry <= currentTime || nextExpiry > currentTime + 15 * 60_000 || nextExpiry > nextRenewalExpiry ||
+      if (nextExpiry <= currentTime || nextExpiry > currentTime + MAX_AUTHORITY_LIFETIME_MS || nextExpiry > nextRenewalExpiry ||
         nextRenewalExpiry <= currentTime || nextRenewalExpiry > currentTime + 4 * 60 * 60_000 ||
         (previousRenewal && (value.generation_id !== generationId || value.renewal_expires_at !== renewalExpiresAt))) throw new StorageSetupUnavailable();
       if (disposed) throw new StorageSetupUnavailable();
@@ -102,7 +104,7 @@ export async function redeemStorageSetupAuthority(
     get renewalExpiresAt() { return renewalExpiresAt; },
     canRenew,
     expire() { authority = undefined; },
-    dispose() { disposed = true; authority = undefined; renewal = undefined; },
+    dispose() { disposed = true; authority = undefined; renewal = undefined; inspectionLifetime.abort(); },
     async renew() {
       if (!canRenew()) { renewal = undefined; throw new StorageSetupUnavailable(); }
       let priorRenewal = renewal;
@@ -121,13 +123,18 @@ export async function redeemStorageSetupAuthority(
       } finally { priorRenewal = undefined; }
     },
     async request(operation: StorageSetupOperation, body: unknown) {
-      if (!OPERATIONS.includes(operation) || !authority || now() >= expiry) {
+      const remaining = expiry - now();
+      if (!OPERATIONS.includes(operation) || !authority || remaining <= 0) {
         authority = undefined; throw new StorageSetupUnavailable();
       }
       try {
+        // A cold catalog inspection verifies the installed Core files before it can reply.
+        const signal = operation === "inspect"
+          ? AbortSignal.any([inspectionLifetime.signal, AbortSignal.timeout(Math.min(remaining, MAX_AUTHORITY_LIFETIME_MS))])
+          : AbortSignal.timeout(30_000);
         return await postJson(`/api/v1/storage-setup/${operation}`, {
           body, headers: { Authorization: `Bearer ${authority}`, Accept: 'application/json; profile="branespace.storage-setup.sqlserver.v1"' }, fetchImpl,
-          maxResponseBytes: 65_536, acceptedStatuses: [200], signal: AbortSignal.timeout(30_000),
+          maxResponseBytes: 65_536, acceptedStatuses: [200], signal,
         });
       } catch {
         // Native work may outlive this request. Only later authenticated
