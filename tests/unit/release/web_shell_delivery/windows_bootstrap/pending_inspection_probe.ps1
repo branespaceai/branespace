@@ -55,6 +55,27 @@ try {
     if (!$refusal.Contains($expectedInstaller) -or !$refusal.Contains($expectedArgs) -or [IO.File]::ReadAllText($marker) -cne $hold) {
         throw 'Normal installation failed to identify and preserve the original operation before acquisition.'
     }
+    $idle = Join-Path $directory 'BranespaceInstaller.exe'
+    [IO.File]::Copy((Join-Path ([Environment]::SystemDirectory) 'cmd.exe'),$idle)
+    $start = [Diagnostics.ProcessStartInfo]::new($idle,'/d /q /k')
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardInput = $true
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $running = & $bootstrap -Action Status -ApplicationDirectory $app
+        $blocked = ''
+        try { & $bootstrap -ApplicationDirectory $app -PayloadDirectory (Join-Path $directory 'absent') }
+        catch {$blocked = $_.Exception.Message}
+        if ($running.Record -cne 'installer-running-with-reservation' -or $running.RepairArguments -or $blocked -cne $running.Guidance) {
+            throw 'The ordinary installer attempted to act while a previous operation was still running.'
+        }
+    } finally {
+        $process.StandardInput.WriteLine('exit')
+        $process.StandardInput.Close()
+        if (!$process.WaitForExit(3000)) {$process.Kill(); $process.WaitForExit()}
+        $process.Dispose()
+    }
     [IO.File]::WriteAllText($compatibility,'changed',$utf8)
     if ((& $tool -ApplicationDirectory $app).RecoveryInstaller) {throw 'Mismatched worker compatibility was accepted.'}
     [IO.File]::WriteAllText($compatibility,'{}',$utf8)

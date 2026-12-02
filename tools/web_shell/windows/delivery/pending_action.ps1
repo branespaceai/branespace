@@ -5,6 +5,7 @@ if ($Action -in @('Status','Install')) {
 # EMBEDDED_STATUS_REPORT
     } -ApplicationDirectory $ApplicationDirectory
     if ($Action -eq 'Status') {return $pending}
+    if ($pending.Record -ceq 'installer-running-with-reservation') {throw $pending.Guidance}
     if ($pending.Request) {
         $message = 'Pending Branespace package operation ' + $pending.Request + '. ' + $pending.Guidance
         if ($pending.RecoveryInstaller) {
