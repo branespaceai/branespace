@@ -701,8 +701,8 @@ class OwnedPlanningContract:
         @contextmanager
         def ordinary_phase(provider, request, **options):
             with original_phase(provider, request, **options) as (session, scope, current):
+                current = OrdinaryObservation(current)
                 if options.get("readonly"):
-                    current = OrdinaryObservation(current)
                     observations.append(current)
                 yield session, scope, current
 
