@@ -104,8 +104,7 @@ than evicting unresolved records. Canonical admission binds credentials; bootstr
 
 Setup holds full maintenance exclusion, including ADR-174 managed operator/drain custody, until settlement or retained recovery. Expiry,
 browser closure and HTTP cancellation do not cancel or release an already-dispatched native operation. Normal Core requires settled
-selection, ended setup and fresh Shell authority. Setup recovery does not admit a foreign database or define a restored-history
-transition.
+selection, ended setup and fresh Shell authority. Setup recovery does not admit a foreign database or define a restored-history transition.
 
 ### A coherent persistence session, not a driver handle
 
