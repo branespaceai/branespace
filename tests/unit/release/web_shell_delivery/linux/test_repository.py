@@ -3,11 +3,13 @@ import hashlib
 import json
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.inspection.application_updates import Distribution
+from shell.package_managers.dnf4 import history
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_repository as repository
 from tools.web_shell.delivery.linux_coordinates import PackageCoordinates
@@ -346,6 +348,66 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
                 public_key=self.root / "key.asc",
             )
         native.assert_not_called()
+
+        # A DNF upgrade must carry both signed roles for each earlier revision.
+        def primary(revision):
+            result = ET.Element(history.COMMON + "metadata", packages="2")
+            evr = {"epoch": "0", "ver": "0.1.0", "rel": revision}
+            for name in ("branespace", history.HELPER):
+                digest = hashlib.sha256((name + revision).encode()).hexdigest()
+                row = ET.SubElement(result, history.COMMON + "package", type="rpm")
+                ET.SubElement(row, history.COMMON + "name").text = name
+                ET.SubElement(row, history.COMMON + "arch").text = "aarch64"
+                ET.SubElement(row, history.COMMON + "version", evr)
+                ET.SubElement(
+                    row, history.COMMON + "checksum", type="sha256", pkgid="YES"
+                ).text = digest
+                ET.SubElement(row, history.COMMON + "size", package="96")
+                ET.SubElement(row, history.COMMON + "location", href=f"packages/{digest}.rpm")
+                requires = ET.SubElement(
+                    ET.SubElement(row, history.COMMON + "format"), history.RPM + "requires"
+                )
+                if name == "branespace":
+                    ET.SubElement(
+                        requires,
+                        history.RPM + "entry",
+                        name=history.HELPER + "(aarch-64)",
+                        flags="EQ",
+                        **evr,
+                    )
+            return result
+
+        rows = primary("2")
+        rows.extend(primary("1"))
+        rows.set("packages", "4")
+        self.assertEqual(len(history.signed_pairs(rows, "0.1.0", 2, "aarch64")), 4)
+        for label in (
+            "different OS architecture",
+            "missing older helper",
+            "wrong helper EVR",
+            "added unrelated package",
+        ):
+            tree = ET.fromstring(ET.tostring(rows))
+            if label == "different OS architecture":
+                tree[0].find(history.COMMON + "arch").text = "x86_64"
+            elif label == "missing older helper":
+                tree.remove(tree[-1])
+                tree.set("packages", "3")
+            elif label == "wrong helper EVR":
+                tree[0].find(".//" + history.RPM + "entry").set("rel", "1")
+            else:
+                tree[-1].find(history.COMMON + "name").text = "other"
+            with self.subTest(label=label), self.assertRaises(ReleaseValidationError):
+                history.signed_pairs(tree, "0.1.0", 2, "aarch64")
+        for options in (
+            {"dnf_predecessor_repository": self.root / "old.json"},
+            {"expected_dnf_predecessor_sha256": "1" * 64},
+        ):
+            with (
+                self.subTest(options=options),
+                self.assertRaisesRegex(ReleaseValidationError, "original enterprise DNF report"),
+            ):
+                self.prepare(**options)
 
     def test_apt_catalog_binds_package_bytes_expiry_and_content_addressed_indexes(self):
         root = self.root / "public/staging/apt/arm64"
