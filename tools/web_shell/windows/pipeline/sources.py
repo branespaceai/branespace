@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -55,6 +56,14 @@ def _starter_sources(
     )
 
 
+def _wheel_source(wheel: Path, version: str, tag: str | None) -> str:
+    if tag is None:
+        return wheel.as_uri()
+    if not re.fullmatch(rf"v{re.escape(version)}(?:-hotfix\.[1-9][0-9]*)?", tag):
+        raise ReleaseValidationError("Windows Core wheel release tag differs from its version")
+    return f"https://github.com/branespaceai/branespace/releases/download/{tag}/{wheel.name}"
+
+
 def prepare(
     *,
     repository: Path,
@@ -65,6 +74,8 @@ def prepare(
     output: Path,
     installation_owner: str = "direct",
     revision: int = 1,
+    starter_sources: tuple[PluginSource, ...] | None = None,
+    core_release_tag: str | None = None,
 ) -> dict:
     selected = build_selection(installation_owner, revision)
     verify_exact_pinned_worktree(repository, core_commit, "Core build source")
@@ -113,7 +124,10 @@ def prepare(
     version = core.name.split("-")[1]
     print("EXACT_CORE_WHEEL_BUILT", flush=True)
     captured = starter.capture_starter(
-        _starter_sources(repository, core_commit, plugins, plugins_commit), output / "starter"
+        _starter_sources(repository, core_commit, plugins, plugins_commit)
+        if starter_sources is None
+        else starter_sources,
+        output / "starter",
     )
     (payload / "windows-starter.zip").write_bytes(
         (output / "starter/windows-starter.zip").read_bytes()
@@ -126,7 +140,7 @@ def prepare(
         + "\n[[packages.wheels]]\nname = "
         + json.dumps(core.name)
         + "\nurl = "
-        + json.dumps(core.as_uri())
+        + json.dumps(_wheel_source(core, version, core_release_tag))
         + "\n[packages.wheels.hashes]\nsha256 = "
         + json.dumps(digest(core))
         + "\n"
@@ -192,11 +206,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
     parser.add_argument("--revision", type=int, required=True)
+    parser.add_argument("--core-release-tag")
+    parser.add_argument(
+        "--plugin-source", nargs=3, action="append", metavar=("ROOT", "COMMIT", "CATALOG")
+    )
     for name in ("repository", "plugins", "native-artifact", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("core-commit", "plugins-commit"):
         parser.add_argument("--" + name, required=True)
     args = vars(parser.parse_args())
+    explicit = args.pop("plugin_source")
+    if explicit is not None:
+        args["starter_sources"] = tuple(
+            PluginSource(Path(root), commit, catalog) for root, commit, catalog in explicit
+        )
     result = prepare(**args)
     if os.environ.get("GITHUB_OUTPUT"):
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as sink:

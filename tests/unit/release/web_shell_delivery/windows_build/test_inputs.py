@@ -26,6 +26,20 @@ def sha(raw):
 
 
 class BuildInputTests(unittest.TestCase):
+    def test_published_core_wheel_uri_binds_its_release_and_filename(self):
+        from tools.web_shell.windows.pipeline.sources import _wheel_source
+
+        wheel = Path("/build/wheels/branespace-0.1.0-py3-none-any.whl")
+        for tag in ("v0.1.0", "v0.1.0-hotfix.1"):
+            self.assertEqual(
+                _wheel_source(wheel, "0.1.0", tag),
+                f"https://github.com/branespaceai/branespace/releases/download/{tag}/{wheel.name}",
+            )
+        self.assertEqual(_wheel_source(wheel, "0.1.0", None), wheel.as_uri())
+        for tag in ("v0.1.1", "v0.1.0-hotfix.0", "v0.1.0/x"):
+            with self.subTest(tag=tag), self.assertRaises(ReleaseValidationError):
+                _wheel_source(wheel, "0.1.0", tag)
+
     def fixture(self, root, *, change=None, installation_owner="direct", revision=1):
         files = {
             "python.zip": b"python",
