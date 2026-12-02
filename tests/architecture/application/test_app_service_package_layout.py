@@ -243,6 +243,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "availability.py",
             },
             Path("app/services/onboarding"): {
+                "chat_only.py",
+                "chat_profile.py",
                 "observation.py",
                 "command_values.py",
                 "storage.py",

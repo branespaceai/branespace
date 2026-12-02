@@ -244,6 +244,7 @@
 "tests.unit.governance.permissions.test_permission_broker" = "unit"
 "tests.unit.governance.registrations.test_registration_slots" = "unit"
 "tests.unit.governance.secrets.test_secrets" = "unit"
+"tests.unit.governance.secrets.test_windows_data_protection" = "unit"
 "tests.unit.memory.active_generation.test_memory_active_generation_pin_domain" = "unit"
 "tests.unit.memory.observation.test_memory_observations" = "unit"
 "tests.unit.memory.operation_authority.test_memory_operation_authority" = "unit"

@@ -1,6 +1,6 @@
 schema_version = 4
-test_count = 33793
-test_id_sha256 = "de13a98069703d07a4464d3e056fecba5e6e929be542df7c197af458af4c7a65"
+test_count = 33818
+test_id_sha256 = "5afe67700a8cd03c2972029700c3ba455e8064fcde6e0c4735fa03ee02062c9d"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 # The blocking integration selection uses complete modules so class and worker fixtures stay intact.
 first_stable_modules = [
@@ -43,8 +43,8 @@ module_files = [
 ]
 
 [lanes.unit]
-test_count = 6288
-test_id_sha256 = "a7db2f40de73d0fd39f6a7a3c0994fa5bc7ca99832116ea98afdd408f9989e2c"
+test_count = 6297
+test_id_sha256 = "7185531fdfe02d95af3bb7b707fbe9782e3f14afbd131c66de99149a03192d67"
 
 [lanes.contract]
 test_count = 1051
@@ -55,20 +55,20 @@ test_count = 756
 test_id_sha256 = "06d4a89168d5029f62a048c7e1be8cf6593e87d46c67d51c4b14fa877e38e695"
 
 [lanes.fast]
-test_count = 8095
-test_id_sha256 = "5969e4d415d8d55481e191c28d6312c85e5c8eb38a46bf8fbe1dadcbb4e708df"
+test_count = 8104
+test_id_sha256 = "065ccf1adaf7aabf13feea3c9058a8b7bc229097a77c1a6a7cd2747a65010210"
 
 [lanes.integration]
-test_count = 24607
-test_id_sha256 = "a86eddff5fe1221e7bd96ed036ca164564fab4b7218db62e353fd6e5a24bcb74"
+test_count = 24619
+test_id_sha256 = "738565bd5c18b7198ffb699d18a74bbb6dac539baf08376a82a10c48c2d0b44c"
 
 [lanes.system]
-test_count = 1090
-test_id_sha256 = "1f07f7abd73783c7877ec5323176ead89917ec26b4dc292562d9f5cf7ef4a27e"
+test_count = 1094
+test_id_sha256 = "4c86415f29a265bbf665cd349d2e318b7c7dd86890a1cd913220d5dfcb7a11de"
 
 [lanes.extended]
-test_count = 25697
-test_id_sha256 = "023da9e874c9e14a33215dca4fa575870b73d9b8691894c52333281c24078bd7"
+test_count = 25713
+test_id_sha256 = "000c070eef8a71232022965af1995beca067bdf784c9263687ae7df45fdead92"
 
 [lanes.live]
 test_count = 1
@@ -79,8 +79,8 @@ test_count = 262
 test_id_sha256 = "90981d104a94c34d9b9eef8d19ce3dddf37180368e6b538003b4c42785f30fbe"
 
 [lanes.first-stable-remaining]
-test_count = 25435
-test_id_sha256 = "fc20c4209ae579a9fa84893243187cc8216719c5580c3706cdbc3e20e0786b0b"
+test_count = 25451
+test_id_sha256 = "2486d923e72b36ab69f71867790d9410de779106eff765f093454d3a3ca17ea3"
 
 [fast_support]
 "tests.support.capabilities.capability_contract_fixture" = "contract"
