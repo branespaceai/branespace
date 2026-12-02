@@ -34,7 +34,7 @@ static int bad_completion, thawed, bad_thaw, bad_record;
 static unsigned thaws, record_publications, private_completions;
 static int bad_private_completion, bad_allow_runtime;
 static unsigned runtime_allowed;
-static DWORD prepare_delay, backup_delay, budgets[2];
+static DWORD stage_delay, prepare_delay, backup_delay, budgets[2];
 static unsigned backups, holds;
 static int bad_backup, bad_hold, recovering, bad_checkpoint;
 static const char *scenario;
@@ -44,7 +44,7 @@ static void check(int result, const char *message) {
 }
 static void reset(const char *name) {
     scenario = name; clock_now = 1000; recovering = bad_checkpoint = 0;
-    backups = holds = backup_delay = 0; bad_backup = bad_hold = 0;
+    backups = holds = backup_delay = stage_delay = 0; bad_backup = bad_hold = 0;
     memset(&snapshot, 0, sizeof(snapshot)); memset(owners, 0, sizeof(owners));
     opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
     bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
@@ -103,8 +103,10 @@ int bw_candidate_current(BwVerifiedCandidate *c) {
 BwCandidatePublication *bw_publication_prepare(BwVerifiedCandidate *c, const wchar_t *application,
     const void *intent, DWORD length, DWORD timeout) {
     check(c == &candidate && !wcscmp(application, app) && length == sizeof(body)-1 &&
-        !memcmp(intent, body, length) && timeout && !prepares && !marker && !stages, "staging order/binding");
-    ++stages; return bad_stage ? NULL : &publication;
+        !memcmp(intent, body, length) && !prepares && !marker && !stages, "staging order/binding");
+    ++stages;
+    clock_now += stage_delay;
+    return bad_stage || timeout < stage_delay ? NULL : &publication;
 }
 int bw_publication_checkpoint(BwCandidatePublication *p, BwVerifiedCandidate *c,
     BranespaceWindowsUpdateGuard *held) {
@@ -267,8 +269,14 @@ static void retained(BwOwnerGroup *g) {
     check(marker && releases == 2 && closes == (bad_reserve ? 0U : 1U), "failure lost hold or participant");
 }
 int main(void) {
-    reset("two-accounts");
-    BwOwnerGroup *g = opened();
+    reset("slow-staging"); stage_delay = 135000;
+    BwOwnerGroup *g = prepared();
+    check(budgets[0] > 119000 && bw_owner_group_stop(g) && bw_owner_group_publish(g),
+        "archive work exhausted the participant deadline");
+    bw_owner_group_release(g);
+    puts("slow-archive-staging-leaves-the-full-account-coordination-budget");
+
+    reset("two-accounts"); g = opened();
     check(opens == 2 && !bw_owner_group_stop(g), "did not deduplicate owners or stopped early");
     check(bw_owner_group_prepare(g) && !bw_owner_group_prepare(g) && !bw_owner_group_ready(g), "prepare replay/readiness");
     check(bw_owner_group_stop(g) && bw_owner_group_ready(g) && !bw_owner_group_stop(g) && !bw_owner_group_cancel(g), "complete stopped coordination");
@@ -391,10 +399,9 @@ int main(void) {
     check(!bw_owner_group_publish(g) && !bw_owner_group_publish(g) && publications == 1 &&
         !bw_owner_group_admit(g) && !admissions && !bw_owner_group_select(g) && !selections, "publication failure retried/admitted");
     retained(g);
-    reset("staging-failed"); bad_stage = 1; g = opened();
-    check(!bw_owner_group_prepare(g) && !prepares && !bw_owner_group_stop(g) && !reservations &&
-        bw_owner_group_cancel(g), "staging failure disrupted private instances");
-    bw_owner_group_release(g);
+    reset("staging-failed"); bad_stage = 1;
+    check(!bw_owner_group_open(&snapshot, &candidate, id) && !opens && !prepares && !reservations,
+        "staging failure disrupted private instances");
     puts("staging-before-stop-and-one-shot-publication-under-all-account-custody");
 
     reset("long-private-backups"); backup_delay = 50000; g = prepared();

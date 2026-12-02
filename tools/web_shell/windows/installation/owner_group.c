@@ -2,6 +2,7 @@
 #define _WIN32_WINNT 0x0A00
 #include "owner_preparation.h"
 #include "application_guard.h"
+#include "extract.h"
 #include <string.h>
 
 #ifndef BRANESPACE_WINDOWS_INSTALLER
@@ -64,12 +65,19 @@ static BwOwnerGroup *open_group(BwConsumerSnapshot *snapshot,
     if (!g) return NULL;
     g->inventory = snapshot; g->candidate = candidate; g->thread = GetCurrentThreadId();
     g->recovery = attempt != NULL;
-    g->until = GetTickCount64() + 120000;
     if (!bw_owner_preparation_intent(snapshot, candidate, id, g->intent, &g->intent_size) || !current(g)) goto failed;
     if (count) {
         g->owners = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, count * sizeof(*g->owners));
         if (!g->owners) goto failed;
     }
+    /* Stage verified files before asking any ordinary account to wait on its
+     * channel. Slow storage uses the archive limit, never an owner's time. */
+    if (!g->recovery) {
+        g->publication = bw_publication_prepare(candidate, bw_consumers_application(snapshot),
+            g->intent, g->intent_size, BW_EXTRACT_MAX_MS);
+        if (!g->publication || !current(g)) goto failed;
+    }
+    g->until = GetTickCount64() + 120000;
     for (size_t i = 0; i < count; ++i) {
         if (i && !strcmp(records[i-1].sid, records[i].sid)) continue;
         BwOwnerPreparation *owner = attempt ?
@@ -98,11 +106,6 @@ BwOwnerGroup *bw_owner_group_recover(BwConsumerSnapshot *snapshot,
 int bw_owner_group_prepare(BwOwnerGroup *g) {
     if (!g || g->phase != INSPECTED || !remaining(g->until) || !current(g)) return 0;
     g->phase = PREPARING; /* One attempt; uncertainty cannot repeat preparation. */
-    if (!g->recovery) {
-        g->publication = bw_publication_prepare(g->candidate, bw_consumers_application(g->inventory),
-            g->intent, g->intent_size, remaining(g->until));
-        if (!g->publication || !current(g)) return 0;
-    }
     for (size_t i = 0; i < g->count; ++i) {
         char intent[192]; DWORD size = 0;
         if (!bw_owner_preparation_prepare(g->owners[i], remaining(g->until)) ||
