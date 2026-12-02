@@ -297,6 +297,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               availability: option.classification,
             })),
           );
+          if (provider.kind === "cloud" && catalog.models.length === 0) {
+            setProgress(`${provider.label} returned no models for this account. Check model access with your provider, or choose “Enter model ID manually” if you know the ID.`);
+          }
         }
         return;
       }
@@ -307,7 +310,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }
     const fallback = await view.listModelOptions(provider.modelProviderId, { signal });
     if (provider.kind === "cloud") {
-      if (fallback.state !== "ready") throw new Error(accountFailure);
+      const retry = `Check your connection settings and credentials for ${provider.label}, or try fetching models again later.`;
+      if (fallback.state !== "ready") throw new Error(`${accountFailure} ${retry}`);
       if (inference.selected(provider.providerKey)) {
         inference.applyOptions(provider.providerKey,
           fallback.options.map((option) => ({
@@ -318,10 +322,12 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
                 : option.availability,
           })),
         );
+        const guidance = fallback.options.length || inference.suggestions(provider).length
+          ? "Account access to the suggested models is unconfirmed."
+          : "If you know your model ID, choose “Enter model ID manually”.";
+        setProgress(`Branespace couldn't fetch your account's model list. ${retry} ${guidance}`);
       }
-      throw new Error(
-        `${accountFailure} Showing adapter-supported models; account availability is unconfirmed.`,
-      );
+      return;
     }
     if (fallback.state !== "ready") {
       throw new Error(
@@ -490,6 +496,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   function goBack(): void {
     const previous = Math.max(0, activeStep() - 1) as OnboardingStepIndex;
     setError(undefined);
+    setProgress(undefined);
     setActiveStep(previous);
   }
 
@@ -509,6 +516,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }
     const next = Math.min(3, current + 1) as OnboardingStepIndex;
     setError(undefined);
+    setProgress(undefined);
     setActiveStep(next);
   }
 

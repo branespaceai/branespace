@@ -376,7 +376,14 @@ describe("OnboardingWizard transient secret custody", () => {
     const dispose = render(() => <ProviderSetupTable selection={selection} snapshot={value}
       busy={false} discoveryDisabled={() => false} discover={() => undefined} />, document.body);
     try {
-      textButton(document, "Enter model ID manually").click();
+      const picker = document.querySelector<HTMLElement>(".onboarding__model-combobox [role=combobox]")!;
+      const manual = textButton(document, "Enter model ID manually");
+      picker.focus();
+      manual.focus();
+      expect(selection.error("openai", "modelId")).toBeUndefined();
+      manual.blur();
+      expect(selection.error("openai", "modelId")).toContain("Choose an exact inference model");
+      manual.click();
       const input = document.querySelector<HTMLInputElement>(".onboarding__model-combobox input")!;
       setInput(input, "my-deployment");
       selection.applyOptions("openai", []);

@@ -34,7 +34,10 @@ export function ProviderModelCombobox(props: {
     return available;
   });
   return (
-    <div ref={root} class="onboarding__model-combobox">
+    <div ref={root} class="onboarding__model-combobox" onFocusOut={(event) => {
+      // Entering manual mode or fetching models is still part of editing this field.
+      if (!(event.relatedTarget instanceof Node && root.contains(event.relatedTarget))) props.onBlur();
+    }}>
       <Show when={!manual()}>
       <Combobox<ProviderModelOption>
         options={options()}
@@ -72,7 +75,7 @@ export function ProviderModelCombobox(props: {
           )}</Show>
         </div>
         <Combobox.Control class="br-combobox" data-invalid={props.error ? "" : undefined}>
-          <Combobox.Input class="br-combobox__input" onBlur={props.onBlur}
+          <Combobox.Input class="br-combobox__input"
             onKeyDown={(event) => {
               // Kobalte closes its picker after this handler, but does not consume Escape.
               // Keep that same key from also requesting closure of the parent dialog.
@@ -109,7 +112,7 @@ export function ProviderModelCombobox(props: {
         <TextField class="br-field" value={props.value} onChange={props.onChange} disabled={props.disabled} required
           validationState={props.error ? "invalid" : "valid"}>
           <TextField.Label class="br-label">{props.role === "inference" ? "Inference" : "Embedding"} model ID</TextField.Label>
-          <TextField.Input class="br-input" onBlur={props.onBlur} />
+          <TextField.Input class="br-input" />
           <TextField.Description class="br-caption">Use the exact model ID or deployment name supplied by your provider.</TextField.Description>
           <TextField.ErrorMessage class="br-error">{props.error}</TextField.ErrorMessage>
         </TextField>
