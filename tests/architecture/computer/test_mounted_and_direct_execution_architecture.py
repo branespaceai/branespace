@@ -221,6 +221,7 @@ class MountedComputerResourcesArchitectureTests(_CheckedImports):
             importer_path: (
                 runtime + "artifacts.PluginRuntimeArtifactSnapshot",
                 runtime + "code_cache.compile_snapshot_module",
+                runtime + "manifest_io.resolve_source_path",
                 runtime + "private_modules.PrivateRuntimeModule",
                 runtime + "private_modules.PrivateRuntimeModules",
                 runtime + "private_modules.private_snapshot_owner",
