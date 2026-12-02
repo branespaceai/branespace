@@ -90,9 +90,12 @@ describe("OnboardingWizard transient secret custody", () => {
   });
 
   test.each([
-    ["untrusted error", () => new Error(`Provider reflected ${SECRET}.`), "Onboarding operation failed without disclosing provider details."],
+    ["untrusted error", () => new Error(`Provider reflected ${SECRET}.`), "Branespace could not confirm the provider connection."],
     ["definite vault precondition", () => Object.assign(new OnboardingCommandRejectedError("secret_backend_precondition_unavailable", []), { message: `Native diagnostic reflected ${SECRET}.` }), "OS credential storage is unavailable. Check the native credential service on the computer running Branespace."],
-    ["generic vault failure", () => new OnboardingCommandRejectedError("onboarding_rejected", []), "Onboarding operation failed without disclosing provider details."],
+    ["missing required credentials", () => new OnboardingCommandRejectedError("provider_credentials_required", []), "Enter the required credentials for this provider."],
+    ["plugin replacement", () => Object.assign(new OnboardingCommandRejectedError("plugin_release_review_required", []), { message: SECRET }), "Review and apply the replacement in Plugins"],
+    ["generic failure", () => new OnboardingCommandRejectedError("onboarding_rejected", []), "Branespace could not confirm the provider connection."],
+    ["unrecognized code", () => new OnboardingCommandRejectedError(SECRET, []), "Branespace could not confirm the provider connection."],
   ])("clears the reactive field before %s settles", async (_kind, failure, explanation) => {
     let rejectPreparation: ((reason: Error) => void) | undefined;
     const pending = new Promise<never>((_resolve, reject) => {

@@ -325,6 +325,7 @@ describe("onboarding trusted route client", () => {
 
   test.each([
     ["secret_backend_precondition_unavailable", "OS credential storage is unavailable"],
+    ["provider_credentials_required", "Enter the required credentials"],
     ["activation_runtime_artifact_drift", "new plugin release"],
     ["activation_manifest_invalid", "invalid manifest"],
     ["runtime_restart_required", "load its activated release"],

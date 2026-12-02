@@ -389,7 +389,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           );
         }
       } catch (caught) {
-        const failure = messageWithoutSecrets(caught, Object.values(draft.secrets));
+        const failure = messageWithoutSecrets(caught, Object.values(draft.secrets), "prepare");
         await refresh({ preserveExpanded: true, preserveSelections: true });
         if (caught instanceof OnboardingCommandRejectedError) setRepairPluginIds(caught.repairPluginIds);
         setError(failure);
@@ -583,7 +583,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     } catch (caught) {
       const failure = caught instanceof ProviderPreparationNeedsRestart ? caught.message : messageWithoutSecrets(caught, [
         ...[...inferenceInputs, ...embeddingInputs].flatMap((row) => Object.values(row.secretValues)),
-      ]);
+      ], "apply");
       setProgress(undefined);
       await refresh({ preserveExpanded: true, preserveSelections: true });
       setExpanded(true);

@@ -506,6 +506,7 @@ class OnboardingCommandTests(unittest.TestCase):
             )
 
         self.assertIn("requires secret input", str(raised.exception))
+        self.assertEqual(raised.exception.failure_code, "provider_credentials_required")
         enable.assert_not_called()
         activate.assert_not_called()
 

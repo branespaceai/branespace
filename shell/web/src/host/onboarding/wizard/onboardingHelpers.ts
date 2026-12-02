@@ -2,6 +2,7 @@ import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "s
 import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput } from "../../../contracts/agents/agentic";
 import type { OnboardingProviderStatus } from "../../../contracts/onboarding/onboarding";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
+import { onboardingFailureMessage } from "../../../bridge/onboarding/onboardingProjections";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../../modules/agentic/profiles/catalog";
 import { authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection } from "../../../modules/agentic/profiles/presentation";
 import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "./OnboardingWizardView";
@@ -45,16 +46,21 @@ export function message(caught: unknown): string {
 export function messageWithoutSecrets(
   caught: unknown,
   secrets: readonly string[],
+  operation: "prepare" | "apply",
 ): string {
-  if (caught instanceof OnboardingCommandRejectedError &&
-      caught.failureCode === "secret_backend_precondition_unavailable") {
-    return new OnboardingCommandRejectedError(caught.failureCode, []).message;
+  const fallback = operation === "prepare"
+    ? "Branespace could not confirm the provider connection. Check its status in Plugins and its connection settings before fetching models again."
+    : "Branespace could not confirm the setup changes. Check the saved providers and setup status before continuing.";
+  if (caught instanceof OnboardingCommandRejectedError) {
+    // Reconstruct from the closed set of client messages. The error object may
+    // also carry a native diagnostic, even if the form has cleared its secrets.
+    return onboardingFailureMessage(caught.failureCode, fallback);
   }
   if (secrets.some((secret) => secret.length > 0)) {
     if (message(caught) === "Onboarding outcome is unknown.") {
       return "Onboarding outcome is unknown.";
     }
-    return "Onboarding operation failed without disclosing provider details.";
+    return fallback;
   }
   return message(caught);
 }

@@ -319,7 +319,7 @@ describe("inference provider table", () => {
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
     nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
-    await waitFor(() => document.body.textContent?.includes("without disclosing provider details"));
+    await waitFor(() => document.body.textContent?.includes("Branespace could not confirm the setup changes."));
     expect(document.body.textContent).not.toContain("test-only-secret");
     expect(prepareProvider).toHaveBeenCalledOnce();
     expect(operations.applyOnboarding).not.toHaveBeenCalled();
@@ -683,7 +683,7 @@ describe("embedding model discovery", () => {
     preparation.reject(new Error("reflected test-only-secret"));
     await waitFor(() => !fetch.disabled);
     expect(document.body.textContent).not.toContain("test-only-secret");
-    expect(document.body.textContent).toContain("without disclosing provider details");
+    expect(document.body.textContent).toContain("Branespace could not confirm the provider connection.");
     fetch.click();
     expect(document.body.textContent).toContain("Review the Inference step before continuing");
     buttonByLabel(document.body, "Next: Review").click();

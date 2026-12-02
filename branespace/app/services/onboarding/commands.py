@@ -796,7 +796,8 @@ def _preflight_connection(
         raise OnboardingCommandError(
             f"{connection.plan.connection_type_id} requires secret input: "
             + ", ".join(missing_secrets)
-            + "."
+            + ".",
+            failure_code="provider_credentials_required",
         )
 
 

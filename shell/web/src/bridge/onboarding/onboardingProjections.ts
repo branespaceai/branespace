@@ -146,7 +146,13 @@ export function rejectOnboardingFailure(value: unknown): void {
   );
 }
 
-function onboardingFailureMessage(failureCode: string): string {
+export function onboardingFailureMessage(failureCode: string, fallback?: string): string {
+  if (failureCode === "provider_credentials_required") {
+    return "Enter the required credentials for this provider. If you changed a saved connection, enter its credentials again.";
+  }
+  if (failureCode === "outcome_unknown") {
+    return "Onboarding outcome is unknown. Check the saved setup before submitting another change.";
+  }
   if (failureCode === "secret_backend_precondition_unavailable") {
     return "OS credential storage is unavailable. Check the native credential service on the computer running Branespace.";
   }
@@ -177,7 +183,7 @@ function onboardingFailureMessage(failureCode: string): string {
   if (failureCode === "runtime_composition_unavailable") {
     return "Core could not assemble the default Agent profile from the currently active plugins and providers. Review setup readiness, then activate or repair the missing runtime before trying again.";
   }
-  return "Core rejected onboarding. Review the current plugin source, lifecycle, and provider configuration before trying again.";
+  return fallback ?? "Core rejected onboarding. Review the current plugin source, lifecycle, and provider configuration before trying again.";
 }
 
 function parseDefaultSelection(
