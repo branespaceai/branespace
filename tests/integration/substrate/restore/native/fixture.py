@@ -20,12 +20,17 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-@unittest.skipUnless(
+_requires_disposable_postgresql = unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
     and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
     "requires explicitly supplied disposable PostgreSQL",
 )
+
+
+@_requires_disposable_postgresql
 class PostgreSQLRestoreFixture(unittest.TestCase):
+    # Some contract cases compose this fixture and call its setup directly.
+    @_requires_disposable_postgresql
     def setUp(self):
         from psycopg import sql
 
