@@ -73,6 +73,16 @@ while removal runs. It does not download or claim to verify the application
 archive. Only the native removal owner can settle accounts and remove application
 files; instance data is retained.
 
+If PowerShell reports `phase=inventory`, the current request stopped before
+replacing application files. A pending package record can belong to an update
+or a removal. The lock file normally exists while the installer is idle.
+From a Core source checkout, run
+`.\tools\web_shell\windows\delivery\inspect_pending.ps1` in 64-bit PowerShell
+to read the original request, candidate package owner and revision, and file
+journal status. Use `-ApplicationDirectory` for a custom installation path.
+Keep the retained installer and operation files while identifying the
+interrupted action. A successful read reports evidence for diagnosis.
+
 `-Action Repair -RepairRequestId <original-request-id>` explicitly continues an
 interrupted update through the native recovery coordinator. Use the same release
 script and payload selection as the failed update, and the request ID printed by
