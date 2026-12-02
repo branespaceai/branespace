@@ -1,4 +1,5 @@
 # Windows Server, public release inputs, empty disposable host.
+param([ValidateSet('Upgrade','MissingInventory','FreshInstall')][string]$Scenario='Upgrade')
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:ProgramFiles 'Branespace'
 $inventory = Join-Path $env:ProgramFiles '.Branespace.branespace-consumers'
@@ -22,8 +23,56 @@ function Receive-Release([string]$name, [string]$url, [string]$digest) {
     if ($identity -cne $publisher) {throw 'Unexpected signer.'}
     return $file
 }
-$ga = Receive-Release 'GA' 'https://branespace.ai/downloads/windows/production/0.1.0/x86_64/1/install.ps1' 'd108228861adada55f74c13c1f58c712202eebd04b6f5ace3ff3e78ab17327a6'
 $h1 = Receive-Release 'H1' 'https://branespace.ai/install.ps1' '72db1bef53a539f5ecfead22908cdbae9bfe256acf357b7aad8bdbeeb3af43de'
+if ($Scenario -eq 'MissingInventory') {
+    # A fixture for an existing protected installation with missing registration
+    # metadata. Do not remove a real catalog, lock, or pending record to simulate it.
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)')
+    $null = [IO.Directory]::CreateDirectory($app, $acl)
+    $sentinel = Join-Path $app 'existing-application-fixture.txt'
+    [IO.File]::WriteAllText($sentinel, 'existing application data')
+    $before = (Get-FileHash -LiteralPath $sentinel).Hash
+    $message = ''
+    try { $null = & $h1 -Action Install } catch { $message = $_.Exception.Message }
+    if ($message -notmatch 'Native installer exit 75:' -or $message -notmatch 'phase=inventory') {
+        throw ('Expected inventory refusal. Observed: ' + $message)
+    }
+    if ((Get-FileHash -LiteralPath $sentinel).Hash -cne $before -or
+        (Test-Path -LiteralPath $inventory) -or (Test-Path -LiteralPath $pending)) {
+        throw 'Inventory refusal changed the test application or registration state.'
+    }
+    Write-Host 'Public Hotfix 1 returned native exit 75, phase=inventory. The original fixture was unchanged and no pending record or registry was created.'
+    return
+}
+if ($Scenario -eq 'FreshInstall') {
+    $watch = Start-Job -ArgumentList $app -ScriptBlock {
+        param($application)
+        $root = '\\?\' + $application
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            if ([IO.Directory]::Exists($root)) {
+                try {
+                    $count = [IO.Directory]::GetFiles($root, '*', [IO.SearchOption]::AllDirectories).Length
+                    Write-Output ('seconds=' + [int]$timer.Elapsed.TotalSeconds + ' extracted-files=' + $count)
+                } catch { Write-Output ('File-count observation unavailable: ' + $_.Exception.GetType().Name) }
+            }
+            Start-Sleep -Seconds 10
+        }
+    }
+    try {
+        $result = & $h1 -Action Install
+        if (!$result.completed -or $result.operation -ne 'install') {throw 'Fresh installation was not confirmed.'}
+        Write-Host 'Fresh public Hotfix 1 installation completed.'
+    } finally {
+        Stop-Job $watch
+        Receive-Job $watch
+        Remove-Job $watch
+        Write-Host ('Final public state: app=' + (Test-Path -LiteralPath $app) + ', inventory=' + (Test-Path -LiteralPath $inventory) + ', lock=' + (Test-Path -LiteralPath $lock) + ', pending=' + (Test-Path -LiteralPath $pending))
+    }
+    return
+}
+$ga = Receive-Release 'GA' 'https://branespace.ai/downloads/windows/production/0.1.0/x86_64/1/install.ps1' 'd108228861adada55f74c13c1f58c712202eebd04b6f5ace3ff3e78ab17327a6'
 try {
     $first = & $ga -Action Install
     if (!$first.completed -or $first.operation -ne 'install') {throw 'First install was not confirmed.'}
