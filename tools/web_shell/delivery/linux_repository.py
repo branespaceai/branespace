@@ -29,6 +29,7 @@ from branespace.app.runtime.desktop.files import directory
 from branespace.app.runtime.inspection import linux_update_distribution
 from branespace.app.runtime.inspection.application_updates import _origin, read_distribution
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
+from shell.package_managers.dnf4 import history as dnf_history
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.delivery import linux_package as package
@@ -301,6 +302,8 @@ def prepare_repository(
     expected_channel_pins_sha256: str | None = None,
     apt_predecessor_repository: Path | None = None,
     expected_apt_predecessor_sha256: str | None = None,
+    dnf_predecessor_repository: Path | None = None,
+    expected_dnf_predecessor_sha256: str | None = None,
 ) -> dict:
     if sys.platform != "linux" or os.getuid() == 0:
         raise ReleaseValidationError("Prepare the repository as an unprivileged Linux user")
@@ -322,6 +325,16 @@ def prepare_repository(
     ):
         raise ReleaseValidationError(
             "Select the original production APT report and its digest together"
+        )
+    if (dnf_predecessor_repository is not None or expected_dnf_predecessor_sha256 is not None) and (
+        package_format != "rpm"
+        or channel != "production"
+        or dnf4_helper_artifact is None
+        or dnf_predecessor_repository is None
+        or re.fullmatch(r"[a-f0-9]{64}", expected_dnf_predecessor_sha256 or "") is None
+    ):
+        raise ReleaseValidationError(
+            "Select the original enterprise DNF report and its digest together"
         )
     if channel == "production" and package_name != "branespace":
         raise ReleaseValidationError(
@@ -450,6 +463,18 @@ def prepare_repository(
                 work=workspace / "apt-predecessor",
             )
 
+        previous_rpms = None
+        if dnf_predecessor_repository is not None:
+            previous_rpms = dnf_history.load_predecessor(
+                dnf_predecessor_repository,
+                expected_dnf_predecessor_sha256,
+                facts=facts,
+                fingerprint=fingerprint,
+                work=workspace / "dnf-predecessor",
+                verify_rpm=_verify_rpm,
+                verify_key=_key_identity,
+            )
+
         # Key access/signing follows both archive and full installed-release admission.
         def gpg(arguments: list[str], label: str) -> bytes:
             return run_step(
@@ -495,6 +520,8 @@ def prepare_repository(
         else:
             packages = root / "packages"
             packages.mkdir(mode=0o700)
+            if previous_rpms:
+                previous_rpms.retain_packages(packages)
             signing = dict(
                 packages=packages,
                 signing_home=signing_home,
@@ -555,6 +582,11 @@ def prepare_repository(
                 workspace=workspace,
                 label="dnf-index",
             )
+            if previous_rpms:
+                previous_rpms.retain_metadata(root)
+                helper_receipt.update(
+                    dnf_predecessor=previous_rpms.record, signed_application_sha256=rpm.stem
+                )
             catalog = root / "repodata/repomd.xml"
             signed = catalog.with_name("repomd.xml.asc")
             sign_args = ["--armor", "--detach-sign", "--output", str(signed), str(catalog)]
@@ -643,6 +675,8 @@ def main() -> int:
         help="Retain an earlier DEB from this independently pinned, signed repository and its sibling public tree.",
     )
     parser.add_argument("--expected-apt-predecessor-sha256")
+    parser.add_argument("--dnf-predecessor-repository", type=Path)
+    parser.add_argument("--expected-dnf-predecessor-sha256")
     for name in ("expected-application-sha256", "expected-package-sha256", "fingerprint"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument(
