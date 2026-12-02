@@ -36,7 +36,7 @@ export interface StorageSetupIntent {
 }
 export type StorageSetupErrorCode = "setup_busy" | "setup_conflict" | "setup_recovery_required" |
   "credential_unavailable" | "credential_outcome_unknown" | "credential_ownership_conflict" |
-  "target_unavailable" | "operator_permissions_required" | "runtime_permissions_required" | "runtime_permissions_excessive" | "namespace_not_empty" | "storage_outcome_unknown" | "maintenance_required" | "setup_capacity";
+  "target_unavailable" | "sqlserver_version_unsupported" | "sqlserver_snapshot_isolation_required" | "operator_permissions_required" | "runtime_permissions_required" | "runtime_permissions_excessive" | "namespace_not_empty" | "storage_outcome_unknown" | "maintenance_required" | "setup_capacity";
 export interface StorageSetupNativeIndexFact {
   readonly state: "ready" | "configuration_required" | "unavailable";
   readonly guidance: "oracle_vector_pool";

@@ -126,7 +126,7 @@ export async function redeemStorageSetupAuthority(
       }
       try {
         return await postJson(`/api/v1/storage-setup/${operation}`, {
-          body, headers: { Authorization: `Bearer ${authority}` }, fetchImpl,
+          body, headers: { Authorization: `Bearer ${authority}`, Accept: 'application/json; profile="branespace.storage-setup.sqlserver.v1"' }, fetchImpl,
           maxResponseBytes: 65_536, acceptedStatuses: [200], signal: AbortSignal.timeout(30_000),
         });
       } catch {

@@ -289,6 +289,8 @@ describe("native database setup", () => {
   });
   test.each([
     ["operator_permissions_required", "migration account is missing required setup permissions"],
+    ["sqlserver_version_unsupported", "requires SQL Server 2025 (major version 17)"],
+    ["sqlserver_snapshot_isolation_required", "enable ALLOW_SNAPSHOT_ISOLATION"],
     ["runtime_permissions_required", "runtime account is missing required access"],
     ["runtime_permissions_excessive", "runtime account has administrator or schema-changing permissions"],
     ["namespace_not_empty", "selected schema already contains objects"],

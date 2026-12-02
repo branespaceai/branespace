@@ -17,6 +17,8 @@ const ERROR_TEXT: Record<StorageSetupErrorCode, string> = {
   credential_outcome_unknown: "A password save or cleanup was not confirmed. Reconcile the saved attempt; do not repeat the write.",
   credential_ownership_conflict: "The saved credential does not match this setup attempt. It has not been replaced or removed.",
   target_unavailable: "The database could not be verified. Check its address, TLS trust, accounts and permissions.",
+  sqlserver_version_unsupported: "Branespace requires SQL Server 2025 (major version 17). Select a database on that version, then test the connection again.",
+  sqlserver_snapshot_isolation_required: "Snapshot isolation must be ON for this database. Ask your database administrator to enable ALLOW_SNAPSHOT_ISOLATION and wait for the state to reach ON, then test again.",
   operator_permissions_required: "The migration account is missing required setup permissions. Ask your database administrator to check its schema and database-lock permissions.",
   runtime_permissions_required: "The runtime account is missing required access. Ask your database administrator to check its login and database-lock permissions.",
   runtime_permissions_excessive: "The runtime account has administrator or schema-changing permissions. Use a separate account with only the required everyday access.",

@@ -53,7 +53,7 @@ describe("pre-Core setup protocol", () => {
     await expect(f.operations.renew()).rejects.toThrow();
     expect(f.authority.request).not.toHaveBeenCalled();
   });
-  test.each(["operator_permissions_required", "runtime_permissions_required", "runtime_permissions_excessive", "namespace_not_empty"])("accepts closed probe diagnostic %s", code => {
+  test.each(["operator_permissions_required", "runtime_permissions_required", "runtime_permissions_excessive", "namespace_not_empty", "sqlserver_version_unsupported", "sqlserver_snapshot_isolation_required"])("accepts closed probe diagnostic %s", code => {
     const result = parseStorageSetupSnapshot({ ...snapshot, operation: { state: "unavailable", error_code: code } }, id);
     expect(result.operation.error_code).toBe(code);
   });

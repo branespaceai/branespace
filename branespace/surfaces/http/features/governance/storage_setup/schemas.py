@@ -20,6 +20,8 @@ ErrorCode = Literal[
     "credential_outcome_unknown",
     "credential_ownership_conflict",
     "target_unavailable",
+    "sqlserver_version_unsupported",
+    "sqlserver_snapshot_isolation_required",
     "operator_permissions_required",
     "runtime_permissions_required",
     "runtime_permissions_excessive",

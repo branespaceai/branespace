@@ -10,6 +10,7 @@ from branespace.data_layer.sqlserver.database.connection import (
 from branespace.data_layer.sqlserver.database.statements import execute, rows
 from branespace.data_layer.sqlserver.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.infrastructure.core_storage import StorageSetupProbeFailure
 
 CORE_PROTECTED_TABLES = (
     "notification_projection_state",
@@ -350,11 +351,11 @@ def probe_initialization_credentials(operator, runtime):
         raise CoreStorageUnavailable(
             "SQL Server setup requires separate accounts on the exact target."
         )
-    with open_connection(operator, namespace_required=False) as connection:
+    with open_connection(operator, namespace_required=False, setup_role="operator") as connection:
         _require_operator(connection)
         if rows(connection, "SELECT name FROM sys.objects WHERE is_ms_shipped=0"):
-            raise CoreStorageUnavailable("SQL Server setup requires an empty dedicated database.")
-    with open_connection(runtime, namespace_required=False) as connection:
+            raise StorageSetupProbeFailure("namespace_not_empty")
+    with open_connection(runtime, namespace_required=False, setup_role="runtime") as connection:
         require_runtime_privileges(connection, runtime)
 
 

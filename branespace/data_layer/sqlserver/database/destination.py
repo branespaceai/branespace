@@ -60,8 +60,8 @@ _CONNECTION_FIELDS = (
         "",
         limit=64,
         help=(
-            "An existing database dedicated to this Branespace instance. Its administrator must "
-            "provision a separate runtime login and database-owner maintenance login. "
+            "An empty, dedicated SQL Server 2025 (major version 17) database with snapshot isolation ON. "
+            "Its administrator must provision a separate runtime login and database-owner maintenance login. "
             "braneID and other applications need separate databases."
         ),
         section="connection",

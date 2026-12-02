@@ -29,6 +29,7 @@ from branespace.surfaces.http.features.governance.storage_setup.schemas import (
 NO_STORE = {"Cache-Control": "no-store"}
 MAX_BODY_BYTES = 49_152
 MAX_HANDOFF_BYTES = 4096
+_SQLSERVER_DIAGNOSTICS = 'application/json; profile="branespace.storage-setup.sqlserver.v1"'
 _INVALID = object()
 router = APIRouter(prefix="/api/v1/storage-setup", tags=["storage-setup"])
 
@@ -129,11 +130,17 @@ async def _parse(
     return value
 
 
-def _snapshot(value, authority: StorageSetupAuthority) -> JSONResponse:
+def _snapshot(value, authority: StorageSetupAuthority, request: Request) -> JSONResponse:
     result = _validate(Snapshot, value)
     if result is _INVALID or result.generation_id != authority.generation_id:
         return _error("setup_unavailable", 503)
-    return _response(result.model_dump(mode="json", by_alias=True))
+    payload = result.model_dump(mode="json", by_alias=True)
+    if result.operation.error_code in {
+        "sqlserver_version_unsupported",
+        "sqlserver_snapshot_isolation_required",
+    } and request.headers.getlist("accept") != [_SQLSERVER_DIAGNOSTICS]:
+        payload["operation"]["error_code"] = "target_unavailable"
+    return _response(payload)
 
 
 async def _dispatch(
@@ -146,7 +153,7 @@ async def _dispatch(
     try:
         # The owner dispatches a retained native worker and returns immediately.
         # There is no request-owned task, await or cancellation after admission.
-        return _snapshot(services.owner.dispatch(operation, payload), services.authority)
+        return _snapshot(services.owner.dispatch(operation, payload), services.authority, request)
     except Exception:
         return _error("setup_unavailable", 503)
     finally:
@@ -190,7 +197,7 @@ async def inspect(request: Request, services: _SERVICES):
     if isinstance(body, JSONResponse):
         return body
     try:
-        return _snapshot(services.owner.inspect(), services.authority)
+        return _snapshot(services.owner.inspect(), services.authority, request)
     except Exception:
         return _error("setup_unavailable", 503)
 

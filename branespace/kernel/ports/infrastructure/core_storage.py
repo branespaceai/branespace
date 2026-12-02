@@ -52,6 +52,8 @@ class StorageSetupProbeFailure(CoreStorageUnavailable):
             "runtime_permissions_required",
             "runtime_permissions_excessive",
             "namespace_not_empty",
+            "sqlserver_version_unsupported",
+            "sqlserver_snapshot_isolation_required",
         }
     )
 

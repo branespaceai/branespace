@@ -9,6 +9,7 @@ import pyodbc
 
 from branespace.data_layer.sqlserver.database.statements import row, rows
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.infrastructure.core_storage import StorageSetupProbeFailure
 
 # Pooling can preserve native session locks and SET state across logical closes.
 # The adapter always owns and closes one physical session.
@@ -462,6 +463,56 @@ def allow_migration_statements(connection):
     connection._transport.timeout = 0
 
 
+def _connection_identity(facts, destination, setup_role):
+    identity = tuple(
+        facts.get(key) for key in ("database_id", "user_id", "login_sid", "session_id")
+    )
+    if (
+        any(type(identity[index]) is not int or identity[index] <= 0 for index in (0, 1, 3))
+        or type(identity[2]) is not bytes
+        or not identity[2]
+    ):
+        raise ConversationStorageError("SQL Server native connection identity is unavailable.")
+    owner = facts["owns_database"]
+    version, snapshots = facts.get("version"), facts.get("snapshots")
+    if facts != {
+        "version": version if setup_role else 17,
+        "db": destination.database,
+        "principal": "dbo" if owner == 1 else destination.user,
+        "namespace": destination.namespace,
+        "login": destination.user,
+        "owns_database": owner,
+        "snapshots": snapshots if setup_role else 1,
+        "database_id": identity[0],
+        "user_id": identity[1],
+        "login_sid": identity[2],
+        "session_id": identity[3],
+    }:
+        raise ConversationStorageError(
+            "SQL Server requires its exact 2025 database and snapshot profile."
+        )
+    if setup_role:
+        # Diagnose only a complete native row for the requested login and database.
+        if (
+            type(version) is not int
+            or version <= 0
+            or type(snapshots) is not int
+            or snapshots not in range(4)
+            or type(owner) is not int
+            or owner not in (0, 1)
+        ):
+            raise ConversationStorageError("SQL Server setup facts are unavailable.")
+        if version != 17:
+            raise StorageSetupProbeFailure("sqlserver_version_unsupported")
+        if snapshots != 1:
+            raise StorageSetupProbeFailure("sqlserver_snapshot_isolation_required")
+        if setup_role == "operator" and not owner:
+            raise StorageSetupProbeFailure("operator_permissions_required")
+        if setup_role == "runtime" and owner:
+            raise StorageSetupProbeFailure("runtime_permissions_excessive")
+    return identity
+
+
 @contextmanager
 def open_connection(
     destination,
@@ -471,12 +522,21 @@ def open_connection(
     maintenance=False,
     migration_statements=False,
     strict_cleanup=False,
+    setup_role=None,
 ):
     if (
         type(namespace_required) is not bool
         or type(maintenance) is not bool
         or type(migration_statements) is not bool
         or type(strict_cleanup) is not bool
+        or (
+            setup_role is not None
+            and (
+                type(setup_role) is not str
+                or setup_role not in ("operator", "runtime")
+                or namespace_required
+            )
+        )
         or ((maintenance or migration_statements) and not namespace_required)
     ):
         raise ConversationStorageError("SQL Server maintenance namespace option is invalid.")
@@ -532,31 +592,7 @@ def open_connection(
             "(SELECT snapshot_isolation_state FROM sys.databases WHERE database_id=DB_ID()) AS snapshots,"
             "DB_ID() AS database_id,USER_ID() AS user_id,SUSER_SID() AS login_sid,@@SPID AS session_id",
         )
-        identity = tuple(
-            facts.get(key) for key in ("database_id", "user_id", "login_sid", "session_id")
-        )
-        if (
-            any(type(identity[index]) is not int or identity[index] <= 0 for index in (0, 1, 3))
-            or type(identity[2]) is not bytes
-            or not identity[2]
-        ):
-            raise ConversationStorageError("SQL Server native connection identity is unavailable.")
-        if facts != {
-            "version": 17,
-            "db": destination.database,
-            "principal": "dbo" if facts["owns_database"] == 1 else destination.user,
-            "namespace": destination.namespace,
-            "login": destination.user,
-            "owns_database": facts["owns_database"],
-            "snapshots": 1,
-            "database_id": identity[0],
-            "user_id": identity[1],
-            "login_sid": identity[2],
-            "session_id": identity[3],
-        }:
-            raise ConversationStorageError(
-                "SQL Server requires its exact 2025 database and snapshot profile."
-            )
+        identity = _connection_identity(facts, destination, setup_role)
         connection._principal = facts["principal"]
         connection._native_identity = identity
         if namespace_required:
@@ -583,7 +619,7 @@ def open_connection(
                 if cleanup_receipt is not None:
                     cleanup_receipt.confirmed = True
             except BaseException as error:
-                if strict_cleanup:
+                if strict_cleanup or setup_role is not None:
                     if not exposed:
                         from branespace.data_layer.common.transactions.connections import (
                             ConnectionOpenCleanupError,

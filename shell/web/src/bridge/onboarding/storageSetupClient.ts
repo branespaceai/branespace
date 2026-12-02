@@ -30,7 +30,7 @@ export function parseCoreStorageInfo(value: unknown): CoreStorageInfo {
     });
   } catch { throw new TypeError("Core storage details are invalid."); }
 }
-const ERRORS: readonly StorageSetupErrorCode[] = ["setup_busy", "setup_conflict", "setup_recovery_required", "credential_unavailable", "credential_outcome_unknown", "credential_ownership_conflict", "target_unavailable", "operator_permissions_required", "runtime_permissions_required", "runtime_permissions_excessive", "namespace_not_empty", "storage_outcome_unknown", "maintenance_required", "setup_capacity"];
+const ERRORS: readonly StorageSetupErrorCode[] = ["setup_busy", "setup_conflict", "setup_recovery_required", "credential_unavailable", "credential_outcome_unknown", "credential_ownership_conflict", "target_unavailable", "sqlserver_version_unsupported", "sqlserver_snapshot_isolation_required", "operator_permissions_required", "runtime_permissions_required", "runtime_permissions_excessive", "namespace_not_empty", "storage_outcome_unknown", "maintenance_required", "setup_capacity"];
 const CREDENTIAL_STATES: readonly BootCredentialState[] = ["unentered", "write_entered", "verified", "delete_entered", "deleted"];
 const RESERVED = ["schema", "runtime_secret_ref", "operator_secret_ref"];
 const MAX_INTEGER = 2 ** 31 - 1;

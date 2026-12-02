@@ -149,11 +149,21 @@ GRANT CONNECT TO [brane_runtime];
 -- The database-owner login maps to dbo; do not create another owner user.`,
       },
       {
+        title: "Check the server version and snapshot isolation",
+        description: "In SSMS or sqlcmd, connect to the target Core database. The query below should return major version 17 and snapshot state ON. A compatibility level setting does not change the server version.",
+        sql: `SELECT CONVERT(int, SERVERPROPERTY('ProductMajorVersion')) AS server_major,
+       snapshot_isolation_state_desc AS snapshot_isolation
+FROM sys.databases WHERE database_id = DB_ID();`,
+      },
+      {
         title: "SQL Server connection prerequisites",
         description: "Install and register Microsoft ODBC Driver 18.1 or later on the computer running Core. For TLS, configure the server certificate and trust its CA on that computer. An optional certificate DNS name must match the certificate. Backup media folders can be provisioned separately when configuring native backups.",
       },
     ],
-    references: [{ label: "SQL Server database ownership", url: "https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-authorization-transact-sql?view=sql-server-ver17" }],
+    references: [
+      { label: "SQL Server database ownership", url: "https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-authorization-transact-sql?view=sql-server-ver17" },
+      { label: "SQL Server snapshot isolation settings", url: "https://learn.microsoft.com/en-us/sql/t-sql/statements/alter-database-transact-sql-set-options?view=sql-server-ver17" },
+    ],
   },
   sqlite: {
     introduction: "SQLite needs no database server, accounts, passwords, or DBA script. Branespace creates its local database in this Core home when you choose Create database storage.",
