@@ -12,6 +12,8 @@ from branespace.data_layer.common.agent_custody.turns.candidates import (
 from branespace.data_layer.common.agent_custody.turns.graph import _Native
 from branespace.data_layer.common.agent_custody.turns.private_owner import (
     _private_query,
+    ownership_fact_columns,
+    private_metadata_namespace,
     private_session_readers_current,
 )
 from branespace.data_layer.common.agent_custody.turns.records import SELECTION_FIELDS, TURN_FIELDS
@@ -50,8 +52,8 @@ def private_visit(session, request):
     if known is None or type(known.value) is not LocalIdentity:
         return None
     store = session.conversations
-    metadata = modules[type(store).__module__]
-    config = getattr(metadata, "_PRIVATE_SESSION_READERS", None)
+    metadata = private_metadata_namespace(store)
+    config = metadata.get("_PRIVATE_SESSION_READERS")
     if config is None or not private_session_readers_current(store, config):
         return None
     dialect = session._fact_components.dialect
@@ -60,12 +62,11 @@ def private_visit(session, request):
         # expensive Oracle plan. Its ordinary readers use bounded queries in
         # the same transaction and still validate ownership before dispatch.
         return None
-    selector = getattr(
-        metadata,
+    selector = metadata[
         {"sqlite": "_PRIVATE_SESSION_SELECT", "postgresql": "_PRIVATE_SELECT"}.get(
             dialect, "SELECT_PRIVATE_SESSION"
-        ),
-    )
+        )
+    ]
     principal = PrincipalScope(known.value.principal_id, known.value.private_space_id)
     heads = (
         None
@@ -86,7 +87,7 @@ def private_visit(session, request):
         heads,
         request.turn_id,
     )
-    owner_columns = vars(modules[type(store._ownership).__module__])["_FACT_COLUMNS"]
+    owner_columns = ownership_fact_columns(store._ownership)
     fields = (
         "has_transition",
         "orphan_exclusion",
@@ -147,7 +148,7 @@ def private_visit(session, request):
         )
 
         attempts = session.routing_attempts
-        reader = getattr(modules[type(attempts).__module__], "_ROUTING_READS", None)
+        reader = getattr(modules.get(type(attempts).__module__), "_ROUTING_READS", None)
         if type(reader) is RoutingReadAdapter and reader.eligible(attempts):
             route_part, route_fields, _ = reader.context_part(request.routing_attempt_id)
             # Private ownership and routing use different event kinds.
@@ -234,7 +235,7 @@ def admitted_or_current_ownership(owner, resource_id, principal):
         return owner._get_owned(resource_id, principal)
     request, admitted, _, rows = phase.observation.private_session
     metadata = phase.session.conversations
-    configuration = getattr(modules[type(metadata).__module__], "_PRIVATE_SESSION_READERS", None)
+    configuration = private_metadata_namespace(metadata).get("_PRIVATE_SESSION_READERS")
     if (
         request.conversation_id != resource_id
         or admitted != principal
