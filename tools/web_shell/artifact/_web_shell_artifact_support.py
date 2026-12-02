@@ -109,6 +109,26 @@ def capture_clean_git_source_commit(repository: Path) -> str:
     return commit
 
 
+def capture_server_sources(repository: Path, commit: str) -> dict[str, bytes]:
+    """Read the fixed runtime files as data from the selected, verified product commit."""
+    runtime = runtime_module()
+    try:
+        return {
+            name: _source_git_bytes(
+                repository,
+                "cat-file",
+                "blob",
+                f"{commit}:shell/runtime/{name}",
+                maximum=runtime.MAX_ASSET_FILE_BYTES,
+            )
+            for name in runtime.SERVER_SOURCE_PATHS
+        }
+    except ReleaseValidationError as exc:
+        raise WebShellArtifactError(
+            "Web Shell server source is unavailable at the selected commit"
+        ) from exc
+
+
 def validate_manifest_bytes(contents: bytes) -> dict[str, object]:
     """Validate exact manifest bytes through the production runtime contract."""
 
@@ -720,25 +740,24 @@ def parent_directories(files: set[str]) -> set[str]:
     return directories
 
 
-def _trusted_git_head(repository: Path) -> str:
+def _source_git_bytes(repository: Path, *arguments: str, maximum: int) -> bytes:
     authority = git_object_authority_snapshot(repository)
     raw = run_captured_process_bytes(
-        (
-            trusted_git_executable(),
-            "-C",
-            str(repository),
-            "--literal-pathspecs",
-            "rev-parse",
-            "--verify",
-            "HEAD^{commit}",
-        ),
+        (trusted_git_executable(), "-C", str(repository), "--literal-pathspecs", *arguments),
         cwd=repository,
         environment=trusted_git_environment(),
         timeout_seconds=60,
         label="Web Shell source Git inspection",
-        maximum_bytes=MAX_GIT_HEAD_BYTES,
+        maximum_bytes=maximum,
     )
     require_git_object_authority_current(repository, authority)
+    return raw
+
+
+def _trusted_git_head(repository: Path) -> str:
+    raw = _source_git_bytes(
+        repository, "rev-parse", "--verify", "HEAD^{commit}", maximum=MAX_GIT_HEAD_BYTES
+    )
     try:
         commit = raw.decode("ascii").strip()
     except UnicodeError as exc:
