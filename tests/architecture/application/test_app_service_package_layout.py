@@ -783,6 +783,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "history.py",
                 "turn_context.py",
                 "operation_workspace.py",
+                "operation_workspace_windows.py",
                 "function_tool_context.py",
                 "artifact_graph.py",
                 "preset_selection.py",

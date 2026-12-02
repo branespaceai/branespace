@@ -7,6 +7,7 @@ import os
 import stat
 import unicodedata
 from collections.abc import Iterable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -83,6 +84,7 @@ class AgentSessionOperationWorkspace:
     outputs: Path
     _outputs_device: int
     _outputs_inode: int
+    _windows_directory_identities: tuple[tuple[int, bytes], ...] = ()
 
     @classmethod
     def prepare(
@@ -94,40 +96,36 @@ class AgentSessionOperationWorkspace:
     ) -> AgentSessionOperationWorkspace:
         exact_turn_id = validate_uuid("turn_id", turn_id)
         app_home = resolve_home(home)
-        parent = app_home / "agent-session-workspaces"
-        root = parent / exact_turn_id
+        root = app_home / "agent-session-workspaces" / exact_turn_id
+        inputs, work, outputs = root / "inputs", root / "work", root / "outputs"
         try:
-            _ensure_private_directory(parent)
-            if root.exists() or root.is_symlink():
-                raise AgentSessionOperationWorkspaceError(
-                    "turn operation workspace already exists."
+            with _prepared_directories(root) as native:
+                objects = LocalObjectStore(root=app_home / "objects")
+                for attachment in attachments:
+                    content = objects.get(ObjectId(attachment.content_object_id))
+                    if len(content) != attachment.size_bytes:
+                        raise AgentSessionOperationWorkspaceError(
+                            "turn input artifact size changed."
+                        )
+                    name = _workspace_input_name(attachment, directory=inputs, native=native)
+                    if native is None:
+                        _write_new_regular_file(inputs / name, content)
+                    else:
+                        native.write_input(name, content)
+                output_status = os.stat(outputs, follow_symlinks=False)
+                if not stat.S_ISDIR(output_status.st_mode):
+                    raise AgentSessionOperationWorkspaceError(
+                        "turn output workspace is not a directory."
+                    )
+                return cls(
+                    root=root,
+                    inputs=inputs,
+                    work=work,
+                    outputs=outputs,
+                    _outputs_device=output_status.st_dev,
+                    _outputs_inode=output_status.st_ino,
+                    _windows_directory_identities=native.identities if native is not None else (),
                 )
-            root.mkdir(mode=0o700)
-            inputs = root / "inputs"
-            work = root / "work"
-            outputs = root / "outputs"
-            for directory in (inputs, work, outputs):
-                directory.mkdir(mode=0o700)
-            objects = LocalObjectStore(root=app_home / "objects")
-            for attachment in attachments:
-                content = objects.get(ObjectId(attachment.content_object_id))
-                if len(content) != attachment.size_bytes:
-                    raise AgentSessionOperationWorkspaceError("turn input artifact size changed.")
-                name = _workspace_input_name(attachment, directory=inputs)
-                _write_new_regular_file(inputs / name, content)
-            output_status = os.stat(outputs, follow_symlinks=False)
-            if not stat.S_ISDIR(output_status.st_mode):
-                raise AgentSessionOperationWorkspaceError(
-                    "turn output workspace is not a directory."
-                )
-            return cls(
-                root=root,
-                inputs=inputs,
-                work=work,
-                outputs=outputs,
-                _outputs_device=output_status.st_dev,
-                _outputs_inode=output_status.st_ino,
-            )
         except AgentSessionOperationWorkspaceError:
             raise
         except Exception as exc:
@@ -142,6 +140,10 @@ class AgentSessionOperationWorkspace:
         collected_outputs: list[_CollectedOutput] = []
         try:
             _validate_workspace_layout(self)
+            if os.name == "nt":
+                from .operation_workspace_windows import snapshot
+
+                return snapshot(self, collect=True)[1]
             _require_secure_workspace_primitives()
             directory_descriptor = _open_output_directory(self.outputs)
             initial_directory = os.fstat(directory_descriptor)
@@ -188,15 +190,7 @@ class AgentSessionOperationWorkspace:
                 expected_inode=self._outputs_inode,
             )
             return tuple(
-                AgentRunArtifactDraft(
-                    position=position,
-                    display_name=collected.name,
-                    media_type=(
-                        mimetypes.guess_type(collected.name, strict=False)[0]
-                        or "application/octet-stream"
-                    ),
-                    content=collected.content,
-                )
+                _output_draft(position, collected.name, collected.content)
                 for position, collected in enumerate(collected_outputs, start=1)
             )
         except AgentSessionOperationWorkspaceError:
@@ -217,6 +211,10 @@ class AgentSessionOperationWorkspace:
         directory_descriptor: int | None = None
         try:
             _validate_workspace_layout(self)
+            if os.name == "nt":
+                from .operation_workspace_windows import snapshot
+
+                return snapshot(self, collect=False)[0]
             _require_secure_workspace_primitives()
             directory_descriptor = _open_output_directory(self.outputs)
             initial_directory = os.fstat(directory_descriptor)
@@ -288,6 +286,32 @@ class AgentSessionOperationWorkspace:
         finally:
             if directory_descriptor is not None:
                 os.close(directory_descriptor)
+
+
+@contextmanager
+def _prepared_directories(root: Path):
+    if os.name == "nt":
+        from .operation_workspace_windows import prepared_directories
+
+        with prepared_directories(root) as native:
+            yield native
+        return
+    _ensure_private_directory(root.parent)
+    if root.exists() or root.is_symlink():
+        raise AgentSessionOperationWorkspaceError("turn operation workspace already exists.")
+    root.mkdir(mode=0o700)
+    for name in ("inputs", "work", "outputs"):
+        (root / name).mkdir(mode=0o700)
+    yield None
+
+
+def _output_draft(position: int, name: str, content: bytes) -> AgentRunArtifactDraft:
+    return AgentRunArtifactDraft(
+        position=position,
+        display_name=name,
+        media_type=mimetypes.guess_type(name, strict=False)[0] or "application/octet-stream",
+        content=content,
+    )
 
 
 def _validate_workspace_layout(workspace: AgentSessionOperationWorkspace) -> None:
@@ -592,11 +616,15 @@ def _workspace_input_name(
     attachment: AgentSessionTurnAttachment,
     *,
     directory: Path,
+    native=None,
 ) -> str:
     name = attachment.display_name
     if Path(name).name != name or name in {".", ".."} or "\x00" in name:
         raise AgentSessionOperationWorkspaceError("turn input artifact name is unsafe.")
     workspace_name = f"{attachment.position:02d}-{name}"
+    if native is not None:
+        native.validate_input_name(workspace_name)
+        return workspace_name
     try:
         name_limit = os.pathconf(directory, "PC_NAME_MAX")
     except (AttributeError, OSError, ValueError) as exc:
