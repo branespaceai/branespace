@@ -108,6 +108,16 @@ static int fresh_attempt(char id[37]) {
 
 static void notice(const char *text) { puts(text); fflush(stdout); }
 
+static const char *inventory_failure(int status) {
+    switch (status) {
+        case BW_CONSUMERS_BUSY: return "Another operation holds the workspace registration lock.";
+        case BW_CONSUMERS_UPDATE_PENDING: return "An earlier package operation has a pending record.";
+        case BW_CONSUMERS_UNSETTLED: return "A workspace registration is still being set up or removed.";
+        case BW_CONSUMERS_CHANGED: return "The installer could not confirm the expected pending-update state.";
+        default: return "The installer could not open or verify the workspace registration inventory.";
+    }
+}
+
 static int remove_application(const wchar_t *application, const wchar_t *operation) {
     char id[37];
     BwConsumerSnapshot *inventory = NULL;
@@ -158,7 +168,9 @@ int wmain(int count, wchar_t **args) {
     BwConsumerSnapshot *inventory = NULL;
     BwOwnerGroup *group = NULL;
     int result = 75;
+    int inventory_status;
     const char *phase = "initial-installation";
+    const char *detail = NULL;
     char transport[37];
     memcpy(transport, request.id, sizeof(transport));
     if (request.repair && (!fresh_attempt(transport) || !strcmp(transport, request.id))) goto done;
@@ -169,7 +181,11 @@ int wmain(int count, wchar_t **args) {
         goto done;
     }
     phase = "inventory";
-    if (bw_consumers_freeze(application, request.repair, &inventory) != BW_CONSUMERS_OK) goto done;
+    inventory_status = bw_consumers_freeze(application, request.repair, &inventory);
+    if (inventory_status != BW_CONSUMERS_OK) {
+        detail = inventory_failure(inventory_status);
+        goto done;
+    }
     phase = "candidate";
     if (FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.branespace-worker.%hs", application, transport)) ||
         !bw_disjoint_applications(worker, payload_directory)) goto done;
@@ -208,6 +224,10 @@ done:
     bw_candidate_release(candidate);
     bw_consumers_release(inventory);
     bw_payload_release(payload);
-    if (result) fprintf(stderr, "Branespace installation did not complete: request=%s phase=%s. Retain the installer payload and application files for inspection; do not retry an uncertain operation.\n", request.id, phase);
+    if (result) {
+        fprintf(stderr, "Branespace installation did not complete: request=%s phase=%s.", request.id, phase);
+        if (detail) fprintf(stderr, " %s", detail);
+        fputs(" Retain the installer payload and application files for inspection; do not retry an uncertain operation.\n", stderr);
+    }
     return result;
 }

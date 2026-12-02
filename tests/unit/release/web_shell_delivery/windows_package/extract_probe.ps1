@@ -251,6 +251,17 @@ try {
     if ([IO.File]::ReadAllText($commandReceipt,$utf8) -cne $commandIntent -or
         [IO.Directory]::GetFileSystemEntries((Join-Path $commandRoot '.Branespace.branespace-consumers')).Length -ne 1) {throw 'Command first-installation state differs.'}
     Installer 'existing-first-installation-refused' (@('install',$commandApp,$commandId)+$coordinates) 65 'expected installed/absent state'
+    $busyId=[guid]::NewGuid().ToString()
+    $lockPath=Join-Path $commandRoot '.Branespace.branespace-consumers\registry.lock'
+    $lockStream=[IO.File]::Open($lockPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try {
+        $lockStream.Lock(0,1)
+        Installer 'busy-inventory-reports-lock' (@('update',$commandApp,$busyId)+$coordinates) 75 'phase=inventory. Another operation holds the workspace registration lock.'
+    } finally {$lockStream.Dispose()}
+    if ([IO.File]::ReadAllText($commandReceipt,$utf8) -cne $commandIntent -or
+        [IO.Directory]::Exists($commandApp+'.branespace-worker.'+$busyId) -or
+        [IO.File]::Exists((Join-Path $commandRoot '.Branespace.branespace-update-pending'))) {throw 'Busy inventory changed the installation.'}
+    Installer 'repair-installed-without-reservation' (@('repair',$commandApp,$commandId)+$coordinates) 75 'phase=inventory. The installer could not confirm the expected pending-update state.'
     $commandNext=[guid]::NewGuid().ToString()
     Installer 'empty-inventory-update-command' (@('update',$commandApp,$commandNext)+$coordinates) 0 'update-complete'
     if (-not [IO.File]::Exists($commandApp+'.branespace-completed.'+$commandNext) -or
@@ -260,9 +271,14 @@ try {
         if ($item.ContainsKey('file') -and (Get-FileHash -LiteralPath (Join-Path $commandApp $item.name)).Hash -cne
             (Get-FileHash -LiteralPath $item.file).Hash) {throw 'Command-published bytes differ.'}
     }
+    Extract 'retain-an-earlier-update' 0 $commandApp 'update-interrupt'
+    $pendingUpdate=Join-Path $commandRoot '.Branespace.branespace-update-pending'
+    $beforePending=(Get-FileHash -LiteralPath $pendingUpdate).Hash
+    Installer 'update-reports-prior-pending-record' (@('update',$commandApp,[guid]::NewGuid().ToString())+$coordinates) 75 'phase=inventory. An earlier package operation has a pending record.'
+    if ((Get-FileHash -LiteralPath $pendingUpdate).Hash -cne $beforePending) {throw 'Inventory refusal changed the earlier pending record.'}
     $invalid=Join-Path $commandRoot 'Invalid'
     Installer 'invalid-command-no-effects' (@('unknown',$invalid,$commandId)+$coordinates) 64 'Usage:'
-    Installer 'repair-without-reservation-refused' (@('repair',$invalid,$commandId)+$coordinates) 75 'phase=inventory'
+    Installer 'repair-without-reservation-refused' (@('repair',$invalid,$commandId)+$coordinates) 75 'phase=inventory. The installer could not open or verify the workspace registration inventory.'
     Installer 'invalid-id-no-effects' (@('install',$invalid,'../invalid')+$coordinates) 64 'Usage:'
     $overflow=$coordinates.Clone();$overflow[4]='9223372036854775808'
     Installer 'overflowing-size-no-effects' (@('install',$invalid,$commandId)+$overflow) 64 'Usage:'
