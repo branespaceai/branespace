@@ -3,15 +3,30 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import plistlib
 import re
+import stat
+import sys
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.app.runtime.custody.registration_update import require_no_registration_update
-from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
+from branespace.app.runtime.inspection import previous_workspace
+from branespace.app.runtime.inspection.application_updates import read_distribution
+from branespace.app.runtime.web_shell.installed_endpoints import (
+    WEB_SHELL_RUNTIME_LOCK_FILENAME,
+    _acquire_installed_runtime_lock,
+)
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
-from . import application, bundles, management, runner
+from . import application, bundles, inputs, management, runner
 from .files import (
     DesktopServiceError,
     directory,
@@ -22,7 +37,16 @@ from .files import (
     write_bytes,
 )
 from .launchd import LaunchAgent
-from .selection import DesktopSelection, ServicePaths, load, parse, update_only
+from .selection import (
+    DesktopSelection,
+    ServicePaths,
+    load,
+    parse,
+    require_no_login_definition,
+    save,
+    update_only,
+    workspace_definition,
+)
 
 SCHEMA = "branespace.desktop_app_replacement.v1"
 
@@ -254,3 +278,194 @@ def _finish(paths: ServicePaths, pending: dict[str, object]) -> dict[str, object
     (workspace(paths) / "pending.json").unlink()
     bundles.sync_directory(workspace(paths))
     return {"state": "replaced"}
+
+
+def can_review_legacy_workspace(paths) -> bool:
+    if sys.platform != "darwin" or paths.platform != "darwin":
+        return False
+    import pwd
+
+    if not (
+        os.getuid() != 0
+        and os.getuid() == os.geteuid()
+        and os.getgid() == os.getegid()
+        and paths.user_home == Path(pwd.getpwuid(os.getuid()).pw_dir)
+        and paths.home == paths.user_home / ".branespace"
+        and not os.path.lexists(paths.selection)
+    ):
+        return False
+    target = destination(paths)
+    if os.path.lexists(target.parent / f".{target.name}.branespace-update-pending"):
+        return False  # The existing application repair retains its prior enrollment.
+    metadata = load_installed_runtime_metadata(paths.home)
+    return metadata is not None and metadata.initial_pairing_issued
+
+
+def _verify_legacy_applications(target, worker, paths):
+    previous, candidate = [read_distribution(p / "Contents/Resources") for p in (target, worker)]
+    if (
+        not previous
+        or not candidate
+        or (
+            previous.installation_owner != "direct"
+            or previous.platform != "macos"
+            or previous.revision >= candidate.revision
+            or any(
+                getattr(previous, field) != getattr(candidate, field)
+                for field in (
+                    "version",
+                    "origin",
+                    "channel",
+                    "track",
+                    "platform",
+                    "architecture",
+                    "installation_owner",
+                )
+            )
+        )
+    ):
+        raise DesktopServiceError("replacement_unverified")
+    trusted = plistlib.loads(inputs.read_bytes(worker / "Contents/Info.plist"))
+    team = trusted.get("BranespaceDeveloperTeamID")
+    if type(team) is not str or not re.fullmatch(r"[A-Z0-9]{10}", team):
+        raise DesktopServiceError("replacement_unverified")
+    requirement = (
+        "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists "
+        "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists "
+        f'and certificate leaf[subject.OU] = "{team}" and identifier "ai.branespace.desktop"'
+    )
+    for app in (worker, target):
+        bundles.run(
+            ["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", requirement, str(app)],
+            user_home=paths.user_home,
+            timeout=90,
+        )
+    return previous
+
+
+def _review_legacy(paths, spec, *, confirm):
+    from branespace.app.runtime.custody.direct_update import _candidate, _running, _target
+
+    if not can_review_legacy_workspace(paths) or spec.app_home != paths.home:
+        raise DesktopServiceError("update_selection_changed")
+    target, worker = _target(paths), _candidate(paths, spec)
+    require_no_registration_update(paths)
+    if os.path.lexists(target.parent / f".{target.name}.branespace-update-pending"):
+        raise DesktopServiceError("update_incomplete")
+    if _running(paths, existing_lock_only=True):
+        raise DesktopServiceError("foreground_runtime_active")
+    old = target / "Contents/Resources"
+    original, candidate = bundles.fingerprint(target), bundles.fingerprint(worker)
+    prior = _verify_legacy_applications(target, worker, paths)
+    prior_binding = capture_settled_binding(paths.home)
+    if (
+        prior_binding.provider_id != previous_workspace.BUNDLED_SQLITE_PROVIDER
+        or prior_binding.profile != previous_workspace.FULL_CORE_PROFILE
+        or prior_binding.destination_digest is not None
+    ):
+        raise DesktopServiceError("legacy_workspace_unavailable")
+    database_path = paths.home / prior_binding.destination
+    directory(database_path.parent, private=True)
+    identity = database_path.lstat()
+    if (
+        not stat.S_ISREG(identity.st_mode)
+        or identity.st_uid != os.getuid()
+        or identity.st_nlink != 1
+    ):
+        raise DesktopServiceError("legacy_workspace_unavailable")
+    python = old / "runtime/bin/python3.14"
+    observer = Path(previous_workspace.__file__)
+    try:
+        raw = bundles.run(
+            [str(python), "-I", "-B", str(observer), str(old), str(paths.home)],
+            user_home=paths.user_home,
+            timeout=120,
+        )
+    except DesktopServiceError as error:
+        raise DesktopServiceError("legacy_workspace_unavailable") from error
+    proof = json.loads(raw)
+    if (
+        type(proof) is not dict
+        or set(proof) != {"selection", "origin", "binding", "pairings"}
+        or type(proof["pairings"]) is not str
+        or not re.fullmatch(r"[a-f0-9]{64}", proof["pairings"])
+    ):
+        raise DesktopServiceError("legacy_workspace_unavailable")
+    selected = parse(proof["selection"])
+    metadata = load_installed_runtime_metadata(paths.home)
+    binding = capture_settled_binding(paths.home)
+
+    if (
+        metadata is None
+        or not metadata.initial_pairing_issued
+        or selected.installation_id != metadata.installation_id
+        or selected.interpreter != python
+        or selected.spec.app_home != paths.home
+        or selected.spec.expected_compatibility_record_sha256 != prior.compatibility_sha256
+        or selected.spec.plugin_source_roots != (old / "plugins",)
+        or any(
+            getattr(selected.spec, field) != old / "release" / name
+            for field, name in application.RELEASE_FILES.items()
+        )
+        or proof["origin"] != metadata.shell_origin
+        or prior_binding != binding
+        or not os.path.samestat(identity, database_path.lstat())
+        or proof["binding"] != hashlib.sha256(binding.to_bytes()).hexdigest()
+        or bundles.fingerprint(worker) != candidate
+        or bundles.fingerprint(target) != original
+    ):
+        raise DesktopServiceError("update_selection_changed")
+    require_no_login_definition(paths, selected)
+    # An interrupted consent can leave exactly this one immutable marker. A
+    # fresh review and click can complete it; any other marker fails closed.
+    update_only(paths, selected)
+    digest = hashlib.sha256(
+        json_bytes(
+            {
+                "purpose": "remember_direct_mac_workspace",
+                "previous": original,
+                "candidate": candidate,
+                "workspace": proof,
+                "database": [identity.st_dev, identity.st_ino],
+            }
+        )
+    ).hexdigest()
+    if confirm is None:
+        return {"state": "workspace_review_required", "expected_update": digest}
+    if confirm != digest:
+        raise DesktopServiceError("update_selection_changed")
+    write_bytes(paths.update_only, workspace_definition(paths, selected))
+    save(paths, selected)
+    return {"state": "workspace_remembered"}
+
+
+def review_legacy_workspace(paths, spec, *, expected=None):
+    if not can_review_legacy_workspace(paths) or (
+        expected is not None and not re.fullmatch(r"[0-9a-f]{64}", expected)
+    ):
+        raise DesktopServiceError("update_selection_changed")
+    with ExitStack() as held:
+        if expected is not None:
+            paths.prepare(login=False)
+            held.enter_context(registration_locked(paths.directory.parent))
+            held.enter_context(locked(paths.directory / "operator.lock"))
+            guard = (paths.home / "config" / WEB_SHELL_RUNTIME_LOCK_FILENAME).lstat()
+            if (
+                not stat.S_ISREG(guard.st_mode)
+                or stat.S_IMODE(guard.st_mode) != 0o600
+                or guard.st_uid != os.getuid()
+                or guard.st_nlink != 1
+            ):
+                raise DesktopServiceError("legacy_workspace_unavailable")
+            held.enter_context(_acquire_installed_runtime_lock(paths.home))
+        try:
+            held.enter_context(personal_storage_maintenance(paths.home, require_existing=True))
+        except CoreStorageUnavailable as error:
+            raise DesktopServiceError("update_postponed") from error
+        return _review_legacy(paths, spec, confirm=expected)
+
+
+def remember_update_workspace(paths, spec, *, expected):
+    if type(expected) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise DesktopServiceError("update_selection_changed")
+    return review_legacy_workspace(paths, spec, expected=expected)

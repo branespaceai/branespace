@@ -69,6 +69,7 @@ The pre-public baseline cutover replaces five private migration histories with d
 This one-time cutover admits fresh stores only. It does not rewrite applied receipts, upgrade old stores or restore old backups. Reset needs separate selection. Baselines become immutable and evolve through checksummed forward migrations.
 
 ADR-162 normal updates may delegate exact compatible admission for the same provider/destination/namespace/store. Before file replacement, bind old/verified candidate artifacts, forward scope, compatibility and recovery prerequisites.
+A same-user native review of a verified, previously paired default Personal workspace can record its participation under ADR-162. That review reads the existing selected store and grants no storage maintenance.
 Maintenance exclusion and canonical receipts remain; success needs no extra confirmation or Resume. Changed destinations/providers, destructive/incompatible/unknown migration, missing maintenance authority or unavailable storage require guided recovery.
 No downgrade, restoration or uncertain replay is delegated.
 
