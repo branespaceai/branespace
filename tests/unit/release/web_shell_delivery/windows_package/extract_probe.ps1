@@ -130,7 +130,13 @@ try {
         $null = [IO.Directory]::CreateDirectory($resourceDirectory)
         $timedScript = Join-Path $resourceDirectory 'extract.ps1'
         $original = [IO.File]::ReadAllText((Join-Path $installation 'extract.ps1'))
-        [IO.File]::WriteAllText($timedScript, "[Threading.Thread]::Sleep(125000)`n" + $original, $utf8)
+        $wait = '[Threading.Thread]::Sleep(125000)'
+        if ($SignedRecoveryScript) {
+            # Delay only the second, inert copy of this update. The original signed
+            # installer and the eventual explicit repair retain their original bytes.
+            $wait = 'if ($env:BRANESPACE_EXTRACT_ROOT -match "\.branespace-next\.") {[Threading.Thread]::Sleep(125000)}'
+        }
+        [IO.File]::WriteAllText($timedScript, $wait + "`n" + $original, $utf8)
         $resource = '170 RCDATA "' + $timedScript.Replace('\','/') + '"'
         [IO.File]::WriteAllText((Join-Path $resourceDirectory 'extract.rc'), $resource + "`r`n", [Text.ASCIIEncoding]::new())
     }

@@ -87,9 +87,15 @@ static int interrupt_update(BwVerifiedPayload *payload, const wchar_t *applicati
     candidate = bw_candidate_prepare(payload, worker, released ? BW_EXTRACT_MAX_MS : 30000U);
     if (!candidate) goto done;
     if (released) { puts("fixture-candidate-verified"); fflush(stdout); }
+    ULONGLONG staging_started = GetTickCount64();
     group = bw_owner_group_open(inventory, candidate, id);
     if (!group || !bw_owner_group_prepare(group)) goto done;
-    if (released) { puts("fixture-update-prepared"); fflush(stdout); }
+    if (released) {
+        ULONGLONG elapsed = GetTickCount64() - staging_started;
+        printf("fixture-update-prepared: staging and preparation took %llu ms\n", (unsigned long long)elapsed);
+        fflush(stdout);
+        if (elapsed < 125000) goto done;
+    }
     if (!bw_owner_group_stop(group)) goto done;
     if (released) { puts("fixture-update-reserved"); fflush(stdout); }
     ok = bw_owner_group_publish(group);

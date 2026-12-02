@@ -69,6 +69,23 @@ if ($observed.RunningInstallers -ne 0 -or $observed.Request -cne $id -or
     $observed.Journal -cne 'files-published' -or $observed.Receipt -or $observed.RemovalHelper) {
     throw 'The read-only status check did not identify this interrupted public update.'
 }
+$expectedUrl = 'https://branespace.ai/downloads/windows/production/0.1.0/x86_64/2/install.ps1'
+if ($observed.RecoveryInstaller -cne $expectedUrl -or $observed.RepairArguments -cne ('-Action Repair -RepairRequestId ' + $id)) {
+    throw ('Original signed installer or arguments missing. Source=' + $worker.origin + ' channel=' + $worker.channel +
+        ' track=' + $worker.track + ' stage=' + $observed.Journal + ' guidance=' + $observed.Guidance)
+}
+$newEntry = Join-Path $env:RUNNER_TEMP 'new-bootstrap.ps1'
+$unused = '1' * 64
+& python -B -m tools.web_shell.windows.delivery.render --channel staging --base-url https://example.invalid/offline --version 0.1.1 --architecture x86_64 --compatibility-sha256 $unused --archive-sha256 $unused --archive-bytes 1 --signer-sha256 $unused --output $newEntry
+if ($LASTEXITCODE) {throw 'Failed to render the next bootstrap.'}
+$plan = & $newEntry -Action Status
+$newRefusal = ''
+try { $null = & $newEntry -Action Install } catch { $newRefusal = $_.Exception.Message }
+if ($plan.Request -cne $observed.Request -or $plan.RecoveryInstaller -cne $expectedUrl -or !$newRefusal.Contains($observed.RepairArguments) -or
+    !$newRefusal.Contains($expectedUrl) -or (Get-FileHash -LiteralPath ($hold+'.files')).Hash -cne $journalHash) {
+    throw 'The new bootstrap failed to identify the original release before a fresh download.'
+}
+Write-Host 'The next bootstrap found the original signed release and operation offline and preserved the file journal.'
 $refusal = ''
 try { $null = & $Bootstrap -Action Install } catch { $refusal = $_.Exception.Message }
 if ($refusal -notmatch 'Native installer exit 75:' -or $refusal -notmatch 'phase=inventory' -or
@@ -76,7 +93,13 @@ if ($refusal -notmatch 'Native installer exit 75:' -or $refusal -notmatch 'phase
     throw 'Ordinary install did not preserve the pending transaction as expected.'
 }
 Write-Host 'The public installer reproduced exit 75 at inventory and preserved the original reservation and journal.'
-$repair = & $Bootstrap -Action Repair -RepairRequestId $id
+# Fetch exactly the immutable direct script named by the report. Require the
+# same Authenticode-verified bytes used to reproduce the original refusal.
+$selected = Join-Path $env:RUNNER_TEMP 'original-signed-recovery.ps1'
+Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri $plan.RecoveryInstaller -OutFile $selected
+if ((Get-FileHash -LiteralPath $selected).Hash -cne (Get-FileHash -LiteralPath $Bootstrap).Hash -or
+    (Get-AuthenticodeSignature -LiteralPath $selected).Status -ne 'Valid') {throw 'The reported recovery installer differs from the signed hotfix.'}
+$repair = & $selected -Action Repair -RepairRequestId $plan.Request
 if (!$repair.completed -or $repair.operation -cne 'repair' -or $repair.request_id -cne $id -or
     (Test-Path -LiteralPath $hold) -or [IO.File]::ReadAllText($receipt) -cne $record -or
     ![IO.File]::ReadAllText($receipt+'.files').EndsWith("complete-files`n") -or

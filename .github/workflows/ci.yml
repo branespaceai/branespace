@@ -63,12 +63,47 @@ jobs:
           persist-credentials: false
       - shell: powershell
         run: ./tests/unit/release/web_shell_delivery/windows_package/pending_inspection_probe.ps1
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 81cee393e9a9afa3f8a00c75e295a49c23ed1863
+          path: original-source
+          sparse-checkout: tools/web_shell/windows/installation/owner_group.c
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Compare original and fixed native timing with two workspace owners
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dev = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $source = (Resolve-Path 'tests/unit/release/web_shell_delivery/windows_tasks/owner_group_contract.c').Path
+          $old = (Resolve-Path 'original-source/tools/web_shell/windows/installation').Path
+          $installation = (Resolve-Path 'tools/web_shell/windows/installation').Path
+          $custody = (Resolve-Path 'tools/web_shell/windows/custody').Path
+          foreach ($kind in @('original','fixed')) {
+              $first = if ($kind -eq 'original') {$old} else {$installation}
+              $exe = Join-Path $env:RUNNER_TEMP ("coord-" + $kind + ".exe")
+              $build = Join-Path $env:RUNNER_TEMP ("build-" + $kind + ".cmd")
+              $compile = 'cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /I"{0}" /I"{1}" /I"{2}" "{1}\consumer_record.c" "{3}" advapi32.lib /Fe:"{4}"' -f $first,$custody,$installation,$source,$exe
+              [IO.File]::WriteAllLines($build,@('@echo off',('call "' + $dev + '" -no_logo -arch=amd64 -host_arch=amd64'),'if errorlevel 1 exit /b 1',$compile),[Text.Encoding]::ASCII)
+              & $env:ComSpec /d /c $build
+              if ($LASTEXITCODE) {throw 'Native coordination test compilation failed.'}
+              $log = Join-Path $env:RUNNER_TEMP ($kind + '.log')
+              $errorLog = Join-Path $env:RUNNER_TEMP ($kind + '.err')
+              $p = Start-Process -FilePath $exe -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError $errorLog
+              $lines = [IO.File]::ReadAllText($log) + [IO.File]::ReadAllText($errorLog)
+              Write-Host $kind $lines
+              if ($kind -eq 'original') {
+                  if ($p.ExitCode -ne 1 -or !$lines.Contains('slow-staging: prepare failed')) {throw 'The original did not reproduce the timing failure.'}
+              } elseif ($p.ExitCode -or !$lines.Contains('slow-archive-staging-leaves-the-full-account-coordination-budget')) {throw 'Fixed native timing or recovery contract failed.'}
+          }
 
   released-windows-reservation:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-published-repair' }}
     name: Windows / recover an interrupted update using the signed public hotfix
     runs-on: windows-2025
-    timeout-minutes: 9
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

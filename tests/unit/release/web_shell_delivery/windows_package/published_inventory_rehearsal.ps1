@@ -41,7 +41,7 @@ if ($Scenario -in @('BoundedInstall','PublishedRepair')) {
         AllowedSignerSha256 = @($publisher.ToLowerInvariant())
     }
     if ($Scenario -eq 'PublishedRepair') {
-        & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix -SignedRecoveryScript $h1
+        & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix -SignedRecoveryScript $h1 -SlowWorker
     } else {
         & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix -SlowWorker:$SlowWorker
     }
