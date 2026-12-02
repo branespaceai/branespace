@@ -5,14 +5,42 @@ does not start Branespace, perform repair, or open any workspace. #>
 param([string]$ApplicationDirectory = (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Branespace'))
 $ErrorActionPreference = 'Stop'
 $app = [IO.Path]::GetFullPath($ApplicationDirectory).TrimEnd('\')
+if ($app -notmatch '^[A-Za-z]:\\' -or ([IO.DriveInfo]::new($app.Substring(0,3))).DriveType -ne 'Fixed') {
+    throw 'Select an application on a local fixed drive.'
+}
 $parent = [IO.Path]::GetDirectoryName($app)
-$marker = Join-Path $parent ('.' + [IO.Path]::GetFileName($app) + '.branespace-update-pending')
+$appName = [IO.Path]::GetFileName($app)
+$marker = Join-Path $parent ('.' + $appName + '.branespace-update-pending')
+
+function Read-PackageBytes([string]$Path, [int]$Limit) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected installer metadata file.'
+    }
+    $stream = [IO.File]::Open($Path,'Open','Read','Read')
+    try {
+        if ($stream.Length -gt $Limit) {throw 'Installer metadata exceeds its expected size.'}
+        $reader = [IO.BinaryReader]::new($stream)
+        $bytes = $reader.ReadBytes([int]$stream.Length)
+        if ($bytes.Length -ne $stream.Length) {throw 'Incomplete installer metadata.'}
+        return ,$bytes
+    } finally { $stream.Dispose() }
+}
 
 function Read-PackageText([string]$Path, [int]$Limit) {
-    $item = Get-Item -LiteralPath $Path -Force
-    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        $item.Length -gt $Limit) { throw 'Unexpected installer metadata file.' }
-    return [IO.File]::ReadAllText($item.FullName)
+    return [Text.UTF8Encoding]::new($false,$true).GetString((Read-PackageBytes $Path $Limit))
+}
+
+function Test-WorkerCompatibility([string]$Worker, [string]$Expected) {
+    $release = Get-Item -LiteralPath (Join-Path $Worker 'release') -Force -ErrorAction SilentlyContinue
+    if (!$release -or !$release.PSIsContainer -or ($release.Attributes -band [IO.FileAttributes]::ReparsePoint)) {return $false}
+    $file = Join-Path $release.FullName 'shell-compatibility.json'
+    if (!(Test-Path -LiteralPath $file -PathType Leaf)) {return $false}
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = $sha.ComputeHash((Read-PackageBytes $file 1048576))
+        return ('sha256:' + [BitConverter]::ToString($digest).Replace('-','').ToLowerInvariant()) -ceq $Expected
+    } finally { $sha.Dispose() }
 }
 
 function Get-JournalStage([string]$Text, [string[]]$Record, [bool]$Archived) {
@@ -25,8 +53,16 @@ function Get-JournalStage([string]$Text, [string[]]$Record, [bool]$Archived) {
         $rows[-1] -cne '' -or $rows[0] -cne 'branespace.windows_application_publication.v1' -or
         $rows[1] -cne $Record[0] -or $rows[2] -cne $Record[1] -or $rows[3] -cne $Record[2]) {return 'unrecognized'}
     $order = @(0,1,2,4,3,5)
+    $volume = $null
+    $objects = @()
     for ($i = 0; $i -lt $order.Count; $i++) {
         if ($rows[4+$i] -cnotmatch ('^' + $order[$i] + '( (0|[1-9][0-9]{0,9})){7}$')) {return 'unrecognized'}
+        $fields = $rows[4+$i].Split(' ')
+        foreach ($field in $fields) {if ([uint64]$field -gt [uint32]::MaxValue) {return 'unrecognized'}}
+        if ($i -eq 0) {$volume = $fields[1]}
+        $identity = $fields[2] + ' ' + $fields[3]
+        if ($fields[1] -cne $volume -or $objects -ccontains $identity) {return 'unrecognized'}
+        $objects += $identity
     }
     for ($i = 0; $i -lt $count; $i++) {
         if ($rows[10+$i] -cne $steps[$i]) {return 'unrecognized'}
@@ -38,17 +74,28 @@ $result = [ordered]@{
     RunningInstallers = @(Get-Process -Name BranespaceInstaller -ErrorAction SilentlyContinue).Count
     Record = 'absent'; Request = $null; Owner = $null; Version = $null; Revision = $null
     Journal = 'absent'; Receipt = $false; RemovalHelper = $false
+    RecoveryInstaller = $null; RepairArguments = $null; Guidance = 'No pending package record was found.'
+}
+$directory = [IO.DirectoryInfo]::new($parent)
+while ($null -ne $directory) {
+    if ($directory.Exists -and ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Select the original local application directory without redirected parents.'
+    }
+    $directory = $directory.Parent
 }
 if ($result.RunningInstallers) {
     $result.Record = 'installer-running'
+    $result.Guidance = 'A Branespace installer is active. Wait for it to finish before checking again.'
 } elseif (Test-Path -LiteralPath $marker) {
-    $record = (Read-PackageText $marker 192) -csplit "\n"
+    $markerText = Read-PackageText $marker 192
+    $record = $markerText -csplit "\n"
     if ($record.Count -ne 4 -or $record[0] -cnotin @('branespace.windows_initial_install.v1','branespace.windows_package_reservation.v1') -or
         $record[1] -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
         $record[2] -cnotmatch '^[0-9a-f]{64}$' -or $record[3] -cne '') {throw 'Unrecognized installer reservation.'}
     $id = $record[1]
     $result.Record = $record[0]
     $result.Request = $id
+    $result.Guidance = 'Keep the installer files. The retained records do not identify a recoverable direct update.'
     $receipt = "$app.branespace-completed.$id"
     $result.Receipt = Test-Path -LiteralPath $receipt -PathType Leaf
     $result.RemovalHelper = Test-Path -LiteralPath "$app.branespace-removal.$id" -PathType Container
@@ -61,10 +108,17 @@ if ($result.RunningInstallers) {
             $result.Journal = Get-JournalStage (Read-PackageText $path 4096) $record $archived
         }
     }
+    $worker = Get-Item -LiteralPath "$app.branespace-worker.$id" -Force -ErrorAction SilentlyContinue
+    if ($worker -and (!$worker.PSIsContainer -or ($worker.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw 'Unexpected original installer directory.'
+    }
     $distribution = Join-Path "$app.branespace-worker.$id" 'distribution.json'
-    if (Test-Path -LiteralPath $distribution -PathType Leaf) {
+    if ($worker -and (Test-Path -LiteralPath $distribution -PathType Leaf)) {
         $w = (Read-PackageText $distribution 8192) | ConvertFrom-Json
-        if ($w.schema -ceq 'branespace.application_distribution.v1' -and
+        $fields = @($w.PSObject.Properties.Name)
+        if ($fields -ccontains 'schema' -and $fields -ccontains 'platform' -and $fields -ccontains 'architecture' -and
+            $fields -ccontains 'installation_owner' -and $fields -ccontains 'version' -and $fields -ccontains 'revision' -and
+            $w.schema -ceq 'branespace.application_distribution.v1' -and
             $w.platform -ceq 'windows' -and $w.architecture -ceq 'x86_64' -and
             $w.installation_owner -cin @('direct','chocolatey') -and
             $w.version -is [string] -and $w.version -cmatch '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$' -and
@@ -72,7 +126,30 @@ if ($result.RunningInstallers) {
             $result.Owner = $w.installation_owner
             $result.Version = $w.version
             $result.Revision = [int]$w.revision
+            $stageMarker = Join-Path $parent ('.' + $appName + '.branespace-next.' + $id + '.branespace-update-pending')
+            if ($result.Record -ceq 'branespace.windows_package_reservation.v1' -and
+                $result.Journal -cnotin @('absent','unrecognized') -and !$result.Receipt -and !$result.RemovalHelper -and
+                $fields -ccontains 'origin' -and $fields -ccontains 'channel' -and $fields -ccontains 'track' -and
+                $fields -ccontains 'compatibility_sha256' -and
+                $w.installation_owner -ceq 'direct' -and $w.origin -ceq 'https://branespace.ai' -and
+                $w.channel -ceq 'production' -and $w.track -ceq 'stable' -and
+                $w.compatibility_sha256 -cmatch '^sha256:[0-9a-f]{64}$' -and
+                (Test-Path -LiteralPath $stageMarker -PathType Leaf) -and (Read-PackageText $stageMarker 192) -ceq $markerText -and
+                (Test-WorkerCompatibility $worker.FullName $w.compatibility_sha256)) {
+                $result.RecoveryInstaller = 'https://branespace.ai/downloads/windows/production/' + $w.version + '/x86_64/' + $w.revision + '/install.ps1'
+                $result.RepairArguments = '-Action Repair -RepairRequestId ' + $id
+                $result.Guidance = 'Use the signed installer at RecoveryInstaller with RepairArguments and the original application directory. It will verify the retained update before completing it.'
+            }
         }
+    }
+    if ($result.Record -ceq 'branespace.windows_initial_install.v1') {
+        $result.Guidance = 'The first installation was interrupted. Keep its files for inspection.'
+    } elseif ($result.RemovalHelper) {
+        $result.Guidance = 'Removal evidence is present. Keep the retained removal helper and application files.'
+    } elseif ($result.Receipt) {
+        $result.Guidance = 'Application file completion was recorded. Inspect workspace completion under its original Windows account.'
+    } elseif ($result.Owner -ceq 'chocolatey') {
+        $result.Guidance = 'Chocolatey owns this package. Keep its signed package and original transaction for manager recovery.'
     }
 }
 [pscustomobject]$result

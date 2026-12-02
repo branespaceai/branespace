@@ -19,6 +19,12 @@ function Get-BranespaceVerifiedPayload {
 # EMBEDDED_VERIFIER
 }
 if ($env:OS -cne 'Windows_NT') {throw 'Use the Windows PowerShell installer on Windows.'}
+if (-not $ApplicationDirectory) {$ApplicationDirectory=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Branespace'}
+if ($ApplicationDirectory -cne [IO.Path]::GetFullPath($ApplicationDirectory) -or
+    $ApplicationDirectory -match '["\r\n]' -or $ApplicationDirectory.EndsWith('\')) {
+    throw 'Choose an absolute application directory without a trailing separator.'
+}
+# PENDING_STATUS
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 try {
     $principal=[Security.Principal.WindowsPrincipal]::new($identity)
@@ -32,11 +38,6 @@ if (-not ('Branespace.BootstrapStaging' -as [type])) {
 '@
 }
 if (-not [Branespace.BootstrapStaging]::SupportedHost()) {throw 'This download requires 64-bit PowerShell on Windows x64.'}
-if (-not $ApplicationDirectory) {$ApplicationDirectory=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Branespace'}
-if ($ApplicationDirectory -cne [IO.Path]::GetFullPath($ApplicationDirectory) -or
-    $ApplicationDirectory -match '["\r\n]' -or $ApplicationDirectory.EndsWith('\')) {
-    throw 'Choose an absolute application directory without a trailing separator.'
-}
 if ($Action -eq 'Install' -and -not [IO.Directory]::Exists($ApplicationDirectory)) {
     # The packaged vector index imports this system DLL. Check the host without
     # loading code into the administrator's PowerShell process.
