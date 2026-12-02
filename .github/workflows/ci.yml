@@ -95,8 +95,8 @@ jobs:
               $lines = [IO.File]::ReadAllText($log) + [IO.File]::ReadAllText($errorLog)
               Write-Host $kind $lines
               if ($kind -eq 'original') {
-                  if ($p.ExitCode -ne 1 -or !$lines.Contains('slow-staging: prepare failed')) {throw 'The original did not reproduce the timing failure.'}
-              } elseif ($p.ExitCode -or !$lines.Contains('slow-archive-staging-leaves-the-full-account-coordination-budget')) {throw 'Fixed native timing or recovery contract failed.'}
+                  if ($p.ExitCode -ne 1 -or !$lines.Contains('archive time stranded the reserved update with its original checkpoint')) {throw 'The original did not reproduce the retained reservation.'}
+              } elseif ($p.ExitCode -or !$lines.Contains('large-archive-plus-ordinary-owner-stop-completes-without-stranding-reservation') -or !$lines.Contains('slow-archive-staging-leaves-the-full-account-coordination-budget')) {throw 'Fixed native timing or recovery contract failed.'}
           }
 
   released-windows-reservation:
