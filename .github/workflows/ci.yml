@@ -592,6 +592,8 @@ jobs:
           tests.unit.app.desktop.test_windows.WindowsOperationalNativeTests
           tests.unit.app.desktop.test_windows.WindowsTaskLogicTests
           tests.unit.app.desktop.test_inputs
+          tests.unit.governance.secrets.test_windows_data_protection
+          tests.integration.governance.secrets.test_windows_vault
           tests.integration.extensions.runtime_core.test_plugin_windows_security
           tests.integration.extensions.runtime_core.test_plugin_windows_artifacts
           tests.integration.substrate.restore.windows.test_objects
