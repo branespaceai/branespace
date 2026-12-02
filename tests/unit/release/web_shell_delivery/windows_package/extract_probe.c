@@ -71,21 +71,28 @@ static int initial_probe(BwVerifiedPayload *payload, const wchar_t *destination,
 
 /* Real native publication with no consumers, deliberately leaving its original
  * reservation/journal for the generated bootstrap's explicit repair action. */
-static int interrupt_update(BwVerifiedPayload *payload, const wchar_t *application) {
+static int interrupt_update(BwVerifiedPayload *payload, const wchar_t *application, int released) {
     BwConsumerSnapshot *inventory = NULL;
     BwVerifiedCandidate *candidate = NULL;
     BwOwnerGroup *group = NULL;
     wchar_t worker[PATH_CAPACITY];
     size_t count = 1;
+    const char *id = released ? "7c900c15-1556-4378-a164-a71e133d4fcf" : initial_id;
     int ok = 0;
     if (bw_consumers_freeze(application, 0, &inventory) != BW_CONSUMERS_OK ||
-        !bw_consumers_records(inventory, &count) || count ||
-        FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.fixture-interrupted-worker", application))) goto done;
-    candidate = bw_candidate_prepare(payload, worker, 30000);
+        !bw_consumers_records(inventory, &count) || count) goto done;
+    if (released) {
+        if (FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.branespace-worker.%hs", application, id))) goto done;
+    } else if (FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.fixture-interrupted-worker", application))) goto done;
+    candidate = bw_candidate_prepare(payload, worker, released ? BW_EXTRACT_MAX_MS : 30000U);
     if (!candidate) goto done;
-    group = bw_owner_group_open(inventory, candidate, initial_id);
-    ok = group && bw_owner_group_prepare(group) && bw_owner_group_stop(group) &&
-        bw_owner_group_publish(group);
+    if (released) { puts("fixture-candidate-verified"); fflush(stdout); }
+    group = bw_owner_group_open(inventory, candidate, id);
+    if (!group || !bw_owner_group_prepare(group)) goto done;
+    if (released) { puts("fixture-update-prepared"); fflush(stdout); }
+    if (!bw_owner_group_stop(group)) goto done;
+    if (released) { puts("fixture-update-reserved"); fflush(stdout); }
+    ok = bw_owner_group_publish(group);
 done:
     /* Do not admit/complete/cancel: retain the actual native pending operation. */
     bw_owner_group_release(group);
@@ -97,7 +104,8 @@ done:
 int wmain(int argc, wchar_t **argv) {
     char version[24], architecture[16], compatibility[65], archive[65], pin[65];
     ULONGLONG length = 0;
-    int interrupted_update=argc==10 && !wcscmp(argv[9],L"update-interrupt");
+    int released_update=argc==10 && !wcscmp(argv[9],L"release-interrupt");
+    int interrupted_update=released_update || (argc==10 && !wcscmp(argv[9],L"update-interrupt"));
     int candidate=argc==10 && (!wcscmp(argv[9],L"candidate") || !wcscmp(argv[9],L"candidate-hold"));
     int initial=argc==10 && (!wcscmp(argv[9],L"initial") || !wcscmp(argv[9],L"initial-bad-id") ||
         !wcscmp(argv[9],L"initial-inventory") || !wcscmp(argv[9],L"initial-interrupt") ||
@@ -115,7 +123,7 @@ int wmain(int argc, wchar_t **argv) {
     if (!payload) return 76;
     puts("authenticated-payload"); fflush(stdout);
     int result;
-    if (interrupted_update) result=interrupt_update(payload,argv[8]);
+    if (interrupted_update) result=interrupt_update(payload,argv[8],released_update);
     else if (initial) result=initial_probe(payload,argv[8],argv[9]);
     else if (candidate) {
         /* Admission must retain the originally captured policy, not these

@@ -1,5 +1,5 @@
 # Windows Server, public release inputs, empty disposable host.
-param([ValidateSet('Upgrade','MissingInventory','FreshInstall','BoundedInstall')][string]$Scenario='Upgrade', [switch]$SlowWorker)
+param([ValidateSet('Upgrade','MissingInventory','FreshInstall','BoundedInstall','PublishedRepair')][string]$Scenario='Upgrade', [switch]$SlowWorker)
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $env:ProgramFiles 'Branespace'
 $inventory = Join-Path $env:ProgramFiles '.Branespace.branespace-consumers'
@@ -24,7 +24,7 @@ function Receive-Release([string]$name, [string]$url, [string]$digest) {
     return $file
 }
 $h1 = Receive-Release 'H1' 'https://branespace.ai/install.ps1' '72db1bef53a539f5ecfead22908cdbae9bfe256acf357b7aad8bdbeeb3af43de'
-if ($Scenario -eq 'BoundedInstall') {
+if ($Scenario -in @('BoundedInstall','PublishedRepair')) {
     $ProgressPreference = 'SilentlyContinue'
     $source = Join-Path $env:RUNNER_TEMP 'branespace-verified-hotfix1'
     $null = New-Item -ItemType Directory -Path $source
@@ -40,7 +40,11 @@ if ($Scenario -eq 'BoundedInstall') {
         ExpectedArchiveBytes = 95305389
         AllowedSignerSha256 = @($publisher.ToLowerInvariant())
     }
-    & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix -SlowWorker:$SlowWorker
+    if ($Scenario -eq 'PublishedRepair') {
+        & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix -SignedRecoveryScript $h1
+    } else {
+        & (Join-Path $PSScriptRoot 'extract_probe.ps1') -Directory $source -Selection $selection -PublishedHotfix -SlowWorker:$SlowWorker
+    }
     return
 }
 if ($Scenario -eq 'MissingInventory') {

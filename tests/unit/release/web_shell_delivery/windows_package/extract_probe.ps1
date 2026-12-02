@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 param([string]$Directory,[hashtable]$Selection,
-      [Security.Cryptography.X509Certificates.X509Certificate2]$Certificate, [switch]$PublishedHotfix, [switch]$SlowWorker)
+      [Security.Cryptography.X509Certificates.X509Certificate2]$Certificate, [switch]$PublishedHotfix, [switch]$SlowWorker,
+      [string]$SignedRecoveryScript)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:BRANESPACE_DISPOSABLE_AUTHENTICODE_TEST -cne '1' -or
@@ -140,6 +141,10 @@ try {
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) {throw 'Extraction compilation failed.'}
     if ($PublishedHotfix) {
+        if ($SignedRecoveryScript) {
+            & (Join-Path $PSScriptRoot 'published_reservation_rehearsal.ps1') -Probe $probe -CurrentPayload $stage -Bootstrap $SignedRecoveryScript
+            return
+        }
         $actualBuild = & ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory (Join-Path $work 'actual-installer')
         if (!(Test-Path -LiteralPath $actualBuild.executable -PathType Leaf)) {throw 'The actual installer failed to compile.'}
         $chosen = $Selection
