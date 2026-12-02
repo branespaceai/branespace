@@ -76,12 +76,20 @@ files; instance data is retained.
 If PowerShell reports `phase=inventory`, the current request stopped before
 replacing application files. A pending package record can belong to an update
 or a removal. The lock file normally exists while the installer is idle.
-From a Core source checkout, run
-`.\tools\web_shell\windows\delivery\inspect_pending.ps1` in 64-bit PowerShell
-to read the original request, candidate package owner and revision, and file
-journal status. Use `-ApplicationDirectory` for a custom installation path.
-Keep the retained installer and operation files while identifying the
-interrupted action. A successful read reports evidence for diagnosis.
+Run `.\install.ps1 -Action Status` with a bootstrap that offers Status. This
+works from ordinary 64-bit Windows PowerShell, including while offline. For
+earlier bootstraps the same read-only report is available from the source
+checkout as `.\tools\web_shell\windows\delivery\inspect_pending.ps1`.
+Pass the original `-ApplicationDirectory` for a custom installation.
+
+When the records identify a pending public direct update, the report lists
+`RecoveryInstaller`, the versioned URL of the original signed installer, and
+`RepairArguments`, which includes the original request ID. Verify that
+installer's publisher as on first installation. Run it from administrator
+PowerShell with the displayed arguments and the original application directory.
+The native installer checks the package, workspace owners and recorded file
+identities before completing the operation. For other outcomes follow
+`Guidance` and preserve the files for the reported recovery path.
 
 `-Action Repair -RepairRequestId <original-request-id>` explicitly continues an
 interrupted update through the native recovery coordinator. Use the same release

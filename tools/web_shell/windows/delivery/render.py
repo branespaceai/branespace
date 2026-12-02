@@ -71,14 +71,28 @@ def render_installer(
     pins += ",".join(f"'{value}'" for value in signer_sha256) + ")"
     parameters = (
         "param([string]$ApplicationDirectory='', [string]$PayloadDirectory='',\n"
-        "    [ValidateSet('Install','Uninstall','Repair')][string]$Action='Install',\n"
+        "    [ValidateSet('Install','Uninstall','Repair','Status')][string]$Action='Install',\n"
         "    [string]$RepairRequestId='')"
     )
-    return _render(parameters, pins)
+    directory = Path(__file__).parent
+    status = (
+        (directory / "pending_action.ps1")
+        .read_text()
+        .replace("# EMBEDDED_STATUS_REPORT", (directory / "inspect_pending.ps1").read_text())
+    )
+    return _render(parameters, pins, status=status)
 
 
 def _render(
-    parameters: str, pins: str, *, manifest="", verified="", finish="", acquire=None, operation=None
+    parameters: str,
+    pins: str,
+    *,
+    manifest="",
+    verified="",
+    finish="",
+    acquire=None,
+    operation=None,
+    status="",
 ) -> str:
     directory = Path(__file__).parent
     replacements = {
@@ -86,6 +100,7 @@ def _render(
         "# ACQUIRE_MANIFEST": acquire or "    Copy-BranespaceInput 'payload.json' 4096",
         "# INSTALL_OPERATION": operation or (directory / "operation.ps1").read_text(),
         "# RELEASE_PINS": pins,
+        "# PENDING_STATUS": status,
         "# MANIFEST_SELECTION": manifest,
         "# VERIFIED_SELECTION": verified,
         "# COMMAND_FINISH": finish,
