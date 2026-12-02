@@ -164,7 +164,7 @@ jobs:
 
       - name: Verify the read-only Windows package status report
         shell: powershell
-        run: ./tests/unit/release/web_shell_delivery/windows_package/pending_inspection_probe.ps1
+        run: ./tests/unit/release/web_shell_delivery/windows_bootstrap/pending_inspection_probe.ps1
 
       - name: Install the Windows fixture and rendering Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0

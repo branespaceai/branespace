@@ -83,10 +83,12 @@ while ($null -ne $directory) {
     }
     $directory = $directory.Parent
 }
+$hasMarker = Test-Path -LiteralPath $marker
 if ($result.RunningInstallers) {
     $result.Record = 'installer-running'
     $result.Guidance = 'A Branespace installer is active. Wait for it to finish before checking again.'
-} elseif (Test-Path -LiteralPath $marker) {
+    if ($hasMarker) {$result.Record = 'installer-running-with-reservation'}
+} elseif ($hasMarker) {
     $markerText = Read-PackageText $marker 192
     $record = $markerText -csplit "\n"
     if ($record.Count -ne 4 -or $record[0] -cnotin @('branespace.windows_initial_install.v1','branespace.windows_package_reservation.v1') -or
