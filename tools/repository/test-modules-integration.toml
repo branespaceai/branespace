@@ -360,6 +360,7 @@
 "tests.integration.governance.secrets.test_secret_lifecycle_domain" = "integration"
 "tests.integration.governance.secrets.test_secret_vaults" = "integration"
 "tests.integration.governance.secrets.test_selected_http_secrets" = "integration"
+"tests.integration.governance.secrets.test_sqlserver_setup_diagnostics" = "integration"
 "tests.integration.governance.secrets.test_storage_setup_operations" = "integration"
 "tests.integration.governance.secrets.test_storage_setup_probe_diagnostics" = "integration"
 "tests.integration.memory.active_generation.test_memory_active_generation_cross_process_fences" = "integration"
