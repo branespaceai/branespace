@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.runs.sequential.construction.preparation import (
     preflight as preflight_module,
 )
@@ -39,7 +40,6 @@ from branespace.app.services.extensions.runtime import (
     mount_plugin_runtime,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.agents.construction import (
     sequential_response_construction as contract,
 )
@@ -115,7 +115,7 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._temporary = tempfile.TemporaryDirectory()
         cls.app_home = ensure_home(Path(cls._temporary.name) / ".branespace")
-        initialize_database(cls.app_home)
+        initialize_selected_core(cls.app_home)
         install_plugin(
             home=cls.app_home,
             plugin_id=PLUGIN_ID,

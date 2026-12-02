@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -34,7 +35,6 @@ from branespace.app.services.extensions.runtime.loading import (
 )
 from branespace.app.services.extensions.runtime.loading import contribution_publication
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactFile,
@@ -448,7 +448,8 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
 
         self.assertIsNotNone(error)
         assert error is not None
-        self.assertIn("exact model.embed.v1 contract sidecar", error)
+        self.assertIn("exact supported embedding contract sidecar", error)
+        self.assertIn(PROVIDER_ID, error)
 
     def test_diagnostic_plugin_result_excludes_executable_embedding_contributions(
         self,
@@ -830,7 +831,7 @@ def activated_embedding_runtime(
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
         app_home = ensure_home(root / ".branespace")
-        initialize_database(app_home)
+        initialize_selected_core(app_home)
         source_root = root / "plugins"
         shutil.copytree(CORE_MODELS_SOURCE, source_root / "core.models")
         provider_dir = source_root / "provider.fixture"

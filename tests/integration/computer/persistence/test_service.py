@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import sqlite3
 import tempfile
 import unittest
@@ -9,6 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
@@ -20,7 +20,6 @@ from branespace.data_layer.sqlite.computer_executions import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.command_idempotency import (
     SQLiteCommandIdempotencyRegistry,
@@ -66,7 +65,9 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
+        with closing(connect_existing_database(database_path(self.app_home))) as connection:
+            self.startup_events = SQLiteEventStore(connection).list_events()
         (
             self.approved,
             self.limits,
@@ -220,17 +221,16 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
 
         with closing(connect_existing_database(database_path(self.app_home))) as connection:
             events = SQLiteEventStore(connection).list_events()
+            self.assertEqual(events[: len(self.startup_events)], self.startup_events)
+            operation_events = events[len(self.startup_events) :]
             self.assertEqual(
-                tuple(event.event_type for event in events),
+                tuple(event.event_type for event in operation_events),
                 (
                     COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
                     COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
                 ),
             )
-            payloads = tuple(
-                json.loads(row["payload_json"])
-                for row in connection.execute("SELECT payload_json FROM events ORDER BY sequence")
-            )
+            payloads = tuple(event.payload for event in operation_events)
             self.assertTrue(all(not payload["request_content_persisted"] for payload in payloads))
             self.assertTrue(all(not payload["response_content_persisted"] for payload in payloads))
 
@@ -314,12 +314,12 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             self.assertEqual(expired.state.value, "expired")
             self.assertIsNone(store.get_authority(AUTHORITY_ID))
             self.assertIsNone(store.get_operation(OPERATION_ID))
-            self.assertEqual(_row_count(connection, "events"), 0)
+            self.assertEqual(SQLiteEventStore(connection).list_events(), self.startup_events)
             self.assertEqual(_row_count(connection, "command_idempotency"), 0)
 
     def test_cli_t1_t2_never_create_idempotency_state(self) -> None:
         cli_home = ensure_home(Path(self._tmpdir.name) / ".branespace-cli")
-        initialize_database(cli_home)
+        initialize_selected_core(cli_home)
         approved, limits, policy, binding = _approved_challenge(
             cli_home,
             command_origin="local.cli",
@@ -403,7 +403,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             self.assertEqual(store.get_challenge(CHALLENGE_ID), self.approved)
             self.assertIsNone(store.get_authority(AUTHORITY_ID))
             self.assertIsNone(store.get_operation(OPERATION_ID))
-            self.assertEqual(_row_count(connection, "events"), 0)
+            self.assertEqual(SQLiteEventStore(connection).list_events(), self.startup_events)
             self.assertEqual(_row_count(connection, "command_idempotency"), 1)
 
     def test_duplicate_t1_rolls_back_without_overwriting_first_admission(self) -> None:
@@ -489,7 +489,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             self.assertEqual(store.get_challenge(CHALLENGE_ID), self.approved)
             self.assertIsNone(store.get_authority(AUTHORITY_ID))
             self.assertIsNone(store.get_operation(OPERATION_ID))
-            self.assertEqual(_row_count(connection, "events"), 0)
+            self.assertEqual(SQLiteEventStore(connection).list_events(), self.startup_events)
             self.assertEqual(
                 _row_count(connection, "computer_supervised_authorities"),
                 0,
@@ -543,7 +543,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             assert inspection is not None
             self.assertFalse(inspection.terminal_present)
             self.assertIsNotNone(inspection.quarantine)
-            self.assertEqual(_row_count(connection, "events"), 1)
+            self.assertEqual(_row_count(connection, "events"), len(self.startup_events) + 1)
             idempotency = SQLiteCommandIdempotencyRegistry(connection).get(
                 scope=self.idempotency.scope,
                 idempotency_key=self.idempotency.idempotency_key,
@@ -704,7 +704,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             ComputerSupervisedChallengeInvalidationCode.BINDING_CHANGED,
         )
         with closing(connect_existing_database(database_path(self.app_home))) as connection:
-            self.assertEqual(_row_count(connection, "events"), 0)
+            self.assertEqual(SQLiteEventStore(connection).list_events(), self.startup_events)
             self.assertEqual(_row_count(connection, "command_idempotency"), 0)
 
     def test_t1_fresh_readback_failure_is_unknown_with_exact_hint(self) -> None:
