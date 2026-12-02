@@ -3,6 +3,7 @@ import { captureQueuedPrompt } from "../queue/capture";
 import { RoutingTurnController } from "../routing/submission";
 import { RoutingProvenance } from "../routing/provenance";
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
+import type { WindowsShellProfile } from "../../../contracts/onboarding/onboarding";
 import type { IndexingNoticeSource } from "../../../contracts/relevance/recovery";
 import { ConversationRecoveryNotice } from "../../../host/indexing/conversationRecovery";
 import { isSendShortcut } from "@brane-uikit";
@@ -62,6 +63,7 @@ export interface AgenticModuleBindings {
   readonly onOpenProfiles?: (origin: HTMLAnchorElement) => void;
   readonly onOpenRoutingProfileDetails?: OpenRoutingProfileDetails;
   readonly onOpenRunControls?: () => void;
+  readonly onReviewWindowsShell?: (profile: WindowsShellProfile) => void;
   readonly subscribeAgentSessionSummary?: (
     sessionId: string,
     listener: (summary: AgentSessionSummary | undefined) => void,
@@ -214,6 +216,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       onOpenProfileDetails: bindings.onOpenFunctionToolProfileDetails,
       onOpenRoutingProfileDetails: bindings.onOpenRoutingProfileDetails,
       onOpenRunControls: bindings.onOpenRunControls,
+      onReviewWindowsShell: bindings.onReviewWindowsShell,
     });
     this.#artifacts = new ArtifactCompositionController({
       operations: this.#operations, getElements, getSession,
@@ -822,6 +825,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#queue?.updateControls(Boolean(locked), this.#artifacts.pendingCount > 0);
     elements.run.disabled =
       locked ||
+      (!routing && this.#profiles.shellReviewNeeded) ||
       !authorityAvailable ||
       !sessionsAvailable ||
       !presetSelected ||
@@ -838,6 +842,8 @@ class AgenticWorkspaceController implements FrontendViewController {
       ? "Trusted Shell session unavailable"
       : !presetSelected
         ? "Choose a run profile"
+        : !routing && this.#profiles.shellReviewNeeded
+          ? "Review this profile’s computer before sending"
         : !modelSelected
           ? "This profile’s saved model is unavailable. Choose another profile or edit it in Settings → Profiles."
           : !profileReady || this.#profiles.selectedProfile?.availability === "unavailable" || this.#profiles.authorityProfileRepairRequired

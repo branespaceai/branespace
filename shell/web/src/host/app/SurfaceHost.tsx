@@ -1,4 +1,6 @@
 import type { CoreStorageOperations } from "../../contracts/onboarding/coreStorage";
+import { WindowsPowerShellSetup } from "../onboarding/computer/WindowsPowerShellSetup";
+import type { WindowsShellProfile } from "../../contracts/onboarding/onboarding";
 import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
 import type { ManagedQueueOperations } from "../../contracts/onboarding/managedQueue";
 import type { ManagedConversationOperations } from "../../contracts/onboarding/managedConversations";
@@ -23,6 +25,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
   type JSX,
@@ -159,6 +162,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   const desktopNotifications = createDesktopNotifications();
   const [notificationUnread, setNotificationUnread] = createSignal<NotificationUnreadState>({ count: undefined, unavailable: true });
   const [runControlsOpen, setRunControlsOpen] = createSignal(false);
+  const [shellReview, setShellReview] = createSignal<WindowsShellProfile>();
+  const [shellSaving, setShellSaving] = createSignal(false);
   const [workspaceTabsMount, setWorkspaceTabsMount] =
     createSignal<HTMLElement>();
   const [workspaceSelectorMount, setWorkspaceSelectorMount] = createSignal<HTMLElement>();
@@ -233,6 +238,11 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     }
   });
   createEffect(() => { if (updateSetup.opened()) indexing.close(); });
+  const canReviewWindowsShell = createMemo(() => !!props.onboarding?.windowsPowerShell &&
+    !managedWorkspaceSelected() && !workspaceState().safeMode &&
+    props.workspaceAuthorityState !== "locked" && props.workspaceAuthorityState !== "suspended");
+  createEffect(on([() => props.onboarding?.windowsPowerShell, canReviewWindowsShell],
+    () => setShellReview(undefined), { defer: true }));
   const indexingName = (id: string) => moduleInventoryState().inventory?.entries.find(item => item.pluginId === id)?.name ?? id;
   const localReleaseDifferenceCount = createMemo(
     () =>
@@ -730,6 +740,9 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               profileDetailsOrigin = origin;
             }}
             onOpenRoutingProfileDetails={openRoutingProfileDetails}
+            onReviewWindowsShell={profile => {
+              if (canReviewWindowsShell()) setShellReview(profile);
+            }}
             onOpenRunControls={openRunControls}
             runControls={props.runControls}
             onUtilityStateChange={setWorkspaceState}
@@ -764,6 +777,13 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         />
       </div>
 
+      <Show when={props.onboarding?.windowsPowerShell && shellReview()} keyed>{profile =>
+        <DialogWindow title="Review Windows PowerShell" size="small" closeLabel="Close PowerShell review"
+          closeDisabled={shellSaving()} dismissOnOutside={false} onClose={() => { if (!shellSaving()) setShellReview(undefined); }}>
+          <WindowsPowerShellSetup operations={props.onboarding!.windowsPowerShell!} profile={profile}
+            onSaving={setShellSaving} onSaved={() => publishCoreConfigurationChange()} />
+        </DialogWindow>
+      }</Show>
       <Show when={runControlsOpen()}>
         <RunControlsDialog operations={props.runControlOperations}
           onClose={() => { setRunControlsOpen(false); if (completeSetupStep) finishSetupStep(); else moduleSettingsOrigin?.focus(); }}

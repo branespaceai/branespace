@@ -1,5 +1,6 @@
 import type { SchedulerOperations } from "../../../contracts/agents/scheduling";
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
+import type { WindowsShellProfile } from "../../../contracts/onboarding/onboarding";
 import type { DesktopNotifications } from "../../notifications/desktop";
 import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
@@ -56,6 +57,7 @@ export interface ShellCompositionWorkspaceProps {
   onOpenProfiles?: (origin: HTMLAnchorElement) => void;
   onOpenRoutingProfileDetails?: OpenRoutingProfileDetails;
   onOpenRunControls?: () => void;
+  onReviewWindowsShell?: (profile: WindowsShellProfile) => void;
   runControls?: RunRequestControlsSource;
   onUtilityStateChange?: (state: WorkspaceUtilityState) => void;
   openViewRequest?: number;

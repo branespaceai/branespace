@@ -329,7 +329,36 @@ export interface ProfileReasoningOperations {
   save(scope: ProfileReasoningScope, expected: ReasoningEffort | null, effort: ReasoningEffort | null, signal: AbortSignal): Promise<ReasoningEffort | null>;
 }
 
+export interface WindowsPowerShellSelection {
+  readonly state: "not_selected" | "selected" | "disabled" | "stale" | "unavailable";
+  readonly computerSelectionId: string;
+  readonly selectionRevision: number;
+  readonly reviewToken: string | null;
+  readonly executable: string | null;
+  readonly executableRevision: string | null;
+}
+
+export interface WindowsPowerShellOperations {
+  inspect(signal?: AbortSignal): Promise<WindowsPowerShellSelection | null>;
+  reviewProfile(profile: WindowsShellProfile, signal?: AbortSignal): Promise<{
+    required: boolean; selection: WindowsPowerShellSelection | null;
+  }>;
+  save(input: {
+    choice: "powershell" | "disabled";
+    reviewToken: string;
+    expectedRevision: number;
+    profile?: WindowsShellProfile;
+    signal?: AbortSignal;
+  }): Promise<WindowsPowerShellSelection>;
+}
+
+export interface WindowsShellProfile {
+  readonly presetId: string;
+  readonly presetRevision: string;
+}
+
 export interface OnboardingOperations {
+  readonly windowsPowerShell?: WindowsPowerShellOperations;
   reviewFunctionModel?(input: FunctionModelTarget & { signal?: AbortSignal }): Promise<FunctionModelReview>;
   checkFunctionModel?(input: FunctionModelTarget & {
     readonly operationId: string;

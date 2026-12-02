@@ -68,7 +68,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     setChatChoice(true);
     setError(undefined); setProgress(undefined);
   }
-  const [busy, setBusy] = createSignal(false);
+  const [wizardBusy, setBusy] = createSignal(false);
+  const [shellSaving, setShellSaving] = createSignal(false);
+  const busy = () => wizardBusy() || shellSaving();
   const [registryReady, setRegistryReady] = createSignal(false);
   const [localSourcesOnly, setLocalSourcesOnly] = createSignal(false);
   const [expanded, setExpanded] = createSignal(false);
@@ -800,6 +802,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       </Show>
       <OnboardingWizardView
         model={viewModel}
+        windowsPowerShell={props.operations?.windowsPowerShell}
+        shellSaved={() => props.onAuthorizationChanged?.("standard")}
+        shellSaving={setShellSaving}
         managedContexts={props.managedContexts}
       />
     </>

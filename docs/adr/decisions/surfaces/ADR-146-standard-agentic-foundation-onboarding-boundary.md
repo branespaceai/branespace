@@ -6,7 +6,7 @@ Date: 2026-08-27
 
 Accepted
 
-On 2026-12-02 the owner amended standard-only first run to allow the explicit Windows chat-only choice below.
+On 2026-12-02 the owner approved the explicit Windows Chat only choice and optional, individually reviewed PowerShell commands for Standard setup.
 
 Owner-approved in-place amendment, 2026-11-30, coordinated across ADR-081, ADR-133 and ADR-146.
 The six additional eligible providers below may be selected independently
@@ -294,24 +294,23 @@ plugin version and manifest digest, and a sequential family default exists.
 Saved inference and embedding defaults or a stale settings row alone are not
 readiness.
 
+### Optional PowerShell Selection on Windows
+
+On ordinary Windows, Personal Standard setup may offer the inbox Windows PowerShell Desktop advertised by the selected ADR-122 Computer.
+The user reviews its executable and fingerprint. Core records the preference for the stable ADR-163 selection and rechecks provider, resource, principal and executable for each Run.
+The Agent requires a current selection before sending, including for previously saved profiles. Users may skip, decline, turn it off or review a changed selection.
+Each proposed command requires separate ADR-122 approval of the executable, ordered arguments `-NoLogo -NoProfile -NonInteractive -Command`, the complete script argument and the working directory.
+
 ### Optional Chat-Only Setup on Windows
 
-On personal Windows, Core may offer **Chat only** when its own native checks identify the
-interactive user's non-elevated UAC limited token and deny-only Administrators SID. Eligibility
-requires verifiable host facts and the sources and runtimes needed by the selected Basic Profile.
-An existing Standard computer refusal stays visible while Core evaluates Basic independently.
+Personal Windows Core may offer **Chat only** after independently verifying the interactive user's non-elevated UAC limited token
+and deny-only Administrators SID, and the sources and runtimes for the selected Basic Profile.
+An existing Standard Computer refusal stays visible. An explicit choice saves the selected provider and model as the ADR-127 Basic Inference Profile and default, using the Agentic Engine, standard compactor and reviewed connection.
+Computer execution and bindings, embedding and sequential Agent defaults, and Memory configuration are outside this operation. Sending requires the exact Profile review, model permission and applicable conversation-context disclosure grant.
 
-An explicit choice saves the selected inference provider and model as an ADR-127 Basic
-Inference Profile and default, using the Agentic Engine, standard compactor and reviewed
-connection. Computer execution and bindings, embedding and sequential Agent defaults,
-and Memory configuration are outside this operation. Sending a turn requires the existing
-exact Profile review, model permission and applicable conversation-context disclosure grant.
-
-Core reports chat configuration separately from standard readiness. On reopen it checks
-the current default revision and exact document at the host-owned chat-only preset ID
-derived from the selected provider plugin, provider and model, and rechecks their runtime
-and connection availability. An unrelated, edited, stale or deleted preset cannot establish
-this choice. When the standard foundations become available the user may select standard setup.
+Core reports chat configuration separately from Standard readiness. On reopen it verifies the current default revision and exact document
+at the host-owned chat-only preset ID derived from the provider plugin, provider and model, and rechecks runtime and connection availability.
+Unrelated, edited, stale or deleted presets cannot establish this choice. When the Standard foundations become available the user may select Standard setup.
 
 ### Generation-Local Standard Resource Rebinding
 

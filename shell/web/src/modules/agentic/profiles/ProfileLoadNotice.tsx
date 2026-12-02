@@ -15,6 +15,7 @@ export interface ProfileLoadNoticeControl {
   showProfileIssue(title: string, detail?: string | null): void;
   clearProfileIssue(): void;
   setToolRecovery(notice?: ToolRecoveryNotice): void;
+  setShellReview(notice?: { message: string; open?: () => void }): void;
   setLoading(loading: boolean): void;
   dispose(): void;
 }
@@ -30,6 +31,7 @@ export function createProfileLoadNotice(
   const [notice, setNotice] = createSignal<{ title: string; message: string }>();
   const [profileIssue, setProfileIssue] = createSignal<{ title: string; detail?: string | null }>();
   const [toolRecovery, setToolRecovery] = createSignal<ToolRecoveryNotice>();
+  const [shellReview, setShellReview] = createSignal<{ message: string; open?: () => void }>();
   const [loading, setLoading] = createSignal(false);
   const profilesLink = (label: string) => <a href="?settings=profiles" aria-haspopup="dialog" onClick={event => {
     if (!onOpenProfiles || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -47,8 +49,14 @@ export function createProfileLoadNotice(
   const dispose = render(() => {
     const visibleRecovery = () => !loading() && toolRecovery();
     const visibleIssue = () => !loading() && !toolRecovery() && profileIssue();
-    createEffect(() => { element.hidden = !notice() && !visibleIssue() && !visibleRecovery(); });
+    createEffect(() => { element.hidden = !notice() && !visibleIssue() && !visibleRecovery() && !shellReview(); });
     return <>
+      <Show when={shellReview()} keyed>{review =>
+        <UiAlert severity="warning" role="status" title="Computer review required"
+          actions={<Show when={review.open}>{open => <Button type="button" onClick={open()}>Review Windows PowerShell</Button>}</Show>}>
+          {review.message}
+        </UiAlert>
+      }</Show>
       <Show when={notice()}>{current => (
         <UiAlert severity="warning" role="status" title={current().title}
           actions={<UiAsyncButton variant="primary" disabled={loading()} onClick={onRetry}>Retry</UiAsyncButton>}>
@@ -74,7 +82,7 @@ export function createProfileLoadNotice(
     </>;
   }, element);
   return {
-    element, dispose, setLoading, setToolRecovery,
+    element, dispose, setLoading, setToolRecovery, setShellReview,
     show(title, message) { setNotice({ title, message }); },
     clear() { setNotice(undefined); },
     showProfileIssue(title, detail) { setProfileIssue({ title, detail }); },

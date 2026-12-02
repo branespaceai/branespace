@@ -16,6 +16,8 @@ export function turnInterruption(reason: string | null) {
       return { label: "Approval declined", explanation: "You declined this computer action. The action did not run. Earlier steps are in the activity." };
     case "computer_resource_unavailable":
       return { label: "Computer unavailable", explanation: "The selected computer was unavailable for the next action. That action did not start. Review the activity for earlier steps before trying again." };
+    case "computer_shell_review_required":
+      return { label: "Review Windows PowerShell", explanation: "The Agent’s computer needs a current PowerShell selection. Open System → Settings → Onboarding Wizard to review it." };
   }
 }
 

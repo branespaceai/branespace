@@ -7,6 +7,7 @@ import { SystemManagedWorkspacesPanel } from "../../system/managed/SystemManaged
 import type {
   OnboardingProviderStatus,
   OnboardingSnapshot,
+  WindowsPowerShellOperations,
 } from "../../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
 import { OnboardingPermissionFooter, OnboardingPermissionsStep } from "./OnboardingPermissionsStep";
@@ -20,6 +21,7 @@ import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator, UiTooltip 
 import { ProviderSetupTable } from "../providers/ProviderSetupTable";
 import type { ProviderRole, ProviderSelection } from "../providers/providerSelection";
 import { MissingPluginSources, OnboardingPluginRepairActions } from "./OnboardingNotices";
+import { WindowsPowerShellSetup } from "../computer/WindowsPowerShellSetup";
 
 export type DiscoveryRole = ProviderRole;
 export type OnboardingStepIndex = 0 | 1 | 2 | 3 | 4;
@@ -87,6 +89,9 @@ export interface OnboardingWizardViewModel {
 
 interface OnboardingWizardViewProps {
   readonly model: OnboardingWizardViewModel;
+  readonly windowsPowerShell?: WindowsPowerShellOperations;
+  readonly shellSaved?: () => void;
+  readonly shellSaving?: (saving: boolean) => void;
   readonly managedContexts?: ManagedContextOperations;
 }
 
@@ -206,6 +211,12 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
               )}
             </Show>
             <Show when={model.activeStep() === 4}><OnboardingPermissionsStep model={model} /></Show>
+            <Show when={model.expanded() && !model.chatOnly() && model.snapshot()?.chatOnlyState === "unavailable" &&
+              (model.activeStep() === 4 || (model.activeStep() === 0 && model.snapshot()?.state === "configured")) &&
+              model.snapshot()?.foundations.some(item => item.required && item.pluginId === "ai.branespace.provider.computer.local_windows") &&
+              props.windowsPowerShell}>{ops =>
+              <WindowsPowerShellSetup operations={ops()} onSaved={props.shellSaved} onSaving={props.shellSaving} />
+            }</Show>
             <MissingPluginSources model={model} />
             </Show>
           </div>

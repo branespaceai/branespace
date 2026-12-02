@@ -244,6 +244,12 @@ export function createAgenticHostOperations(
       const exactAttribution = validateAttribution(attribution);
       const routed = functionTools?.bindRoutingView?.(exactAttribution);
       const viewOperations: AgenticViewOperations = {
+        async readComputerShellReview(profile, signal) {
+          if (!active || signal.aborted) throw new Error("Computer review is unavailable.");
+          const result = await onboarding.windowsPowerShell!.reviewProfile(profile, signal);
+          if (!active || signal.aborted) throw new Error("Computer review is unavailable.");
+          return !result.required ? "not_required" : result.selection?.state === "selected" ? "selected" : "review_required";
+        },
         async readChatOnlyPresetId(options = {}) {
           if (!active) throw new Error("Onboarding status is unavailable.");
           const status = await onboarding.inspectOnboarding(options);

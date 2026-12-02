@@ -24,6 +24,89 @@ from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
 
 class HttpOnboardingTests(unittest.TestCase):
+    def test_powershell_review_is_authorized_bounded_and_never_replays_a_save(self):
+        from unittest.mock import Mock
+
+        from branespace.surfaces.http.features.onboarding.contracts import (
+            OnboardingSelectionChanged,
+        )
+
+        identity = "sha256:" + "1" * 64
+        token = "sha256:" + "2" * 64
+        current = dict(
+            state="not_selected",
+            computer_selection_id=identity,
+            selection_revision=0,
+            review_token=token,
+            shell_profile_id="shell.windows.powershell.desktop.v1",
+            dialect_id="shell.powershell.desktop.v1",
+            executable=r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            executable_revision="sha256:" + "3" * 64,
+        )
+        reader, command = Mock(), Mock()
+        reader.inspect_windows_shell.return_value = current
+        reader.profile_shell_review.return_value = (True, current)
+        command.save_windows_shell.return_value = {
+            **current,
+            "state": "selected",
+            "selection_revision": 1,
+        }
+        client = TestClient(_app(reader, command=command))
+        route = "/api/v1/onboarding/windows-powershell"
+        headers = {"Authorization": "Bearer test"}
+        request = dict(choice="powershell", review_token=token, expected_revision=0)
+        profile = dict(preset_id="preset_" + "1" * 32, preset_revision="rev_" + "2" * 32)
+        self.assertEqual(client.get(route).status_code, 401)
+        self.assertEqual(client.post(route, json=request).status_code, 401)
+        self.assertEqual(client.post(route + "/review-profile", json=profile).status_code, 401)
+        reader.inspect_windows_shell.assert_not_called()
+        response = client.get(route, headers=headers)
+        self.assertEqual(response.json(), {"schema_version": 1, "selection": current})
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        for invalid in (
+            {**request, "executable": current["executable"]},
+            {**request, "computer_selection_id": identity},
+            {**request, "choice": "always"},
+            {**request, "expected_revision": True},
+            {**request, "review_token": ""},
+            {**request, "profile": {**profile, "actor": "another"}},
+        ):
+            self.assertEqual(client.post(route, headers=headers, json=invalid).status_code, 422)
+        self.assertEqual(
+            client.post(route + "?scope=x", headers=headers, json=request).status_code, 422
+        )
+        duplicate = '{"choice":"powershell","choice":"disabled"}'
+        self.assertEqual(
+            client.post(
+                route, headers={**headers, "Content-Type": "application/json"}, content=duplicate
+            ).status_code,
+            400,
+        )
+        command.save_windows_shell.assert_not_called()
+        projection = client.post(route + "/review-profile", headers=headers, json=profile)
+        self.assertEqual(
+            projection.json(), {"schema_version": 1, "required": True, "selection": current}
+        )
+        reader.profile_shell_review.assert_called_once_with(**profile)
+        response = client.post(route, headers=headers, json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        command.save_windows_shell.assert_called_once_with(**request)
+        for error, status in (
+            (OnboardingSelectionChanged(), 409),
+            (RuntimeError("private diagnostic"), 503),
+        ):
+            command.save_windows_shell.reset_mock()
+            command.save_windows_shell.side_effect = error
+            response = client.post(
+                route, headers=headers, json={**request, "choice": "disabled", "profile": profile}
+            )
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            self.assertNotIn("private diagnostic", response.text)
+            command.save_windows_shell.assert_called_once_with(
+                choice="disabled", review_token=token, expected_revision=0, profile=profile
+            )
+
     def test_native_transaction_uncertainty_reaches_apply_and_prepare_http(self):
         import tempfile
         from pathlib import Path

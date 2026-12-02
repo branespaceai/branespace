@@ -14,6 +14,8 @@ export async function captureQueuedPrompt(options: {
   const routing = profiles.routing.selected, profile = profiles.selectedProfile;
   const basic = !routing && profile?.preset.family === BASIC_FAMILY ? profile.preset : undefined;
   if ((!basic && !runControls) || (!routing && !profile)) throw new Error("Choose an available profile and Run controls.");
+  if (!routing && !basic && profile && !await profiles.confirmShellForSend(profile, signal))
+    throw new Error("Review this Agent’s computer selection before queueing a message.");
   const snapshot = !basic && runControls ? await waitForRunControls(runControls, signal) : undefined;
   if (signal.aborted || routing !== profiles.routing.selected || profile !== profiles.selectedProfile)
     throw new Error("The profile changed while capturing this prompt.");

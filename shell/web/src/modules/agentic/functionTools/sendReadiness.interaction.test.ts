@@ -13,6 +13,25 @@ import { SEQUENTIAL_PRESET_ID, runControlsFixture } from "../interactionFixtures
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
+  test("a declined shell keeps a function-tool Agent selected and unsent while its own permissions remain reviewable", async () => {
+    const tools = functionToolOperations();
+    const read = vi.fn<NonNullable<AgenticViewOperations["readComputerShellReview"]>>().mockResolvedValue("review_required");
+    const open = vi.fn();
+    const { host, operations } = await renderAgentic({ functionTools: tools, readComputerShellReview: read,
+      onReviewWindowsShell: open, sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await waitForToolPermissionRead(tools);
+    const draft = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    draft.value = "Keep this draft."; draft.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => !!queryButton(host, "Review Windows PowerShell"));
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    queryButton(host, "Review Windows PowerShell")!.click();
+    expect(open).toHaveBeenCalledExactlyOnceWith({ presetId: CONVERSATION_TOOL_PROFILE.presetId, presetRevision: CONVERSATION_TOOL_PROFILE.revision });
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(draft.value).toBe("Keep this draft.");
+  });
+
   test("catalog expiry stays quiet without discovery on load or while idle", async () => {
     const tools = functionToolOperations();
     tools.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("expired"))

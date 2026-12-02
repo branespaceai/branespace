@@ -227,6 +227,7 @@ export class TurnSubmissionController {
     this.options.onChange();
     setRunActionLabel(elements.run, "Checking run controls…");
     try {
+      if (!await this.options.profiles.confirmShellForSend(profile, checking.signal)) return;
       const snapshot = await waitForRunControls(this.options.runControls, checking.signal);
       if (this.options.isDisposed()) return;
       if (checking.signal.aborted || !this.options.profiles.selectedProfileMatches(profile) ||

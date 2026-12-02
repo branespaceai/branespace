@@ -110,6 +110,25 @@ class AppOnboardingReader:
     def runtime_setup_status(self):
         return self._runtime_setup.status()
 
+    def inspect_windows_shell(self):
+        from .windows_shell import inspect_windows_shell
+
+        return inspect_windows_shell(
+            home=self._app_home,
+            storage=self._storage,
+            mounted_runtime=self._mounted_runtime,
+        )
+
+    def profile_shell_review(self, *, preset_id, preset_revision):
+        from .windows_shell import profile_shell_review
+
+        return profile_shell_review(
+            home=self._app_home,
+            storage=self._storage,
+            mounted_runtime=self._mounted_runtime,
+            profile={"preset_id": preset_id, "preset_revision": preset_revision},
+        )
+
     def runtime_setup_plan(self, **request):
         return self._runtime_setup.plan(**request)
 
@@ -381,6 +400,21 @@ class AppOnboardingCommand:
 
     def apply_chat_only(self, *, provider_key: str, model_id: str) -> str:
         return self._change(apply_chat_only, provider_key=provider_key, model_id=model_id)
+
+    def save_windows_shell(
+        self, *, choice: str, review_token: str, expected_revision: int, profile=None
+    ):
+        from .windows_shell import save_windows_shell
+
+        return save_windows_shell(
+            home=self._app_home,
+            storage=self._storage,
+            mounted_runtime=self._mounted_runtime,
+            choice=choice,
+            review_token=review_token,
+            expected_revision=expected_revision,
+            profile=profile,
+        )
 
     def _change(self, operation, **request):
         try:

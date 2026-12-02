@@ -7,6 +7,39 @@ import { ApiClientError } from "../../../bridge/transport/apiClient";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
+  test("a declined Windows shell keeps the selected Agent and draft and offers its exact review before Send", async () => {
+    const read = vi.fn<NonNullable<AgenticViewOperations["readComputerShellReview"]>>().mockResolvedValue("review_required");
+    const open = vi.fn();
+    const { host, operations } = await renderAgentic({ readComputerShellReview: read, onReviewWindowsShell: open });
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Keep the original draft"; goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => !!queryButton(host, "Review Windows PowerShell"));
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    queryButton(host, "Review Windows PowerShell")!.click();
+    expect(open).toHaveBeenCalledExactlyOnceWith(read.mock.calls[0][0]);
+    expect(read.mock.calls[0][0].presetId).toBeTruthy();
+    expect(read.mock.calls[0][0].presetRevision).toBeTruthy();
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(goal.value).toBe("Keep the original draft");
+  });
+
+  test("PowerShell revision drift between viewing a selected Agent and Send keeps the draft out of the durable queue", async () => {
+    const read = vi.fn<NonNullable<AgenticViewOperations["readComputerShellReview"]>>()
+      .mockResolvedValueOnce("selected").mockResolvedValue("review_required");
+    const { host, operations } = await renderAgentic({ readComputerShellReview: read });
+    const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
+    goal.value = "Pending local review"; goal.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    queryButton(host, "Send")!.click();
+    await waitFor(() => host.textContent?.includes("This Agent needs a reviewed Windows PowerShell"));
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1][0]).toEqual(read.mock.calls[0][0]);
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(goal.value).toBe("Pending local review");
+  });
+
   test("a missing run controls source blocks an ordinary autonomous turn without clearing the draft", async () => {
     const openControls = vi.fn();
     const { host, operations } = await renderAgentic({ runControls: undefined, onOpenRunControls: openControls });

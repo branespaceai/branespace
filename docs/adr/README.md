@@ -2490,6 +2490,10 @@ Core recognizes the selected ADR-127 Basic Inference default by its host-owned i
 current revision and availability after restart. Standard readiness still requires the
 full foundation. ADR-122 retains computer admission and each chat retains its Profile,
 model and context permission boundaries.
+On an ordinary Windows account, Standard setup may record a reviewed PowerShell Desktop
+selection for the exact ADR-163 Computer. Existing profiles require the same choice.
+The composer checks it before sending, and each concrete command still requires ADR-122
+approval of its executable, full arguments and working directory.
 Its coordinated ADR-133 amendment also admits the exact Gemini and Anthropic
 registration-only runtimes for ordinary text-contract Agent profiles. Catalog
 availability does not supply function-tool support or bypass native protocol state.

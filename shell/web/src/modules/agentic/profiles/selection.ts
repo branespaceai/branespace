@@ -3,7 +3,7 @@ import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profi
 import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTurn, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
-import type { SequentialCompositionPreset } from "../../../contracts/onboarding/onboarding";
+import type { SequentialCompositionPreset, WindowsShellProfile } from "../../../contracts/onboarding/onboarding";
 import { FUNCTION_TOOL_FAMILY, UNIFIED_FUNCTION_TOOLS, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "../functionTools/functionToolProfiles";
 import type { BoundedRequest } from "../lifecycle/requests";
@@ -22,7 +22,7 @@ const PROFILE_CATALOG_DEADLINE_MS = 20_000;
 const MODEL_CATALOG_DEADLINE_MS = 12_000;
 
 type ProfileOperations = Pick<AgenticViewOperations,
-  | "listSequentialCompositionPresets" | "listModelOnlyCompositionPresets" | "readChatOnlyPresetId"
+  | "listSequentialCompositionPresets" | "listModelOnlyCompositionPresets" | "readChatOnlyPresetId" | "readComputerShellReview"
   | "listProviderAccountModels" | "listModelOptions" | "functionTools" | "readSavedNativeTools"
   | "inspectModelOnlyRunAuthority" | "grantModelOnlyRunAuthority"
   | "revokeModelOnlyRunAuthority" | "routing"
@@ -50,6 +50,7 @@ export interface ProfileSelectionOptions {
   readonly onOpenProfileDetails?: OpenFunctionToolProfileDetails;
   readonly onOpenRoutingProfileDetails?: OpenRoutingProfileDetails;
   readonly onOpenRunControls?: () => void;
+  readonly onReviewWindowsShell?: (profile: WindowsShellProfile) => void;
 }
 
 /** Owns saved Profile selection, exact model checks, and its authorization state. */
@@ -67,12 +68,14 @@ export class ProfileSelectionController {
   #presetSequence = 0;
   #modelSequence = 0;
   #authoritySequence = 0;
+  #shellReadSequence = 0;
   #authorityRefreshDeferred = false;
   #profileLoadingSequence = 0;
   #profileLoading = true;
   #profileRefreshRequested = true;
   #requestedPreferredPresetId: string | undefined;
   #authorityChanging = false;
+  #shellState: "not_required" | "selected" | "review_required" | "unknown" = "not_required";
   #toolReview?: { key: string; request: BoundedRequest };
 
   constructor(readonly options: ProfileSelectionOptions) {
@@ -102,6 +105,7 @@ export class ProfileSelectionController {
   get authorityProfileRepairRequired(): boolean { return this.#authorityProfileRepairRequired; }
   get loading(): boolean { return this.#profileLoading; }
   get authorityChanging(): boolean { return this.#authorityChanging; }
+  get shellReviewNeeded(): boolean { return this.#shellState === "review_required" || this.#shellState === "unknown"; }
   get toolProfiles(): FunctionToolProfileReadiness | undefined { return this.#functionToolProfiles; }
 
   requestRefresh(preferredPresetId?: string): void {
@@ -368,6 +372,7 @@ export class ProfileSelectionController {
     this.updateProfileLoading(loadingSequence, "Loading profile…");
     try {
       this.#authoritySequence += 1;
+      this.#shellReadSequence += 1;
       this.#modelSequence += 1;
       this.#authority = undefined;
       this.#authorityRefreshDeferred = false;
@@ -375,6 +380,8 @@ export class ProfileSelectionController {
       this.#selectedProfile = this.#profileChoices.find(
         (choice) => choice.preset.presetId === presetId,
       );
+      this.#shellState = "not_required";
+      elements.profileLoadNotice.setShellReview();
       this.#selectedModelId = this.#selectedProfile?.preset.modelId;
       elements.profile.setValue(this.#selectedProfile?.preset.presetId ?? "");
       elements.profileLoadNotice.clearProfileIssue();
@@ -383,6 +390,13 @@ export class ProfileSelectionController {
         this.#selectedProfile,
         this.#selectedModelId,
       );
+      const current = this.#selectedProfile;
+      if (current && current.preset.family !== BASIC_FAMILY && this.#operations?.readComputerShellReview) {
+        const request = this.options.request(QUERY_DEADLINE_MS);
+        try { await this.checkShell(current, request.signal); }
+        finally { request.finish(); }
+        if (this.#disposed || loadingSequence !== this.#profileLoadingSequence) return;
+      }
       const toolProfile = this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY
         ? {
           ...this.#selectedProfile.preset,
@@ -418,6 +432,30 @@ export class ProfileSelectionController {
     } finally {
       if (ownsLoading) this.finishProfileLoading(loadingSequence);
     }
+  }
+
+  private async checkShell(profile: SelectableSequentialProfile, signal: AbortSignal): Promise<boolean> {
+    const read = this.#operations?.readComputerShellReview;
+    if (!read || profile.preset.family === BASIC_FAMILY) return true;
+    const sequence = ++this.#shellReadSequence;
+    const target = { presetId: profile.preset.presetId, presetRevision: profile.preset.revision };
+    let result: "not_required" | "selected" | "review_required" | "unknown";
+    try { result = await read(target, signal); }
+    catch { result = "unknown"; }
+    if (this.#disposed || this.#selectedProfile !== profile || sequence !== this.#shellReadSequence) return false;
+    this.#shellState = signal.aborted ? "unknown" : result;
+    this.#elements?.profileLoadNotice.setShellReview(this.shellReviewNeeded ? {
+      message: this.#shellState === "unknown"
+        ? "The selected computer could not be checked. Refresh this profile before sending."
+        : "This Agent needs a reviewed Windows PowerShell selection before it can accept messages. You can also choose it in System → Settings → Onboarding Wizard.",
+      open: this.options.onReviewWindowsShell ? () => this.options.onReviewWindowsShell!(target) : undefined,
+    } : undefined);
+    this.options.onChange();
+    return !this.shellReviewNeeded;
+  }
+
+  confirmShellForSend(profile: SelectableSequentialProfile, signal: AbortSignal): Promise<boolean> {
+    return this.#shellState === "not_required" ? Promise.resolve(true) : this.checkShell(profile, signal);
   }
 
   private async checkSavedModel(loadingSequence: number): Promise<void> {
