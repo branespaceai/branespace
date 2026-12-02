@@ -35,7 +35,7 @@ from branespace.app.runtime.custody import (
     registration_update,
 )
 from branespace.app.runtime.custody.handoff import WindowsListenerCustody
-from branespace.app.runtime.desktop import runner, windows
+from branespace.app.runtime.desktop import management, runner, windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     directory,
@@ -770,7 +770,9 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
                 return_value=nullcontext(lambda: None),
             )
         )
-        self.agent = self.enterContext(patch.object(windows, "WindowsUserTask")).return_value
+        task = self.enterContext(patch.object(windows, "WindowsUserTask"))
+        self.enterContext(patch.object(management, "WindowsUserTask", task))
+        self.agent = task.return_value
         self.process = None
         self.addCleanup(self.cleanup_child)
 
