@@ -36,11 +36,12 @@ class HttpOnboardingTests(unittest.TestCase):
             TransactionRollbackOutcomeUnknownError,
         )
 
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            initialize_selected_core(home)
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        home = Path(directory) / "home"
+        initialize_selected_core(home)
+        with select_core_storage(home) as selected:
             command = AppOnboardingCommand(
-                storage_context=onboarding_storage_from_selection(select_core_storage(home)),
+                storage_context=onboarding_storage_from_selection(selected),
                 app_home=home,
                 plugin_source_roots=(),
             )
@@ -104,10 +105,11 @@ class HttpOnboardingTests(unittest.TestCase):
             select_onboarding_storage,
         )
 
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            initialize_selected_core(home)
-            admitted = onboarding_storage_from_selection(select_core_storage(home))
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        home = Path(directory)
+        initialize_selected_core(home)
+        with select_core_storage(home) as selected:
+            admitted = onboarding_storage_from_selection(selected)
             admitted.require_full_apply()
             supplied = select_onboarding_storage(home, admitted.provider)
             self.assertIs(supplied.provider, admitted.provider)
