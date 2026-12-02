@@ -27,6 +27,7 @@ from tests.integration.relevance.query_currentness.projection_reads import (
 from tests.integration.relevance.runtime import test_selected_planner as planner
 from tests.integration.relevance.runtime import test_selected_reindex as reindex
 from tests.integration.relevance.runtime import test_selected_worker as worker
+from tests.integration.relevance.storage.fixture import select_initialized_native_provider
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
@@ -518,7 +519,9 @@ class PostgreSQLSelectedRetrievalTests(SelectedRetrievalContract, PostgreSQLRest
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         with self.provider().session(readonly=True) as session, session.read_snapshot():
             self.history = session.history.current()
-        self.storage = self.provider(self.history)
+        self.storage = select_initialized_native_provider(
+            self, self.provider(self.history), engine="postgresql", identity=self.identity
+        )
 
 
 @unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
