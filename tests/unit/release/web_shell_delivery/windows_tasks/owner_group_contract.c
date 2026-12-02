@@ -34,7 +34,7 @@ static int bad_completion, thawed, bad_thaw, bad_record;
 static unsigned thaws, record_publications, private_completions;
 static int bad_private_completion, bad_allow_runtime;
 static unsigned runtime_allowed;
-static DWORD stage_delay, prepare_delay, backup_delay, budgets[2];
+static DWORD stage_delay, prepare_delay, stop_delay, backup_delay, budgets[2];
 static unsigned backups, holds;
 static int bad_backup, bad_hold, recovering, bad_checkpoint;
 static const char *scenario;
@@ -44,7 +44,7 @@ static void check(int result, const char *message) {
 }
 static void reset(const char *name) {
     scenario = name; clock_now = 1000; recovering = bad_checkpoint = 0;
-    backups = holds = backup_delay = stage_delay = 0; bad_backup = bad_hold = 0;
+    backups = holds = backup_delay = stage_delay = 0; stop_delay = 5; bad_backup = bad_hold = 0;
     memset(&snapshot, 0, sizeof(snapshot)); memset(owners, 0, sizeof(owners));
     opens = prepares = stops = cancels = releases = reservations = claims = closes = 0;
     bad_open = bad_prepare = bad_binding = bad_stop = bad_cancel = bad_reserve = bad_claim = 0;
@@ -192,8 +192,9 @@ int bw_owner_preparation_reservation(BwOwnerPreparation *o, char output[192], DW
 int bw_owner_preparation_stop(BwOwnerPreparation *o, DWORD timeout) {
     check(marker && (guarded || recovering) && checkpoints == (recovering ? 0U : 1U) && prepares == 2 && o->state == 3 && timeout && timeout <= 120000,
           "stop before common reservation/all readiness");
-    ++stops; o->state = 2; clock_now += 5;
-    if (bad_stop == o->number) return 0;
+    ++stops; o->state = 2;
+    clock_now += stop_delay < timeout ? stop_delay : timeout;
+    if (bad_stop == o->number || stop_delay >= timeout) return 0;
     o->state = 5; if (stale_on_stop == o->number) stale = 1;
     return 1;
 }
@@ -269,8 +270,22 @@ static void retained(BwOwnerGroup *g) {
     check(marker && releases == 2 && closes == (bad_reserve ? 0U : 1U), "failure lost hold or participant");
 }
 int main(void) {
-    reset("slow-staging"); stage_delay = 135000;
+    reset("timeout-after-reservation"); stage_delay = 110000; stop_delay = 15000;
     BwOwnerGroup *g = prepared();
+    int stopped = bw_owner_group_stop(g);
+    if (!stopped) {
+        check(marker && checkpoints == 1 && stops == 1 && !claims && !backups && !publications,
+            "unexpected state after the first owner's stop deadline");
+        bw_owner_group_release(g);
+        check(marker && releases == 2 && closes == 1, "timed-out update lost its hold");
+        check(0, "archive time stranded the reserved update with its original checkpoint");
+    }
+    check(bw_owner_group_publish(g) && bw_owner_group_admit(g) && bw_owner_group_select(g) &&
+        bw_owner_group_complete_files(g) && bw_owner_group_publish_registrations(g) &&
+        bw_owner_group_complete(g) && !marker, "the slow update did not settle once");
+    bw_owner_group_release(g);
+    puts("large-archive-plus-ordinary-owner-stop-completes-without-stranding-reservation");
+    reset("slow-staging"); stage_delay = 135000; g = prepared();
     check(budgets[0] > 119000 && bw_owner_group_stop(g) && bw_owner_group_publish(g),
         "archive work exhausted the participant deadline");
     bw_owner_group_release(g);
