@@ -62,7 +62,7 @@ jobs:
         with:
           persist-credentials: false
       - shell: powershell
-        run: ./tests/unit/release/web_shell_delivery/windows_package/pending_inspection_probe.ps1
+        run: ./tests/unit/release/web_shell_delivery/windows_bootstrap/pending_inspection_probe.ps1
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           ref: 81cee393e9a9afa3f8a00c75e295a49c23ed1863
