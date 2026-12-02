@@ -192,7 +192,7 @@ int bw_extract_payload(BwVerifiedPayload *payload, const wchar_t *destination, D
     wchar_t native[PATH_CAPACITY], current[PATH_CAPACITY];
     int result = BW_EXTRACT_INVALID;
     space.app = INVALID_HANDLE_VALUE;
-    CHECK(timeout_ms && timeout_ms <= 600000 && bw_payload_current(payload) && bw_principals(&principals) &&
+    CHECK(timeout_ms && timeout_ms <= BW_EXTRACT_MAX_MS && bw_payload_current(payload) && bw_principals(&principals) &&
         bw_namespace_open(destination, &principals, &space, 1) && space.app == INVALID_HANDLE_VALUE &&
         SUCCEEDED(StringCchPrintfW(native, PATH_CAPACITY, L"\\\\?\\%s", space.application)) &&
         ConvertStringSecurityDescriptorToSecurityDescriptorW(private_acl, SDDL_REVISION_1, &descriptor, NULL));

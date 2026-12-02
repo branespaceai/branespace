@@ -33,7 +33,7 @@ static int initial_probe(BwVerifiedPayload *payload, const wchar_t *destination,
     if (!wcscmp(mode, L"initial-inventory")) return bw_consumer_initialize(destination) == BW_CONSUMERS_OK ? 0 : 79;
     if (!wcscmp(mode, L"initial") || !wcscmp(mode, L"initial-bad-id")) {
         int result = bw_initial_install(payload, destination,
-            !wcscmp(mode, L"initial") ? initial_id : "invalid-id", 30000);
+            !wcscmp(mode, L"initial") ? initial_id : "invalid-id", BW_EXTRACT_MAX_MS);
         if (result != BRANESPACE_GUARD_OK) return result;
         BwConsumerSnapshot *inventory = NULL; size_t count = 1;
         int valid = bw_consumers_freeze(destination, 0, &inventory) == BW_CONSUMERS_OK &&

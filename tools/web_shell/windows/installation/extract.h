@@ -10,6 +10,7 @@
 #define BW_EXTRACT_OK 0
 #define BW_EXTRACT_INVALID 71
 #define BW_EXTRACT_RETAINED 75
+#define BW_EXTRACT_MAX_MS 600000U
 int bw_extract_payload(BwVerifiedPayload *payload, const wchar_t *destination,
                        DWORD timeout_ms);
 #define BW_EXTRACTION_RESOURCE 170
