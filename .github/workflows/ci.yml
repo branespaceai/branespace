@@ -40,7 +40,7 @@ on:
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-signing, windows-signing-nuget, windows-signing-chocolatey, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-inventory-observe, windows-first-install-bound, windows-published-repair, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-early-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-signing, windows-signing-nuget, windows-signing-chocolatey, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-inventory-observe, windows-first-install-bound, windows-published-repair, windows-package-status, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-early-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
@@ -50,6 +50,20 @@ concurrency:
   cancel-in-progress: ${{ inputs.focused_check != 'windows-signing' && inputs.focused_check != 'windows-signing-nuget' && inputs.focused_check != 'windows-signing-chocolatey' && inputs.focused_check != 'windows-signing-payload' && inputs.focused_check != 'windows-signing-application' && !(inputs.focused_check == 'windows-application' && inputs.signing_access_only == false) }}
 
 jobs:
+  released-windows-support-status:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-package-status' }}
+    name: Windows / read-only support report
+    runs-on: windows-2025
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: ./tests/unit/release/web_shell_delivery/windows_package/pending_inspection_probe.ps1
+
   released-windows-reservation:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-published-repair' }}
     name: Windows / recover an interrupted update using the signed public hotfix
