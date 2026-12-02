@@ -118,8 +118,9 @@ def _worker_main(
     if control_descriptor == liveness_descriptor or expected_parent_pid <= 0:
         return 70
     try:
-        os.set_inheritable(control_descriptor, False)
-        os.set_inheritable(liveness_descriptor, False)
+        if os.name == "posix":
+            os.set_inheritable(control_descriptor, False)
+            os.set_inheritable(liveness_descriptor, False)
         control = socket.socket(fileno=control_descriptor)
         liveness = socket.socket(fileno=liveness_descriptor)
         control.set_inheritable(False)

@@ -325,6 +325,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/runtime/desktop/systemd.py"),
             Path("app/runtime/desktop/windows.py"),
             Path("app/runtime/web_shell/runtime_support.py"),
+            # ADR-123: the Agent host adapts exact native job and process custody.
+            Path("app/runtime/agent_worker/windows.py"),
             # Windows computer-worker native custody uses list2cmdline only.
             Path("app/runtime/computer_windows/native.py"),
             # ADR-160: bounded old-owner liveness evidence before credential closure.

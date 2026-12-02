@@ -236,6 +236,7 @@
 "tests.integration.extensions.runtime_agents.test_sequential_agent_worker_computer_protocol" = "integration"
 "tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol" = "integration"
 "tests.integration.extensions.runtime_agents.test_sequential_agent_worker_terminal_protocol" = "integration"
+"tests.integration.extensions.runtime_agents.test_sequential_agent_worker_windows" = "integration"
 "tests.integration.extensions.runtime_agents.test_skill_worker_protocol" = "integration"
 "tests.integration.extensions.runtime_agents.test_worker_failure_diagnostics" = "integration"
 "tests.integration.extensions.runtime_computer.test_artifact_acquisition_registration" = "integration"

@@ -9,6 +9,7 @@ from typing import Any, NoReturn
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
+from branespace.app.runtime.agent_worker.windows import WindowsAgentProcess
 
 __all__: tuple[str, ...] = ()
 
@@ -120,7 +121,7 @@ def _launch_cleanup_evidence_for(
     *,
     recipe: AgentRunSequentialWorkerLaunchRecipe,
     launch_nonce: str | None,
-    process: subprocess.Popen[bytes] | None,
+    process: subprocess.Popen[bytes] | WindowsAgentProcess | None,
     termination: _AgentRunSequentialWorkerProcessTermination | None,
 ) -> _AgentRunSequentialWorkerLaunchCleanupEvidence:
     recipe_values = _launch_recipe_identity_values(recipe)
