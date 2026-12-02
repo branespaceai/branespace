@@ -693,34 +693,12 @@ if($null -ne $t){
         )
 
     def test_hidden_running_task_is_counted_and_cannot_be_started_or_removed_again(self):
-        import json
         import time
 
-        # A bounded inert GUI-subsystem executable exercises Task Scheduler itself;
-        # it creates no Core, Shell, installation, browser session or database.
-        source = r"""
-using System;
-using System.Diagnostics;
-using System.IO;
-using System.Threading;
-public static class BranespaceTaskFixture {
-  public static int Main(string[] args) {
-    if (args.Length != 2 || args[0] != "--home") return 2;
-    File.WriteAllText(args[1] + ".ready", "ready");
-    var clock = Stopwatch.StartNew();
-    while (!File.Exists(args[1] + ".stop") && clock.Elapsed.TotalSeconds < 45) Thread.Sleep(100);
-    return File.Exists(args[1] + ".stop") ? 0 : 3;
-  }
-}
-"""
+        from tests.unit.app.desktop.fixtures import compile_inert_windows_task
+
         compiled = self.parent / "inert-task.exe"
-        result = self.script(
-            r"""$ErrorActionPreference='Stop'
-$request=[Console]::In.ReadToEnd()|ConvertFrom-Json
-Add-Type -TypeDefinition $request.source -OutputAssembly $request.output -OutputType WindowsApplication
-""",
-            input_value=json.dumps({"source": source, "output": str(compiled)}),
-        )
+        result = compile_inert_windows_task(self.script, compiled)
         self.assertEqual(result.returncode, 0, result.stderr)
         from branespace.bootstrap.windows.custody import private_directory
 

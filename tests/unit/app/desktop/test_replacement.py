@@ -2,7 +2,6 @@ import contextlib
 import io
 import json
 import os
-import plistlib
 import shutil
 import sys
 import unittest
@@ -17,7 +16,7 @@ from branespace.app.runtime.desktop.selection import ServicePaths, load
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from tests.unit.app.desktop.fixtures import NormalDirectUpdateFixture, prepared
+from tests.unit.app.desktop.fixtures import AppReplacementFixture, NormalDirectUpdateFixture
 
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native POSIX direct update")
@@ -714,93 +713,7 @@ class NativeCustodyObservationTests(unittest.TestCase):
         receive.assert_called_once()
 
 
-class AppReplacementTests(unittest.TestCase):
-    def setUp(self):
-        self.paths, original = prepared(self)
-        self.target = replacement.destination(self.paths)
-        self.target.parent.mkdir(mode=0o700)
-        self.source = self.paths.user_home / "Candidate.app"
-        self._bundle(self.target, "a")
-        self._bundle(self.source, "b")
-        self.old_spec = self._spec(original.spec, self.target, "a")
-        self.spec = self._spec(original.spec, self.source, "b")
-        self.selected = replace(
-            original,
-            spec=self.old_spec,
-            interpreter=self.target / "Contents/Resources/runtime/bin/python3.14",
-        )
-        write_bytes(self.paths.selection, json_bytes(self.selected.payload()), replace=True)
-        LaunchAgent(self.paths).publish(self.selected)
-        self.verify = self.enterContext(patch.object(bundles, "verify"))
-        self.copy = self.enterContext(
-            patch.object(
-                bundles,
-                "copy",
-                side_effect=lambda source, target, **_kw: shutil.copytree(source, target),
-            )
-        )
-        self.stop = self.enterContext(patch.object(management, "_stop"))
-        self.foreground = self.enterContext(patch.object(application, "stop_foreground"))
-        self.unused = self.enterContext(patch.object(bundles, "require_unused"))
-        self.swap = self.enterContext(patch.object(bundles, "swap", side_effect=self.exchange))
-
-    @staticmethod
-    def _bundle(root, marker):
-        resources = root / "Contents/Resources"
-        resources.mkdir(parents=True, mode=0o700)
-        native = root / "Contents/MacOS/BranespaceCLI"
-        native.parent.mkdir(mode=0o700)
-        # Inert native-entry metadata for unit publication; never executed.
-        # Actual compiled image custody is exercised by native guard tests.
-        native.write_bytes(bytes.fromhex("cffaedfe"))
-        native.chmod(0o700)
-        (root / "Contents/Info.plist").write_bytes(
-            plistlib.dumps(
-                {
-                    "CFBundleIdentifier": "ai.branespace.desktop",
-                    "CFBundleExecutable": "Branespace",
-                    "CFBundlePackageType": "APPL",
-                }
-            )
-        )
-        manifest = resources / "desktop.json"
-        manifest.write_bytes(
-            json_bytes(
-                {
-                    "schema": application.APP_SCHEMA,
-                    "compatibility_sha256": "sha256:" + marker * 64,
-                }
-            )
-        )
-        manifest.chmod(0o600)
-        (resources / "content").write_text(marker)
-
-    @staticmethod
-    def _spec(spec, app, marker):
-        resources = app / "Contents/Resources"
-        return replace(
-            spec,
-            **{
-                key: resources / "release" / name for key, name in application.RELEASE_FILES.items()
-            },
-            plugin_source_roots=(resources / "plugins",),
-            expected_compatibility_record_sha256="sha256:" + marker * 64,
-        )
-
-    @staticmethod
-    def exchange(target, staged):
-        # Model a completed exchange. Native atomicity is tested separately on macOS.
-        temporary = staged.parent / "exchange"
-        target.rename(temporary)
-        staged.rename(target)
-        temporary.rename(staged)
-
-    def confirm(self):
-        return replacement.inspect(self.paths, self.spec)["expected_update"]
-
-    def apply(self, expected=None):
-        return replacement.apply(self.paths, self.spec, expected_update=expected or self.confirm())
-
+class AppReplacementTests(AppReplacementFixture, unittest.TestCase):
     def test_inspection_is_inert_and_confirmation_binds_both_bundles_and_registration(self):
         token = self.confirm()
         self.assertEqual(token, self.confirm())

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from branespace.bootstrap.windows.custody import (
@@ -407,6 +407,44 @@ def user_sid() -> str:
         return WindowsArtifactApi().security.process_user
     except OSError as error:
         raise DesktopServiceError("desktop_user_required") from error
+
+
+@contextmanager
+def owner_preflight_temporary(*, purpose="package-preflight"):
+    """Private scratch for this single-use native Windows child only.
+
+    Neither inherited environment nor the shared application chooses SQLite's
+    temporary-file location. An interrupted child may leave its private scratch
+    directory; no uncertain output or arbitrary directory is recursively removed.
+    """
+    import os
+    import tempfile
+    from uuid import uuid4
+
+    user_sid()
+    _user, local = user_paths()
+    if purpose not in {"package-preflight", "package-update", "package-removal"}:
+        raise DesktopServiceError("invalid_application_update")
+    scratch = local / "branespace/temporary" / (purpose + "-" + uuid4().hex)
+    private_directory(scratch, create=True)
+    previous = {name: os.environ.get(name) for name in ("TEMP", "TMP")}
+    prior_directory = tempfile.tempdir
+    try:
+        with retained_directory(scratch):
+            os.environ.update(TEMP=str(scratch), TMP=str(scratch))
+            tempfile.tempdir = str(scratch)
+            try:
+                yield
+            finally:
+                tempfile.tempdir = prior_directory
+                for name, value in previous.items():
+                    if value is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = value
+    finally:
+        with suppress(OSError):
+            scratch.rmdir()  # Only our empty fresh directory; never recurse.
 
 
 def _task_executable(interpreter: Path) -> Path:

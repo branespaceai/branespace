@@ -1,4 +1,5 @@
 import json
+import plistlib
 import shutil
 import sys
 import tempfile
@@ -6,7 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.desktop import application, management, runner
+from branespace.app.runtime.desktop import application, bundles, management, replacement, runner
+from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 from branespace.app.runtime.desktop.launchd import LaunchAgent
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
@@ -16,6 +18,33 @@ from branespace.bootstrap.home.installed_runtime import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
+
+
+def compile_inert_windows_task(script, output):
+    # A bounded inert GUI-subsystem executable exercises Task Scheduler itself;
+    # it creates no Core, Shell, installation, browser session or database.
+    source = r"""
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+public static class BranespaceTaskFixture {
+  public static int Main(string[] args) {
+    if (args.Length != 2 || args[0] != "--home") return 2;
+    File.WriteAllText(args[1] + ".ready", "ready");
+    var clock = Stopwatch.StartNew();
+    while (!File.Exists(args[1] + ".stop") && clock.Elapsed.TotalSeconds < 45) Thread.Sleep(100);
+    return File.Exists(args[1] + ".stop") ? 0 : 3;
+  }
+}
+"""
+    return script(
+        r"""$ErrorActionPreference='Stop'
+$request=[Console]::In.ReadToEnd()|ConvertFrom-Json
+Add-Type -TypeDefinition $request.source -OutputAssembly $request.output -OutputType WindowsApplication
+""",
+        input_value=json.dumps({"source": source, "output": str(output)}),
+    )
 
 
 def prepared(test, *, platform="darwin"):
@@ -44,6 +73,94 @@ def prepared(test, *, platform="darwin"):
     )
     save(paths, selection)
     return paths, selection
+
+
+class AppReplacementFixture:
+    def setUp(self):
+        self.paths, original = prepared(self)
+        self.target = replacement.destination(self.paths)
+        self.target.parent.mkdir(mode=0o700)
+        self.source = self.paths.user_home / "Candidate.app"
+        self._bundle(self.target, "a")
+        self._bundle(self.source, "b")
+        self.old_spec = self._spec(original.spec, self.target, "a")
+        self.spec = self._spec(original.spec, self.source, "b")
+        self.selected = replace(
+            original,
+            spec=self.old_spec,
+            interpreter=self.target / "Contents/Resources/runtime/bin/python3.14",
+        )
+        write_bytes(self.paths.selection, json_bytes(self.selected.payload()), replace=True)
+        LaunchAgent(self.paths).publish(self.selected)
+        self.verify = self.enterContext(patch.object(bundles, "verify"))
+        self.copy = self.enterContext(
+            patch.object(
+                bundles,
+                "copy",
+                side_effect=lambda source, target, **_kw: shutil.copytree(source, target),
+            )
+        )
+        self.stop = self.enterContext(patch.object(management, "_stop"))
+        self.foreground = self.enterContext(patch.object(application, "stop_foreground"))
+        self.unused = self.enterContext(patch.object(bundles, "require_unused"))
+        self.swap = self.enterContext(patch.object(bundles, "swap", side_effect=self.exchange))
+
+    @staticmethod
+    def _bundle(root, marker):
+        resources = root / "Contents/Resources"
+        resources.mkdir(parents=True, mode=0o700)
+        native = root / "Contents/MacOS/BranespaceCLI"
+        native.parent.mkdir(mode=0o700)
+        # Inert native-entry metadata for unit publication; never executed.
+        # Actual compiled image custody is exercised by native guard tests.
+        native.write_bytes(bytes.fromhex("cffaedfe"))
+        native.chmod(0o700)
+        (root / "Contents/Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleIdentifier": "ai.branespace.desktop",
+                    "CFBundleExecutable": "Branespace",
+                    "CFBundlePackageType": "APPL",
+                }
+            )
+        )
+        manifest = resources / "desktop.json"
+        manifest.write_bytes(
+            json_bytes(
+                {
+                    "schema": application.APP_SCHEMA,
+                    "compatibility_sha256": "sha256:" + marker * 64,
+                }
+            )
+        )
+        manifest.chmod(0o600)
+        (resources / "content").write_text(marker)
+
+    @staticmethod
+    def _spec(spec, app, marker):
+        resources = app / "Contents/Resources"
+        return replace(
+            spec,
+            **{
+                key: resources / "release" / name for key, name in application.RELEASE_FILES.items()
+            },
+            plugin_source_roots=(resources / "plugins",),
+            expected_compatibility_record_sha256="sha256:" + marker * 64,
+        )
+
+    @staticmethod
+    def exchange(target, staged):
+        # Model a completed exchange. Native atomicity is tested separately on macOS.
+        temporary = staged.parent / "exchange"
+        target.rename(temporary)
+        staged.rename(target)
+        temporary.rename(staged)
+
+    def confirm(self):
+        return replacement.inspect(self.paths, self.spec)["expected_update"]
+
+    def apply(self, expected=None):
+        return replacement.apply(self.paths, self.spec, expected_update=expected or self.confirm())
 
 
 class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
