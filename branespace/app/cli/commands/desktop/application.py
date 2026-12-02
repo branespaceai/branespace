@@ -38,6 +38,7 @@ _REASONS = frozenset(
         "package_registration_retiring",
         "foreground_runtime_active",
         "service_registration_required",
+        "legacy_workspace_unavailable",
         "update_selection_changed",
         "update_registration_changed",
         "update_review_required",
@@ -89,6 +90,7 @@ def register_app_parser(commands, *, add_home_argument) -> None:
             "replace-app",
             "normal-update-plan",
             "normal-update",
+            "remember-update-workspace",
             "package-repair-plan",
             "package-repair",
             "backup",
@@ -150,6 +152,10 @@ def run_app_command(args) -> int:
             result = replacement.apply(paths, spec, expected_update=args.expected_update)
         elif args.action == "normal-update-plan":
             result = direct_update.inspect_update(paths, spec)
+        elif args.action == "remember-update-workspace":
+            result = replacement.remember_update_workspace(
+                paths, spec, expected=args.expected_update
+            )
         elif args.action == "normal-update":
             result = direct_update.apply_update(paths, spec, expected_update=args.expected_update)
         elif args.action in {"package-repair-plan", "package-repair"}:
@@ -239,7 +245,7 @@ def run_app_command(args) -> int:
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except KeyboardInterrupt:
-        if args.action in {"normal-update", "package-repair"}:
+        if args.action in {"normal-update", "package-repair", "remember-update-workspace"}:
             print('{"state":"needs_attention","reason":"update_incomplete"}')
             return 1
         if args.action == "backup":

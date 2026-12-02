@@ -38,6 +38,7 @@ from branespace.app.runtime.desktop import (
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     directory,
+    is_locked,
     json_bytes,
     locked,
     write_bytes,
@@ -146,8 +147,13 @@ def _command(application):
     )
 
 
-def _running(paths):
-    active, origin = management._runner_active(paths), management._origin(paths)
+def _running(paths, *, existing_lock_only=False):
+    active = (
+        is_locked(paths.directory / "runner.lock", create=False)
+        if existing_lock_only
+        else management._runner_active(paths)
+    )
+    origin = management._origin(paths)
     if not active and origin is not None:
         raise DesktopServiceError("foreground_runtime_active")
     state = runner.read_state(paths)
@@ -740,8 +746,12 @@ def _package_owner_update_main():
 
 def inspect_update(anchor: ServicePaths, candidate_spec: WebShellLaunchSpec) -> dict:
     """Inspect the already authenticated, explicit local candidate without stopping."""
+    from branespace.app.runtime.desktop import replacement
+
     from .direct_repair import inspect_pending
 
+    if replacement.can_review_legacy_workspace(anchor):
+        return replacement.review_legacy_workspace(anchor, candidate_spec)
     with registered_consumers(anchor, _target(anchor)) as snapshot:
         pending = inspect_pending(anchor, candidate_spec, snapshot)
         if pending is not None:

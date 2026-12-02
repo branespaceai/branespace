@@ -1906,6 +1906,10 @@ updates. Turning off Start at login retains this participation. An explicit nati
 update may maintain a stopped remembered workspace under ADR-175 and leaves it
 stopped. Foreground work that cannot settle postpones the update. Shared installers
 continue to address only protected registrations through their ordinary OS users.
+For a previously unregistered default workspace, the direct Mac owner can offer
+one explicit same-user review of a verified prior application's active pairing
+and selected Personal store. Only that confirmation remembers the workspace.
+The ordinary update retains its separate ADR-175 inspection and admission.
 
 This coordinated ADR-162/175 amendment passes the admission gate: ordinary native
 updates force the choice now (**concrete pressure**); package custody and bounded

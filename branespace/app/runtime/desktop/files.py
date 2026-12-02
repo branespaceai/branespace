@@ -144,17 +144,20 @@ def json_bytes(value: dict[str, object]) -> bytes:
 
 
 @contextmanager
-def locked(path: Path):
+def locked(path: Path, *, create: bool = True):
     if sys.platform == "win32":
         from .windows import locked as locked_windows
 
+        if not create:
+            raise DesktopServiceError("service_operation_unverified")
         with locked_windows(path):
             yield
         return
     import fcntl
 
     directory(path.parent, private=True)
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    access = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY | os.O_NONBLOCK
+    descriptor = os.open(path, access | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         info = os.fstat(descriptor)
         if (
@@ -187,10 +190,14 @@ def registration_locked(root: Path):
         yield
 
 
-def is_locked(path: Path) -> bool:
+def is_locked(path: Path, *, create: bool = True) -> bool:
     try:
-        with locked(path):
+        with locked(path, create=create):
             return False
+    except FileNotFoundError:
+        if create:
+            raise
+        return False
     except DesktopServiceError as exc:
         if str(exc) == "service_busy":
             return True

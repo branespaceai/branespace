@@ -273,8 +273,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "Use the original installation method to restore or repair this app, then check for updates. Your workspace is retained."
         case "registration_changed", "installation_changed":
             return "This app does not match the registered instance. Open the matching installed app before changing its service. Your data has been retained."
+        case "legacy_workspace_unavailable":
+            return "The installed app could not confirm the stopped Personal workspace and its paired browser. Open the installed app and check the workspace before updating."
         case "service_registration_required":
-            return "Background startup is not registered for this instance. Open Branespace and enable background startup to finish."
+            return "This older workspace has no update registration. The installer can review a paired default Personal workspace. For other workspaces, open the original installed app to review its startup registration."
         case "update_selection_changed":
             return "The app or its registration changed after the update was shown. Review the current app update again. No different selection was accepted."
         case "update_postponed":
@@ -668,6 +670,20 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.render()
             let state = reply["state"] as? String
             if state == "already_installed" { self.openInstalled(); return }
+            if state == "workspace_review_required", let digest = reply["expected_update"] as? String {
+                guard self.confirm("Remember this workspace for updates?",
+                    "Your previous installation opened and paired the Personal workspace at \(self.home.path). Remember it so this and future app updates can maintain its selected database. The workspace stays stopped and Start at login stays off.",
+                    "Remember workspace") else { return }
+                self.busy = true
+                self.render()
+                self.request("remember-update-workspace", expectedUpdate: digest) { result in
+                    self.busy = false
+                    self.render()
+                    if result["state"] as? String == "workspace_remembered" { self.replaceApp() }
+                    else { self.showError("Workspace needs review", self.message(result["reason"] as? String ?? "")) }
+                }
+                return
+            }
             guard ["update_ready", "update_repair_ready"].contains(state ?? ""),
                   let inspected = reply["expected_update"] as? String else {
                 self.showError("App update needs attention", self.message(reply["reason"] as? String ?? ""))
