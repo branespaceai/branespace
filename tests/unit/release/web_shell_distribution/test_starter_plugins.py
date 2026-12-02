@@ -154,6 +154,66 @@ class StarterPluginPackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseValidationError, "multiple sources"):
             self.capture((self.source, self.source))
 
+    def test_select_individual_manifests_from_two_exact_source_revisions(self):
+        prior = self.root / "prior"
+        subprocess.run(
+            ["/usr/bin/git", "clone", "--quiet", "--no-hardlinks", self.repo, prior], check=True
+        )
+        old = starter_plugins.PluginSource(
+            prior, self.source.commit, "catalog/conversations/plugin.json"
+        )
+        previous_manifest = (self.plugin / "plugin.json").read_bytes()
+        source = json.loads(previous_manifest)
+        source["version"] = "9.0.0"
+        (self.plugin / "plugin.json").write_text(json.dumps(source))
+        target = self.repo / "catalog/other"
+        target.mkdir()
+        source["id"] = other = "ai.branespace.fixture.other"
+        (target / "plugin.json").write_text(json.dumps(source))
+        self.commit()
+        current = starter_plugins.PluginSource(
+            self.repo, self.source.commit, "catalog/other/plugin.json"
+        )
+        with patch.object(starter_plugins, "starter_plugin_ids", return_value={PLUGIN, other}):
+            self.capture((old, current))
+        audit = json.loads((self.output / "starter-plugins.json").read_bytes())["plugins"]
+        self.assertEqual(set(audit), {PLUGIN, other})
+        for identity, selected in ((PLUGIN, old), (other, current)):
+            self.assertEqual(
+                (audit[identity]["commit"], audit[identity]["manifest"]),
+                (selected.commit, selected.catalog),
+            )
+            raw = (
+                self.output / "plugins" / audit[identity]["catalog_path"] / "plugin.json"
+            ).read_bytes()
+            self.assertEqual(raw, (selected.root / selected.catalog).read_bytes())
+        self.assertEqual(previous_manifest, (prior / old.catalog).read_bytes())
+
+    def test_missing_explicit_manifest_refuses_even_if_catalog_covers_every_plugin(self):
+        absent = starter_plugins.PluginSource(self.repo, self.source.commit, "absent/plugin.json")
+        with self.assertRaisesRegex(ReleaseValidationError, "explicit starter manifest"):
+            self.capture((self.source, absent))
+        self.assertFalse((self.output / "starter-plugins.json").exists())
+
+    def test_explicit_manifest_cannot_select_an_unrelated_or_nested_plugin(self):
+        manifest = json.loads((self.plugin / "plugin.json").read_bytes())
+        manifest["id"] = "ai.branespace.fixture.other"
+        for directory in (self.repo / "catalog/other", self.plugin / "fixture"):
+            directory.mkdir()
+            (directory / "plugin.json").write_text(json.dumps(manifest))
+        self.commit()
+        for relative, error in (
+            ("catalog/other/plugin.json", "outside the selected set"),
+            ("catalog/conversations/fixture/plugin.json", "nested"),
+        ):
+            with self.subTest(relative=relative):
+                output = self.root / ("case-" + error.split()[0])
+                output.mkdir()
+                source = starter_plugins.PluginSource(self.repo, self.source.commit, relative)
+                with self.assertRaisesRegex(ReleaseValidationError, error):
+                    starter_plugins.capture_starter_plugins((source,), output)
+                self.assertFalse((output / "starter-plugins.json").exists())
+
     def test_missing_declared_migration_refuses_the_build(self):
         manifest = json.loads((self.plugin / "plugin.json").read_text())
         manifest["migrations"] = ["missing.sql"]
