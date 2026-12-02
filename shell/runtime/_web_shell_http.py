@@ -20,6 +20,15 @@ MAX_STATIC_REQUEST_PATH_BYTES = 2048
 MAX_PROXY_REQUEST_BYTES = 16 * 1024 * 1024
 MAX_PROXY_RESPONSE_BYTES = 256 * 1024 * 1024
 PROXY_TIMEOUT_SECONDS = 60.0
+SETUP_RESPONSE_TIMEOUT_SECONDS = 15 * 60.0
+_SETUP_RESPONSE_PATHS = frozenset(
+    {
+        "/api/v1/storage-setup/inspect",
+        "/api/v1/onboarding/prepare-provider",
+        "/api/v1/onboarding/apply",
+        "/api/v1/onboarding/apply-chat-only",
+    }
+)
 PLUGIN_VIEW_HOST_PATH = "plugin-view-host.html"
 PLUGIN_APP_HOST_PATH = "plugin-app-host.html"
 PLUGIN_WORKER_APP_HOST_PATH = "plugin-worker-app-host.html"
@@ -341,7 +350,17 @@ class WebShellRequestHandler(BaseHTTPRequestHandler):
                     raise ArtifactError("proxy request body ended early")
                 upstream.send(chunk)
                 remaining -= len(chunk)
-            response = upstream.getresponse()
+            # First-run verification and activation may take minutes before Core sends headers.
+            # Keep the ordinary timeout for connecting, forwarding the request and reading the body.
+            if self.command == "POST" and self.requestline.split()[1] in _SETUP_RESPONSE_PATHS:
+                core_socket = upstream.sock
+                if core_socket is None:
+                    raise ArtifactError("Core connection ended before a response")
+                core_socket.settimeout(SETUP_RESPONSE_TIMEOUT_SECONDS)
+                response = upstream.getresponse()
+                core_socket.settimeout(PROXY_TIMEOUT_SECONDS)
+            else:
+                response = upstream.getresponse()
             if response.length is not None and response.length > MAX_PROXY_RESPONSE_BYTES:
                 raise ArtifactError("proxy response body is too large")
             self.send_response_only(response.status, response.reason)
