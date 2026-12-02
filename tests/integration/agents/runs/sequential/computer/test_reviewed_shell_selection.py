@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, get_ident
@@ -24,6 +25,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.execution
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengeShellReviewChanged,
 )
+from branespace.app.services.agents.runs.sequential.preparation.initial.plan import (
+    _prepare_result_and_computer_plan,
+)
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     PreparedFunctionToolRunRoles,
 )
@@ -35,11 +39,23 @@ from branespace.app.services.computer_executions.approvals.shell_selection impor
     read_conversation_computer_plan,
     save_shell_selection,
 )
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
+    SequentialRunChallengeToken,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+    seal_sequential_run_computer_policy,
+    sequential_run_computer_limits_from_direct,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+    SequentialAgentRunBinding,
+    sequential_computer_binding_from_direct,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
@@ -58,6 +74,9 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 from branespace.kernel.domain.substrate.settings import SETTING_EVENT_TYPE
 from branespace.surfaces.http.features.agents.agent_runs.sequential.execution_schemas import (
     SequentialComputerOperationApprovalQueryResponse,
+)
+from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
+    _binding as fixture_agent_binding,
 )
 from tests.support.computer.service import fixtures
 from tests.unit.app.services.agent_sessions import test_sequential_presenter_binding as presenter
@@ -173,6 +192,64 @@ class ReviewedShellSelectionTests(TestCase):
             storage_provider=self.storage, expected_history=self.storage.expected_history
         )
 
+    def displayed_plan(self, shell):
+        limits = sequential_run_computer_limits_from_direct(
+            self.resource.descriptor.limits, platform_family=self.binding.platform_family
+        )
+        policy = seal_sequential_run_computer_policy(
+            presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+            approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+            limits=limits,
+            predicate_count=1,
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+        )
+        delegated = sequential_computer_binding_from_direct(
+            self.binding, policy_digest=policy.digest, limits_digest=limits.digest
+        )
+        agent = SequentialAgentRunBinding(
+            dict(fixture_agent_binding().payload)
+            | {
+                "host_generation_id": self.binding.host_generation_id,
+                "computer_binding": delegated,
+            }
+        )
+        evidence = SimpleNamespace(
+            model=SimpleNamespace(
+                authority_snapshot=SimpleNamespace(
+                    provider_class="cloud_api", data_egress_class="external_provider"
+                )
+            )
+        )
+        computer = SimpleNamespace(
+            policy=policy,
+            limits=limits,
+            _prepared_resource_for_currentness=lambda: SimpleNamespace(
+                mounted_resource=self.resource
+            ),
+        )
+        issued = datetime(2026, 8, 1, tzinfo=UTC)
+        result, _ = _prepare_result_and_computer_plan(
+            binding=agent,
+            evidence=evidence,
+            computer=computer,
+            request=AgentRunRequest.from_sequential_payload(
+                {"schema_version": 1, "goal": [{"type": "text", "text": "Test"}]}
+            ),
+            computer_cwd=WORK,
+            computer_predicates=[shell.predicate],
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+            challenge_token=SequentialRunChallengeToken.generate(),
+            issued=issued,
+            challenge_expires=issued + timedelta(seconds=300),
+            provisional_delegation_expires=issued + timedelta(seconds=600),
+            command_origin="local.cli",
+            authority_scope="app_home:/tmp/brane",
+            presenter_session_id=None,
+        )
+        return result.plan.payload
+
     def test_selected_shell_binds_ordinary_and_function_tool_proposals_without_permission(self):
         first = self.inspect()
         self.assertEqual(
@@ -270,14 +347,13 @@ class ReviewedShellSelectionTests(TestCase):
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         fixture.runner._expected_history = self.storage.expected_history
-        prepared_plan = {
-            "computer_binding_digest": self.binding.digest,
-            "computer_predicates": [plan.predicate],
-        }
+        prepared_plan = self.displayed_plan(plan)
         consent = PreparedFunctionToolInitialConsent(
             profile=None,
             computer=None,
-            binding=SimpleNamespace(computer_binding_digest=self.binding.digest),
+            binding=SimpleNamespace(
+                computer_binding_digest=prepared_plan["computer_binding_digest"]
+            ),
             prepare_result=SimpleNamespace(plan=SimpleNamespace(payload=prepared_plan)),
             computer_plan=None,
             owner_thread=get_ident(),
@@ -330,19 +406,25 @@ class ReviewedShellSelectionTests(TestCase):
     def test_cold_reference_rotation_preserves_review_but_release_and_principal_drift_do_not(self):
         saved = self.save("powershell", self.inspect())
         original_binding = self.binding
+        original_plan = self.plan()
+        original_display = self.displayed_plan(original_plan)
         with patch.object(fixtures, "RESOURCE_REFERENCE", "00000000-0000-4000-8000-000000000094"):
             self.set_resource()
         self.assertNotEqual(self.binding.resource_reference, original_binding.resource_reference)
         self.assertEqual(self.inspect(), saved)
         plan = self.plan()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
-            prepared = {
-                "computer_binding_digest": self.binding.digest,
-                "computer_predicates": [plan.predicate],
-            }
+            prepared = self.displayed_plan(plan)
+            self.assertNotEqual(prepared["computer_binding_digest"], self.binding.digest)
+            self.assertEqual(prepared["resource_reference"], self.binding.resource_reference)
             plan.require_current(session, prepared_plan=prepared)
+            with self.assertRaises(ShellReviewRequired):
+                original_plan.require_current(session, prepared_plan=prepared)
             for change in (
-                {"computer_binding_digest": original_binding.digest},
+                {"computer_binding_digest": original_display["computer_binding_digest"]},
+                {"computer_binding_digest": self.binding.digest},
+                {"policy_digest": "sha256:" + "3" * 64},
+                {"limits_digest": "sha256:" + "4" * 64},
                 {
                     "computer_predicates": [
                         plan.predicate | {"approval_requirement": "run_delegated"}
@@ -350,7 +432,7 @@ class ReviewedShellSelectionTests(TestCase):
                 },
             ):
                 with self.subTest(change=tuple(change)), self.assertRaises(ShellReviewRequired):
-                    plan.require_current(session, prepared_plan=prepared | change)
+                    plan.require_current(session, prepared_plan=dict(prepared) | change)
         for field, replacement in (
             ("MANIFEST_DIGEST", "sha256:" + "d" * 64),
             ("ARTIFACT_REVISION", "sha256:" + "e" * 64),

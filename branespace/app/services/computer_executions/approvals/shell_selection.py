@@ -17,10 +17,15 @@ from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScopeUnavailable,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+    sequential_computer_binding_digest,
+    sequential_computer_binding_from_direct,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
 )
+from branespace.kernel.domain.computer.resources.execution_bindings import ComputerExecutionBinding
 from branespace.kernel.domain.computer.resources.resource_selections import (
     COMPUTER_SHELL_SELECTION_KEY,
     COMPUTER_SHELL_SELECTION_SCOPE,
@@ -84,7 +89,7 @@ class ShellSelectionView:
 @dataclass(frozen=True, slots=True)
 class ConversationComputerPlan:
     review: ShellSelectionView | None
-    binding_digest: str | None = None
+    direct_binding: ComputerExecutionBinding | None = None
 
     @property
     def predicate(self) -> dict[str, object]:
@@ -101,18 +106,24 @@ class ConversationComputerPlan:
         )
 
     def require_current(self, session, *, prepared_plan=None):
-        if self.review is not None:
-            revision, choice, token = _stored(session, self.review.computer_selection_id)
-            if prepared_plan is not None and (
-                prepared_plan["computer_binding_digest"] != self.binding_digest
-                or tuple(prepared_plan["computer_predicates"]) != (self.predicate,)
-            ):
-                raise ShellReviewRequired(REVIEW_REQUIRED_REASON)
-            if (revision, choice, token) != (
-                self.review.selection_revision,
-                "powershell",
-                self.review.review_token,
-            ):
+        if self.review is None:
+            return
+        if _stored(session, self.review.computer_selection_id) != (
+            self.review.selection_revision,
+            "powershell",
+            self.review.review_token,
+        ):
+            raise ShellReviewRequired(REVIEW_REQUIRED_REASON)
+        if prepared_plan is not None:
+            binding = sequential_computer_binding_from_direct(
+                self.direct_binding,
+                policy_digest=prepared_plan["policy_digest"],
+                limits_digest=prepared_plan["limits_digest"],
+            )
+            expected_digest = sequential_computer_binding_digest(binding)
+            if prepared_plan["computer_binding_digest"] != expected_digest or tuple(
+                prepared_plan["computer_predicates"]
+            ) != (self.predicate,):
                 raise ShellReviewRequired(REVIEW_REQUIRED_REASON)
 
 
@@ -206,7 +217,7 @@ def conversation_computer_plan(session, descriptor, binding):
     view = _view(session, descriptor, binding)
     if view is None or view.state != "selected":
         raise ShellReviewRequired(REVIEW_REQUIRED_REASON)
-    return ConversationComputerPlan(view, binding.digest)
+    return ConversationComputerPlan(view, binding)
 
 
 def read_conversation_computer_plan(*, storage_provider, expected_history, descriptor, binding):

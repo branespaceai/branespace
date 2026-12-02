@@ -44,6 +44,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
+from branespace.kernel.domain.computer.resources.execution_bindings import (
+    ComputerExecutionBinding,
+    revalidate_computer_execution_binding,
+)
 from branespace.kernel.domain.governance.agent_run_policy import (
     AgentRunPolicySnapshot,
     agent_run_policy_snapshot_from_value,
@@ -547,6 +551,24 @@ def sequential_agent_run_binding_digest(
         field_name="binding",
         payload=exact,
     )
+
+
+def sequential_computer_binding_from_direct(
+    direct: ComputerExecutionBinding, *, policy_digest: str, limits_digest: str
+) -> Mapping[str, Any]:
+    """Bind the same verified mount to the Run's own policy and limits."""
+    revalidate_computer_execution_binding(direct)
+    profile = {
+        "schema_id": SEQUENTIAL_COMPUTER_BINDING_SCHEMA_ID,
+        "schema_version": 1,
+        "profile_id": SEQUENTIAL_COMPUTER_EXECUTION_PROFILE,
+        "platform_family": "windows" if direct.platform_family == "windows" else "posix",
+        "policy_digest": policy_digest,
+        "limits_digest": limits_digest,
+    }
+    for name in sorted(_COMPUTER_BINDING_FIELDS - profile.keys()):
+        profile[name] = getattr(direct, name)
+    return validate_sequential_computer_binding(profile)
 
 
 def validate_sequential_computer_binding(payload: Any) -> Mapping[str, Any]:
