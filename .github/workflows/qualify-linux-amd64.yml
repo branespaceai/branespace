@@ -1,7 +1,7 @@
-name: Qualify two frozen Ubuntu AMD64 package upgrades
+name: Qualify the frozen Ubuntu 24.04 AMD64 package on its selected kernel
 on:
   push:
-    branches: [codex/qa-linux-first-run-amd64-f858-20261202a]
+    branches: [codex/qa-linux-noble-cold-first-run-f858-20261202b]
 permissions: {}
 jobs:
   canonical-guest:
@@ -19,10 +19,6 @@ jobs:
             asset: 821992112
             bytes: 413511680
             sha: 6b98a40cef8f74763a33099258db12da69e5cb094a683e063360131b6874de60
-          - series: resolute
-            asset: 821992115
-            bytes: 227133440
-            sha: ea0a62fbd431c2c6d57e74ab34c64fcd3ddb043b7f169b581803e28bb31cef19
     steps:
       - name: Fetch and verify the selected package and verifier
         env:
@@ -37,9 +33,9 @@ jobs:
           gh api "/repos/branespaceai/branespace/releases/assets/$ASSET" -H 'Accept: application/octet-stream' > package-input.tar
           test "$(stat -c %s package-input.tar)" = "$BYTES"
           printf '%s  package-input.tar\n' "$EXPECTED" | sha256sum --strict -c -
-          gh api /repos/branespaceai/branespace/releases/assets/822006664 -H 'Accept: application/octet-stream' > verifier.tar
+          gh api /repos/branespaceai/branespace/releases/assets/822089706 -H 'Accept: application/octet-stream' > verifier.tar
           test "$(stat -c %s verifier.tar)" = 40960
-          printf '%s  verifier.tar\n' f83750e88ef95a3bbb85c6fd9e7d78533265c0f83e065507505e7c4fd35e2002 | sha256sum --strict -c -
+          printf '%s  verifier.tar\n' 21b026a6376e6cc84a44c478af8c47821b6e21a2437b19e0f36f67a972276202 | sha256sum --strict -c -
       - name: Install native virtualization tools
         run: |
           set -euo pipefail
