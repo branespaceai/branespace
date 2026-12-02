@@ -3,6 +3,7 @@
  * re-verifies and retains its adjacent payload; no candidate runs as administrator. */
 #define _WIN32_WINNT 0x0A00
 #include "owner_preparation.h"
+#include "extract.h"
 #include "application_files.h"
 #include "application_guard.h"
 #include "../removal/files.h"
@@ -175,7 +176,7 @@ int wmain(int count, wchar_t **args) {
     memcpy(transport, request.id, sizeof(transport));
     if (request.repair && (!fresh_attempt(transport) || !strcmp(transport, request.id))) goto done;
     if (!request.update) {
-        if (bw_initial_install(payload, application, request.id, 120000) == BRANESPACE_GUARD_OK) {
+        if (bw_initial_install(payload, application, request.id, BW_EXTRACT_MAX_MS) == BRANESPACE_GUARD_OK) {
             result = 0; notice("installation-complete");
         }
         goto done;
