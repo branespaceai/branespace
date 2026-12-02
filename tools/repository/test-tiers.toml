@@ -1,10 +1,11 @@
 schema_version = 4
-test_count = 33818
-test_id_sha256 = "5afe67700a8cd03c2972029700c3ba455e8064fcde6e0c4735fa03ee02062c9d"
+test_count = 33829
+test_id_sha256 = "ca503a9bd838aa7a0f8ae08e29921761d2fb3f84dfafa4b492758e9dfaec865f"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 # The blocking integration selection uses complete modules so class and worker fixtures stay intact.
 first_stable_modules = [
   "tests.integration.agents.function_tool_preparation.submissions.test_submission_currentness",  # Submission authority at both writer boundaries.
+  "tests.integration.agents.runs.composition.test_chat_only",  # First-run model permissions, incomplete setup and saved chat profiles.
   "tests.integration.agents.runs.invocation.test_conversation_history_egress_authority",  # History disclosure scope, revocation and callback admission.
   "tests.integration.agents.runs.sequential.admission.test_selected_preparation",  # Standard pending presenter, cancellation and lost approval acknowledgment.
   "tests.integration.agents.runs.sequential.computer.test_operation_approval_ceremony",  # Bound action approval and one-use consent.
@@ -19,9 +20,11 @@ first_stable_modules = [
   "tests.integration.extensions.authorization.lifecycle.test_direct_invocation_journal",  # Durable direct OAuth invocation and lost-result custody.
   "tests.integration.extensions.mcp_gateway.transport.test_bearer_custody",  # MCP bearer custody at real transport and result boundaries.
   "tests.integration.extensions.registry_sources.test_registry_acquisition",  # Signed Registry download, platform denial and cold installed receipt.
+  "tests.integration.extensions.runtime_agents.test_sequential_agent_worker_windows",  # Windows worker identity, completion and termination.
   "tests.integration.governance.authority.test_local_shell_browser_binding_coordinator",  # Single-use renewal, consumption on denial and pending-key recovery.
   "tests.integration.governance.authority.test_selected_local_shell",  # HTTP registration, restart, renewal and revocation on selected storage.
   "tests.integration.governance.secrets.test_sqlserver_setup_diagnostics",  # Verified SQL Server setup prerequisites and compatibility with released clients.
+  "tests.integration.governance.secrets.test_windows_vault",  # Current-user Windows credential storage and first-run recovery.
   "tests.integration.memory.recall.test_memory_recall_revalidation",  # Recall admission and release identity before invocation.
   "tests.integration.models.providers.test_first_party_provider_snapshot_interoperability",  # Provider mount, ingress contracts and denial without a connection.
   "tests.integration.onboarding.test_first_run_runtime_expansion",  # Onboarding with the selected first-party Plugins checkout.
@@ -43,8 +46,8 @@ module_files = [
 ]
 
 [lanes.unit]
-test_count = 6297
-test_id_sha256 = "7185531fdfe02d95af3bb7b707fbe9782e3f14afbd131c66de99149a03192d67"
+test_count = 6303
+test_id_sha256 = "3ff17db4bc0241c2eda9790c4cd307aa4c6a4918ecd99d89dc43e465bc6e763f"
 
 [lanes.contract]
 test_count = 1051
@@ -55,32 +58,32 @@ test_count = 756
 test_id_sha256 = "06d4a89168d5029f62a048c7e1be8cf6593e87d46c67d51c4b14fa877e38e695"
 
 [lanes.fast]
-test_count = 8104
-test_id_sha256 = "065ccf1adaf7aabf13feea3c9058a8b7bc229097a77c1a6a7cd2747a65010210"
+test_count = 8110
+test_id_sha256 = "955e279baad9ddf601c55dc8f03a284d11af38d2de244d9a067b714f02b82a00"
 
 [lanes.integration]
-test_count = 24619
-test_id_sha256 = "738565bd5c18b7198ffb699d18a74bbb6dac539baf08376a82a10c48c2d0b44c"
+test_count = 24624
+test_id_sha256 = "a47cb818e3cb0e2345014bba5ad95feef19fb4702dbd3bb0057ea52c2b1035ba"
 
 [lanes.system]
 test_count = 1094
 test_id_sha256 = "4c86415f29a265bbf665cd349d2e318b7c7dd86890a1cd913220d5dfcb7a11de"
 
 [lanes.extended]
-test_count = 25713
-test_id_sha256 = "000c070eef8a71232022965af1995beca067bdf784c9263687ae7df45fdead92"
+test_count = 25718
+test_id_sha256 = "476b281b639c3d16e950ba607e5e96cea61a299d5cc4b415b4f671ffdae56fb8"
 
 [lanes.live]
 test_count = 1
 test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"
 
 [lanes.first-stable-focused]
-test_count = 262
-test_id_sha256 = "90981d104a94c34d9b9eef8d19ce3dddf37180368e6b538003b4c42785f30fbe"
+test_count = 278
+test_id_sha256 = "7a73531986c3bc84465389027f60e1889be11607296bf2692d35e4a5b66c4368"
 
 [lanes.first-stable-remaining]
-test_count = 25451
-test_id_sha256 = "2486d923e72b36ab69f71867790d9410de779106eff765f093454d3a3ca17ea3"
+test_count = 25440
+test_id_sha256 = "032e5afab6373075fcd675a6c0b8f01d16385eb6a6f8800db4fb01f86353264c"
 
 [fast_support]
 "tests.support.capabilities.capability_contract_fixture" = "contract"

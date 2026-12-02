@@ -227,6 +227,7 @@
 "tests.integration.agents.run_defaults.test_response_construction_selection" = "integration"
 "tests.integration.agents.run_defaults.test_selected_response_selection" = "integration"
 "tests.integration.agents.runs.composition.test_agent_debugger" = "integration"
+"tests.integration.agents.runs.composition.test_chat_only" = "integration"
 "tests.integration.agents.runs.composition.test_cli_run_presets" = "integration"
 "tests.integration.agents.runs.composition.test_cli_sequential_presets" = "integration"
 "tests.integration.agents.runs.composition.test_http_run_presets" = "integration"

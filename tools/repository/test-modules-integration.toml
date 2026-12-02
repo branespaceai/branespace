@@ -525,7 +525,6 @@
 "tests.integration.models.provider_options.test_selected_storage" = "integration"
 "tests.integration.models.providers.test_first_party_provider_snapshot_interoperability" = "integration"
 "tests.integration.models.providers.test_ollama_embedding_provider_runtime" = "integration"
-"tests.integration.onboarding.test_chat_only" = "integration"
 "tests.integration.onboarding.test_cli_onboarding" = "integration"
 "tests.integration.onboarding.test_conversation_runtime_expansion" = "integration"
 "tests.integration.onboarding.test_first_run_runtime_expansion" = "integration"
