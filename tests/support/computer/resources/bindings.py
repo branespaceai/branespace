@@ -31,6 +31,9 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_mounted_computer_resource,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    derive_computer_selection_id,
+)
 from tests.support.computer.resources.descriptors import (
     _ARTIFACT_REVISION,
     _MANIFEST_DIGEST,
@@ -178,3 +181,16 @@ def _binding(
         ),
         host_principal_revision=host_principal_revision,
     )
+
+
+def observed_posix_resource(*, resource_reference, durable_quarantined_physical_resource_lock_ids):
+    if durable_quarantined_physical_resource_lock_ids:
+        raise AssertionError("unexpected resource quarantine")
+    mounted = _mounted_resource(resource_reference=resource_reference)
+    binding = _binding(mounted_resource=mounted)
+    selection_id = derive_computer_selection_id(
+        provider_id=binding.provider_id,
+        provider_plugin_id=binding.provider_plugin_id,
+        provider_resource_id=binding.provider_resource_id,
+    )
+    return selection_id, mounted.descriptor, binding

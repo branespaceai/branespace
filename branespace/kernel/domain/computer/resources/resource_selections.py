@@ -11,6 +11,8 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 )
 
 COMPUTER_SELECTION_ID_DIGEST_PROTOCOL = "computer.resource.selection_id.v1"
+COMPUTER_SHELL_SELECTION_SCOPE = "computer.resource.shell_selection"
+COMPUTER_SHELL_SELECTION_KEY = "reviewed_shell"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -84,6 +86,8 @@ def revalidate_computer_selection_id(value: Any) -> ComputerSelectionId:
 
 __all__ = (
     "COMPUTER_SELECTION_ID_DIGEST_PROTOCOL",
+    "COMPUTER_SHELL_SELECTION_KEY",
+    "COMPUTER_SHELL_SELECTION_SCOPE",
     "ComputerSelectionId",
     "derive_computer_selection_id",
     "parse_computer_selection_id",

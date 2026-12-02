@@ -115,6 +115,7 @@ def _response(*, contract_id: str) -> ComputerExecutionResponse:
 def _resource_values(
     *,
     contract_id: str,
+    shell_profiles: tuple[ComputerResourceShellProfile, ...] | None = None,
 ) -> tuple[
     ComputerExecutionLimits,
     ComputerExecutionDirectPolicy,
@@ -155,7 +156,9 @@ def _resource_values(
         platform_release="11" if windows else "15.5",
         platform_build="26100" if windows else "24F74",
         architecture="x86_64" if windows else "arm64",
-        shell_profiles=(
+        shell_profiles=shell_profiles
+        if shell_profiles is not None
+        else (
             ComputerResourceShellProfile(
                 shell_profile_id="local.powershell" if windows else "local.zsh",
                 executable=(

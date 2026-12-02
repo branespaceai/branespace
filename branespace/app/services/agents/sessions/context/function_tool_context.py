@@ -54,6 +54,9 @@ from branespace.app.services.agents.tools.preparation.storage import (
     require_profile_readiness_after_read,
     runtime_storage_provider,
 )
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    ShellReviewRequired,
+)
 from branespace.kernel.domain.agents.sessions.context_selection import (
     context_selection_event_payload,
 )
@@ -219,7 +222,7 @@ def _prepare_function_tool_turn(
             )
     except TransactionOutcomeUnknownError:
         raise FunctionToolTurnContextOutcomeUnknown() from None
-    except FunctionToolTurnContextPermissionRequired:
+    except FunctionToolTurnContextPermissionRequired, ShellReviewRequired:
         raise
     except Exception as error:
         raise _context_failure(error) from None
@@ -346,7 +349,13 @@ def _prepare(
         _expected_unbound_turn=claimed,
         _conversation_source=source,
     )
-    return replace(prepared, conversation_source=source)
+    return replace(
+        prepared,
+        conversation_source=source,
+        reviewed_conversation_shell=None
+        if web_roles is None
+        else web_roles._conversation_computer_plan,
+    )
 
 
 def _select_personal_context(

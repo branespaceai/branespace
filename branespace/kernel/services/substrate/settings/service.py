@@ -5,6 +5,10 @@ from typing import Any
 from branespace.kernel.domain.agents.construction.response_construction_selection import (
     is_response_construction_selection_coordinate,
 )
+from branespace.kernel.domain.computer.resources.resource_selections import (
+    COMPUTER_SHELL_SELECTION_KEY,
+    COMPUTER_SHELL_SELECTION_SCOPE,
+)
 from branespace.kernel.domain.extensions.plugin_settings import (
     is_plugin_settings_document_coordinate,
 )
@@ -118,6 +122,8 @@ def _reject_typed_host_setting_coordinate(*, scope_type: str, scope_id: str, key
 
     if scope_type == PROFILE_REASONING_SCOPE and key == PROFILE_REASONING_KEY:
         raise SettingsValidationError("Profile reasoning effort requires its saved profile.")
+    if scope_type == COMPUTER_SHELL_SELECTION_SCOPE and key == COMPUTER_SHELL_SELECTION_KEY:
+        raise SettingsValidationError("Computer shell selection requires its reviewed setup.")
     coordinate = {"scope_type": scope_type, "scope_id": scope_id, "key": key}
     if is_agent_run_policy_coordinate(**coordinate):
         raise SettingsValidationError("Agent run policy requires its typed policy service.")

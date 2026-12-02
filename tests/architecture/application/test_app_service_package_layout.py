@@ -578,6 +578,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "sources.py",
             },
             "computer_executions/approvals": {
+                "shell_selection.py",
                 "packets.py",
                 "presenter.py",
                 "rendering.py",

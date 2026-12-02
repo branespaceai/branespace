@@ -376,6 +376,7 @@
 "tests.integration.agents.session_workers.test_model_publication" = "integration"
 "tests.integration.agents.session_workers.test_native_idle_proof" = "integration"
 "tests.integration.agents.session_workers.test_personal_state_phases" = "integration"
+"tests.integration.agents.session_workers.test_reviewed_shell_selection" = "integration"
 "tests.integration.agents.session_workers.test_selected_personal_boundaries" = "integration"
 "tests.integration.agents.session_workers.test_selected_response_review" = "integration"
 "tests.integration.agents.session_workers.test_selected_sequential_intake" = "integration"

@@ -8,7 +8,7 @@ transfer to the existing initial-consent owner; closing revokes unused custody.
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from threading import get_ident
 
@@ -40,6 +40,11 @@ from branespace.app.services.agents.tools.preparation.profile import (
 from branespace.app.services.agents.tools.preparation.storage import (
     profile_read_session,
     runtime_storage_provider,
+)
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    ConversationComputerPlan,
+    ShellReviewRequired,
+    read_conversation_computer_plan,
 )
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
@@ -94,6 +99,19 @@ class PreparedFunctionToolRunRoles:
     _owner_thread: int
     memory: _SequentialBoundMemoryPreparation | None = field(default=None, repr=False)
     _observations: PreparationObservations | None = field(default=None, repr=False, compare=False)
+    _conversation_computer_plan: ConversationComputerPlan | None = field(
+        default=None, repr=False, compare=False
+    )
+
+    def with_conversation_computer_plan(self, *, storage_provider, expected_history):
+        resource = self.computer._prepared_resource_for_currentness()
+        plan = read_conversation_computer_plan(
+            storage_provider=storage_provider,
+            expected_history=expected_history,
+            descriptor=resource.mounted_resource.descriptor,
+            binding=resource.binding,
+        )
+        return replace(self, _conversation_computer_plan=plan), plan.predicate
 
     def require_current(self, *, _storage_session=None, _transaction_scope=None, _readiness=None):
         try:
@@ -108,6 +126,8 @@ class PreparedFunctionToolRunRoles:
                     readiness=_readiness,
                 )
             )
+        except ShellReviewRequired:
+            raise
         except FunctionToolProfileToolsChanged:
             raise FunctionToolRunRolesToolsChanged("profile_tools_changed") from None
         except FunctionToolProfileToolsExpired:
@@ -118,6 +138,15 @@ class PreparedFunctionToolRunRoles:
     def _require_current(
         self, *, storage_session=None, transaction_scope=None, readiness=None, preliminary=False
     ):
+        plan = self._conversation_computer_plan
+        if plan is not None and plan.review is not None:
+            if storage_session is None:
+                with profile_read_session(
+                    self.profile.home, self.profile.agent.generation
+                ) as session:
+                    plan.require_current(session)
+            else:
+                plan.require_current(storage_session)
         if storage_session is not None:
             if transaction_scope is None:
                 storage_session.require_coherent_read()

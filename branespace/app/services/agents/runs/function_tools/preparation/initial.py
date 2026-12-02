@@ -33,6 +33,9 @@ from branespace.app.services.agents.runs.sequential.memory.preparation.initial_o
 from branespace.app.services.agents.runs.sequential.preparation.initial.composition import (
     _require_initial_composition,
 )
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
+    SequentialRunInitialChallengeShellReviewChanged,
+)
 from branespace.app.services.agents.runs.sequential.preparation.initial.preparation import (
     _contextual_artifact_inputs,
 )
@@ -43,6 +46,11 @@ from branespace.app.services.agents.tools.authority.execution_facts import (
 )
 from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
+)
+from branespace.app.services.agents.tools.preparation.storage import profile_read_session
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    ConversationComputerPlan,
+    ShellReviewRequired,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
@@ -116,6 +124,9 @@ class PreparedFunctionToolInitialConsent:
     execution_facts: FunctionToolExecutionFacts | None = field(default=None, repr=False)
     remote: object | None = field(default=None, repr=False)
     conversation_source: object | None = field(default=None, repr=False, compare=False)
+    reviewed_conversation_shell: ConversationComputerPlan | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @property
     def model_policy(self) -> AgentRunPolicySnapshot:
@@ -142,6 +153,20 @@ class PreparedFunctionToolInitialConsent:
 
                 if require_consent_in_owned_read(self, now=now):
                     return
+            shell = self.reviewed_conversation_shell
+            if shell is not None and shell.review is not None:
+                if _storage_session is None:
+                    with profile_read_session(
+                        self.profile.home, self.profile.agent.generation
+                    ) as session:
+                        shell.require_current(
+                            session, prepared_plan=self.prepare_result.plan.payload
+                        )
+                else:
+                    shell.require_current(
+                        _storage_session,
+                        prepared_plan=self.prepare_result.plan.payload,
+                    )
             from .initial_observation import bind_initial_prompt_observations
 
             with bind_initial_prompt_observations(
@@ -244,6 +269,10 @@ class PreparedFunctionToolInitialConsent:
                     if presenter is None
                     else "local.http",
                 )
+        except ShellReviewRequired:
+            raise SequentialRunInitialChallengeShellReviewChanged from None
+        except SequentialRunInitialChallengeShellReviewChanged:
+            raise
         except Exception:
             raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE) from None
 

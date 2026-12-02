@@ -85,6 +85,7 @@ class SelectedSettingsService:
         for scope_type, scope_id, key in (
             ("plugin", "fixture.plugin", "kernel.plugin_settings.document.v1"),
             ("capability_policy", "agent.run", "execution.v1"),
+            ("computer.resource.shell_selection", "sha256:" + "a" * 64, "reviewed_shell"),
             ("capability_policy", "computer.execute", "run_delegated.v1"),
             ("app", "response_construction", "selection.v1"),
         ):

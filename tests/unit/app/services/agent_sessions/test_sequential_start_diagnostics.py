@@ -34,7 +34,7 @@ class SequentialStartDiagnosticsTests(unittest.TestCase):
         runner._run_limits = Mock(return_value=SequentialConversationRunLimits(16, 1800))
         runner._resolve_web_presenter_session = Mock(return_value=object())
         runner._current_preset = Mock(return_value=SimpleNamespace(document=_preset_document_v5()))
-        runner._resolve_computer_resource_reference = Mock()
+        runner._resolve_computer = Mock()
         getattr(runner, method).side_effect = error
         runner._challenge_custody = Mock()
         with TemporaryDirectory() as temporary:
@@ -56,7 +56,7 @@ class SequentialStartDiagnosticsTests(unittest.TestCase):
             ("_run_limits", TransactionAdmissionBusy("PRIVATE_DATABASE_PATH"), "context"),
             ("_current_preset", RuntimeError("PRIVATE_PRESET"), "roles"),
             (
-                "_resolve_computer_resource_reference",
+                "_resolve_computer",
                 MountedComputerResourcesUnavailable("PRIVATE_RESOURCE"),
                 "initial",
             ),
