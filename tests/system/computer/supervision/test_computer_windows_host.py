@@ -156,6 +156,101 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
         api._information = lambda token, kind: buffers[kind]
         return api, numbers, buffers
 
+    def _filtered_api(self, groups=None):
+        api, numbers, buffers = self._principal_api()
+        if groups is None:
+            groups = ((_sid_bytes(32, 544), 0x10), (_sid_bytes(4), 7))
+        numbers[18] = 3
+        buffers[2] = _group_records(groups)
+        windows._TokenStatistics.from_buffer(buffers[10]).group_count = len(groups)
+        api.platform = Mock(return_value=("10.0.22631", "nt.22631.product.1", "x86_64"))
+        return api, numbers, buffers
+
+    def _observe_filtered(self, api):
+        with (
+            patch.object(windows, "sys", SimpleNamespace(platform="win32")),
+            patch.object(windows, "_WindowsHostApi", return_value=api),
+        ):
+            return windows.is_local_windows_filtered_administrator()
+
+    def test_interactive_filtered_administrator_is_detected_without_admitting_computer(self):
+        for attributes in (0x10, 0x11):
+            with self.subTest(attributes=attributes):
+                api, _, _ = self._filtered_api(
+                    ((_sid_bytes(32, 544), attributes), (_sid_bytes(4), 7))
+                )
+                self.assertIs(self._observe_filtered(api), True)
+                with self.assertRaises(host.ComputerHostFactsUnavailable):
+                    api.principal()
+        ordinary, _, _ = self._principal_api()
+        self.assertIn("user", ordinary.principal())
+        self.assertIs(self._observe_filtered(ordinary), False)
+
+    def test_filtered_role_needs_deny_only_membership_and_an_interactive_user(self):
+        admin, interactive = _sid_bytes(32, 544), _sid_bytes(4)
+        for groups in (
+            ((interactive, 7),),
+            ((admin, 7), (interactive, 7)),
+            ((admin, 0), (interactive, 7)),
+            ((admin, 0x14), (interactive, 7)),
+            ((admin, 0x18), (interactive, 7)),
+            ((admin, 0x10),),
+            ((admin, 0x10), (interactive, 0x10)),
+            ((admin, 0x10), (interactive, 7), (_sid_bytes(6), 7)),
+            ((admin, 0x10), (interactive, 7), (_sid_bytes(3), 7)),
+            ((admin, 0x10), (interactive, 7), (_sid_bytes(2), 7)),
+        ):
+            with self.subTest(groups=groups):
+                self.assertIs(self._observe_filtered(self._filtered_api(groups)[0]), False)
+
+    def test_filtered_role_refuses_elevation_non_ordinary_and_incomplete_tokens(self):
+        for kind, value in (
+            (18, 1),
+            (18, 2),
+            (18, 0),
+            (20, 1),
+            (8, 2),
+            (29, 1),
+            (12, 0),
+            (12, 0xFFFFFFFF),
+        ):
+            api, numbers, _ = self._filtered_api()
+            numbers[kind] = value
+            with self.subTest(kind=kind, value=value):
+                self.assertIs(self._observe_filtered(api), False)
+        for kind, value in (
+            (1, _sid_record(_sid_bytes(18))),
+            (1, _sid_record(_sid_bytes(19))),
+            (1, _sid_record(_sid_bytes(20))),
+            (1, _sid_record(_sid_bytes(80, 1))),
+            (1, _sid_record(_sid_bytes(82, 1))),
+            (25, _sid_record(_sid_bytes(12288, authority=16))),
+            (11, _group_records(((_sid_bytes(12), 7),))),
+            (10, c.create_string_buffer(4)),
+        ):
+            api, _, buffers = self._filtered_api()
+            buffers[kind] = value
+            with self.subTest(kind=kind):
+                self.assertIs(self._observe_filtered(api), False)
+        api, _, _ = self._filtered_api()
+        api._privilege_names = Mock(side_effect=host.ComputerHostFactsUnavailable("uninspectable"))
+        self.assertIs(self._observe_filtered(api), False)
+
+    def test_filtered_role_refuses_token_drift_unreadable_platform_and_other_os(self):
+        api, _, buffers = self._filtered_api()
+        api.platform.side_effect = lambda: setattr(
+            windows._TokenStatistics.from_buffer(buffers[10]).modified_id, "low", 1
+        )
+        self.assertIs(self._observe_filtered(api), False)
+        api.platform.side_effect = OSError("private native diagnostic")
+        self.assertIs(self._observe_filtered(api), False)
+        with (
+            patch.object(windows, "sys", SimpleNamespace(platform="linux")),
+            patch.object(windows, "_WindowsHostApi") as native,
+        ):
+            self.assertIs(windows.is_local_windows_filtered_administrator(), False)
+            native.assert_not_called()
+
     def test_primary_medium_token_required_without_elevation_or_app_container(self):
         api, numbers, _ = self._principal_api()
         self.assertEqual(api.principal()["user"], "S-1-5-21-111-1001")
