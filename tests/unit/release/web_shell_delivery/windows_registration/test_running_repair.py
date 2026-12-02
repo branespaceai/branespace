@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from branespace.app.runtime.custody import direct_update, native_resume, registration_update
 from branespace.app.runtime.custody.handoff import WindowsListenerCustody
-from branespace.app.runtime.desktop import runner
+from branespace.app.runtime.desktop import runner, windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     json_bytes,
@@ -41,7 +41,10 @@ class RunningWindowsRepairTests(CompletedWindowsRepairFixture):
         observed = self.repair()
         self.assertEqual(observed["state"], "package_update_repair_ready")
         self.assertEqual(observed["running_instances"], 1)
-        self.idle.assert_called_with(self.after)
+        task = self.idle.call_args.args[0]
+        self.assertIsInstance(task, windows.WindowsUserTask)
+        self.assertEqual(task.paths, self.paths)
+        self.idle.assert_called_with(task, self.after)
         self.start.assert_not_called()
         self.assertTrue(registration_update.registration_update_pending(self.paths))
         self.assertEqual(self.changes, 0)

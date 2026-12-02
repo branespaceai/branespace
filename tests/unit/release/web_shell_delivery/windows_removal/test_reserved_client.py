@@ -2,16 +2,17 @@
 
 import hashlib
 import subprocess
+import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.custody import application, registrations
 from branespace.app.runtime.custody.application_guard import windows_retirement_prefix
 from branespace.app.runtime.desktop import management, windows
 from branespace.app.runtime.desktop.files import DesktopServiceError
+from branespace.app.runtime.desktop.selection import ServicePaths
 
 
 class ReservedRetirementTests(unittest.TestCase):
@@ -27,12 +28,14 @@ class ReservedRetirementTests(unittest.TestCase):
             + str(self.app)
             + "\n"
         ).encode()
-        self.paths = SimpleNamespace(
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.paths = ServicePaths(
+            home=root / "instance",
+            user_home=root / "user",
             platform="win32",
-            label="ai.branespace.desktop." + "b" * 24,
-            selection=Path("/private/selection.json"),
-            state=Path("/private/state.json"),
+            local_state_home=root / "local",
         )
+        self.paths.directory.mkdir(mode=0o700, parents=True)
         self.sid = "S-1-5-21-111-222-333-1001"
         self.facts = (
             "branespace.windows_package_consumer.v1",
@@ -177,6 +180,7 @@ class ReservedRetirementTests(unittest.TestCase):
                 "task",
                 "native",
                 "selection.json",
+                "update-only.json",
                 "state.json",
                 "released",
             ],
