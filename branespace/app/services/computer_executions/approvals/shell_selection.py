@@ -58,6 +58,17 @@ class ShellReviewRequired(ShellSelectionUnavailable):
     """This resource has no current explicit shell selection for conversation proposals."""
 
 
+def requires_individual_command_review(contract_id, predicate):
+    """ADR-146's selected advertised Windows shell requires a new decision on every use."""
+    return (
+        contract_id == COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID
+        and predicate["predicate_kind"] == "advertised_shell"
+        and predicate["shell_profile_id"] == _PROFILE
+        and predicate["dialect_id"] == _DIALECT
+        and predicate["approval_requirement"] == "per_operation"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ShellSelectionView:
     state: str

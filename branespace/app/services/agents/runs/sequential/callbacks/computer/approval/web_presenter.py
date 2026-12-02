@@ -48,6 +48,9 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
     deny_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_packet_record,
 )
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
+    AgentRunSequentialComputerPlan,
+)
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
@@ -70,7 +73,7 @@ from .request_consent import (
     append_command_consent,
     require_consumed_consent,
 )
-from .validation import require_timestamp, require_uuid, utc_timestamp
+from .validation import presenter_utc_snapshot, require_timestamp, require_uuid, utc_timestamp
 
 
 class _PresenterWake(StrEnum):
@@ -84,6 +87,7 @@ class _PresenterWake(StrEnum):
 @dataclass(frozen=True, slots=True, repr=False)
 class _PendingApproval:
     packet: SequentialComputerOperationApprovalPacket = field(repr=False)
+    can_remember: bool
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -149,6 +153,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         *,
         storage_provider: ConversationStorageProvider,
         expected_history: CoreHistoryAdmission | None,
+        computer_plan: AgentRunSequentialComputerPlan,
         challenge_id: str,
         identity: SequentialComputerOperationApprovalOwnerIdentity,
         context: _SequentialRunWebPresenterContext,
@@ -175,7 +180,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         self._owner_thread_id = get_ident()
         self._condition = Condition()
         self._pending: _PendingApproval | None = None
-        self._command_consents = RequestCommandConsents()
+        self._command_consents = RequestCommandConsents(computer_plan)
         self._folder_source = None
         self._settled: dict[str, _SettledApproval] = {}
         self._wake = _PresenterWake.WAITING
@@ -269,7 +274,7 @@ class SequentialWebComputerOperationApprovalPresenter:
             raise SequentialComputerOperationApprovalUnavailable(
                 "Web computer operation presenter session is unavailable."
             )
-        pending = _PendingApproval(exact)
+        pending = _PendingApproval(exact, self._command_consents.can_remember(exact))
         expires_at = _timestamp("expires_at", exact.plan.payload["expires_at"])
         with self._condition:
             consent = self._command_consents.find(exact, presenter=session)
@@ -311,7 +316,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         with self._condition:
             try:
                 while self._wake is _PresenterWake.WAITING:
-                    now = _utc_snapshot(self._utc_now)
+                    now = presenter_utc_snapshot(self._utc_now)
                     remaining = (expires_at - now).total_seconds()
                     if remaining <= 0:
                         self._wake = _PresenterWake.CLASSIFY
@@ -392,9 +397,10 @@ class SequentialWebComputerOperationApprovalPresenter:
                 state=SequentialHttpOperationApprovalQueryState.PENDING,
                 approval_id=packet.plan.payload["approval_id"],
                 packet=packet,
+                can_remember_for_request=pending.can_remember,
                 folder=(
                     reviewed_listing_folder(packet.plan.payload["request"])
-                    if self._folder_source
+                    if pending.can_remember and self._folder_source
                     else None
                 ),
             )
@@ -475,7 +481,10 @@ class SequentialWebComputerOperationApprovalPresenter:
             ):
                 wakes_current_pending = True
                 packet = pending.packet
-                if packet.approval_plan_commitment != command.approval_plan_commitment:
+                if packet.approval_plan_commitment != command.approval_plan_commitment or (
+                    command.presenter_proof.target_kind in (REQUEST_TARGET, FOLDER_TARGET)
+                    and not pending.can_remember
+                ):
                     return _decision_result(
                         command.approval_id,
                         SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
@@ -802,12 +811,17 @@ def build_sequential_web_computer_operation_approval_presenter(
     challenge_id: str,
     identity: SequentialComputerOperationApprovalOwnerIdentity,
     computer: SequentialRunComputerResourcePreparation,
+    computer_plan: AgentRunSequentialComputerPlan,
     timestamp_now: Any | None = None,
     utc_now: Any | None = None,
 ) -> SequentialWebComputerOperationApprovalPresenter:
     """Bind the presenter only from retained Run-owned Web session custody."""
 
-    if type(computer) is not SequentialRunComputerResourcePreparation:
+    if (
+        type(computer) is not SequentialRunComputerResourcePreparation
+        or type(computer_plan) is not AgentRunSequentialComputerPlan
+        or computer_plan.payload["safe_resource_descriptor"] != computer.safe_resource_descriptor
+    ):
         raise TypeError("Web computer operation preparation is not exact.")
     context = computer._web_presenter_context_for_operation_approval()
     if type(context) is not _SequentialRunWebPresenterContext:
@@ -817,6 +831,7 @@ def build_sequential_web_computer_operation_approval_presenter(
     return SequentialWebComputerOperationApprovalPresenter(
         storage_provider=computer._storage_provider,
         expected_history=computer._storage_history,
+        computer_plan=computer_plan,
         challenge_id=challenge_id,
         identity=identity,
         context=context,
@@ -972,20 +987,6 @@ def _decision_result(
 def _timestamp(field_name: str, value: object) -> datetime:
     exact = require_timestamp(field_name, value)
     return datetime.strptime(exact, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-
-
-def _utc_snapshot(clock: Any) -> datetime:
-    value = clock()
-    if (
-        type(value) is not datetime
-        or value.tzinfo is None
-        or value.utcoffset() != UTC.utcoffset(value)
-        or value.microsecond != 0
-    ):
-        raise SequentialComputerOperationApprovalOutcomeUnknown(
-            "Web computer operation presenter clock is unavailable."
-        )
-    return value
 
 
 def _default_utc_now() -> datetime:

@@ -804,6 +804,7 @@ class FunctionToolWebTurn:
                 challenge_id=exact.prepare_result.plan.payload["challenge_id"],
                 identity=identity,
                 computer=exact.computer,
+                computer_plan=prepared.computer_plan,
             )
             self._computer_presenter = presenter
             return presenter

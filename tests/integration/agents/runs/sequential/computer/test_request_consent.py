@@ -24,7 +24,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.computer.resources.computer_resources import ComputerExecutionRequest
 
 from . import test_web_operation_approval as web
-from .web_operation_fixtures import _id, _request, _TimestampSequence
+from .web_operation_fixtures import _id, _operation_computer_plan, _request, _TimestampSequence
 
 
 class RequestCommandConsentTests(unittest.TestCase):
@@ -33,13 +33,14 @@ class RequestCommandConsentTests(unittest.TestCase):
         self.addCleanup(self.web.doCleanups)
         self.web.setUp()
         self.addCleanup(self.web.tearDown)
+        self.request = self.command()
         self.presenter = self.web._presenter(
+            computer_plan=_operation_computer_plan(self.request),
             timestamps=_TimestampSequence(
                 "2026-07-26T12:01:00Z",
                 "2026-07-26T12:03:00Z",
-            )
+            ),
         )
-        self.request = self.command()
 
     def command(self, **changes):
         return ComputerExecutionRequest.from_payload(

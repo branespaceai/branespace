@@ -119,6 +119,7 @@ class _LocalHttpResponseConstructionLiveControlHooks:
                 challenge_id=self._identity.challenge_id,
                 identity=approval_identity,
                 computer=prepared.computer,
+                computer_plan=prepared.computer_plan,
             )
         except SequentialComputerOperationApprovalUnavailable:
             presenter = None

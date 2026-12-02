@@ -480,6 +480,7 @@ class SequentialHttpOperationApprovalQueryResult:
     folder: str | None = None
     schema_id: str = SEQUENTIAL_HTTP_OPERATION_APPROVAL_QUERY_SCHEMA_ID
     schema_version: int = 1
+    can_remember_for_request: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -487,6 +488,8 @@ class SequentialHttpOperationApprovalQueryResult:
             or type(self.schema_version) is not int
             or self.schema_version != 1
             or type(self.state) is not SequentialHttpOperationApprovalQueryState
+            or type(self.can_remember_for_request) is not bool
+            or (self.folder is not None and not self.can_remember_for_request)
         ):
             raise ValueError(HTTP_OWNER_UNAVAILABLE)
         if self.state is SequentialHttpOperationApprovalQueryState.PENDING:
@@ -497,7 +500,9 @@ class SequentialHttpOperationApprovalQueryResult:
                 != self.packet.plan.payload["approval_id"]
             ):
                 raise ValueError(HTTP_OWNER_UNAVAILABLE)
-        elif self.approval_id is not None or self.packet is not None or self.folder is not None:
+        elif (
+            self.approval_id is not None or self.packet is not None or self.can_remember_for_request
+        ):
             raise ValueError(HTTP_OWNER_UNAVAILABLE)
 
     def __repr__(self) -> str:

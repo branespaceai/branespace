@@ -10,6 +10,9 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.server.features.agents.agent_runs._sequential_composition_projections import (
+    _operation_query_projection_from_result,
+)
 from branespace.app.services.agents.runs.core.context import AgentRunConversationHistorySource
 from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     PreparedFunctionToolInitialConsent,
@@ -32,6 +35,9 @@ from branespace.app.services.computer_executions.approvals.shell_selection impor
     read_conversation_computer_plan,
     save_shell_selection,
 )
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunApprovalDecisionValue,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
 )
@@ -41,6 +47,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_cont
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
+    ComputerExecutionRequest,
 )
 from branespace.kernel.domain.computer.resources.resource_declarations import (
     ComputerResourceShellProfile,
@@ -49,8 +56,14 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
     derive_computer_selection_id,
 )
 from branespace.kernel.domain.substrate.settings import SETTING_EVENT_TYPE
+from branespace.surfaces.http.features.agents.agent_runs.sequential.execution_schemas import (
+    SequentialComputerOperationApprovalQueryResponse,
+)
 from tests.support.computer.service import fixtures
 from tests.unit.app.services.agent_sessions import test_sequential_presenter_binding as presenter
+
+from . import test_request_consent as consent
+from .web_operation_fixtures import _operation_computer_plan, _TimestampSequence
 
 POWERSHELL = ComputerResourceShellProfile(
     "shell.windows.powershell.desktop.v1",
@@ -425,6 +438,103 @@ class ReviewedShellSelectionTests(TestCase):
             ):
                 validate_run_delegated_request(payload | changed, plan=plan)
         self.assertEqual(len(self.history()), 1)
+
+    def _windows_web_approval(self, *, advertised):
+        fixture = consent.RequestCommandConsentTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        fixture.request = ComputerExecutionRequest.from_payload(
+            {
+                "schema_version": 1,
+                "executable": POWERSHELL.executable,
+                "arguments": [
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Write-Output 1",
+                ],
+                "cwd": WORK,
+            },
+            contract_id=self.resource.descriptor.contract_id,
+        )
+        predicates = None
+        if advertised:
+            self.save("powershell", self.inspect())
+            predicates = [self.plan().predicate]
+        fixture.web.operation_limits = self.resource.descriptor.limits
+        fixture.presenter = fixture.web._presenter(
+            computer_plan=_operation_computer_plan(
+                fixture.request, descriptor=self.resource.descriptor, predicates=predicates
+            ),
+            timestamps=_TimestampSequence("2026-07-26T12:01:00Z", "2026-07-26T12:03:00Z"),
+        )
+        return fixture
+
+    def test_selected_windows_powershell_requires_an_individual_decision_on_each_proposal(self):
+        fixture = self._windows_web_approval(advertised=True)
+        reviewed = []
+
+        def review():
+            packet = fixture.web._wait_for_packet(fixture.presenter)
+            query = fixture.presenter.get_computer_operation_approval(
+                presenter_session_id=fixture.web.session.presenter_session_id
+            )
+            self.assertFalse(query.can_remember_for_request)
+            self.assertIsNone(query.folder)
+            response = SequentialComputerOperationApprovalQueryResponse.from_projection(
+                _operation_query_projection_from_result(query),
+                request_scope=True,
+                folder_scope=True,
+            ).model_dump(mode="json", exclude_unset=True)
+            self.assertNotIn("can_remember_for_request", response)
+            self.assertNotIn("folder_for_request", response)
+            self.assertEqual(response["packet"]["fingerprint"], packet.fingerprint)
+            for kind in (consent.REQUEST_TARGET, consent.FOLDER_TARGET):
+                decision = fixture.web._command(
+                    packet,
+                    SequentialRunApprovalDecisionValue.APPROVE,
+                    proof_changes={"target_kind": kind},
+                )
+                self.assertEqual(
+                    fixture.presenter.decide_computer_operation_approval(decision).state.value,
+                    "unavailable",
+                )
+            self.assertEqual(fixture.web._read_approval(query.approval_id).state.value, "prepared")
+            once = fixture.web._command(packet, SequentialRunApprovalDecisionValue.APPROVE)
+            self.assertEqual(
+                fixture.presenter.decide_computer_operation_approval(once).state.value, "approved"
+            )
+            reviewed.append((query.approval_id, packet.approval_plan_commitment))
+
+        fixture.review = review
+        first = fixture.propose(1, fixture.request)
+        fixture.web._consume_and_release(first, fixture.request)
+        fixture.web.utc.set("2026-07-26T12:03:00Z")
+        fixture.propose(2, fixture.request)
+        self.assertEqual(len(reviewed), 2)
+        self.assertNotEqual(reviewed[0][0], reviewed[1][0])
+        self.assertNotEqual(reviewed[0][1], reviewed[1][1])
+        with fixture.web.run_storage.read("fixture.command.consent") as phase:
+            self.assertEqual(
+                list(
+                    phase.session.events.list_events_by_type(
+                        event_types=("kernel.sequential_computer.request_approval",)
+                    )
+                ),
+                [],
+            )
+
+    def test_other_windows_exact_executable_predicate_preserves_explicit_request_consent(self):
+        fixture = self._windows_web_approval(advertised=False)
+        fixture.begin()
+        fixture.review = None
+        fixture.propose(2, fixture.request)
+        with fixture.web.run_storage.read("fixture.command.consent") as phase:
+            events = phase.session.events.list_events_by_type(
+                event_types=("kernel.sequential_computer.request_approval",)
+            )
+        self.assertEqual([event.payload["decision"] for event in events], ["remember", "reuse"])
 
     def test_posix_still_uses_original_literal_and_does_not_create_any_shell_choice(self):
         self.set_resource((), contract=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID)

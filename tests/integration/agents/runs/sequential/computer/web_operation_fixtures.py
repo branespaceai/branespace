@@ -37,6 +37,9 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
     new_prepared_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_for_t1,
 )
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
+    AgentRunSequentialComputerPlan,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
@@ -48,6 +51,7 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
 )
+from tests.support.computer.service.fixtures import _resource_values
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 
@@ -118,10 +122,11 @@ class _WebPreparation:
         *,
         operation_id: str,
         context: _SequentialRunWebPresenterContext,
+        limits: ComputerExecutionLimits | None = None,
     ) -> None:
         self._operation_id = operation_id
         self._context = context
-        self._limits = ComputerExecutionLimits(
+        self._limits = limits or ComputerExecutionLimits(
             schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
             deadline_milliseconds=120_000,
             stdout_bytes=786_432,
@@ -273,6 +278,39 @@ def _request() -> ComputerExecutionRequest:
             "cwd": "/tmp",
         },
         contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    )
+
+
+def _operation_computer_plan(request, *, descriptor=None, predicates=None):
+    if descriptor is None:
+        _, _, _, resource = _resource_values(contract_id=request.contract_id)
+        descriptor = resource.descriptor
+    if predicates is None:
+        predicates = [
+            {
+                "schema_id": "computer.execute.predicate.run_delegated.v1",
+                "schema_version": 1,
+                "predicate_ordinal": 1,
+                "approval_requirement": "per_operation",
+                "predicate_kind": "exact_executable",
+                "executable": request.executable,
+            }
+        ]
+    return AgentRunSequentialComputerPlan(
+        {
+            "schema_id": "agent.run.sequential.computer_plan.v1",
+            "schema_version": 1,
+            "role_alias": "computer",
+            "safe_resource_descriptor": descriptor.payload,
+            "approved_cwd": request.cwd,
+            "approved_predicates": predicates,
+            "allowance_total": 2,
+            "delegation_expires_at": "2026-07-26T12:10:02Z",
+            "principal_class": "current_user",
+            "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+            "mediated_callbacks_only": True,
+            "agent_worker_containment": "none",
+        }
     )
 
 

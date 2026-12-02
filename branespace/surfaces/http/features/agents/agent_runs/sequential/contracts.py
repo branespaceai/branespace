@@ -180,11 +180,18 @@ class SequentialComputerOperationApprovalQueryProjection:
     packet_payload: Mapping[str, Any] | None
     computer_contract_id: str | None = None
     folder: str | None = None
+    can_remember_for_request: bool = False
 
     def __post_init__(self) -> None:
         if type(self.state) is not SequentialComputerOperationApprovalQueryState:
             raise TypeError("computer-operation approval query state is invalid.")
         pending = self.state is SequentialComputerOperationApprovalQueryState.PENDING
+        if (
+            type(self.can_remember_for_request) is not bool
+            or (self.can_remember_for_request and not pending)
+            or (self.folder is not None and not self.can_remember_for_request)
+        ):
+            raise ValueError("computer-operation approval scope is invalid.")
         if pending != (
             type(self.approval_id) is str
             and isinstance(self.packet_payload, Mapping)

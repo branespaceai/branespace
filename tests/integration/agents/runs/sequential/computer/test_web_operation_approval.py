@@ -76,6 +76,7 @@ from tests.integration.agents.runs.sequential.computer.web_operation_fixtures im
     _identity,
     _MutableUtc,
     _nonce,
+    _operation_computer_plan,
     _ProcessGate,
     _proof,
     _request,
@@ -86,6 +87,7 @@ from tests.integration.agents.runs.sequential.computer.web_operation_fixtures im
 
 class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.operation_limits = None
         self._tmpdir = tempfile.TemporaryDirectory()
         self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
         initialize_selected_core(self.app_home)
@@ -861,16 +863,16 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         *,
         timestamps: _TimestampSequence | None = None,
         presenter_utc=None,
+        computer_plan=None,
     ) -> SequentialWebComputerOperationApprovalPresenter:
         return SequentialWebComputerOperationApprovalPresenter(
             storage_provider=self.run_storage.provider,
             expected_history=self.run_storage.history,
+            computer_plan=computer_plan or _operation_computer_plan(_request()),
             challenge_id=self.delegation.scope.challenge_id,
             identity=_identity(self.delegation),
             context=self.context,
-            timestamp_now=(
-                _TimestampSequence("2026-07-26T12:01:00Z") if timestamps is None else timestamps
-            ),
+            timestamp_now=timestamps or _TimestampSequence("2026-07-26T12:01:00Z"),
             utc_now=self.utc if presenter_utc is None else presenter_utc,
         )
 
@@ -886,15 +888,15 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             storage=self.run_storage,
             process_gates=_ProcessGate(),
             presenter=presenter,
-            timestamp_now=(
-                _TimestampSequence("2026-07-26T12:01:00Z") if timestamps is None else timestamps
-            ),
+            timestamp_now=timestamps or _TimestampSequence("2026-07-26T12:01:00Z"),
             new_uuid=lambda: approval_id,
             nonce_entropy=lambda count: bytes((int(approval_id[-3:]) % 256,)) * count,
         )
 
     def _preparation(self, operation_id: str) -> _WebPreparation:
-        return _WebPreparation(operation_id=operation_id, context=self.context)
+        return _WebPreparation(
+            operation_id=operation_id, context=self.context, limits=self.operation_limits
+        )
 
     def _wait_for_packet(
         self,

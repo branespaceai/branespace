@@ -222,7 +222,7 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
                 ),
                 **(
                     {"can_remember_for_request": True}
-                    if request_scope and domain_packet is not None
+                    if request_scope and projection.can_remember_for_request
                     else {}
                 ),
             }
