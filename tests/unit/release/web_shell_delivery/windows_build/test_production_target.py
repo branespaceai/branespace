@@ -153,6 +153,55 @@ class ProductionTargetTests(unittest.TestCase):
                     changed_lock = copy.deepcopy(lock)
                 production_target.verify_binding(self.target, changed_source, changed_lock, data)
 
+    def test_mixed_starter_requires_the_selected_inventory_and_every_source_pin(self):
+        args = test_release_inputs.ReleaseInputTests().fixture(self.root)
+        lock = json.loads(args["desktop_inputs"].read_bytes())
+        lock["observed_host"].update(
+            operating_system_version=self.host.os_version, windows_kind="client"
+        )
+        earlier = "c" * 40
+        commits = [self.core, earlier, self.plugins]
+        source = {"core_commit": self.core, "plugins_commit": self.plugins}
+        plugins = {
+            "base": {"source": 0, "commit": self.core},
+            "unchanged": {"source": 1, "commit": earlier},
+            "updated": {"source": 2, "commit": self.plugins},
+        }
+
+        def capture(rows):
+            raw = json.dumps({"plugins": rows}).encode()
+            digest = hashlib.sha256(raw).hexdigest()
+            lock["artifacts"]["starter_inventory"]["sha256"] = "sha256:" + digest
+            return raw, {"source_commits": commits, "inventory_sha256": digest}
+
+        raw, selection = capture(plugins)
+        target = self.load({**self.target, "starter_selection": selection})
+        production_target.verify_binding(target, source, lock, raw)
+        with self.assertRaises(ReleaseValidationError):
+            production_target.verify_binding(self.target, source, lock, raw)
+        for selected in ([self.core, earlier], [earlier, self.core, self.plugins], commits * 2):
+            with self.subTest(invalid_commits=selected), self.assertRaises(ReleaseValidationError):
+                self.load(
+                    {**target, "starter_selection": {**selection, "source_commits": selected}}
+                )
+        for rows in (
+            {name: facts for name, facts in plugins.items() if name != "updated"},
+            {**plugins, "unchanged": {"source": 1, "commit": self.plugins}},
+            {**plugins, "updated": {"source": True, "commit": earlier}},
+        ):
+            changed, rebound = capture(rows)
+            for selected in (selection, rebound):
+                with (
+                    self.subTest(rows=rows, selected=selected),
+                    self.assertRaises(ReleaseValidationError),
+                ):
+                    production_target.verify_binding(
+                        self.load({**self.target, "starter_selection": selected}),
+                        source,
+                        lock,
+                        changed,
+                    )
+
     def test_relocation_must_match_the_measured_client_publisher_and_profile(self):
         envelope = {
             "support_profile": self.target["profile"],

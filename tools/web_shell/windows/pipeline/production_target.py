@@ -49,7 +49,7 @@ def load(path: Path | None, sha256: str | None, core_commit: str, revision: int)
     try:
         target = json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
         if (
-            set(target)
+            set(target) - {"starter_selection"}
             != {
                 "schema",
                 "qualified",
@@ -78,6 +78,20 @@ def load(path: Path | None, sha256: str | None, core_commit: str, revision: int)
             or not re.fullmatch("[0-9a-f]{64}", target["signer_sha256"])
         ):
             _refuse()
+        if "starter_selection" in target:
+            selected = target["starter_selection"]
+            commits = selected["source_commits"]
+            if (
+                set(selected) != {"inventory_sha256", "source_commits"}
+                or not re.fullmatch("[0-9a-f]{64}", selected["inventory_sha256"])
+                or type(commits) is not list
+                or not 2 <= len(commits) <= 32
+                or any(not re.fullmatch("[0-9a-f]{40}", commit) for commit in commits)
+                or len(set(commits)) != len(commits)
+                or commits[0] != core_commit
+                or target["plugins_commit"] not in commits[1:]
+            ):
+                _refuse()
         profile = validate_profile(target["profile"])
         observation = target["browser_observation"]
         identity = validate_browser_coordinate(observation["identity"], manifest_version=2)
@@ -110,21 +124,28 @@ def verify_binding(target: dict, source: dict, core: dict, starter: bytes) -> No
         require_supported_host(target["profile"], RuntimeHost(**host))
         inventory = json.loads(starter, object_pairs_hook=json_object_without_duplicate_keys)
         plugins = inventory["plugins"]
+        digest = hashlib.sha256(starter).hexdigest()
+        commits = [target["core_commit"], target["plugins_commit"], target["plugins_commit"]]
+        if "starter_selection" in target:
+            selected = target["starter_selection"]
+            commits = selected["source_commits"]
+            if selected["inventory_sha256"] != digest or {
+                item["source"] for item in plugins.values()
+            } != set(range(len(commits))):
+                _refuse()
         if (
             core["release"]["version"] != target["version"]
             or core["source_pins"]["core"]["commit"] != source["core_commit"]
             or source["core_commit"] != target["core_commit"]
             or source["plugins_commit"] != target["plugins_commit"]
-            or core["artifacts"]["starter_inventory"]["sha256"]
-            != "sha256:" + hashlib.sha256(starter).hexdigest()
+            or core["artifacts"]["starter_inventory"]["sha256"] != "sha256:" + digest
             or not plugins
             or not any(item["source"] == 0 for item in plugins.values())
             or not any(item["source"] != 0 for item in plugins.values())
             or any(
                 type(item["source"]) is not int
-                or item["source"] not in {0, 1, 2}
-                or item["commit"]
-                != target["core_commit" if item["source"] == 0 else "plugins_commit"]
+                or not 0 <= item["source"] < len(commits)
+                or item["commit"] != commits[item["source"]]
                 for item in plugins.values()
             )
         ):
