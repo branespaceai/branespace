@@ -11,13 +11,12 @@ export function renderProviderAccountCatalog(
   models: readonly ProviderAccountModel[],
   savedModelId: string,
 ): string | undefined {
-  const savedModel = models.find((model) => model.modelId === savedModelId);
-  if (savedModel === undefined || savedModel.classification === "account_available") {
+  // The available profile already carries Core's exact provider/model compatibility check.
+  // This independent account read determines whether the saved model is listed.
+  if (!models.some((model) => model.modelId === savedModelId)) {
     elements.profileLoadNotice.showProfileIssue(
       "Saved model unavailable",
-      savedModel
-        ? "Your provider lists this model. Its compatibility with this profile is unconfirmed."
-        : "The saved model is missing from your provider’s model list for this account.",
+      "The saved model is missing from your provider’s model list for this account.",
     );
     return undefined;
   }
