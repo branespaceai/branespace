@@ -151,7 +151,7 @@ export function PluginUpdateFindingDetails(props: { readonly finding: PluginUpda
     <Show when={badge() === "New version"}>
       <p>{localMatch()
         ? "A local release with this version is available. Review its details, then choose Replace release below. Matching version labels alone do not verify that the releases are identical."
-        : "This release is listed in the registry, but is not available from a configured local source. Registry downloads are not supported yet; no update has been installed."}</p>
+        : "To review the published version, open Registry catalog in Plugins Manager and choose the source listed above."}</p>
     </Show>
     <Show when={props.finding.conflict}><p>Registries report different versions. Review each source before choosing a local release.</p></Show>
     <Accordion class="br-accordion" collapsible>
