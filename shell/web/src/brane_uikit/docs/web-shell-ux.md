@@ -333,6 +333,10 @@ Browsers, Data Authority, Permissions, Profiles, and module settings.
   not report which plugins are installed or could not read every source.
 - Shared contract packages are not installable: Available omits them and says
   when a search matches one; All lists them last under **Shared contracts**.
+- Label the plugin counts **On this device**. Show **Registry catalog** in
+  Plugins Manager and offer the enabled sources alongside Available and local
+  search results. The user chooses the named registry to browse or search.
+  Keep its reported total with that source and retain the local filter on close.
 - On wide screens the plugin toolbar is one row: filter, search, **Update all
   (N)** and **Resume update setup** only when there is something to do, and a ⋯
   menu for rare tools (**Check for updates**, **Check all setup**) paired with

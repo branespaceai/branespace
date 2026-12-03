@@ -300,7 +300,7 @@ describe("plugin catalog order, status lines and toolbar", () => {
 
     filterInput(root, "available").click();
     await Promise.resolve();
-    expect(root.querySelector(".system-empty")?.textContent).toBe("Everything your sources offer is installed.");
+    expect(root.querySelector(".system-empty")?.textContent).toBe("Everything your local sources offer is installed.");
   });
 
   test("does not call a filter empty when Core could not report what is installed", async () => {
@@ -326,7 +326,7 @@ describe("plugin catalog order, status lines and toolbar", () => {
 
     filterInput(root, "available").click();
     await Promise.resolve();
-    expect(root.querySelector(".system-empty")?.textContent).toBe("Nothing else can be installed from the sources Core could read.");
+    expect(root.querySelector(".system-empty")?.textContent).toBe("Nothing else can be installed from the local sources Core could read.");
   });
 
   test("finds plugins by their description and status as well as their name", () => {

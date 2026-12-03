@@ -5,6 +5,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  createUniqueId,
   on,
   onCleanup,
   untrack,
@@ -44,6 +45,7 @@ import {
   type PluginUpdateCheckResult,
 } from "./pluginUpdateCheck";
 import { PluginUpdateCheckPanel, pluginUpdateBadgeLabel, pluginUpdateFindings } from "./PluginUpdateCheckPanel";
+import { PluginRegistryDiscovery } from "../registries/PluginRegistryDiscovery";
 
 export { PluginIcon, lifecycleOperationLabel } from "./pluginLifecyclePresentation";
 
@@ -86,6 +88,8 @@ interface SystemPluginsPanelProps {
   lifecycleFeedbackPluginId: string | undefined;
   activationConfirmation: string | undefined;
   registryOperations?: PluginRegistryOperations;
+  active?: boolean;
+  onManageRegistries?: () => void;
   previewOperations?: PluginPreviewOperations;
   /** What activated plugins add, for the details "Adds to Branespace" section. */
   settingsCatalog?: ActivatedSettingsCatalog;
@@ -150,6 +154,9 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     );
   });
   const normalizedQuery = createMemo(() => query().trim().toLocaleLowerCase());
+  const registryRegionId = createUniqueId();
+  const [discoveryOpen, setDiscoveryOpen] = createSignal(false);
+  createEffect(on(() => activeView() === "available" || normalizedQuery().length > 0, (offer) => setDiscoveryOpen(offer)));
   const matchesQuery = (plugin: PluginLifecycleProjection, normalized: string) =>
     [
       plugin.name,
@@ -203,8 +210,8 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     if (unreported !== undefined) return unreported;
     if (activeView() !== "available") return `No ${activeView()} plugins yet.`;
     const unreadSources = (props.inventory?.sourceErrorCount ?? 0) + (props.inventory?.sourceConflictCount ?? 0);
-    return unreadSources > 0 ? "Nothing else can be installed from the sources Core could read."
-      : "Everything your sources offer is installed.";
+    return unreadSources > 0 ? "Nothing else can be installed from the local sources Core could read."
+      : "Everything your local sources offer is installed.";
   };
   const [pluginSkills, setPluginSkills] = createSignal<readonly string[] | "unavailable">();
   const contributions = createMemo<PluginContributions | undefined>(() => {
@@ -602,17 +609,15 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           label="Reading Core plugin projections…"
         />
       </Show>
-      <Show
-        when={(props.inventory?.entries.length ?? 0) > 0}
-        fallback={
-          <Show when={!props.loading && props.error === undefined}>
-            <p class="system-empty">No plugin projections are available.</p>
-          </Show>
-        }
-      >
+      <div class="plugin-discovery-bar">
+        <h3>On this device</h3>
+        <Button variant="secondary" type="button" aria-expanded={discoveryOpen()} aria-controls={registryRegionId}
+          onClick={() => setDiscoveryOpen((open) => !open)}>Registry catalog</Button>
+      </div>
+      <Show when={(props.inventory?.entries.length ?? 0) > 0}>
         <div class="plugin-agenda-toolbar" ref={(element) => { toolbarElement = element; }}>
           <SegmentedControl class="br-segmented plugin-filter-group" value={activeView()} orientation="horizontal"
-            aria-label="Plugin catalog" onChange={(value) => {
+            aria-label="Plugins on this device" onChange={(value) => {
               if (value === "all" || value === "installed" || value === "available") selectView(value);
             }}>
             <For each={["all", "installed", "available"] as const}>{(value) =>
@@ -693,7 +698,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu>
-            <UiTooltip label="Installed shows plugins added to Branespace. Available shows plugins you can install from configured sources. Enable and activate a plugin to use it. Plugin changes may require Branespace to reconnect or restart. Follow the instructions shown after each change.">
+            <UiTooltip label="All counts plugins and shared contracts on this device. Available counts local plugins you can install. Browse an enabled registry for its published releases. Enable and activate a plugin to use it. Plugin changes may require Branespace to reconnect or restart. Follow the instructions shown after each change.">
               {(descriptionId) => (
                 <Button variant="quiet"
                   class="br-icon-button plugin-help"
@@ -707,6 +712,20 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             </UiTooltip>
           </div>
         </div>
+      </Show>
+      <div id={registryRegionId} hidden={!discoveryOpen()}>
+        <Show when={discoveryOpen() && props.active !== false}>
+          <Show when={props.registryOperations} keyed fallback={<p>Open the Shell from Branespace Core to browse registries.</p>}>
+            {(operations) => <PluginRegistryDiscovery operations={operations} query={query()}
+              localPlugins={props.error || props.inventory?.lifecycleError ? [] : entries()} onManageRegistries={props.onManageRegistries} />}
+          </Show>
+        </Show>
+      </div>
+      <Show when={(props.inventory?.entries.length ?? 0) > 0} fallback={
+        <Show when={!props.loading && props.error === undefined}>
+          <p class="system-empty">No plugin projections are available.</p>
+        </Show>
+      }>
         <Show when={updateCheckLoading()}>
           <UiLoadingIndicator
             class="plugin-update-check__loading"

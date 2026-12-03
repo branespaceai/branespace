@@ -77,13 +77,13 @@ describe("Plugin update and activation recovery", () => {
     expect(action).not.toHaveBeenCalled();
   });
 
-  test("shows a new registry version with no local source as unavailable for installation", async () => {
+  test("directs the user to the registry catalog to review a published version missing locally", async () => {
     const { host, action } = mount(plugin(), registry("2.0.0"));
     choosePluginOption(host, "Check for updates");
     await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge")?.textContent).toBe("New version"));
     openDetails(host);
     const dialog = document.body.querySelector(".plugin-detail-dialog")!;
-    expect(dialog.textContent).toContain("not available from a configured local source");
+    expect(dialog.textContent).toContain("open Registry catalog in Plugins Manager");
     expect(dialog.textContent).not.toContain("Replace release");
     expect(action).not.toHaveBeenCalled();
   });
