@@ -170,6 +170,22 @@ def release(**values):
     )
 
 
+def resume_task_request(expected_paths, expected_selection, start_task):
+    """Let recovery and continuation inspect or start only the fixture's selected task."""
+
+    def request(paths, operation, selected):
+        if (paths, selected) != (expected_paths, expected_selection):
+            raise AssertionError("Unexpected task selection")
+        if operation == "inspect":
+            return {"registered": True, "enabled": True, "state": 3, "instances": 0}
+        if operation != "start":
+            raise AssertionError(f"Unexpected task operation: {operation}")
+        start_task()
+        return {"registered": True, "enabled": True, "state": 4, "instances": 1}
+
+    return request
+
+
 def _task_diagnostics(home, windows):
     """Keep fixed phase labels for the cold request, without task XML or input."""
     from branespace.app.runtime.desktop.files import json_bytes, write_bytes
