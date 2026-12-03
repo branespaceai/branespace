@@ -203,6 +203,7 @@ class WindowsArtifactProtocolTests(unittest.TestCase):
     def test_local_volume_requires_handle_guid_fixed_drive_ntfs_and_persistent_acls(self):
         api = native.WindowsArtifactApi.__new__(native.WindowsArtifactApi)
         path = r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\fixture"
+        component_limit = 0
 
         def final_path(handle, buffer, capacity, flags):
             data = path.encode("utf-16-le")
@@ -210,13 +211,17 @@ class WindowsArtifactProtocolTests(unittest.TestCase):
             return len(data) // 2
 
         def volume(handle, label, size, serial, maximum, flags, name, capacity):
+            maximum._obj.value = component_limit
             flags._obj.value = 8
             c.memmove(name, "NTFS\x00".encode("utf-16-le"), 10)
             return 1
 
         api._final_path, api._volume = final_path, volume
         api._drive_type = Mock(return_value=3)
-        api.local_volume(1)
+        with self.assertRaises(OSError):
+            api.local_volume(1)
+        component_limit = 255
+        self.assertEqual(api.local_volume(1), component_limit)
         api._drive_type.return_value = 4
         with self.assertRaises(OSError):
             api.local_volume(1)

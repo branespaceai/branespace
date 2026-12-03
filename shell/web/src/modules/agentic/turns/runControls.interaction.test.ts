@@ -97,7 +97,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(goal.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.disabled).toBe(true);
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    await Promise.resolve();
+    await waitFor(() => defaults.refresh.mock.calls.length > 0);
     expect(defaults.refresh).toHaveBeenCalledOnce();
     if (state === "cancel") {
       const cancel = queryButton(host, "Cancel controls check")!;
