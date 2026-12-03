@@ -1,0 +1,18 @@
+{
+  "architecture": "amd64",
+  "core": "f8582a1f09c04dd92934c11dde187de6f188caef",
+  "imageSha256": "7b90593f5532b49b7e3fe3d2743f0d1f0d822e5b07cebcd8e00c0df8069ecab9",
+  "imageUrl": "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img",
+  "key": "https://branespace.ai/downloads/linux/production/application-key.asc",
+  "keyFingerprint": "436605859CA9E92B0D52DB1918099D3764EAA143",
+  "keySha256": "b67ca960e59b0e153da2f168c258e68070bd8d4c41d531a8dd49dafb504ba35b",
+  "package": "0.1.0-3",
+  "packageBytes": 223503800,
+  "packageRepository": "https://branespace.ai/downloads/linux/production/apt/ubuntu/26.04/x86_64",
+  "packageSha256": "e6aeb60e98959f8dcea993357583d99a50c998725e9393b08977e8df892d20cf",
+  "repository": "branespaceai/branespace",
+  "series": "resolute",
+  "suiteSource": "ee17a3b9b79eb558d02da57ba679f56aff4456e0",
+  "ubuntu": "26.04",
+  "wheel": "bcd4d375a2eb971743487607b37b2ba9bce1947e8ec3eaf8781ad182f44d7f0f"
+}

@@ -1,0 +1,32 @@
+name: Measure Desktop Open on the published Ubuntu 26.04 AMD64 package
+on:
+  push:
+    branches: [codex/qa-public-ubuntu26-desktop-r3-20261203]
+permissions: {}
+jobs:
+  observe:
+    if: github.repository == 'branespaceai/branespace' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Fetch this exact public diagnostic anonymously
+        run: |
+          set -euo pipefail
+          umask 077
+          git init -q "$RUNNER_TEMP/public-desktop-source"
+          cd "$RUNNER_TEMP/public-desktop-source"
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch -q --depth=1 https://github.com/branespaceai/branespace.git "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - name: Install public Ubuntu virtualization utilities
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test -c /dev/kvm
+          sudo -n apt-get -qq update
+          sudo -n apt-get -qq -y --no-install-recommends install qemu-system-x86 qemu-utils genisoimage ovmf
+      - name: Measure one ordinary Open and Stop in a disconnected Intel guest
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/public-desktop-source"
+          env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$HOME" LANG=C python3 -I -B qa/host.py
