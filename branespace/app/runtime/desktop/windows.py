@@ -819,8 +819,8 @@ def _application_update_selection(resources: Path, expected_proposal: str | None
         observation.get("status") != "selected"
         or distribution is None
         or distribution.platform != "windows"
-        or distribution.architecture != "x86_64"
-        or distribution.installation_owner not in {"direct", "chocolatey"}
+        or (distribution.architecture, distribution.installation_owner)
+        not in {("x86_64", "direct"), ("x86_64", "chocolatey"), ("arm64", "direct")}
         or observation["configuration_sha256"] != distribution.configuration_sha256
     ):
         raise DesktopServiceError("update_selection_changed")
@@ -836,8 +836,8 @@ def _application_update_selection(resources: Path, expected_proposal: str | None
         suffix = f"chocolatey/branespace.{version}.nupkg"
         maximum = 16 * 1024 * 1024
     expected = (
-        f"/downloads/windows/{distribution.channel}/{candidate['version']}/x86_64/"
-        f"{candidate['revision']}/{suffix}"
+        f"/downloads/windows/{distribution.channel}/{candidate['version']}/"
+        f"{distribution.architecture}/{candidate['revision']}/{suffix}"
     )
     delivery = candidate["delivery"]
     if delivery["path"] != expected or not 0 < delivery["bytes"] <= maximum:
