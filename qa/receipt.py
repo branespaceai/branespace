@@ -30,4 +30,4 @@ if __name__=='__main__':
     path, destination=map(Path,sys.argv[1:]); assert path.stat().st_size<=1000
     row=admit(json.loads(path.read_bytes()))
     with destination.open('w') as stream:
-        stream.write('PUBLIC_QA result '+json.dumps(row,sort_keys=True,separators=(',',':'))+'\n')
+        stream.write('\nPUBLIC_QA result '+json.dumps(row,sort_keys=True,separators=(',',':'))+'\n')

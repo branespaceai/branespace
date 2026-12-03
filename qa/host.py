@@ -54,7 +54,7 @@ def seed(stage, phase):
         'mount -o ro,nosuid,nodev,noexec "$(blkid -L cidata || blkid -L CIDATA)" /mnt/braneq; '
         'systemctl mask --runtime --now serial-getty@hvc0.service >/dev/null 2>&1 || true; '
         f'rc=0; bash /mnt/braneq/guest.sh {phase} >/run/branespace-public-qa.log 2>&1 || rc=$?; '
-        'printf "PUBLIC_QA exit %d\\n" "$rc" >/dev/hvc0; sync; systemctl --no-block poweroff'
+        'printf "\\nPUBLIC_QA exit %d\\n" "$rc" >/dev/hvc0; sync; systemctl --no-block poweroff'
     )
     cloud = {'users': [], 'ssh_pwauth': False, 'disable_root': True, 'ssh_genkeytypes': [],
              'runcmd': [['/bin/bash', '-c', command]]}

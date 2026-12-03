@@ -5,7 +5,7 @@ umask 077
 ulimit -c 0
 phase=$1
 stage=identity
-report() { printf 'PUBLIC_QA %s\n' "$1" > /dev/hvc0; }
+report() { printf '\nPUBLIC_QA %s\n' "$1" > /dev/hvc0; }
 trap 'report "failed $stage $LINENO"' ERR
 source /etc/os-release
 test "$ID/$VERSION_ID" = ubuntu/26.04
@@ -18,13 +18,25 @@ if [[ $phase == provision ]]; then
     apt-get -qq -o DPkg::Lock::Timeout=90 update --error-on=any
     apt-get -qq -o DPkg::Lock::Timeout=90 -y --no-install-recommends install curl ca-certificates gnupg
     install -d -m 0755 /etc/apt/keyrings
+    audit_home=$(mktemp -d /run/public-apt-fingerprint.XXXXXXXX)
+    chmod 0700 "$audit_home"
+    verify_primary() {
+        local input=$1 fingerprint=$2
+        gpg --no-options --homedir "$audit_home" --batch --with-colons --import-options show-only --dry-run --import "$input" >"$audit_home/keys"
+        awk -F: -v expected="$fingerprint" '
+          $1 == "pub" { primary++; reading = 1; next }
+          $1 == "sub" { reading = 0; next }
+          $1 == "fpr" && reading && !first { first = $10 }
+          END { if (primary != 1 || first != expected) exit 1 }
+        ' "$audit_home/keys"
+    }
     key=/etc/apt/keyrings/branespace-baseline.asc
     curl --disable -fsSL --proto '=https' --proto-redir '=https' --max-time 35 https://branespace.ai/downloads/linux/production/application-key.asc -o "$key"
     printf '%s  %s\n' b67ca960e59b0e153da2f168c258e68070bd8d4c41d531a8dd49dafb504ba35b "$key" | sha256sum --strict -c -
-    [[ $(gpg --no-options --batch --with-colons --show-keys "$key" | awk -F: '$1=="fpr"{print $10;exit}') == 436605859CA9E92B0D52DB1918099D3764EAA143 ]]
+    verify_primary "$key" 436605859CA9E92B0D52DB1918099D3764EAA143
     moz=/etc/apt/keyrings/mozilla-baseline.asc
     curl --disable -fsSL --proto '=https' --proto-redir '=https' --max-time 35 https://packages.mozilla.org/apt/repo-signing-key.gpg -o "$moz"
-    [[ $(gpg --no-options --batch --with-colons --show-keys "$moz" | awk -F: '$1=="fpr"{print $10;exit}') == 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3 ]]
+    verify_primary "$moz" 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
     chmod 0644 "$key" "$moz"
     printf '%s\n' 'deb [arch=amd64 signed-by=/etc/apt/keyrings/branespace-baseline.asc] https://branespace.ai/downloads/linux/production/apt/ubuntu/26.04/x86_64 production main' > /etc/apt/sources.list.d/branespace-baseline.list
     printf '%s\n' 'deb [arch=amd64 signed-by=/etc/apt/keyrings/mozilla-baseline.asc] https://packages.mozilla.org/apt mozilla main' > /etc/apt/sources.list.d/mozilla-baseline.list
@@ -46,8 +58,13 @@ if [[ $phase == provision ]]; then
     test -x /usr/bin/firefox
     [[ -z $(dpkg --audit) ]]
     printf '%s  %s\n' bcd4d375a2eb971743487607b37b2ba9bce1947e8ec3eaf8781ad182f44d7f0f /opt/branespace/release/core.whl | sha256sum --strict -c -
+    test -x /usr/bin/branespace && test -x /opt/branespace/runtime/bin/python3.14
     test ! -e /home/braneqa
     useradd --uid 17701 --create-home --user-group --shell /bin/bash braneqa
+    binary_version=$(setpriv --reuid=braneqa --regid=braneqa --clear-groups env -i HOME=/home/braneqa PATH=/usr/bin:/bin LANG=C /usr/bin/firefox --version)
+    [[ "$binary_version" =~ ^Mozilla[[:space:]]Firefox[[:space:]][0-9]+([.][0-9]+){1,3}(esr)?$ ]]
+    printf '%s\n' "$binary_version" >/var/lib/branespace-public-firefox-version
+    setpriv --reuid=braneqa --regid=braneqa --clear-groups env -i HOME=/home/braneqa PATH=/usr/bin:/bin LANG=C /usr/bin/branespace shell desktop --help >/dev/null
     touch /var/lib/branespace-public-package-verified
     chmod 0600 /var/lib/branespace-public-package-verified
     report package-verified
