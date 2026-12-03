@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 from pathlib import Path
 import struct
 import subprocess
@@ -57,6 +58,8 @@ def windows_arch():
         "reportedProcess": proc.value,
         "exe": machine,
         "abi": sysconfig.get_platform(),
+        "platformSystem": platform.system(),
+        "platformMachine": platform.machine(),
         "bits": 8 * struct.calcsize("P"),
         "version": list(sys.version_info[:3]),
         "osBuild": w.build,

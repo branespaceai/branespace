@@ -21,7 +21,7 @@ jobs:
           $selected = @{
             'qa/windows-arm/control/original.py' = 'b970dc7e2db4e8aa4b69c1a9672f77084d8c0bdb3ea002fa80f91980fe790a24'
             'qa/windows-arm/control/probe-inputs.json' = '99c47823f251cc8097ae10d2d039e3bed59990968299c4d2a153c5820adfecfc'
-            'qa/windows-arm/control/probe.py' = '4e1690e3d97664ff8d33c1c1d50efdf13dad7749d4438ddd229acc1ff70b3f76'
+            'qa/windows-arm/control/probe.py' = 'ec983ff52b14dd647fb15d88ae9e34ad99833c511b939f6059ea41ee13691a91'
             'qa/windows-arm/control/test_probe.py' = '3a706b4c642803e215a87feae736fd478415debb1cae67c17d573d1f02b99a56'
             'qa/windows-arm/crypto/build.ps1' = '2501873573395c034dfb2395aa2299705761b83800cbc8644199a1d804a3f72f'
             'qa/windows-arm/crypto/build.py' = '80f0b0ef3da5cfb57fcf40de8b91a49442dec62db022a5aad44475760c964755'
