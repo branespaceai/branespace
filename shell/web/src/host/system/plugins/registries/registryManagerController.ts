@@ -56,6 +56,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   const [catalogLoading, setCatalogLoading] = createSignal(false);
   const [catalogError, setCatalogError] = createSignal<string>();
   const [query, setQuery] = createSignal("");
+  const [catalogQuery, setCatalogQuery] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [loadingSources, setLoadingSources] = createSignal(false);
   const [checking, setChecking] = createSignal(false);
@@ -457,24 +458,25 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     }
   }
 
-  async function browseSource(source: PluginRegistrySource) {
+  async function browseSource(source: PluginRegistrySource, page = 1, search = query().trim()) {
     const operations = props.operations;
     if (operations === undefined || busy()) return;
     catalogController?.abort();
     const request = new AbortController();
     catalogController = request;
     setCatalogLoading(true);
-    setCatalog(undefined);
+    if (search !== catalogQuery() || catalog()?.sourceId !== source.sourceId) setCatalog(undefined);
+    setCatalogQuery(search);
     setCatalogError(undefined);
     try {
-      const page = await operations.listPluginRegistryCatalog({
+      const result = await operations.listPluginRegistryCatalog({
         sourceId: source.sourceId,
-        page: 1,
+        page,
         pageSize: 24,
-        query: query(),
+        query: search,
         signal: request.signal,
       });
-      if (!request.signal.aborted && catalogController === request) setCatalog(page);
+      if (!request.signal.aborted && catalogController === request) setCatalog(result);
     } catch (caught) {
       if (!request.signal.aborted && catalogController === request) setCatalogError(registryMessage(caught));
     } finally {
@@ -512,9 +514,9 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     setPackageRoot(undefined);
   }
 
-  function openCatalog(source: PluginRegistrySource): void {
+  function openCatalog(source: PluginRegistrySource, initialQuery = ""): void {
     setPackageRoot(undefined);
-    setQuery("");
+    setQuery(initialQuery);
     setCatalog(undefined);
     openDialog("catalog", source);
     void browseSource(source);
@@ -613,6 +615,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     catalogLoading,
     catalogError,
     query,
+    catalogQuery,
     setQuery,
     busy,
     loadingSources,

@@ -71,9 +71,20 @@ export function RegistryPriorityField(props: {
 }
 
 export function RegistryCatalogDialog(props: { manager: RegistryManagerController }) {
-  const { dialogKind, dialogSource, closeDialog, catalog, catalogLoading, catalogError, query, setQuery, browseSource } = props.manager;
+  const { dialogKind, dialogSource, closeDialog, catalog, catalogLoading, catalogError, catalogQuery, query, setQuery, browseSource } = props.manager;
   const [selectedPlugin, setSelectedPlugin] = createSignal<PluginCatalogDetail>();
-  createEffect(() => { if (dialogKind() !== "catalog") setSelectedPlugin(undefined); });
+  const canSearch = () => !props.manager.busy() && (!catalogLoading() || query().trim() !== catalogQuery());
+
+  function changePage(page: number) {
+    const source = dialogSource();
+    if (source && !catalogLoading()) void browseSource(source, page, catalogQuery());
+  }
+
+  createEffect(() => {
+    const detail = selectedPlugin();
+    if (detail && (dialogKind() !== "catalog" || detail.source.sourceId !== dialogSource()?.sourceId
+      || !catalog()?.items.includes(detail.item))) setSelectedPlugin(undefined);
+  });
   return (
     <Show when={dialogKind() === "catalog" && dialogSource()}>
       {(source) => (
@@ -97,16 +108,18 @@ export function RegistryCatalogDialog(props: { manager: RegistryManagerControlle
                 onClick={() => void props.manager.trustPackageRoot(source())}>Trust this signing root</Button>
             </section>}</Show>
           </Show>
-          <form class="registry-catalog-search" onSubmit={(event) => { event.preventDefault(); if (!catalogLoading()) void browseSource(source()); }}>
+          <form class="registry-catalog-search" onSubmit={(event) => { event.preventDefault(); if (canSearch()) void browseSource(source()); }}>
             <label>
               <span>Search catalog</span>
               <input class="br-input" value={query()} onInput={(event) => setQuery(event.currentTarget.value)} />
             </label>
-            <Button variant="secondary" class="system-action" type="submit" disabled={catalogLoading()}>Search</Button>
+            <Button variant="secondary" class="system-action" type="submit" disabled={!canSearch()}>Search</Button>
           </form>
           <Show when={catalogError()}>
             {(text) => <UiAlert severity="error" title="Catalog could not be loaded" role="alert">
-              <p>{text()}</p><p>Check that the registry is running, then use Search to retry. You can close this window and continue setup.</p>
+              <p>{text()}</p><p>{catalog()
+                ? "Check that the registry is running, then try the page again."
+                : "Check that the registry is running, then use Search to retry. You can close this window and continue setup."}</p>
             </UiAlert>}
           </Show>
           <Show when={catalogLoading()}>
@@ -118,12 +131,24 @@ export function RegistryCatalogDialog(props: { manager: RegistryManagerControlle
           </Show>
           <Show when={catalog()}>
             {(page) => (
-              <section class="registry-catalog" aria-label="Registry catalog results">
+              <section class="registry-catalog" aria-label="Registry catalog results" aria-busy={catalogLoading()}>
                 <div class="registry-catalog__summary">
                   <strong>{page().total} {page().total === 1 ? "plugin" : "plugins"}</strong>
-                  <span>Page {page().page} of {page().totalPages}</span>
+                  <nav class="registry-manager__actions" aria-label="Catalog pages">
+                    <span role="status">{page().page > page().totalPages
+                      ? `Page ${page().page} is no longer available`
+                      : `Page ${page().page} of ${page().totalPages}`}</span>
+                    <Show when={page().totalPages > 1 || page().page > 1}>
+                      <Button variant="secondary" size="small" type="button" aria-label="Previous page"
+                        disabled={props.manager.busy() || page().page <= 1} aria-disabled={catalogLoading() || undefined}
+                        onClick={() => changePage(Math.min(page().page - 1, page().totalPages))}>Previous</Button>
+                      <Button variant="secondary" size="small" type="button" aria-label="Next page"
+                        disabled={props.manager.busy() || page().page >= page().totalPages} aria-disabled={catalogLoading() || undefined}
+                        onClick={() => changePage(page().page + 1)}>Next</Button>
+                    </Show>
+                  </nav>
                 </div>
-                <Show when={page().items.length === 0}><p>No plugins match this search.</p></Show>
+                <Show when={page().total === 0}><p>No plugins match this search.</p></Show>
                 <div class="plugin-grid">
                   <For each={page().items}>
                     {(plugin) => (
