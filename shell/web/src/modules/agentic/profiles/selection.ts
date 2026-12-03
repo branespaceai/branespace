@@ -218,9 +218,21 @@ export class ProfileSelectionController {
         ? listSequential({ signal: request.signal })
         : Promise.reject(new TypeError("Autonomous run profiles are unavailable."));
       const chatOnlyRequest = appOpen ? Promise.resolve(null) : operations.readChatOnlyPresetId?.({ signal: request.signal }) ?? Promise.resolve(null);
-      const modelRequest = Promise.all([sequentialRequest.catch(() => null), chatOnlyRequest.catch(() => null)])
-        .then(([catalog, chatOnlyId]) => catalog?.presets.length || chatOnlyId
-          ? operations.listModelOnlyCompositionPresets({ signal: request.signal }) : null);
+      let companions: ReturnType<ProfileOperations["listModelOnlyCompositionPresets"]> | undefined;
+      const readCompanions = () => {
+        if (request.signal.aborted || this.#disposed || sequence !== this.#presetSequence) return null;
+        if (!companions) {
+          // Start the companion's deadline when the first profile source actually needs it.
+          const companionRequest = this.options.request(PROFILE_CATALOG_DEADLINE_MS);
+          companions = operations.listModelOnlyCompositionPresets({ signal: companionRequest.signal })
+            .finally(() => companionRequest.finish());
+        }
+        return companions;
+      };
+      const modelRequest = Promise.all([
+        sequentialRequest.then(catalog => catalog?.presets.length ? readCompanions() : null, () => null),
+        chatOnlyRequest.then(id => id ? readCompanions() : null, () => null),
+      ]).then(([sequential, chatOnly]) => sequential ?? chatOnly);
       const [modelRead, sequentialRead, toolRead, routingRead, chatOnlyRead] = await Promise.allSettled([
         modelRequest,
         sequentialRequest,
