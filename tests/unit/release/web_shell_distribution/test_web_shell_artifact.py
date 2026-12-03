@@ -515,37 +515,43 @@ class WebShellArtifactTests(unittest.TestCase):
             web_shell_artifact.validate_manifest_bytes(canonical_json_bytes(missing))
 
     def test_edge_artifact_binds_windows_observations_and_requires_v2(self):
-        browser = edge_identity()
-        spec = copy.replace(
-            self.fixture.spec("edge.tar.gz"),
-            support_profile=windows_edge_profile(),
-            browsers=(browser,),
-            server_runtime={
-                "implementation": "cpython",
-                "version": "3.14.8",
-                "platform": "win32",
-                "architecture": "x86_64",
-            },
-            operating_systems=(
-                {"name": "windows", "version": "10.0.26100", "architecture": "x86_64"},
-            ),
-        )
-        artifact = web_shell_artifact.build_artifact(spec)
-        observed = web_shell_artifact.validate_artifact_bytes(artifact.path.read_bytes())
-        manifest = json.loads(observed.manifest_bytes)
-        self.assertEqual(manifest["support"]["browsers"], [browser])
-        self.assertEqual(compatibility._stable_browser_identity({"identity": browser}), browser)
-        schema = json.loads(
-            web_shell_artifact.SCHEMA_PATH.with_name(
-                "web-shell-artifact-manifest-v2.schema.json"
-            ).read_bytes()
-        )
-        _assert_schema_value(manifest, schema, schema)
-        legacy = copy.deepcopy(manifest)
-        legacy.update(schema_id="branespace.web_shell_artifact_manifest.v1", schema_version=1)
-        del legacy["support"]["profile_sha256"]
-        with self.assertRaises(web_shell_artifact.WebShellArtifactError):
-            web_shell_artifact.validate_manifest_bytes(canonical_json_bytes(legacy))
+        for architecture in ("x86_64", "arm64"):
+            with self.subTest(architecture=architecture):
+                browser = {**edge_identity(), "architecture": architecture}
+                spec = copy.replace(
+                    self.fixture.spec(f"edge-{architecture}.tar.gz"),
+                    support_profile={**windows_edge_profile(), "architecture": architecture},
+                    browsers=(browser,),
+                    server_runtime={
+                        "implementation": "cpython",
+                        "version": "3.14.8",
+                        "platform": "win32",
+                        "architecture": architecture,
+                    },
+                    operating_systems=(
+                        {"name": "windows", "version": "10.0.26100", "architecture": architecture},
+                    ),
+                )
+                artifact = web_shell_artifact.build_artifact(spec)
+                observed = web_shell_artifact.validate_artifact_bytes(artifact.path.read_bytes())
+                manifest = json.loads(observed.manifest_bytes)
+                self.assertEqual(manifest["support"]["browsers"], [browser])
+                self.assertEqual(
+                    compatibility._stable_browser_identity({"identity": browser}), browser
+                )
+                schema = json.loads(
+                    web_shell_artifact.SCHEMA_PATH.with_name(
+                        "web-shell-artifact-manifest-v2.schema.json"
+                    ).read_bytes()
+                )
+                _assert_schema_value(manifest, schema, schema)
+                legacy = copy.deepcopy(manifest)
+                legacy.update(
+                    schema_id="branespace.web_shell_artifact_manifest.v1", schema_version=1
+                )
+                del legacy["support"]["profile_sha256"]
+                with self.assertRaises(web_shell_artifact.WebShellArtifactError):
+                    web_shell_artifact.validate_manifest_bytes(canonical_json_bytes(legacy))
 
     def test_edge_metadata_refuses_missing_fields_platform_and_driver_substitution(self):
         valid = edge_identity()
@@ -557,7 +563,7 @@ class WebShellArtifactTests(unittest.TestCase):
             for change in (
                 {"unknown": "value"},
                 {"platform": "linux"},
-                {"architecture": "arm64"},
+                {"architecture": "arm64ec"},
                 {"edge_binary_sha256": "missing"},
                 {"msedgedriver_binary_sha256": "missing"},
                 {"msedgedriver_version_output_sha256": "missing"},

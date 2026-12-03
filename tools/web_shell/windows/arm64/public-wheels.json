@@ -1,0 +1,50 @@
+{
+  "cffi": {
+    "filename": "cffi-2.1.1-cp314-cp314-win_arm64.whl",
+    "sha256": "ab36d55f9ed2d067327667c2fea18dda018eb628dd6347aa01dda6cf1f5d3836",
+    "url": "https://files.pythonhosted.org/packages/87/5b/da4e39efe18eeb89cf580ea9cfc66b6a7c3eadb808fc0cc1d3a295cb5a5d/cffi-2.1.1-cp314-cp314-win_arm64.whl",
+    "version": "2.1.1"
+  },
+  "numpy": {
+    "filename": "numpy-2.5.2-cp314-cp314-win_arm64.whl",
+    "sha256": "3e4c367352d3747784248a227fbec218e193b56f7e6692e3b64fc805478ecfdf",
+    "url": "https://files.pythonhosted.org/packages/87/bc/4d0b06fba0da90ccc75af62823cb9dcedb6c9ea0cffa058cb2c9ee773a77/numpy-2.5.2-cp314-cp314-win_arm64.whl",
+    "version": "2.5.2"
+  },
+  "oracledb": {
+    "filename": "oracledb-26.0.1-cp314-cp314-win_arm64.whl",
+    "sha256": "13b0dfbbc503c6107d6c08b1658df260c2c077bc5574d9545159df0a0301fe7d",
+    "url": "https://files.pythonhosted.org/packages/d6/4e/9febea61cbf476c2ae5d290fb3f823f1e46668e3ac15b8af5307531e33ad/oracledb-26.0.1-cp314-cp314-win_arm64.whl",
+    "version": "26.0.1"
+  },
+  "pillow": {
+    "filename": "pillow-12.3.0-cp314-cp314-win_arm64.whl",
+    "sha256": "e91206ee562682b51b98ef4b26a6ef48fd84e15fd4c4bc5ec768eb641d206838",
+    "url": "https://files.pythonhosted.org/packages/c9/ac/6b11f2875f1c2ac040d84e1bbf9cf22a88038f901ca1037898b280b38365/pillow-12.3.0-cp314-cp314-win_arm64.whl",
+    "version": "12.3.0"
+  },
+  "pydantic-core": {
+    "filename": "pydantic_core-2.46.4-cp314-cp314-win_arm64.whl",
+    "sha256": "bfec22eab3c8cc2ceec0248aec886624116dc079afa027ecc8ad4a7e62010f8a",
+    "url": "https://files.pythonhosted.org/packages/32/36/51eb763beec1f4cf59b1db243a7dcc39cbb41230f050a09b9d69faaf0a48/pydantic_core-2.46.4-cp314-cp314-win_arm64.whl",
+    "version": "2.46.4"
+  },
+  "pyodbc": {
+    "filename": "pyodbc-5.3.0-cp314-cp314-win_arm64.whl",
+    "sha256": "754d052030d00c3ac38da09ceb9f3e240e8dd1c11da8906f482d5419c65b9ef5",
+    "url": "https://files.pythonhosted.org/packages/fc/79/e304574446b2263f428ce14df590ba52c2e0e0205e8d34b235b582b7d57e/pyodbc-5.3.0-cp314-cp314-win_arm64.whl",
+    "version": "5.3.0"
+  },
+  "pyyaml": {
+    "filename": "pyyaml-6.0.3-cp314-cp314-win_arm64.whl",
+    "sha256": "93dda82c9c22deb0a405ea4dc5f2d0cda384168e466364dec6255b293923b2f3",
+    "url": "https://files.pythonhosted.org/packages/f4/f4/a4541072bb9422c8a883ab55255f918fa378ecf083f5b85e87fc2b4eda1b/pyyaml-6.0.3-cp314-cp314-win_arm64.whl",
+    "version": "6.0.3"
+  },
+  "usearch": {
+    "filename": "usearch-2.26.2-cp314-cp314-win_arm64.whl",
+    "sha256": "907656379f6780c500ccc96414e175a1b7601bda5447588c2b4f65eb0ea8836b",
+    "url": "https://files.pythonhosted.org/packages/81/a8/c8c1236951dd836123c0f8df7fde8a2d0e8f0f4562c437c241ec1501be0b/usearch-2.26.2-cp314-cp314-win_arm64.whl",
+    "version": "2.26.2"
+  }
+}

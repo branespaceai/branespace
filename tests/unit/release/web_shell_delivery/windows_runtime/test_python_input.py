@@ -21,13 +21,15 @@ def image(machine=0x8664, magic=0x20B):
     raw[:2], raw[128:132] = b"MZ", b"PE\0\0"
     struct.pack_into("<I", raw, 60, 128)
     struct.pack_into("<H", raw, 132, machine)
+    struct.pack_into("<H", raw, 150, 0x0002)
     struct.pack_into("<H", raw, 152, magic)
     return bytes(raw)
 
 
-def archive_bytes(*, extra=(), replace=None):
+def archive_bytes(*, extra=(), replace=None, architecture="x86_64"):
+    target = source.python_target(architecture)
     files = {
-        name: image()
+        name: image(target.machine)
         for name in (
             "python.exe",
             "pythonw.exe",
@@ -52,11 +54,11 @@ def archive_bytes(*, extra=(), replace=None):
             "__install__.json": json.dumps(
                 {
                     "schema": 1,
-                    "id": "pythoncore-3.14-64",
+                    "id": f"pythoncore-{target.tag}",
                     "company": "PythonCore",
                     "sort-version": "3.14.8",
-                    "tag": "3.14-64",
-                    "url": source.SOURCE_URL,
+                    "tag": target.tag,
+                    "url": target.url,
                     "executable": ".\\python.exe",
                 }
             ).encode(),
@@ -76,10 +78,11 @@ class PythonInputTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.path = self.root / "python.zip"
 
-    def inspect(self, raw):
+    def inspect(self, raw, *, architecture="x86_64"):
         self.path.write_bytes(raw)
-        with patch.object(source, "SOURCE_SHA256", hashlib.sha256(raw).hexdigest()):
-            return source.inspect_python_input(self.path)
+        name = "ARM64_SOURCE_SHA256" if architecture == "arm64" else "SOURCE_SHA256"
+        with patch.object(source, name, hashlib.sha256(raw).hexdigest()):
+            return source.inspect_python_input(self.path, architecture=architecture)
 
     def test_complete_capture_keeps_empty_modules_licenses_and_directories(self):
         raw = archive_bytes(extra=(("empty/", b""),))
@@ -158,8 +161,34 @@ class PythonInputTests(unittest.TestCase):
         ):
             with self.subTest(name=name), self.assertRaises(ReleaseValidationError):
                 self.inspect(archive_bytes(extra=((name, b"unexpected"),)))
-        with self.assertRaisesRegex(ReleaseValidationError, "x64 PE32"):
+        with self.assertRaisesRegex(ReleaseValidationError, "selected PE machine"):
             self.inspect(archive_bytes(replace={"python.exe": image(0x14C)}))
+
+    def test_arm64_python_requires_its_own_images_source_and_crt(self):
+        arch = "arm64"
+        crt = image(0x8664)
+        expected = {"vcruntime140_1.dll": crt}
+        with patch.object(source, "_ARM64_CRT_SHA256", hashlib.sha256(crt).hexdigest()):
+            captured = self.inspect(
+                archive_bytes(architecture=arch, replace=expected), architecture=arch
+            )
+            self.assertIn("python.exe", captured.native_images)
+            for name in ("python.exe", "python314.dll", "DLLs/_sqlite3.pyd", "DLLs/helper.dll"):
+                with (
+                    self.subTest(name=name),
+                    self.assertRaisesRegex(ReleaseValidationError, "selected PE machine"),
+                ):
+                    self.inspect(
+                        archive_bytes(architecture=arch, replace=expected | {name: image(0x8664)}),
+                        architecture=arch,
+                    )
+            with self.assertRaisesRegex(ReleaseValidationError, "CRT differs"):
+                self.inspect(archive_bytes(architecture=arch), architecture=arch)
+        self.path.write_bytes(archive_bytes())
+        with self.assertRaisesRegex(ReleaseValidationError, "digest differs"):
+            source.inspect_python_input(self.path, architecture=arch)
+        with self.assertRaisesRegex(ReleaseValidationError, "exact native"):
+            source.inspect_python_input(self.path, architecture="arm64ec")
 
     def test_identity_license_crc_and_bounded_expansion_are_required(self):
         for replacements in (

@@ -23,8 +23,8 @@ def render_installer(
     signer_sha256: list[str],
 ) -> str:
     """Owner-supplied coordinates and pins are inputs, never discovered from a feed."""
-    if channel not in {"staging", "production"} or architecture != "x86_64":
-        raise ValueError("Select an explicit Windows x64 distribution channel.")
+    if channel not in {"staging", "production"} or architecture not in {"x86_64", "arm64"}:
+        raise ValueError("Select a native Windows architecture and distribution channel.")
     if not re.fullmatch(_VERSION, version):
         raise ValueError("Select an exact supported release version.")
     parts = urlsplit(base_url)
@@ -48,6 +48,10 @@ def render_installer(
         raise ValueError(
             "Select a canonical HTTPS release directory without credentials or traversal."
         )
+    if architecture == "arm64" and not re.fullmatch(
+        rf"/downloads/windows/{channel}/{re.escape(version)}/arm64/[1-9][0-9]{{0,3}}", parts.path
+    ):
+        raise ValueError("Select the immutable direct Windows ARM64 release directory.")
     if (
         not re.fullmatch(_HEX, compatibility_sha256)
         or not re.fullmatch(_HEX, archive_sha256)
@@ -127,7 +131,8 @@ def render_updater(application: Path) -> str:
     if (
         distribution is None
         or distribution.platform != "windows"
-        or distribution.architecture != "x86_64"
+        or distribution.architecture not in {"x86_64", "arm64"}
+        or (distribution.architecture == "arm64" and distribution.installation_owner != "direct")
     ):
         raise ValueError("The updater requires a prepared Windows distribution")
     current = inputs.read_json(application / "distribution.json")
@@ -144,6 +149,7 @@ def render_updater(application: Path) -> str:
         "Channel": distribution.channel,
         "InstalledVersion": distribution.version,
         "InstalledOwner": distribution.installation_owner,
+        "ExpectedArchitecture": distribution.architecture,
         "DistributionTemplate": encoded,
     }
     constants = "\n".join(f"${name}='{value}'" for name, value in values.items())

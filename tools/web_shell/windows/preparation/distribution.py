@@ -28,19 +28,24 @@ def write_distribution(application: Path, configuration: dict) -> None:
     lock = inputs.read_json(application / "release/compatibility-lock.json")
     try:
         operating_system = record["envelope"]["operating_system"]
-        if operating_system["name"] != "windows" or operating_system["architecture"] != "x86_64":
+        architecture = operating_system["architecture"]
+        if (
+            operating_system["name"] != "windows"
+            or architecture not in {"x86_64", "arm64"}
+            or (architecture == "arm64" and configuration["installation_owner"] != "direct")
+        ):
             raise ValueError
         value = {
             "schema": "branespace.application_distribution.v1",
             **configuration,
             "platform": "windows",
-            "architecture": "x86_64",
+            "architecture": architecture,
             "version": lock["release"]["version"],
             "compatibility_sha256": "sha256:" + hashlib.sha256(record_raw).hexdigest(),
         }
     except KeyError, TypeError, ValueError:
         raise ReleaseValidationError(
-            "The prepared application is not an exact Windows x64 release"
+            "The prepared application has no supported native Windows distribution"
         ) from None
     # Like other preparation outputs, an invalid or partial result is retained
     # for inspection. Never overwrite it or let it qualify as a complete app.

@@ -63,6 +63,47 @@ class ProductionTargetTests(unittest.TestCase):
             path, digest if digest is not None else inputs.digest(path), self.core, 1
         )
 
+    def test_native_arm_profile_requires_independently_matching_edge_architecture(self):
+        arm = copy.deepcopy(self.target)
+        arm["profile"]["architecture"] = "arm64"
+        with self.assertRaises(ReleaseValidationError):
+            self.load(arm)
+        arm["browser_observation"]["identity"]["architecture"] = "arm64"
+        self.assertEqual(self.load(arm), arm)
+        arm["browser_observation"]["identity"]["msedgedriver_version"] = "155.0.2.9"
+        with self.assertRaises(ReleaseValidationError):
+            self.load(arm)
+
+    def test_staging_target_preserves_its_channel_and_checks_the_same_browser_observations(self):
+        doc = copy.deepcopy(self.target)
+        doc["profile"]["architecture"] = doc["browser_observation"]["identity"]["architecture"] = (
+            "arm64"
+        )
+        doc["distribution"] = json.loads((inputs.HERE / "rnd-target.json").read_bytes())[
+            "distribution"
+        ]
+        path = self.root / "stage.json"
+        path.write_text(json.dumps(doc))
+        digest = inputs.digest(path)
+        self.assertEqual(
+            production_target.select(
+                None, None, self.core, 1, staging_path=path, staging_sha=digest
+            ),
+            doc,
+        )
+        with self.assertRaises(ReleaseValidationError):
+            production_target.load(path, digest, self.core, 1)
+        with self.assertRaises(ReleaseValidationError):
+            production_target.select(
+                path, digest, self.core, 1, staging_path=path, staging_sha=digest
+            )
+        doc["browser_observation"]["session_closed"] = False
+        path.write_text(json.dumps(doc))
+        with self.assertRaises(ReleaseValidationError):
+            production_target.select(
+                None, None, self.core, 1, staging_path=path, staging_sha=inputs.digest(path)
+            )
+
     def test_requires_all_independent_target_bytes_and_exact_browser_evidence(self):
         self.assertEqual(self.load(self.target), self.target)
         self.assertIsNone(production_target.load(None, None, self.core, 1))

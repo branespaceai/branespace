@@ -22,10 +22,30 @@ class HostRefusalTests(unittest.TestCase):
     def test_host_refusal_precedes_read_or_output_creation(self):
         with (
             patch.object(python_input, "inspect_python_input") as capture,
-            self.assertRaisesRegex(ReleaseValidationError, "native x64 Windows"),
+            self.assertRaisesRegex(ReleaseValidationError, "native Windows x86_64"),
         ):
             python_runtime.prepare_runtime(archive=Path("missing.zip"), output=Path("unused"))
         capture.assert_not_called()
+
+    def test_native_host_and_interpreter_abi_must_both_match_before_capture(self):
+        for selected, machine, abi in (
+            ("arm64", "ARM64", "win-amd64"),
+            ("arm64", "AMD64", "win-arm64"),
+            ("x86_64", "ARM64", "win-amd64"),
+            ("x86_64", "", "win-amd64"),
+        ):
+            with (
+                self.subTest(selected=selected, machine=machine, abi=abi),
+                patch.object(python_runtime.sys, "platform", "win32"),
+                patch.object(python_runtime.sysconfig, "get_platform", return_value=abi),
+                patch.object(python_runtime, "host_architecture", return_value=machine),
+                patch.object(python_input, "inspect_python_input") as capture,
+                self.assertRaisesRegex(ReleaseValidationError, "native Windows"),
+            ):
+                python_runtime.prepare_runtime(
+                    archive=Path("missing.zip"), output=Path("unused"), architecture=selected
+                )
+            capture.assert_not_called()
 
 
 @unittest.skipUnless(sys.platform == "win32", "Native Windows file custody")

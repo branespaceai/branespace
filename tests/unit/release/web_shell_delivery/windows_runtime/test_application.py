@@ -9,6 +9,8 @@ from pathlib import Path
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.preparation.application_runtime import _fresh_paths, capture_launchers
 
+from .test_python_input import image
+
 
 class ApplicationInputTests(unittest.TestCase):
     def setUp(self):
@@ -16,7 +18,7 @@ class ApplicationInputTests(unittest.TestCase):
         self.images = {}
         for name in ("Branespace.exe", "BranespaceService.exe"):
             path = self.root / name
-            path.write_bytes(b"MZ" + name.encode())
+            path.write_bytes(image() + name.encode())
             self.images[name] = (path, hashlib.sha256(path.read_bytes()).hexdigest())
 
     def test_changed_launcher_is_refused_without_changing_either_input(self):
@@ -43,6 +45,19 @@ class ApplicationInputTests(unittest.TestCase):
         self.images["Branespace.exe"] = (alias, self.images["Branespace.exe"][1])
         with self.assertRaises((ReleaseValidationError, OSError)):
             capture_launchers(self.images)
+
+    def test_digest_alone_cannot_relabel_launchers_for_another_architecture(self):
+        with self.assertRaisesRegex(ReleaseValidationError, "selected PE machine"):
+            capture_launchers(self.images, architecture="arm64")
+        for name, (path, _) in list(self.images.items()):
+            raw = image(0xAA64) + name.encode()
+            path.write_bytes(raw)
+            self.images[name] = (path, hashlib.sha256(raw).hexdigest())
+        self.assertEqual(
+            set(capture_launchers(self.images, architecture="arm64")), set(self.images)
+        )
+        with self.assertRaisesRegex(ReleaseValidationError, "selected PE machine"):
+            capture_launchers(self.images, architecture="x86_64")
 
     def test_existing_output_and_source_overlap_are_rejected_without_mutation(self):
         workspace, output, source = (self.root / name for name in ("work", "output", "source"))

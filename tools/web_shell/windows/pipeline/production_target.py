@@ -35,7 +35,9 @@ def _refuse() -> None:
     )
 
 
-def load(path: Path | None, sha256: str | None, core_commit: str, revision: int) -> dict | None:
+def load(
+    path: Path | None, sha256: str | None, core_commit: str, revision: int, *, staging: bool = False
+) -> dict | None:
     """The optional production input has its own origin, signer policy and independent digest."""
     if path is None and sha256 is None:
         return None
@@ -46,6 +48,11 @@ def load(path: Path | None, sha256: str | None, core_commit: str, revision: int)
     raw = read_regular_input(path, label="selected production Windows client target")
     if len(raw) > 16384 or hashlib.sha256(raw).hexdigest() != sha256:
         _refuse()
+    distribution = {"origin": ORIGIN, "channel": "production", "track": "stable"}
+    if staging:
+        distribution = json.loads(Path(__file__).with_name("rnd-target.json").read_bytes())[
+            "distribution"
+        ]
     try:
         target = json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
         if (
@@ -64,8 +71,7 @@ def load(path: Path | None, sha256: str | None, core_commit: str, revision: int)
             }
             or target["schema"] != "branespace.windows_client_release_target.v1"
             or target["qualified"] is not False
-            or target["distribution"]
-            != {"origin": ORIGIN, "channel": "production", "track": "stable"}
+            or target["distribution"] != distribution
             or not re.fullmatch("[0-9a-f]{40}", core_commit)
             or target["core_commit"] != core_commit
             or not re.fullmatch("[0-9a-f]{40}", target["plugins_commit"])
@@ -96,7 +102,8 @@ def load(path: Path | None, sha256: str | None, core_commit: str, revision: int)
         observation = target["browser_observation"]
         identity = validate_browser_coordinate(observation["identity"], manifest_version=2)
         if (
-            profile["architecture"] != "x86_64"
+            profile["architecture"] not in {"x86_64", "arm64"}
+            or identity["architecture"] != profile["architecture"]
             or profile["operating_system"].get("kind") != "client"
             or profile["browser"]["name"] != "edge"
             or identity["name"] != "edge"
@@ -113,6 +120,22 @@ def load(path: Path | None, sha256: str | None, core_commit: str, revision: int)
     except (ArtifactError, KeyError, TypeError, ValueError, AttributeError) as error:
         raise ReleaseValidationError("Invalid native Windows client target") from error
     return target
+
+
+def select(
+    production_path: Path | None,
+    production_sha: str | None,
+    core_commit: str,
+    revision: int,
+    *,
+    staging_path: Path | None = None,
+    staging_sha: str | None = None,
+) -> dict | None:
+    if staging_path is not None or staging_sha is not None:
+        if production_path is not None or production_sha is not None:
+            _refuse()
+        return load(staging_path, staging_sha, core_commit, revision, staging=True)
+    return load(production_path, production_sha, core_commit, revision)
 
 
 def verify_binding(target: dict, source: dict, core: dict, starter: bytes) -> None:
