@@ -1,6 +1,7 @@
 """Measure the first installed Open and one local Firefox registration on Personal SQLite."""
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import sqlite3
@@ -72,7 +73,9 @@ def main():
     assert application.running_origin(paths) is None
     args = ['--resources', str(resources), '--home', str(home)]
     env = {**os.environ, 'BROWSER': sys.executable + ' -I -B /mnt/braneq/browser.py %s'}
-    result = {'schema':1, 'source':'f8582a1f09c04dd92934c11dde187de6f188caef', 'uid':17701,
+    cpu_vendors = set(re.findall(r'^vendor_id\s*:\s*(\w+)$', Path('/proc/cpuinfo').read_text(), re.M))
+    assert len(cpu_vendors) == 1
+    result = {'schema':1, 'cpuVendor':cpu_vendors.pop(), 'source':'f8582a1f09c04dd92934c11dde187de6f188caef', 'uid':17701,
               'kernel':os.uname().release, 'cpu':os.uname().machine, 'networkInterfaces':1,
               'openSeconds':None, 'openReason': 'unknown', 'stopSeconds':None, 'readySeconds':None, 'browserLaunchSeconds':None, 'registrationSeconds':None,
               'pairingIssued':False, 'registrations':0, 'stopped':False, 'conversationPreserved':False}

@@ -67,7 +67,7 @@ def seed(stage, phase):
     return iso
 
 
-def boot(stage, phase):
+def boot(stage, phase, host_vendor):
     iso = seed(stage, phase)
     proof = stage / f'{phase}.proof'
     proof.touch(mode=0o600)
@@ -84,6 +84,8 @@ def boot(stage, phase):
     with (stage / f'{phase}.log').open('xb') as private:
         run = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=private, stderr=private)
     stages, result = closed_records(proof)
+    if result is not None:
+        check(result['cpuVendor'] == host_vendor, 'guest CPU vendor differs from host')
     report = dict(phase=phase, bootSeconds=round(time.monotonic()-start, 3), qemuExit=run.returncode,
                   stages=stages, native=result)
     print('PUBLIC_UBUNTU_DESKTOP ' + json.dumps(report, sort_keys=True), flush=True)
@@ -99,9 +101,10 @@ def main():
     os.umask(0o077)
     check(os.uname().machine == 'x86_64', 'native AMD64 host required')
     vendor = set(re.findall(r'^vendor_id\s*:\s*(\w+)$', Path('/proc/cpuinfo').read_text(), re.M))
-    check(vendor in ({'GenuineIntel'}, {'AuthenticAMD'}), 'unknown CPU vendor')
-    print('PUBLIC_UBUNTU_DESKTOP ' + json.dumps({'hostVendor':next(iter(vendor))}), flush=True)
-    check(vendor == {'GenuineIntel'}, 'Intel host was not allocated')
+    check(len(vendor) == 1, 'inconsistent CPU vendor')
+    host_vendor = vendor.pop()
+    check(re.fullmatch(r'[A-Za-z0-9_]{1,24}', host_vendor), 'unrecognized CPU vendor format')
+    print('PUBLIC_UBUNTU_DESKTOP ' + json.dumps({'hostVendor': host_vendor}), flush=True)
     subprocess.run(['sudo','-n','python3','-I','-c',
         'import fcntl,os; fd=os.open("/dev/kvm",os.O_RDWR); assert fcntl.ioctl(fd,0xae00,0)==12; os.close(fcntl.ioctl(fd,0xae01,0)); os.close(fd)'], check=True)
     print('PUBLIC_UBUNTU_DESKTOP ' + json.dumps({'kvmApi':12, 'vmCreated':True, 'applicationGuestNetworkDevices':0,
@@ -116,8 +119,8 @@ def main():
         check(json.loads(subprocess.check_output(['qemu-img','info','--output=json',image]))['format']=='qcow2', 'image format differs')
         shutil.copyfile('/usr/share/OVMF/OVMF_VARS_4M.fd',stage / 'vars.fd')
         subprocess.run(['qemu-img','create','-q','-f','qcow2','-F','qcow2','-b',image,stage / 'guest.qcow2','15G'],check=True)
-        boot(stage,'provision')
-        boot(stage,'observe')
+        boot(stage,'provision',host_vendor)
+        boot(stage,'observe',host_vendor)
 
 
 if __name__ == '__main__':

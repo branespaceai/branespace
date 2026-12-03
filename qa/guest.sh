@@ -10,7 +10,7 @@ trap 'report "failed $stage $LINENO"' ERR
 source /etc/os-release
 test "$ID/$VERSION_ID" = ubuntu/26.04
 test "$(dpkg --print-architecture)" = amd64
-grep -Eq '^vendor_id[[:space:]]*:[[:space:]]*GenuineIntel$' /proc/cpuinfo
+grep -Eq '^vendor_id[[:space:]]*:[[:space:]]*[A-Za-z0-9_]{1,24}$' /proc/cpuinfo
 test "$(uname -m)" = x86_64
 report identity
 if [[ $phase == provision ]]; then

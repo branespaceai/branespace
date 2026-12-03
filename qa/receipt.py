@@ -10,7 +10,8 @@ def admit(row):
            'source':'f8582a1f09c04dd92934c11dde187de6f188caef'}
     times=('openSeconds','stopSeconds','readySeconds','browserLaunchSeconds','registrationSeconds')
     flags=('pairingIssued','stopped','conversationPreserved','listenerClosed','passed')
-    assert set(row) == set(fixed) | set(times) | set(flags) | {'kernel','registrations','openExit','openState','openReason'}
+    assert set(row) == set(fixed) | set(times) | set(flags) | {'cpuVendor','kernel','registrations','openExit','openState','openReason'}
+    assert re.fullmatch(r'[A-Za-z0-9_]{1,24}', row['cpuVendor'])
     assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+[-.0-9a-z]+-generic', row['kernel'])
     assert all(type(row[k]) == type(v) and row[k] == v for k,v in fixed.items())
     assert all(row[k] is None or (type(row[k]) in (int,float) and 0 <= row[k] <= 320) for k in times)
