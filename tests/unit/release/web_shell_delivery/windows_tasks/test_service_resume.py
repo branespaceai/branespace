@@ -62,6 +62,7 @@ from branespace.bootstrap.home.installed_runtime import (
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage import runtime
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.unit.release.web_shell_delivery.windows_tasks import running_package_support
 
 
 class ResumeProtocolTests(unittest.TestCase):
@@ -533,8 +534,6 @@ def native_child(root, mode):
 
 class RunningPackageFixtureTests(unittest.TestCase):
     def setUp(self):
-        from tests.unit.release.web_shell_delivery.windows_tasks import running_package_support
-
         self.support = running_package_support
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = ensure_home(self.root / "home")
@@ -770,22 +769,15 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
                 return_value=nullcontext(lambda: None),
             )
         )
-        # Recovery and continuation import WindowsUserTask through different modules.
-        # Both must inspect and start only this fixture's task.
         self.start_task = Mock()
+        request = running_package_support.resume_task_request(
+            self.paths, self.selected, self.start_task
+        )
         self.scheduler = self.enterContext(
-            patch.object(windows, "_task_request", side_effect=self.scheduler_request)
+            patch.object(windows, "_task_request", side_effect=request)
         )
         self.process = None
         self.addCleanup(self.cleanup_child)
-
-    def scheduler_request(self, paths, operation, selected):
-        self.assertEqual((paths, selected), (self.paths, self.selected))
-        if operation == "inspect":
-            return {"registered": True, "enabled": True, "state": 3, "instances": 0}
-        self.assertEqual(operation, "start")
-        self.start_task()
-        return {"registered": True, "enabled": True, "state": 4, "instances": 1}
 
     def prepare_home(self):
         pass
