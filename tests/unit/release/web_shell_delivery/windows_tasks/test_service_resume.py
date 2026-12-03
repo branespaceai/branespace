@@ -770,9 +770,22 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
                 return_value=nullcontext(lambda: None),
             )
         )
-        self.agent = self.enterContext(patch.object(windows, "WindowsUserTask")).return_value
+        # Recovery and continuation import WindowsUserTask through different modules.
+        # Both must inspect and start only this fixture's task.
+        self.start_task = Mock()
+        self.scheduler = self.enterContext(
+            patch.object(windows, "_task_request", side_effect=self.scheduler_request)
+        )
         self.process = None
         self.addCleanup(self.cleanup_child)
+
+    def scheduler_request(self, paths, operation, selected):
+        self.assertEqual((paths, selected), (self.paths, self.selected))
+        if operation == "inspect":
+            return {"registered": True, "enabled": True, "state": 3, "instances": 0}
+        self.assertEqual(operation, "start")
+        self.start_task()
+        return {"registered": True, "enabled": True, "state": 4, "instances": 1}
 
     def prepare_home(self):
         pass
@@ -847,7 +860,7 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
         return value
 
     def invoke(self, mode="normal"):
-        self.agent.start.side_effect = lambda: self.start(mode)
+        self.start_task.side_effect = lambda: self.start(mode)
         return native_resume.restart_windows_registered_consumer(
             self.preparation,
             self.plan,
@@ -893,7 +906,7 @@ class WindowsServiceResumeNativeTests(WindowsServiceResumeNativeFixture):
         self.assertEqual(runner.read_state(self.paths)["state"], "stopped")
         with runtime.personal_storage_maintenance(self.paths.home):
             pass
-        self.agent.start.assert_called_once()
+        self.start_task.assert_called_once()
         self.assertFalse((self.paths.home / "data/branespace.sqlite3").exists())
 
     def test_peer_loss_before_reserved_ack_preserves_hold_and_does_not_restart(self):
@@ -913,7 +926,7 @@ class WindowsServiceResumeNativeTests(WindowsServiceResumeNativeFixture):
             runtime.personal_storage_runtime(self.paths.home),
         ):
             self.fail("Unfinished update admitted a runtime")
-        self.agent.start.assert_called_once()
+        self.start_task.assert_called_once()
 
 
 class WindowsRunningResumeNativeTests(WindowsServiceResumeNativeFixture):
@@ -976,7 +989,7 @@ class WindowsRunningResumeNativeTests(WindowsServiceResumeNativeFixture):
         self.assertEqual(runner.read_state(self.paths)["state"], "stopped")
         with runtime.personal_storage_maintenance(self.paths.home):
             self.assertEqual(read_bindings(self.paths.home), before)
-        self.agent.start.assert_called_once()
+        self.start_task.assert_called_once()
 
 
 def exercise_native_resume(*, running=False):
