@@ -327,12 +327,14 @@ describe("trusted Web Shell session expiry", () => {
       "updatePluginRegistry",
       "updateRemoteSource",
       "updateSetup",
+      "windowsPowerShell",
       "workspaceDocumentLifetime",
     ]);
 
     expect(Object.keys(session.commands.coreStorage ?? {})).toEqual(["inspect"]);
     expect(Object.keys(session.commands.managedContexts ?? {})).toEqual(["list", "review", "start", "inspect", "complete", "cancel", "leave"]);
     expect(Object.keys(session.commands.nativeStats ?? {})).toEqual(["readTokenUsage"]);
+    expect(Object.keys(session.commands.windowsPowerShell ?? {}).sort()).toEqual(["inspect", "reviewProfile", "save"]);
     expect(fetchImpl).not.toHaveBeenCalled();
     session.invalidate();
   });
