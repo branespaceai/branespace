@@ -11,6 +11,44 @@ from branespace.surfaces.http.features.onboarding.contracts import (
 )
 
 
+class WindowsShellProfileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    preset_id: str = Field(pattern=r"^preset_[0-9a-f]{32}$")
+    preset_revision: str = Field(pattern=r"^rev_[0-9a-f]{32}$")
+
+
+class WindowsShellChoiceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    choice: Literal["powershell", "disabled"]
+    review_token: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    expected_revision: int = Field(ge=0, le=9_007_199_254_740_991)
+    profile: WindowsShellProfileRequest | None = None
+
+
+class WindowsShellSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    state: Literal["not_selected", "selected", "disabled", "stale", "unavailable"]
+    computer_selection_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    selection_revision: int = Field(ge=0, le=9_007_199_254_740_991)
+    review_token: str | None = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    shell_profile_id: str | None
+    dialect_id: str | None
+    executable: str | None
+    executable_revision: str | None = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+
+class WindowsShellChoiceResponse(BaseModel):
+    schema_version: Literal[1] = 1
+    selection: WindowsShellSelection | None
+
+
+class WindowsShellProfileResponse(WindowsShellChoiceResponse):
+    required: bool
+
+
 class OnboardingRoleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -140,6 +178,19 @@ class NativeToolCheckResponse(BaseModel):
         pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     )
     state: Literal["supported", "not_confirmed", "outcome_unknown", "unavailable", "access_denied"]
+
+
+class OnboardingChatOnlyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    provider_key: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=255)
+
+
+class OnboardingChatOnlyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: Literal[1] = 1
+    state: Literal["profile_configured"] = "profile_configured"
+    inference_preset_id: str = Field(pattern=r"^preset_[0-9a-f]{32}$")
 
 
 class OnboardingApplyRequest(BaseModel):
@@ -282,6 +333,7 @@ class OnboardingResponse(BaseModel):
     ollama_download_url: str
     foundations: list[OnboardingPluginResponse]
     providers: list[OnboardingProviderResponse]
+    chat_only_state: Literal["unavailable", "available", "profile_configured"] = "unavailable"
 
     @classmethod
     def from_result(cls, result: OnboardingProjection) -> OnboardingResponse:

@@ -30,6 +30,10 @@ from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     AgentSessionSequentialRunner,
     AgentSessionSequentialRunResult,
 )
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    REVIEW_REQUIRED_MESSAGE,
+    REVIEW_REQUIRED_REASON,
+)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_is_live_sequential,
     agent_run_execution_profile_is_sequential,
@@ -76,6 +80,7 @@ _LIVE_CONVERSATION_SEQUENTIAL_EXECUTION_PROFILES = frozenset(
 
 
 _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
+    REVIEW_REQUIRED_REASON: REVIEW_REQUIRED_MESSAGE,
     "conversation_response_review_unavailable": (
         "The response-filter review was denied, expired, or became unavailable. "
         "No Agent Run started. Review the selected filters and send a new turn when ready."

@@ -8,6 +8,10 @@ class OnboardingReaderUnavailable(RuntimeError):
     pass
 
 
+class OnboardingSelectionChanged(RuntimeError):
+    """The reviewed Computer or the stored selection is no longer current."""
+
+
 class OnboardingCommandRejected(RuntimeError):
     def __init__(
         self,
@@ -91,6 +95,7 @@ class OnboardingProjection:
     ollama_download_url: str
     foundations: tuple[OnboardingPluginProjection, ...]
     providers: tuple[OnboardingProviderProjection, ...]
+    chat_only_state: str = "unavailable"
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +129,12 @@ class NativeToolCheckProjection:
 
 
 class OnboardingReader(Protocol):
+    def inspect_windows_shell(self) -> dict[str, Any] | None: ...
+
+    def profile_shell_review(
+        self, *, preset_id: str, preset_revision: str
+    ) -> tuple[bool, dict[str, Any] | None]: ...
+
     def runtime_setup_status(self) -> dict[str, Any]: ...
 
     def runtime_setup_plan(
@@ -191,6 +202,17 @@ class OnboardingProviderPreparationProjection:
 
 
 class OnboardingCommand(Protocol):
+    def save_windows_shell(
+        self,
+        *,
+        choice: str,
+        review_token: str,
+        expected_revision: int,
+        profile: dict[str, str] | None = None,
+    ) -> dict[str, Any]: ...
+
+    def apply_chat_only(self, *, provider_key: str, model_id: str) -> str: ...
+
     def prepare_provider(
         self,
         *,

@@ -35,10 +35,10 @@ from tools.web_shell.artifact._web_shell_artifact_support import (  # noqa: E402
     INTEGRATION_CONTRACT_SOURCE_PATH,
     LEGAL_PATHS,
     SCHEMA_PATH,
-    SERVER_SOURCE_DIRECTORY,
     ArtifactIdentity,
     WebShellArtifactError,
     capture_clean_git_source_commit,
+    capture_server_sources,
     capture_tree,
     normalize_spdx_sbom,
     read_regular_file,
@@ -148,13 +148,7 @@ def build_artifact(
         f"# Branespace {contract_version} Web Shell Integration Contract v2\n".encode("ascii")
     ):
         raise WebShellArtifactError("Web Shell integration-contract source is invalid")
-    server_payloads = {
-        name: read_regular_file(
-            SERVER_SOURCE_DIRECTORY / name,
-            maximum=runtime.MAX_ASSET_FILE_BYTES,
-        )
-        for name in runtime.SERVER_SOURCE_PATHS
-    }
+    server_payloads = capture_server_sources(source_repository_root, source_commit)
     server_records = tuple(
         runtime.FileRecord(path=name, size=len(contents), sha256=sha256(contents))
         for name, contents in sorted(server_payloads.items())

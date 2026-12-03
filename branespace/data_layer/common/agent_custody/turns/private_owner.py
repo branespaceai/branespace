@@ -55,6 +55,7 @@ def private_session_reader_implementations(metadata_type, ownership_type, identi
             bindings.append((namespace, name, value))
 
     dialect = metadata_type.__module__.split(".")[2]
+    reader_packages = ("branespace.", __name__.rsplit(".common.", 1)[0] + ".")
     statements = (
         ()
         if dialect in ("sqlite", "postgresql")
@@ -83,7 +84,7 @@ def private_session_reader_implementations(metadata_type, ownership_type, identi
                 "_FACT_COLUMNS",
             ):
                 capture(namespace, name, value)
-            if isinstance(value, type) and value.__module__.startswith("branespace."):
+            if isinstance(value, type) and value.__module__.startswith(reader_packages):
                 members = vars(value)
                 for name, member in members.items():
                     if type(member) in (FunctionType, staticmethod, classmethod):
@@ -107,9 +108,26 @@ def private_session_readers_current(store, configuration):
     )
 
 
+def private_metadata_namespace(store):
+    # An admitted package's defining modules leave sys.modules after import.
+    # Only the concrete reader's own namespace can supply its implementation pins.
+    cls = type(store)
+    reader = vars(cls).get("get_private_session")
+    if type(reader) is FunctionType:
+        namespace = reader.__globals__
+        if namespace.get("__name__") == cls.__module__ and namespace.get(cls.__name__) is cls:
+            return namespace
+    return {}
+
+
+def ownership_fact_columns(owner):
+    """Use the query fields of the exact native ownership reader admitted by the caller."""
+    return type(owner)._get_owned.__globals__["_FACT_COLUMNS"]
+
+
 def private_session_with_turn(store, conversation_id, principal, turn_id):
     """Lend the next personal-turn getter its exact row in this operation."""
-    configuration = getattr(modules[type(store).__module__], "_PRIVATE_SESSION_READERS", None)
+    configuration = private_metadata_namespace(store).get("_PRIVATE_SESSION_READERS")
     if configuration is None or not private_session_readers_current(store, configuration):
         return store.get_private_session(conversation_id, principal)
     return store.get_private_session(conversation_id, principal, _turn_id=turn_id)
@@ -119,7 +137,7 @@ def private_terminal_notice(store, conversation_id, principal, turn_id, *, turns
     """Acquire the private owner, current turn and its actual terminal event for one notice."""
     from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 
-    configuration = getattr(modules[type(store).__module__], "_PRIVATE_SESSION_READERS", None)
+    configuration = private_metadata_namespace(store).get("_PRIVATE_SESSION_READERS")
     phase = getattr(store._transactions, "_storage_phase", None)
     if (
         type(phase) is not StorageObservationPhase
@@ -132,7 +150,7 @@ def private_terminal_notice(store, conversation_id, principal, turn_id, *, turns
         or not private_session_readers_current(store, configuration)
     ):
         return NotImplemented
-    adapter = getattr(modules[type(phase.session).__module__], "_CONTEXT_GRAPH", None)
+    adapter = getattr(modules.get(type(phase.session).__module__), "_CONTEXT_GRAPH", None)
     if (
         adapter is None
         or not native_readers_match((events,), (adapter.readers[6],), store._connection)
@@ -155,7 +173,7 @@ def _private_query(store, conversation_id, principal, dialect, selector, queue_h
 
     native = _Native(dialect)
     bind, table = native.bind, native.table
-    owner_columns = vars(modules[type(store._ownership).__module__])["_FACT_COLUMNS"]
+    owner_columns = ownership_fact_columns(store._ownership)
     candidates, graph = owned_resource_queries(
         dialect=dialect,
         ownership_fields=tuple(ResourceOwnership.__dataclass_fields__),
@@ -454,9 +472,7 @@ def input_owner_columns(store, native, current, input_id):
     from branespace.data_layer.common.agent_custody.graph_sets.rowsets import packed_rows
 
     conversation, owner = store._conversations, store._ownership
-    configuration = getattr(
-        modules[type(conversation).__module__], "_PRIVATE_SESSION_READERS", None
-    )
+    configuration = private_metadata_namespace(conversation).get("_PRIVATE_SESSION_READERS")
     if (
         current.transition_event_id is not None
         or configuration is None
@@ -465,7 +481,7 @@ def input_owner_columns(store, native, current, input_id):
     ):
         return None
     ownership_fields = tuple(ResourceOwnership.__dataclass_fields__)
-    fact_columns = vars(modules[type(owner).__module__])["_FACT_COLUMNS"]
+    fact_columns = ownership_fact_columns(owner)
     candidates, graph = owned_resource_queries(
         dialect=native.dialect,
         ownership_fields=ownership_fields,
@@ -618,7 +634,7 @@ def read_owned_records(store, resource_ids, principal, *, dialect, resources=Fal
     configuration = (
         None
         if metadata is None
-        else getattr(modules[type(metadata).__module__], "_PRIVATE_SESSION_READERS", None)
+        else private_metadata_namespace(metadata).get("_PRIVATE_SESSION_READERS")
     )
     fixed = (
         phase is not None

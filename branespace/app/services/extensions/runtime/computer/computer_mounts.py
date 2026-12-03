@@ -382,20 +382,20 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
             lambda: self._inspection_records(durable_quarantine_ids=durable_quarantine_ids)
         )
 
-    def resolve_current_selection_id_for_resource_reference(
+    def inspect_ready_selection(
         self,
         *,
         resource_reference: str,
         durable_quarantined_physical_resource_lock_ids: Iterable[str],
-    ) -> ComputerSelectionId:
-        """Resolve one current ready reference to non-authorizing durable intent."""
+    ):
+        """Inspect one current descriptor and its artifact binding without acquiring a lease."""
 
         exact_resource_reference = _resource_reference(resource_reference)
         durable_quarantine_ids = _quarantine_snapshot(
             durable_quarantined_physical_resource_lock_ids
         )
         return self._run_in_operation_scope(
-            lambda: self._resolve_current_selection_id_for_resource_reference(
+            lambda: self._inspect_ready_selection(
                 resource_reference=exact_resource_reference,
                 durable_quarantine_ids=durable_quarantine_ids,
             )

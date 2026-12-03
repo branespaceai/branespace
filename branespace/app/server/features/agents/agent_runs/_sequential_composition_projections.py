@@ -269,6 +269,7 @@ def _operation_query_projection_from_result(
         packet_payload=result.packet.payload,
         computer_contract_id=result.packet.plan.contract_id,
         folder=result.folder,
+        can_remember_for_request=result.can_remember_for_request,
     )
 
 

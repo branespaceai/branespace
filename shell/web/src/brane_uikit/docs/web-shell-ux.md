@@ -359,6 +359,10 @@ Browsers, Data Authority, Permissions, Profiles, and module settings.
   sub-table below. Render `Provider (model-id)` on one line where space permits;
   the parenthesized model can use the secondary monospace treatment. Avoid
   confusing labels such as “Inference profile” for an additional provider.
+  When Core offers **Chat only** on a personal Windows account, explain why
+  computer access is unavailable and let the user choose the four-step flow.
+  Review one inference model and its Basic Profile permissions. Show **Ready
+  for chat** after Core confirms those grants, including on reopen.
 - Capability contracts use one summary row per capability. Open its distinct
   contract variants in a detail dialog rather than expanding grouped rows in
   the main table. Show the identifiers or properties that distinguish variants.

@@ -331,7 +331,8 @@ class WindowsArtifactApi:
             bool(standard.directory),
         )
 
-    def local_volume(self, handle: int) -> None:
+    def local_volume(self, handle: int) -> int:
+        """Check the local NTFS volume and return its UTF-16 component limit."""
         buffer = c.create_string_buffer(65536)
         length = self._final_path(handle, buffer, 32768, 1)
         if not 0 < length < 32768:
@@ -340,12 +341,13 @@ class WindowsArtifactApi:
         match = _GUID_ROOT.match(resolved)
         if match is None or self._drive_type(_wide(match.group())) != 3:
             raise OSError("Windows artifact custody requires a fixed local volume.")
-        name, flags = c.create_string_buffer(512), _U32()
-        if not self._volume(handle, None, 0, None, None, c.byref(flags), name, 256):
+        name, flags, maximum = c.create_string_buffer(512), _U32(), _U32()
+        if not self._volume(handle, None, 0, None, c.byref(maximum), c.byref(flags), name, 256):
             self._raise(self._last_error())
         filesystem = _decode_name(name.raw).split("\x00", 1)[0]
-        if filesystem != "NTFS" or not flags.value & 8:
+        if filesystem != "NTFS" or not flags.value & 8 or not maximum.value:
             raise OSError("Windows artifact custody requires NTFS with persistent ACLs.")
+        return maximum.value
 
     def entries(self, handle: int) -> tuple[DirectoryEntry, ...]:
         collected: list[DirectoryEntry] = []

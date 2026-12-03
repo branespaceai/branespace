@@ -32,6 +32,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.challeng
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceOutcomeUnknownError,
     SequentialRunInitialChallengePersistenceUnavailableError,
+    SequentialRunInitialChallengeShellReviewChanged,
     SequentialRunInitialChallengeStorageBusy,
     SequentialRunInitialChallengeStorageCheckFailed,
     access_durable_sequential_run_challenge,
@@ -56,6 +57,9 @@ from branespace.app.services.agents.sessions.runtime.function_tool_run_binding i
     require_unbound_function_tool_turn,
 )
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    REVIEW_REQUIRED_REASON,
+)
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     claim_live_computer_challenge_owner_transition,
     live_computer_challenge_transition,
@@ -120,7 +124,8 @@ class FunctionToolInitialStartResult:
                 self.failure_code is not None
                 and (
                     type(self.failure_code) is not str
-                    or self.failure_code != "initial_storage_check_failed"
+                    or self.failure_code
+                    not in {"initial_storage_check_failed", REVIEW_REQUIRED_REASON}
                     or self.state is not _State.UNAVAILABLE
                 )
             )
@@ -366,6 +371,8 @@ class FunctionToolInitialRunOwner:
                 _State.OUTCOME_UNKNOWN if self._consumption_attempted else _State.UNAVAILABLE,
                 failure_code=None
                 if self._consumption_attempted
+                else REVIEW_REQUIRED_REASON
+                if isinstance(error, SequentialRunInitialChallengeShellReviewChanged)
                 else "initial_storage_check_failed",
             )
         except Exception as error:

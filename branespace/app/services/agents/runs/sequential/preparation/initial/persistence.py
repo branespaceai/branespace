@@ -80,6 +80,12 @@ class SequentialRunInitialChallengeStorageCheckFailed(
     """An implicit-approval phase check failed and its writer did not commit."""
 
 
+class SequentialRunInitialChallengeShellReviewChanged(
+    SequentialRunInitialChallengeStorageCheckFailed
+):
+    """The reviewed conversation shell changed before initial approval committed."""
+
+
 def _require_implicit_phase_unchanged(session, scope, checkpoint):
     try:
         session.transactions.require_phase_unchanged(scope, checkpoint)

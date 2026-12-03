@@ -1554,6 +1554,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - Secrets are references, not ordinary settings. They must remain in a
   supported external secret source and out of logs, prompts, URLs, telemetry,
   fixtures, snapshots, and release evidence.
+  On Windows the OS vault uses current-user DPAPI and a private local NTFS
+  directory outside the workspace. Each encrypted record is bound to its
+  case-sensitive reference. Reading or removing a database startup credential
+  also requires its exact ownership claim.
 - A plugin-selected external domain-record authority is a high-risk remote
   data-egress and mutation boundary, not ordinary local plugin storage. The
   selected remote service is the sole canonical record store for that mode;

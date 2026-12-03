@@ -492,10 +492,11 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
         published: list[_ProductionSequentialHttpLiveRunControl] = []
 
         app_home = Path("/private/tmp/brane-http-live-test")
+        prepared = SimpleNamespace(computer=object(), computer_plan=object())
 
         def execute(**kwargs):
             selected = kwargs["approval_presenter_factory"](
-                SimpleNamespace(computer=object()),
+                prepared,
                 object(),
             )
             kwargs["live_control_ready"](
@@ -524,7 +525,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             patch(
                 "branespace.app.services.agents.runs.sequential.http.owner.live_execution.build_sequential_web_computer_operation_approval_presenter",
                 return_value=presenter,
-            ),
+            ) as build_presenter,
             patch.object(
                 SequentialHttpLiveControlPublication,
                 "publish",
@@ -543,6 +544,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             )
 
         self.assertEqual(len(published), 1)
+        self.assertIs(build_presenter.call_args.kwargs["computer_plan"], prepared.computer_plan)
         self.assertIsNone(published[0]._settlement.wait())
         close_presenter.assert_called_once_with()
         self.assertTrue(slot.closed)

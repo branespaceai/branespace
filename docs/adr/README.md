@@ -2484,6 +2484,16 @@ default sequential preset. Its 2026-09-30 amendment maps Core's own OS to one
 closed macOS, Windows, or Linux plugin. Unknown OS or absent exact sources block
 setup without fallback; selection confers no native conformance or authority.
 Historical macOS lineage and saved exact selections are never reinterpreted.
+Its owner-approved 2026-12-02 amendment admits explicit chat-only setup when personal
+Windows Core positively identifies an interactive, non-elevated UAC-filtered administrator.
+Core recognizes the selected ADR-127 Basic Inference default by its host-owned identity,
+current revision and availability after restart. Standard readiness still requires the
+full foundation. ADR-122 retains computer admission and each chat retains its Profile,
+model and context permission boundaries.
+On an ordinary Windows account, Standard setup may record a reviewed PowerShell Desktop
+selection for the exact ADR-163 Computer. Existing profiles require the same choice.
+The composer checks it before sending, and each concrete command still requires ADR-122
+approval of its executable, full arguments and working directory.
 Its coordinated ADR-133 amendment also admits the exact Gemini and Anthropic
 registration-only runtimes for ordinary text-contract Agent profiles. Catalog
 availability does not supply function-tool support or bypass native protocol state.

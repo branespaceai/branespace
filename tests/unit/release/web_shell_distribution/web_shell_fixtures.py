@@ -138,6 +138,8 @@ class WebShellArtifactFixture:
         self.source_repository.mkdir()
         self.source_repository = self.source_repository.resolve(strict=True)
         self.git("init", "--quiet")
+        # An asynchronous repack would change metadata while the builder verifies the checkout.
+        self.git("config", "maintenance.auto", "false")
         (self.source_repository / ".gitignore").write_text(
             "ignored.material\n",
             encoding="utf-8",
@@ -231,6 +233,12 @@ class WebShellArtifactFixture:
             ),
             encoding="utf-8",
         )
+        source_runtime = self.source_repository / "shell/runtime"
+        source_runtime.mkdir(parents=True)
+        for name in web_shell_artifact.runtime_module().SERVER_SOURCE_PATHS:
+            original = (web_shell_artifact.REPOSITORY_ROOT / "shell/runtime" / name).read_bytes()
+            # Preserve a runnable server while distinguishing product bytes from packaging tools.
+            (source_runtime / name).write_bytes(original + b"\n# Selected fixture source.\n")
         source_web = self.source_repository / "shell/web"
         source_web.mkdir(parents=True)
         (source_web / "package.json").write_text(

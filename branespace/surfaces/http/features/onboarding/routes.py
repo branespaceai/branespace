@@ -16,6 +16,7 @@ from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingCommandRejected,
     OnboardingReader,
     OnboardingReaderUnavailable,
+    OnboardingSelectionChanged,
 )
 from branespace.surfaces.http.features.onboarding.schemas import (
     FunctionModelCheckRequest,
@@ -28,10 +29,16 @@ from branespace.surfaces.http.features.onboarding.schemas import (
     NativeToolOptionsResponse,
     OnboardingApplyRequest,
     OnboardingApplyResponse,
+    OnboardingChatOnlyRequest,
+    OnboardingChatOnlyResponse,
     OnboardingProviderPreparationRequest,
     OnboardingProviderPreparationResponse,
     OnboardingRejectedResponse,
     OnboardingResponse,
+    WindowsShellChoiceRequest,
+    WindowsShellChoiceResponse,
+    WindowsShellProfileRequest,
+    WindowsShellProfileResponse,
 )
 from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 
@@ -41,6 +48,87 @@ router = APIRouter(prefix="/api/v1/onboarding", tags=["onboarding"])
 MAX_ONBOARDING_REQUEST_BYTES = 65_536
 
 router.include_router(runtime_setup_router)
+
+
+@router.get("/windows-powershell", response_model=WindowsShellChoiceResponse)
+async def inspect_windows_shell(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="Invalid PowerShell selection request.")
+    reader = _require_reader(services)
+    try:
+        selection = await run_in_threadpool(reader.inspect_windows_shell)
+        response = WindowsShellChoiceResponse(selection=selection)
+    except Exception:
+        raise HTTPException(
+            status_code=503, detail="PowerShell selection is unavailable."
+        ) from None
+    return JSONResponse(response.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/windows-powershell", response_model=WindowsShellChoiceResponse)
+async def save_windows_shell(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    command = _require_command(services)
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="Invalid PowerShell selection request.")
+    body = await parse_bounded_json_body(request, maximum_bytes=2048, reject_duplicate_keys=True)
+    try:
+        choice = WindowsShellChoiceRequest.model_validate(body)
+    except ValidationError:
+        raise HTTPException(
+            status_code=422, detail="Invalid PowerShell selection request."
+        ) from None
+    try:
+        selection = await run_in_threadpool(
+            command.save_windows_shell, **choice.model_dump(exclude_none=True)
+        )
+        response = WindowsShellChoiceResponse(selection=selection)
+    except OnboardingSelectionChanged:
+        raise HTTPException(
+            status_code=409, detail="Review the current PowerShell choice again."
+        ) from None
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="Save could not be confirmed. Refresh the PowerShell choice.",
+        ) from None
+    return JSONResponse(response.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/windows-powershell/review-profile", response_model=WindowsShellProfileResponse)
+async def review_profile_shell(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    reader = _require_reader(services)
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="Invalid PowerShell profile request.")
+    body = await parse_bounded_json_body(request, maximum_bytes=2048, reject_duplicate_keys=True)
+    try:
+        profile = WindowsShellProfileRequest.model_validate(body)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Invalid PowerShell profile request.") from None
+    try:
+        required, selection = await run_in_threadpool(
+            reader.profile_shell_review, **profile.model_dump()
+        )
+        response = WindowsShellProfileResponse(required=required, selection=selection)
+    except Exception:
+        raise HTTPException(
+            status_code=503, detail="This profile's Computer could not be checked."
+        ) from None
+    return JSONResponse(response.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/native-tool-options/query", response_model=NativeToolCandidatesResponse)
@@ -269,6 +357,39 @@ async def post_onboarding_prepare_provider(
     return JSONResponse(
         content=response.model_dump(mode="json"),
         headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/apply-chat-only", response_model=OnboardingChatOnlyResponse)
+async def post_chat_only(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    _require_authority(services, authorization)
+    command = _require_command(services)
+    if request.query_params:
+        raise HTTPException(status_code=422, detail="Chat-only setup request is invalid.")
+    try:
+        body = await parse_bounded_json_body(
+            request, maximum_bytes=2048, reject_duplicate_keys=True
+        )
+        selection = OnboardingChatOnlyRequest.model_validate(body)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="Chat-only setup request is invalid.") from None
+    try:
+        preset_id = await run_in_threadpool(command.apply_chat_only, **selection.model_dump())
+    except OnboardingCommandOutcomeUnknown:
+        raise HTTPException(
+            status_code=503,
+            detail="Onboarding outcome is unknown; refetch authoritative state and do not retry.",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    except OnboardingCommandRejected as exc:
+        return _rejected_response(exc)
+    response = OnboardingChatOnlyResponse(inference_preset_id=preset_id)
+    return JSONResponse(
+        content=response.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
     )
 
 

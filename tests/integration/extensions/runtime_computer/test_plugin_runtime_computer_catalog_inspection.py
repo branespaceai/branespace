@@ -31,8 +31,6 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 )
 from tests.support.computer.resources.mounts import (
     ARTIFACT_REVISION,
-    HOST_GENERATION_ONE,
-    HOST_GENERATION_TWO,
     HOST_PRINCIPAL_REVISION,
     MANIFEST_DIGEST,
     PLUGIN_ID,
@@ -412,8 +410,6 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state.uuid4",
                 side_effect=(
-                    HOST_GENERATION_ONE,
-                    HOST_GENERATION_TWO,
                     RESOURCE_REFERENCE_ONE,
                     RESOURCE_REFERENCE_TWO,
                 ),
@@ -456,8 +452,6 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state.uuid4",
                 side_effect=(
-                    HOST_GENERATION_ONE,
-                    HOST_GENERATION_TWO,
                     RESOURCE_REFERENCE_ONE,
                     RESOURCE_REFERENCE_TWO,
                 ),
@@ -521,6 +515,22 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 resource_reference=ready_record.descriptor.resource_reference,
                 durable_quarantined_physical_resource_lock_ids=(),
             )
+            observed, descriptor, binding = ready_catalog.inspect_ready_selection(
+                resource_reference=ready_record.descriptor.resource_reference,
+                durable_quarantined_physical_resource_lock_ids=(),
+            )
+            self.assertEqual(observed, selection_id)
+            self.assertEqual(descriptor, ready_record.descriptor)
+            self.assertEqual(binding.resource_descriptor_digest, descriptor.descriptor_digest)
+            self.assertEqual(binding.activated_manifest_digest, MANIFEST_DIGEST)
+            self.assertFalse(manager.leases)
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                ready_catalog.inspect_ready_selection(
+                    resource_reference=ready_record.descriptor.resource_reference,
+                    durable_quarantined_physical_resource_lock_ids=(
+                        computer_resource_physical_lock_id(),
+                    ),
+                )
             unknown = ComputerSelectionId("sha256:" + "f" * 64)
 
             for candidate in (unknown, selection_id.value):
@@ -635,7 +645,6 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state.uuid4",
                 side_effect=(
-                    HOST_GENERATION_ONE,
                     RESOURCE_REFERENCE_ONE,
                     RESOURCE_REFERENCE_ONE,
                 ),

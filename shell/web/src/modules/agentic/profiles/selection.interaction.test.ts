@@ -64,6 +64,77 @@ describe("Profile selection owner", () => {
     expect(setup.controller.currentAuthorityIsActive()).toBe(true);
   });
 
+  test("gives a required companion catalog its own deadline after slow sequential discovery", async () => {
+    vi.useFakeTimers();
+    const setup = fixture();
+    const sequentialRead = deferred<Awaited<ReturnType<NonNullable<AgenticViewOperations["listSequentialCompositionPresets"]>>>>();
+    setup.operations.listSequentialCompositionPresets.mockReturnValue(sequentialRead.promise);
+    setup.operations.listModelOnlyCompositionPresets.mockImplementationOnce(({ signal } = {}) =>
+      new Promise((resolve, reject) => {
+        window.setTimeout(() => resolve({ defaultPresetId: "authority-first", presets: [companion("first")] }), 13_000);
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }));
+    setup.controller.startRequestedRefresh();
+    await vi.advanceTimersByTimeAsync(8_688);
+    expect(setup.operations.listModelOnlyCompositionPresets).not.toHaveBeenCalled();
+    sequentialRead.resolve({ defaultPresetId: "first", presets: [sequential("first")] });
+    await vi.advanceTimersByTimeAsync(11_312);
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    expect(setup.operations.inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_688);
+    expect(setup.elements.profile.trigger.value).toBe("first");
+    expect(setup.elements.profileLoadNotice.element.hidden).toBe(true);
+    expect(setup.operations.inspectModelOnlyRunAuthority).toHaveBeenCalledOnce();
+    expect(setup.operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+
+  test.each(["replace", "dispose"])("a stale discovery cannot start a companion read after %s", async (action) => {
+    const stale = deferred<Awaited<ReturnType<NonNullable<AgenticViewOperations["listSequentialCompositionPresets"]>>>>();
+    const setup = fixture();
+    setup.operations.listSequentialCompositionPresets.mockReturnValueOnce(stale.promise);
+    setup.controller.startRequestedRefresh();
+    if (action === "replace") {
+      setup.controller.requestRefresh("second");
+      await settle(() => setup.controller.selectedProfile?.preset.presetId === "second");
+    } else {
+      setup.controller.dispose();
+    }
+    const before = setup.operations.listModelOnlyCompositionPresets.mock.calls.length;
+    stale.resolve({ defaultPresetId: "first", presets: [sequential("first")] });
+    await new Promise(resolve => window.setTimeout(resolve, 0));
+    expect(setup.operations.listModelOnlyCompositionPresets).toHaveBeenCalledTimes(before);
+    expect(setup.controller.selectedProfile?.preset.presetId).toBe(action === "replace" ? "second" : undefined);
+  });
+
+  test("shares one companion read and keeps the configured Basic default when its source finishes last", async () => {
+    const confirmedId = deferred<string | null>();
+    const setup = fixture({ readChatOnlyPresetId: () => confirmedId.promise });
+    const basic = { ...companion("first"), compactionProviderId: "compactor", compactionProviderPluginId: "compactor-plugin" };
+    setup.operations.listModelOnlyCompositionPresets.mockResolvedValue({ defaultPresetId: basic.presetId, presets: [basic] });
+    setup.controller.startRequestedRefresh();
+    await settle(() => setup.operations.listModelOnlyCompositionPresets.mock.calls.length === 1);
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    confirmedId.resolve(basic.presetId);
+    await settle(() => !setup.controller.loading);
+    expect(setup.elements.profile.trigger.value).toBe(basic.presetId);
+    expect(setup.operations.listModelOnlyCompositionPresets).toHaveBeenCalledOnce();
+    expect(setup.operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+
+  test("keeps a verified Standard default selectable if a different catalog source times out", async () => {
+    vi.useFakeTimers();
+    const setup = fixture({ readChatOnlyPresetId: ({ signal } = {}) => new Promise((_, reject) =>
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true })) });
+    setup.operations.inspectModelOnlyRunAuthority.mockResolvedValue(grantedAuthority("inspect", "active", "model-first", "agent.run.sequential.conversation_tools_trusted_host.v4"));
+    setup.controller.startRequestedRefresh();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(setup.elements.profile.trigger.value).toBe("first");
+    expect(setup.controller.currentAuthorityIsActive()).toBe(true);
+    expect(setup.elements.profileLoadNotice.element.textContent).toContain("Some run profiles could not be loaded");
+    expect(setup.operations.inspectModelOnlyRunAuthority).toHaveBeenCalledOnce();
+    expect(setup.operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+
   test("still bounds a stalled catalog, then clears its warning before the retry's authorization finishes", async () => {
     vi.useFakeTimers();
     const setup = fixture();
@@ -310,7 +381,7 @@ describe("Profile selection owner", () => {
   });
 });
 
-function fixture(overrides: Pick<AgenticViewOperations, "functionTools"> = {}, appDocument?: AbortSignal) {
+function fixture(overrides: Pick<AgenticViewOperations, "functionTools" | "readChatOnlyPresetId"> = {}, appDocument?: AbortSignal) {
   const operations = {
     listModelOnlyCompositionPresets: vi.fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>(async () => ({
       defaultPresetId: "authority-first", presets: [companion("first"), companion("second")],

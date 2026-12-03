@@ -43,6 +43,10 @@ from branespace.app.services.agents.sessions.projections.activity import (
     _AgentSessionAnswerSnapshotPublisher,
 )
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    REVIEW_REQUIRED_MESSAGE,
+    REVIEW_REQUIRED_REASON,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 
 
@@ -53,6 +57,7 @@ def fail_unpublished_function_tool_turn(
     unknown,
     initial_approval_expired=False,
     context_permission_required=False,
+    shell_review_required=False,
     context_storage_busy=False,
     initial_storage_check_failed=False,
     initial_storage_busy=False,
@@ -90,6 +95,8 @@ def fail_unpublished_function_tool_turn(
         outcome_unknown=unknown or current.run_id is not None,
         reason_code="function_tool_turn_outcome_unknown"
         if unknown or current.run_id
+        else REVIEW_REQUIRED_REASON
+        if shell_review_required
         else "function_tool_initial_approval_expired"
         if initial_approval_expired
         else "function_tool_context_permission_required"
@@ -104,6 +111,8 @@ def fail_unpublished_function_tool_turn(
         reason=(
             "The Run outcome could not be proven. Inspect the turn before submitting another request."
             if unknown or current.run_id is not None
+            else REVIEW_REQUIRED_MESSAGE
+            if shell_review_required
             else "The approval expired before the Run started. Send your message again when you’re ready to approve."
             if initial_approval_expired
             else (

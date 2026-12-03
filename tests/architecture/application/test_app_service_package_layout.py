@@ -24,6 +24,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "results.py",
         }
         specialized_private_modules_by_package = {
+            Path("app/services/agents/chat_onboarding"): {
+                "__init__.py",
+                "commands.py",
+                "profile.py",
+            },
             Path("app/services/construction_flows"): {
                 "__init__.py",
                 "claims.py",
@@ -573,6 +578,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "sources.py",
             },
             "computer_executions/approvals": {
+                "shell_selection.py",
                 "packets.py",
                 "presenter.py",
                 "rendering.py",
@@ -781,6 +787,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "history.py",
                 "turn_context.py",
                 "operation_workspace.py",
+                "operation_workspace_windows.py",
                 "function_tool_context.py",
                 "artifact_graph.py",
                 "preset_selection.py",

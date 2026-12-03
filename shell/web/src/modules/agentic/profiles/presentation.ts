@@ -4,6 +4,7 @@ import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { clearNode, element } from "../workspace/view";
 import type { WorkspaceElements } from "../workspace/view";
+import { BASIC_FAMILY, basicProfileAuthoritySelection, completeBasicAuthority, type BasicComposerPreset } from "./basicAuthority";
 
 
 export function renderProviderAccountCatalog(
@@ -11,13 +12,12 @@ export function renderProviderAccountCatalog(
   models: readonly ProviderAccountModel[],
   savedModelId: string,
 ): string | undefined {
-  const savedModel = models.find((model) => model.modelId === savedModelId);
-  if (savedModel === undefined || savedModel.classification === "account_available") {
+  // The available profile already carries Core's exact provider/model compatibility check.
+  // This independent account read determines whether the saved model is listed.
+  if (!models.some((model) => model.modelId === savedModelId)) {
     elements.profileLoadNotice.showProfileIssue(
       "Saved model unavailable",
-      savedModel
-        ? "Your provider lists this model. Its compatibility with this profile is unconfirmed."
-        : "The saved model is missing from your provider’s model list for this account.",
+      "The saved model is missing from your provider’s model list for this account.",
     );
     return undefined;
   }
@@ -39,7 +39,7 @@ export function renderAuthorityPending(
 
 export function renderAuthority(
   elements: WorkspaceElements,
-  preset: Pick<ModelOnlyCompositionPreset, "displayName">,
+  preset: Pick<ModelOnlyCompositionPreset, "displayName" | "compactionProviderId"> & { readonly family?: string },
   authority: ModelOnlyRunAuthority,
 ): void {
   const toolAware = isToolExecutionProfile(authority.executionProfile);
@@ -47,6 +47,11 @@ export function renderAuthority(
   elements.egress.textContent = toolAware
     ? humanToolAwareEgress(authority)
     : humanEgress(authority.dataEgressClass);
+  const basic = preset.family === BASIC_FAMILY;
+  if (basic && !completeBasicAuthority(preset, authority)) {
+    renderAuthorityProfileRepairRequired(elements);
+    return;
+  }
   if (authorityIsActiveForExecutionProfile(authority, authority.executionProfile)) {
     if (toolAware) {
       elements.authorityStatus.textContent =
@@ -58,7 +63,9 @@ export function renderAuthority(
       placeToolAuthorityInManagement(elements);
     } else {
       elements.authorityStatus.textContent =
-        "Authorized for this exact profile, including bounded conversation text and selected files. " +
+        (basic && authority.executionProfile === "agent.run.single_move.conversation_history.model_only.v1"
+          ? "Authorized for this exact model and bounded conversation text. "
+          : "Authorized for this exact profile, including bounded conversation text and selected files. ") +
         "Revoking conversation-context access leaves the separate leaf-model authorization active.";
       elements.authorityGuidance.textContent =
         "This access applies only to the exact profile and model currently selected in the composer.";
@@ -79,6 +86,8 @@ export function renderAuthority(
   elements.runDetails.open = true;
   elements.authorityStatus.textContent = toolAware
     ? `Authorization required for ${preset.displayName}. Granting authorizes the complete exact set required by the selected autonomous profile: ${grantSeparation(authority)} ${historyDisclosure(authority)} Each grant persists independently until revoked. Authorizing does not start a run.`
+    : basic
+      ? `Authorization required for ${preset.displayName}. ${authority.executionProfile === "agent.run.single_move.conversation_history.contextual.v1" ? historyDisclosure(authority) : "The selected model can receive the message and bounded conversation text."} The profile can retain and compact context in this workspace and use its model to generate summaries. Model calls may incur usage charges.`
     : `Authorization required for ${preset.displayName}. ${historyDisclosure(authority)} ` +
     "Eligible completed conversation files are included by default. The conversation-context grant " +
     `persists until revoked. ${grantSeparation(authority)} ` +
@@ -262,10 +271,11 @@ export function authorityGrantLabel(kind: AgentRunAuthorityGrantKind): string {
 
 export function authoritySelection(
   basePreset: ModelOnlyCompositionPreset,
-  preset: SequentialCompositionPreset,
+  preset: SequentialCompositionPreset | BasicComposerPreset,
   attachmentCount: number,
   modelId: string = preset.modelId,
 ): ModelOnlyRunAuthorityInput {
+  if (preset.family === BASIC_FAMILY) return basicProfileAuthoritySelection(preset, attachmentCount > 0);
   if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v1") {
     return {
       ...(basePreset.compactionProviderId ? { presetId: basePreset.presetId, expectedPresetRevision: basePreset.revision } : {}),
@@ -325,7 +335,7 @@ export function reviewedAuthoritySelection<T extends ModelOnlyRunAuthorityInput>
 }
 
 export function agentSessionExecutionProfile(
-  preset: SequentialCompositionPreset,
+  preset: SequentialCompositionPreset | BasicComposerPreset,
   attachmentCount: number,
 ): AgentSessionExecutionProfile {
   if (preset.family === "agent.run.composition_preset.sequential_trusted_host.v2") {

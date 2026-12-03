@@ -69,6 +69,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
+from tests.support.computer.resources.bindings import observed_posix_resource
 
 HOST_GENERATION_ID = "10000000-0000-4000-8000-000000000001"
 PRESENTER_SESSION_ID = "20000000-0000-4000-8000-000000000002"
@@ -861,6 +862,8 @@ class _CapturePreparationCustody:
 
 
 class _ComputerResources:
+    inspect_ready_selection = staticmethod(observed_posix_resource)
+
     def resolve_current_selection_id_for_resource_reference(
         self,
         *,

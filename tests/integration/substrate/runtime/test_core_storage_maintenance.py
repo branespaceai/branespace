@@ -367,17 +367,17 @@ def copy_storage_package(source: Path, engine="sqlite") -> Path:
     data_layer = Path(__file__).resolve().parents[4] / "branespace/data_layer"
     components = (
         engine,
-        "authorization_journal",
-        "agent_custody",
-        "domain_record_fields",
-        "relevance",
-        "memory_corpus",
-        "transactions",
-        "native_files",
-        "tool_results",
+        "common/authorization_journal",
+        "common/agent_custody",
+        "common/domain_record_fields",
+        "common/relevance",
+        "common/memory_corpus",
+        "common/transactions",
+        "common/native_files",
+        "common/tool_results",
     )
     if engine != "sqlite":
-        components += ("transport",)
+        components += ("common/transport",)
     for name in components:
         shutil.copytree(
             data_layer / name,
@@ -543,6 +543,8 @@ class NativeStoragePackageFixture:
 
 class NativeStoragePackageTests(NativeStoragePackageFixture, unittest.TestCase):
     def test_admitted_packaged_provider_composes_batched_conversation_titles(self):
+        from unittest.mock import patch
+
         from branespace.app.runtime.storage.selection import select_core_storage
         from tests.support.agents.runs.session_service import verify_native_session_title_page
 
@@ -555,7 +557,19 @@ class NativeStoragePackageTests(NativeStoragePackageFixture, unittest.TestCase):
                     type(session.conversations).__module__.split(".")[:2],
                     ["branespace", "data_layer"],
                 )
+                ownership_module = type(session.ownership).__module__
+                self.assertNotIn(ownership_module, sys.modules)
+                store = session.conversations
+                namespace = type(store).get_private_session.__globals__
+                current = namespace["private_session_readers_current"]
+                pins = namespace["_PRIVATE_SESSION_READERS"]
+                base = namespace["SQLiteAgentSessionTurnStore"]
+                self.assertTrue(current(store, pins))
+                with patch.object(base, "get_session", wraps=base.get_session):
+                    self.assertFalse(current(store, pins))
+                self.assertTrue(current(store, pins))
             verify_native_session_title_page(self, provider, self.home)
+            self.assertNotIn(ownership_module, sys.modules)
             # The service borrows its selected owner; service close cannot close
             # the packaged runtime or silently create the bundled SQLite home.
             with provider.session(readonly=True) as session, session.read_snapshot():
@@ -563,6 +577,42 @@ class NativeStoragePackageTests(NativeStoragePackageFixture, unittest.TestCase):
             self.assertFalse(database_path(self.home).exists())
         with self.assertRaises(ConversationStorageError), provider.session(readonly=True):
             self.fail("A retained provider reopened after its selected owner closed.")
+
+    def test_first_packaged_turn_reads_its_owned_history_after_the_factory_closes(self):
+        from branespace.app.services.agents.sessions.contracts.errors import AgentSessionNotFound
+        from branespace.kernel.domain.agents.sessions.session_turns import new_worker_generation_id
+        from tests.support.agents.runs.session_service import (
+            AUTHORITY_SCOPE,
+            configured_service,
+            create_and_submit,
+        )
+
+        self.home = self.root / ".branespace"
+        self.initialize()
+        service, preset_id, revision = configured_service(self.root)
+        self.addCleanup(service.close)
+        submitted = create_and_submit(
+            service, preset_id=preset_id, preset_revision=revision, suffix="packaged"
+        )
+        generation = new_worker_generation_id()
+        claimed = service.claim_next_turn(generation_id=generation)
+        self.assertEqual(claimed.turn_id, submitted.turn_id)
+        history = service.read_bounded_conversation_history(
+            claimed=claimed,
+            generation_id=generation,
+            authority_revalidator=lambda session, scope: session.require_participants(scope),
+        )
+        self.assertEqual(history.messages, ())
+        self.assertEqual(
+            service.read_submitted_text_blocks(claimed=claimed, generation_id=generation),
+            ("goal-packaged",),
+        )
+        other = service.create_session(
+            command_origin="local.http", authority_scope=AUTHORITY_SCOPE, idempotency_key="other"
+        )
+        with self.assertRaises(AgentSessionNotFound):
+            service.get_turn(session_id=other.session.session_id, turn_id=submitted.turn_id)
+        self.assertFalse(database_path(self.home).exists())
 
     def test_actual_cli_initializes_reopens_and_maintains_an_external_adapter(self):
         from branespace.app.runtime.storage.selection import select_core_storage

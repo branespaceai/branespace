@@ -69,6 +69,11 @@ export function parseOnboarding(value: unknown): OnboardingSnapshot {
   if (state !== "needs_setup" && state !== "configured") {
     throw new TypeError("Onboarding response state is invalid.");
   }
+  // Older Core releases do not advertise this choice.
+  const chatOnlyState = Object.hasOwn(source, "chat_only_state") ? source.chat_only_state : "unavailable";
+  if (chatOnlyState !== "unavailable" && chatOnlyState !== "available" && chatOnlyState !== "profile_configured") {
+    throw new TypeError("Onboarding chat-only state is invalid.");
+  }
   const readinessState = string(source.readiness_state);
   if (
     readinessState !== "ready" &&
@@ -77,11 +82,16 @@ export function parseOnboarding(value: unknown): OnboardingSnapshot {
   ) {
     throw new TypeError("Onboarding readiness state is invalid.");
   }
+  const defaultInference = parseDefaultSelection(source.default_inference);
+  if (chatOnlyState === "profile_configured" && (!defaultInference?.providerKey || !PRESET_ID.test(defaultInference.presetId) || source.has_default_preset !== true)) {
+    throw new TypeError("The configured chat profile has no matching default.");
+  }
   return {
     state,
+    chatOnlyState,
     hasDefaultPreset: boolean(source.has_default_preset),
     hasDefaultEmbeddingPreset: boolean(source.has_default_embedding_preset),
-    defaultInference: parseDefaultSelection(source.default_inference),
+    defaultInference,
     defaultEmbedding: parseDefaultSelection(source.default_embedding),
     readinessState,
     readinessBlockers: array(source.readiness_blockers).map(parseReadinessBlocker),
@@ -93,6 +103,15 @@ export function parseOnboarding(value: unknown): OnboardingSnapshot {
     foundations: array(source.foundations).map(parsePlugin),
     providers: array(source.providers).map(parseProvider),
   };
+}
+
+export function parseChatOnlyApply(value: unknown) {
+  rejectOnboardingFailure(value);
+  const response = exactRecord(value, ["schema_version", "state", "inference_preset_id"], "Chat-only setup response is invalid.");
+  if (number(response.schema_version) !== 1 || response.state !== "profile_configured") {
+    throw new TypeError("Chat-only setup response is unsupported.");
+  }
+  return { state: "profile_configured" as const, inferencePresetId: patternedString(response.inference_preset_id, PRESET_ID) };
 }
 
 function parseReadinessBlocker(value: unknown): OnboardingReadinessBlocker {
@@ -147,6 +166,10 @@ export function rejectOnboardingFailure(value: unknown): void {
 }
 
 export function onboardingFailureMessage(failureCode: string, fallback?: string): string {
+  if (failureCode === "chat_only_unavailable") return "Chat-only setup is unavailable on the current Windows account. Reopen setup to check the available choices.";
+  if (failureCode === "chat_setup_unavailable") return "Core could not verify the chat setup prerequisites. Check the provider and its active plugins in Settings.";
+  if (failureCode === "chat_profile_changed") return "The saved Basic Inference Profile changed. Review it in Settings → Profiles before choosing a default.";
+  if (failureCode === "provider_preparation_required") return "Configure the selected inference provider connection before saving the chat profile.";
   if (failureCode === "provider_credentials_required") {
     return "Enter the required credentials for this provider. If you changed a saved connection, enter its credentials again.";
   }

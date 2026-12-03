@@ -19,6 +19,7 @@ from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
 from branespace.app.runtime.plugins.code_cache import compile_snapshot_module
+from branespace.app.runtime.plugins.manifest_io import resolve_source_path
 from branespace.app.runtime.plugins.private_modules import (
     PrivateRuntimeModule,
     PrivateRuntimeModules,
@@ -617,7 +618,7 @@ def module_file_matches(module: ModuleType, expected_path: Path) -> bool:
     if module_file is None:
         return False
     try:
-        return Path(module_file).resolve(strict=True) == expected_path.resolve(strict=True)
+        return resolve_source_path(Path(module_file)) == resolve_source_path(expected_path)
     except OSError, RuntimeError, ValueError:
         return False
 

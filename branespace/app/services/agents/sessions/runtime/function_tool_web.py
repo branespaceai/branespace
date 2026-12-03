@@ -65,6 +65,10 @@ from branespace.app.services.agents.tools.preparation.storage import (
     profile_read_session,
     runtime_storage_provider,
 )
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    REVIEW_REQUIRED_REASON,
+    ShellReviewRequired,
+)
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -122,16 +126,6 @@ from .function_tool_wait import submission_receipt
 _MAX_WAIT_MS = 30_000
 _MAX_WAITERS = 16
 _MAX_DECISIONS = 128
-_PREDICATES = (
-    {
-        "schema_id": "computer.execute.predicate.run_delegated.v1",
-        "schema_version": 1,
-        "predicate_ordinal": 1,
-        "approval_requirement": "per_operation",
-        "predicate_kind": "exact_executable",
-        "executable": "/usr/bin/env",
-    },
-)
 
 
 class FunctionToolWebTurn:
@@ -526,10 +520,14 @@ class FunctionToolWebTurn:
                     self._publish("finished", turn_id=submitted.turn.turn_id)
                     return
                 stage = "context"
+                roles, predicate = roles.with_conversation_computer_plan(
+                    storage_provider=provider,
+                    expected_history=publication.history,
+                )
                 prepared = prepare_function_tool_web_turn(
                     roles=roles,
                     claimed=claimed,
-                    computer_predicates=[dict(predicate) for predicate in _PREDICATES],
+                    computer_predicates=[predicate],
                     read_requests=self._read_requests,
                     response_construction=self._response_construction,
                 )
@@ -570,6 +568,9 @@ class FunctionToolWebTurn:
                             service,
                             claimed,
                             unknown=initialized.state.value == "outcome_unknown",
+                            shell_review_required=(
+                                initialized.failure_code == REVIEW_REQUIRED_REASON
+                            ),
                             initial_storage_check_failed=(
                                 initialized.failure_code == "initial_storage_check_failed"
                             ),
@@ -676,6 +677,7 @@ class FunctionToolWebTurn:
                         context_permission_required=isinstance(
                             error, FunctionToolTurnContextPermissionRequired
                         ),
+                        shell_review_required=isinstance(error, ShellReviewRequired),
                         context_storage_busy=stage == "context"
                         and type(error) is FunctionToolTurnContextStorageBusy,
                         initial_storage_busy=stage == "initial"
@@ -802,6 +804,7 @@ class FunctionToolWebTurn:
                 challenge_id=exact.prepare_result.plan.payload["challenge_id"],
                 identity=identity,
                 computer=exact.computer,
+                computer_plan=prepared.computer_plan,
             )
             self._computer_presenter = presenter
             return presenter
@@ -852,6 +855,7 @@ class FunctionToolWebTurn:
         unknown,
         initial_approval_expired=False,
         context_permission_required=False,
+        shell_review_required=False,
         context_storage_busy=False,
         initial_storage_check_failed=False,
         initial_storage_busy=False,
@@ -874,6 +878,7 @@ class FunctionToolWebTurn:
             unknown=unknown,
             initial_approval_expired=unapproved_expiry,
             context_permission_required=context_permission_required,
+            shell_review_required=shell_review_required,
             context_storage_busy=context_storage_busy,
             initial_storage_check_failed=initial_storage_check_failed,
             initial_storage_busy=initial_storage_busy,

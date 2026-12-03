@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { createAgenticHostOperations } from "../agents/agenticClient";
 
 import {
   createOnboardingOperations,
@@ -13,6 +14,45 @@ import type {
 } from "../transport/trustedRouteClient";
 
 describe("onboarding trusted route client", () => {
+  test("reads only Core’s chat-only disposition and submits one provider/model without credentials", async () => {
+    const client = sharedDefaultClient(fixtureProfile());
+    const operations = createOnboardingOperations(client);
+    client.get.mockResolvedValueOnce(onboarding());
+    expect((await operations.inspectOnboarding()).chatOnlyState).toBe("unavailable");
+    client.get.mockResolvedValueOnce({ ...onboarding(), chat_only_state: "available" });
+    expect((await operations.inspectOnboarding()).chatOnlyState).toBe("available");
+    client.get.mockResolvedValueOnce({ ...onboarding(), chat_only_state: "unknown" });
+    await expect(operations.inspectOnboarding()).rejects.toThrow("chat-only state");
+    client.get.mockResolvedValueOnce({ ...onboarding(), chat_only_state: "profile_configured" });
+    await expect(operations.inspectOnboarding()).rejects.toThrow("no matching default");
+    const id = "preset_" + "a".repeat(32);
+    const input = { providerKey: "openai", modelId: "chat-model" };
+    const accepted = { schema_version: 1, state: "profile_configured", inference_preset_id: id };
+    client.post.mockResolvedValueOnce(accepted);
+    await expect(operations.applyChatOnlyOnboarding(input)).resolves.toEqual({ state: "profile_configured", inferencePresetId: id });
+    expect(client.post).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/apply-chat-only", expect.objectContaining({ body: { provider_key: "openai", model_id: "chat-model" } }));
+    for (const invalid of [{ ...accepted, state: "configured" }, { ...accepted, embedding_preset_id: id }, { ...accepted, inference_preset_id: "" }]) {
+      client.post.mockResolvedValueOnce(invalid);
+      await expect(operations.applyChatOnlyOnboarding(input)).rejects.toThrow();
+    }
+  });
+
+  test("the conversation reads only the confirmed chat default through a live trusted host", async () => {
+    const client = sharedDefaultClient(fixtureProfile());
+    const host = createAgenticHostOperations(client);
+    const view = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "conversation" });
+    const data = { ...onboarding(), has_default_preset: true, default_inference: { preset_id: "preset_" + "b".repeat(32),
+      provider_key: "openai", provider_id: "openai.model", provider_plugin_id: "openai", model_id: "example" } };
+    client.get.mockResolvedValueOnce({ ...data, chat_only_state: "available" });
+    expect(await view.readChatOnlyPresetId!()).toBeNull();
+    client.get.mockResolvedValueOnce({ ...data, chat_only_state: "profile_configured" });
+    expect(await view.readChatOnlyPresetId!()).toBe(data.default_inference.preset_id);
+    host.clear();
+    await expect(view.readChatOnlyPresetId!()).rejects.toThrow("unavailable");
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
   test("requests and reads model-specific image support on Basic and Agent profiles", async () => {
     const client = sharedDefaultClient(fixtureProfile());
     const operations = createOnboardingOperations(client);

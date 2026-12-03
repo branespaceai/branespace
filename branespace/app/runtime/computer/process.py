@@ -378,6 +378,7 @@ def _require_exact_control_eof(
     control: socket.socket,
     *,
     cancellation_requested: Any,
+    timeout_seconds: float = _WORKER_EOF_SECONDS,
 ) -> bool:
     if cancellation_requested():
         return False
@@ -386,7 +387,7 @@ def _require_exact_control_eof(
     failed = False
     try:
         previous_timeout = control.gettimeout()
-        control.settimeout(_WORKER_EOF_SECONDS)
+        control.settimeout(timeout_seconds)
         value = control.recv(1)
     except BaseException:
         failed = True
@@ -558,6 +559,7 @@ class _BoundedSupervisorProcessAcquisition:
         "_start_gate",
         "_state",
         "_thread",
+        "_windows_environment",
     )
 
     def __init__(
@@ -572,6 +574,7 @@ class _BoundedSupervisorProcessAcquisition:
         cancellation_requested: Callable[[], bool],
         custody: _ExactChildCustody,
         deadline_monotonic_ns: int,
+        windows_environment: dict[str, str] | None = None,
     ) -> None:
         owned_descriptors = _duplicate_launch_descriptors((control_descriptor, liveness_descriptor))
         object.__setattr__(
@@ -588,6 +591,7 @@ class _BoundedSupervisorProcessAcquisition:
         object.__setattr__(self, "_condition", threading.Condition())
         object.__setattr__(self, "_custody", custody)
         object.__setattr__(self, "_deadline_monotonic_ns", deadline_monotonic_ns)
+        object.__setattr__(self, "_windows_environment", windows_environment)
         object.__setattr__(self, "_owned_descriptors", owned_descriptors)
         object.__setattr__(self, "_process", None)
         object.__setattr__(self, "_process_factory", process_factory)
@@ -674,6 +678,7 @@ class _BoundedSupervisorProcessAcquisition:
                     self._arguments,
                     inherited_sockets=self._owned_descriptors,
                     before_create=self._require_live_launch,
+                    environment=self._windows_environment,
                 )
             else:
                 process = self._process_factory(
@@ -740,6 +745,7 @@ def _bounded_spawn_and_adopt_exact_process(
     retain_spawned_process: Callable[[subprocess.Popen[bytes]], None],
     cancellation_requested: Callable[[], bool],
     timeout_seconds: float = COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
+    windows_environment: dict[str, str] | None = None,
 ) -> subprocess.Popen[bytes]:
     deadline_monotonic_ns = time.monotonic_ns() + int(max(0.0, timeout_seconds) * 1_000_000_000)
     acquisition: _BoundedSupervisorProcessAcquisition | None = None
@@ -754,6 +760,7 @@ def _bounded_spawn_and_adopt_exact_process(
             cancellation_requested=cancellation_requested,
             custody=custody,
             deadline_monotonic_ns=deadline_monotonic_ns,
+            windows_environment=windows_environment,
         )
         acquisition.start()
         return acquisition.claim_until_deadline()

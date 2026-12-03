@@ -37,7 +37,10 @@ class WebShellArtifactTests(unittest.TestCase):
         self.fixture.close()
 
     def test_builder_is_deterministic_and_binds_every_packaged_identity(self) -> None:
-        first = web_shell_artifact.build_artifact(self.fixture.spec("first.tar.gz"))
+        first = web_shell_artifact.build_artifact(
+            self.fixture.spec("first.tar.gz"),
+            _source_repository_root=self.fixture.source_repository,
+        )
         os.utime(self.fixture.dist / "index.html", ns=(42_000_000_000, 42_000_000_000))
         second = web_shell_artifact.build_artifact(self.fixture.spec("second.tar.gz"))
 
@@ -73,6 +76,26 @@ class WebShellArtifactTests(unittest.TestCase):
         self.assertNotIn("artifact_sha256", manifest)
 
         with tarfile.open(first.path, mode="r:gz") as archive:
+            for record in manifest["server"]["files"]:
+                name = record["path"]
+                with self.subTest(selected_server=name):
+                    selected = (
+                        self.fixture.source_repository / "shell/runtime" / name
+                    ).read_bytes()
+                    tools = (
+                        web_shell_artifact.REPOSITORY_ROOT / "shell/runtime" / name
+                    ).read_bytes()
+                    self.assertNotEqual(
+                        hashlib.sha256(selected).digest(), hashlib.sha256(tools).digest()
+                    )
+                    member = archive.extractfile(f"branespace-web-shell/{name}").read()
+                    self.assertEqual(
+                        hashlib.sha256(member).digest(), hashlib.sha256(selected).digest()
+                    )
+                    self.assertEqual(record["size"], len(selected))
+                    self.assertEqual(
+                        record["sha256"], "sha256:" + hashlib.sha256(selected).hexdigest()
+                    )
             names = set(archive.getnames())
             self.assertIn("branespace-web-shell/provenance/package-lock.json", names)
             self.assertIn("branespace-web-shell/provenance/dependencies.spdx.json", names)

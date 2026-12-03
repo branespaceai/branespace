@@ -74,6 +74,7 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
     _send_operation_result,
     _send_semantic_start,
 )
+from branespace.app.runtime.agent_worker.windows import WindowsAgentProcess
 from branespace.app.runtime.custody.application import application_child
 from branespace.app.runtime.desktop.tls import bundled_tls_environment
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
@@ -82,6 +83,8 @@ from branespace.kernel.domain.agents.runs.agent_run_contracts import (
 
 __all__: tuple[str, ...] = ()
 _WORKER_MODULE = "branespace.app.runtime.agent_worker.process"
+# Includes cold native interpreter startup and verification of the staged handler.
+_WINDOWS_READY_MAX_WAIT_NS = 15_000_000_000
 _SHUTDOWN_SETTLEMENT_WAIT_SECONDS = (
     _HANDSHAKE_MAX_WAIT_NS / 1_000_000_000
     + _GRACEFUL_CLOSE_SECONDS
@@ -180,12 +183,12 @@ class AgentRunSequentialWorkerBootstrapSession:
         *,
         control: socket.socket,
         liveness: socket.socket,
-        process: subprocess.Popen[bytes],
+        process: subprocess.Popen[bytes] | WindowsAgentProcess,
         identity: _AgentRunSequentialWorkerIdentity,
     ) -> None:
         if type(control) is not socket.socket or type(liveness) is not socket.socket:
             raise TypeError("sequential agent worker endpoints are malformed.")
-        if type(process) is not subprocess.Popen or process.pid <= 0:
+        if type(process) not in (subprocess.Popen, WindowsAgentProcess) or process.pid <= 0:
             raise TypeError("sequential agent worker process handle is malformed.")
         if type(identity) is not _AgentRunSequentialWorkerIdentity:
             raise TypeError("sequential agent worker identity is malformed.")
@@ -400,7 +403,9 @@ class AgentRunSequentialWorkerBootstrapSession:
                 self._identity,
                 deadline_monotonic_ns=deadline,
             )
-            clean_protocol = True
+            clean_protocol = type(self._process) is not WindowsAgentProcess or (
+                self._process.control_closed(self._control, _GRACEFUL_CLOSE_SECONDS)
+            )
         except BaseException:
             clean_protocol = False
 
@@ -563,15 +568,15 @@ def _launch_agent_run_sequential_worker(
     child_control: socket.socket | None = None
     parent_liveness: socket.socket | None = None
     child_liveness: socket.socket | None = None
-    process: subprocess.Popen[bytes] | None = None
+    process: subprocess.Popen[bytes] | WindowsAgentProcess | None = None
     session: AgentRunSequentialWorkerBootstrapSession | None = None
     spawn_attempted = False
     launch_nonce: str | None = None
     try:
         if type(recipe) is not AgentRunSequentialWorkerLaunchRecipe:
             raise TypeError("sequential agent worker launch recipe is malformed.")
-        if os.name != "posix":
-            raise ValueError("sequential agent workers require POSIX.")
+        if os.name not in ("posix", "nt"):
+            raise ValueError("sequential agent worker process custody is unavailable.")
         if hasattr(signal, "SIGCHLD") and signal.getsignal(signal.SIGCHLD) is not signal.SIG_DFL:
             raise ValueError("sequential agent worker SIGCHLD ownership is unavailable.")
         if response_construction_handoff is not None:
@@ -599,39 +604,52 @@ def _launch_agent_run_sequential_worker(
         ):
             endpoint.set_inheritable(False)
         environment = {"LANG": "C", "LC_ALL": "C", **bundled_tls_environment()}
-        custody = application_child(
-            environment, descriptors=(child_control.fileno(), child_liveness.fileno())
-        )
-        spawn_attempted = True
-        process = subprocess.Popen(
-            (
-                sys.executable,
-                "-I",
-                "-B",
-                "-m",
-                _WORKER_MODULE,
-                str(child_control.fileno()),
-                str(child_liveness.fileno()),
-                str(parent_pid),
-            ),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-            **custody,
-            restore_signals=True,
-            start_new_session=True,
-        )
+        arguments = (sys.executable, "-I", "-B", "-m", _WORKER_MODULE)
+        ready_deadline = None
+        if os.name == "nt":
+            ready_deadline = time.monotonic_ns() + _WINDOWS_READY_MAX_WAIT_NS
+            process = WindowsAgentProcess(parent_liveness)
+            spawn_attempted = True
+            process.launch(
+                arguments=arguments,
+                control=child_control,
+                liveness=child_liveness,
+                parent_pid=parent_pid,
+                environment=environment,
+                timeout=_HANDSHAKE_MAX_WAIT_NS / 1_000_000_000,
+            )
+        else:
+            custody = application_child(
+                environment, descriptors=(child_control.fileno(), child_liveness.fileno())
+            )
+            spawn_attempted = True
+            process = subprocess.Popen(
+                (
+                    *arguments,
+                    str(child_control.fileno()),
+                    str(child_liveness.fileno()),
+                    str(parent_pid),
+                ),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                **custody,
+                restore_signals=True,
+                start_new_session=True,
+            )
         child_control.close()
         child_control = None
         child_liveness.close()
         child_liveness = None
 
-        deadline = time.monotonic_ns() + _HANDSHAKE_MAX_WAIT_NS
-        _send_launch(parent_control, launch, deadline_monotonic_ns=deadline)
+        if ready_deadline is None:
+            ready_deadline = time.monotonic_ns() + _HANDSHAKE_MAX_WAIT_NS
+        _send_launch(parent_control, launch, deadline_monotonic_ns=ready_deadline)
         actual_identity = _receive_handshake(
             parent_control,
-            deadline_monotonic_ns=deadline,
+            app_home=launch.app_home,
+            deadline_monotonic_ns=ready_deadline,
         )
         expected_identity = _identity_for_launch(
             launch,
@@ -674,7 +692,7 @@ def _launch_agent_run_sequential_worker(
                     endpoint.close()
         child_control = None
         child_liveness = None
-        if process is not None:
+        if process is not None and (type(process) is not WindowsAgentProcess or process.owns_child):
             termination = _bounded_finish_process(process)
             if (
                 type(termination) is _AgentRunSequentialWorkerProcessTermination
@@ -710,7 +728,7 @@ def _launch_agent_run_sequential_worker(
 
 def _termination_evidence_for(
     *,
-    process: subprocess.Popen[bytes],
+    process: subprocess.Popen[bytes] | WindowsAgentProcess,
     identity: _AgentRunSequentialWorkerIdentity,
     affinity: _AgentRunSequentialWorkerSemanticAffinity | None,
     termination: _AgentRunSequentialWorkerProcessTermination,
@@ -780,7 +798,7 @@ def _require_agent_run_sequential_worker_clean_termination_evidence(
 
 
 def _bounded_finish_process(
-    process: subprocess.Popen[bytes],
+    process: subprocess.Popen[bytes] | WindowsAgentProcess,
 ) -> _AgentRunSequentialWorkerProcessTermination:
     try:
         exit_status = process.wait(timeout=_GRACEFUL_CLOSE_SECONDS)

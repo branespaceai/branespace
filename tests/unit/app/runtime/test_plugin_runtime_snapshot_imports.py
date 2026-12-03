@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.resources
+import shutil
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ from branespace.app.runtime.plugins.artifacts import (
     snapshot_plugin_runtime_artifact_stage,
     stage_plugin_runtime_artifacts,
 )
+from branespace.app.runtime.plugins.manifest_io import source_path_for_io
 from branespace.bootstrap.home.paths import ensure_home
 
 
@@ -49,6 +51,30 @@ class _CountingModuleRoots:
 
 
 class PluginRuntimeSnapshotImportTests(unittest.TestCase):
+    def test_long_module_origin_requires_the_same_existing_file(self) -> None:
+        root = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, source_path_for_io(root))
+        package = root / "runtime_artifacts" / ("a" * 64)
+        while len(str(package / "runtime.py").encode("utf-16-le")) // 2 < 260:
+            package /= "plugin_package"
+        source_path_for_io(package).mkdir(parents=True)
+        entry = package / "runtime.py"
+        other = package / "another.py"
+        missing = package / "missing.py"
+        for path in (entry, other):
+            source_path_for_io(path).write_bytes(b"def register(): pass\n")
+
+        module = ModuleType("runtime")
+        for origin, expected, matches in (
+            (entry, entry, True),
+            (entry, other, False),
+            (entry, missing, False),
+            (missing, missing, False),
+        ):
+            with self.subTest(origin=origin.name, expected=expected.name):
+                module.__file__ = str(origin)
+                self.assertEqual(runtime_imports.module_file_matches(module, expected), matches)
+
     def test_exact_owned_name_needs_one_probe_regardless_of_name_depth_or_owner_count(
         self,
     ) -> None:

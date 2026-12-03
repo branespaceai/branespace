@@ -144,11 +144,11 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
             with TestClient(create_server_app(app_home=home, plugin_source_roots=roots)) as client:
 
                 def entry():
+                    response = client.get("/api/v1/plugins", headers=AUTHORIZATION)
+                    self.assertEqual(response.status_code, 200, response.text)
                     return next(
                         item
-                        for item in client.get("/api/v1/plugins", headers=AUTHORIZATION).json()[
-                            "entries"
-                        ]
+                        for item in response.json()["entries"]
                         if item["plugin_id"] == OLLAMA_PLUGIN_ID
                     )
 
@@ -165,8 +165,8 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
                 before = entry()
                 self.assertFalse(before["runtime_reconciliation_required"])
                 with patch(
-                    "branespace.app.server.features.extensions.plugin_management.composition.configuration_facts_for_home",
-                    return_value=(None, ({}, "unavailable")),
+                    "branespace.app.services.extensions.management.lifecycle.queries.activation_statuses_from_events",
+                    side_effect=ValueError("Unavailable activation facts"),
                 ):
                     self.assertIsNone(entry()["runtime_reconciliation_required"])
                 moved = roots[1] / "provider.ollama-new-path"

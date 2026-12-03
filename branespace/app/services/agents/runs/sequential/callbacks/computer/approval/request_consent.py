@@ -4,12 +4,18 @@ import hmac
 from dataclasses import dataclass
 from secrets import token_bytes
 
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    requires_individual_command_review,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterSessionBinding,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalState,
     validate_sequential_computer_operation_approval_plan_delegation,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
+    AgentRunSequentialComputerPlan,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.events import Event
@@ -29,10 +35,27 @@ class CommandConsent:
 
 
 class RequestCommandConsents:
-    def __init__(self):
+    def __init__(self, computer_plan: AgentRunSequentialComputerPlan):
+        if type(computer_plan) is not AgentRunSequentialComputerPlan:
+            raise TypeError("Computer request consent requires the prepared Run plan.")
+        plan = computer_plan.payload
+        contract_id = plan["safe_resource_descriptor"]["contract_id"]
+        self._eligible_predicates = frozenset(
+            (contract_id, predicate["predicate_ordinal"], predicate["executable"])
+            for predicate in plan["approved_predicates"]
+            if not requires_individual_command_review(contract_id, predicate)
+        )
         self._key = token_bytes(32)
         self._choices: dict[bytes, CommandConsent] = {}
         self._folders: dict[str, CommandConsent] = {}
+
+    def can_remember(self, packet):
+        plan = packet.plan.payload
+        return (
+            packet.plan.contract_id,
+            plan["predicate_ordinal"],
+            plan["request"]["executable"],
+        ) in self._eligible_predicates
 
     def _identity(self, packet):
         plan = packet.plan.payload
@@ -61,6 +84,8 @@ class RequestCommandConsents:
         return hmac.digest(self._key, canonical_json_bytes(value), "sha256")
 
     def remember(self, packet, *, presenter, event):
+        if not self.can_remember(packet):
+            raise ValueError("This Computer predicate requires an individual decision.")
         if event.payload.get("target_kind") == FOLDER_TARGET:
             root = reviewed_listing_folder(packet.plan.payload["request"])
             if root is None:
@@ -70,6 +95,8 @@ class RequestCommandConsents:
             self._choices[self._identity(packet)] = CommandConsent(presenter, event)
 
     def find(self, packet, *, presenter):
+        if not self.can_remember(packet):
+            return None
         if self._choices:
             consent = self._choices.get(self._identity(packet))
             if consent is not None and consent.presenter == presenter:

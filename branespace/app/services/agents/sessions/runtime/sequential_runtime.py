@@ -38,6 +38,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.challeng
     SequentialRunInitialChallengePreparationState,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
+    SequentialRunInitialChallengeShellReviewChanged,
     apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt,
     read_durable_sequential_run_challenge,
 )
@@ -76,6 +77,12 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
+from branespace.app.services.computer_executions.approvals.shell_selection import (
+    REVIEW_REQUIRED_REASON,
+    ShellReviewRequired,
+    ShellSelectionUnavailable,
+    read_conversation_computer_plan,
+)
 from branespace.app.services.computer_executions.direct.queries import (
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,
@@ -392,6 +399,17 @@ class ProductionAgentSessionSequentialRunner:
         # The earlier successor resolution proves liveness only. Preparation
         # must receive the durable request-bound root and revalidate its chain.
         try:
+            catalog, reference, quarantine_ids = self._resolve_computer(preset)
+            _, descriptor, binding = catalog.inspect_ready_selection(
+                resource_reference=reference,
+                durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+            )
+            computer_plan = read_conversation_computer_plan(
+                storage_provider=self._storage_provider,
+                expected_history=self._expected_history,
+                descriptor=descriptor,
+                binding=binding,
+            )
             prepare_payload = {
                 "schema_id": (
                     SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID
@@ -407,30 +425,26 @@ class ProductionAgentSessionSequentialRunner:
                 "memory_recall_provider_id": preset.document.memory_recall_provider_id,
                 "memory_observe_provider_id": preset.document.memory_observe_provider_id,
                 "memory_scope_id": preset.document.memory_scope_id,
-                "resource_reference": self._resolve_computer_resource_reference(preset),
+                "resource_reference": reference,
                 "computer_cwd": str(workspace.work),
-                "computer_predicates": [
-                    {
-                        "schema_id": "computer.execute.predicate.run_delegated.v1",
-                        "schema_version": 1,
-                        "predicate_ordinal": 1,
-                        "approval_requirement": "per_operation",
-                        "predicate_kind": "exact_executable",
-                        "executable": "/usr/bin/env",
-                    }
-                ],
+                "computer_predicates": [computer_plan.predicate],
                 **run_limits.payload(),
                 "request": request_payload,
             }
             if tools_profile:
                 prepare_payload.update(_preset_native_tool_fields(preset.document))
             request = SequentialRunPrepareRequest(prepare_payload)
+        except ShellReviewRequired:
+            return AgentSessionSequentialRunResult(
+                state="unavailable", reason_code=REVIEW_REQUIRED_REASON
+            )
         except (
             AgentRunSequentialContractValidationError,
             ComputerExecutionQueryUnavailableError,
             LegacyV4ComputerSelectionLineageUnavailable,
             MountedComputerResourcesUnavailable,
             PluginRuntimeOperationScopeUnavailable,
+            ShellSelectionUnavailable,
         ) as error:
             # No challenge or Agent Run can exist before this closed envelope
             # validates, so this failure is known rather than outcome-unknown.
@@ -527,6 +541,8 @@ class ProductionAgentSessionSequentialRunner:
                     scope=scope,
                     claimed=claimed,
                     prepare_request=request,
+                    computer_plan=computer_plan,
+                    prepared_plan=prepared.plan.payload,
                     conversation_history=conversation_history,
                     workspace=workspace,
                 ),
@@ -612,6 +628,11 @@ class ProductionAgentSessionSequentialRunner:
             )
             construction_handed_off = constructed_output is not None
             return outcome
+        except SequentialRunInitialChallengeShellReviewChanged:
+            self._abandon_construction_challenge(durable)
+            return AgentSessionSequentialRunResult(
+                state="unavailable", reason_code=REVIEW_REQUIRED_REASON
+            )
         except Exception:
             return AgentSessionSequentialRunResult(
                 state="outcome_unknown",
@@ -828,7 +849,7 @@ class ProductionAgentSessionSequentialRunner:
             raise RuntimeError("sealed sequential preset is unavailable")
         return preset
 
-    def _resolve_computer_resource_reference(self, preset) -> str:
+    def _resolve_computer(self, preset, *, session=None):
         computer_resources = (
             self._mounted_runtime.computer_resources
             if self._mounted_runtime is not None
@@ -838,6 +859,7 @@ class ProductionAgentSessionSequentialRunner:
         quarantine_ids = durable_quarantined_computer_resource_lock_ids(
             home=self._app_home,
             storage_provider=self._storage_provider,
+            storage_session=session,
         )
         if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
             selection_id = document.computer_selection_id
@@ -860,10 +882,12 @@ class ProductionAgentSessionSequentialRunner:
             raise AgentRunSequentialContractValidationError(
                 "sequential preset computer selection is unavailable"
             )
-        return computer_resources.resolve_current_resource_reference_for_selection(
+        reference = computer_resources.resolve_current_resource_reference_for_selection(
             selection_id=selection_id,
             durable_quarantined_physical_resource_lock_ids=quarantine_ids,
         )
+
+        return computer_resources, reference, quarantine_ids
 
     def _revalidate_turn(
         self,
@@ -874,9 +898,16 @@ class ProductionAgentSessionSequentialRunner:
         prepare_request: SequentialRunPrepareRequest,
         conversation_history: AgentRunConversationHistorySource,
         workspace: AgentSessionOperationWorkspace,
+        computer_plan=None,
+        prepared_plan=None,
     ) -> None:
         session.require_participants(scope)
         session.history.require_current(self._expected_history, scope=scope)
+        if computer_plan is not None:
+            try:
+                computer_plan.require_current(session, prepared_plan=prepared_plan)
+            except ShellReviewRequired:
+                raise SequentialRunInitialChallengeShellReviewChanged from None
         current = self._require_turn(session, claimed, scope=scope)
         preset = session.sequential_presets.get(claimed.selection.preset_id)
         if (
@@ -899,7 +930,7 @@ class ProductionAgentSessionSequentialRunner:
             }
             != self._run_limits(claimed, session=session).payload()
             or prepare_request.payload["resource_reference"]
-            != self._resolve_computer_resource_reference(preset)
+            != self._resolve_computer(preset, session=session)[1]
             or (
                 prepare_request.payload["schema_id"] == SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID
                 and {

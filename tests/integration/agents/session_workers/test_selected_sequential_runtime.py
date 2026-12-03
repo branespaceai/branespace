@@ -54,6 +54,7 @@ from tests.integration.agents.sessions.test_http_sequential_presenter_preflight 
 from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.support.agents.runs.session_service import CORE_PLUGIN_SOURCE_ROOT
+from tests.support.computer.resources.bindings import observed_posix_resource
 from tests.unit.agents.run_contracts import test_sequential_run_challenges as consent_values
 
 
@@ -99,9 +100,10 @@ class SelectedSequentialRunnerContract:
             presenter_registry=SimpleNamespace(resolve_active_successor=self.presenter),
             runtime_snapshot=runtime,
             computer_resources=SimpleNamespace(
+                inspect_ready_selection=observed_posix_resource,
                 resolve_current_resource_reference_for_selection=lambda **_: (
                     "40000000-0000-4000-8000-000000000002"
-                )
+                ),
             ),
             challenge_custody=SimpleNamespace(prepare_conversation=self.preparation),
             command_coordinator=None,

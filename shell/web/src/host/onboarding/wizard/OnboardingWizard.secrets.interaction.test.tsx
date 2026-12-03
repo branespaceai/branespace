@@ -376,7 +376,14 @@ describe("OnboardingWizard transient secret custody", () => {
     const dispose = render(() => <ProviderSetupTable selection={selection} snapshot={value}
       busy={false} discoveryDisabled={() => false} discover={() => undefined} />, document.body);
     try {
-      textButton(document, "Enter model ID manually").click();
+      const picker = document.querySelector<HTMLElement>(".onboarding__model-combobox [role=combobox]")!;
+      const manual = textButton(document, "Enter model ID manually");
+      picker.focus();
+      manual.focus();
+      expect(selection.error("openai", "modelId")).toBeUndefined();
+      manual.blur();
+      expect(selection.error("openai", "modelId")).toContain("Choose an exact inference model");
+      manual.click();
       const input = document.querySelector<HTMLInputElement>(".onboarding__model-combobox input")!;
       setInput(input, "my-deployment");
       selection.applyOptions("openai", []);
@@ -496,6 +503,7 @@ function operations(
       vi.fn().mockResolvedValue(snapshot(defaultConnectionAvailable)),
     prepareProvider: overrides.prepareProvider ?? unexpected,
     applyOnboarding: overrides.applyOnboarding ?? unexpected,
+    applyChatOnlyOnboarding: overrides.applyChatOnlyOnboarding ?? unexpected,
     onboardConnection: unexpected,
     listCompositionPresets: vi.fn().mockResolvedValue({
       defaultPresetId: null,
@@ -593,6 +601,7 @@ function snapshot(defaultConnectionAvailable: boolean): OnboardingSnapshot {
   });
   return {
     state: "needs_setup",
+    chatOnlyState: "unavailable",
     hasDefaultPreset: false,
     hasDefaultEmbeddingPreset: false,
     defaultInference: null,

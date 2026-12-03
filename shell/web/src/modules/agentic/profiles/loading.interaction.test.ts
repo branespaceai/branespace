@@ -2,11 +2,28 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { describe, test, vi, expect } from "vitest";
 import { deferred, waitForElement, waitFor, queryButton } from "../interactionFixtures/browser.test.fixture";
 import type { AgentSessionView, ModelOnlyCompositionPresetCatalog, ModelOnlyRunAuthority, AgenticViewOperations } from "../../../contracts/agents/agentic";
-import { emptySession } from "../interactionFixtures/sessions.test.fixture";
+import { emptySession, emptySessionFor } from "../interactionFixtures/sessions.test.fixture";
 import { defaultCatalog, authority, sequentialPresetV5, QWEN_SEQUENTIAL_PRESET_ID, QWEN_SEQUENTIAL_PRESET_REVISION, OLLAMA_MODEL_PROVIDER, OLLAMA_MODEL_PLUGIN, QWEN_MODEL_ID, PRESET_ID } from "../interactionFixtures/profiles.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
+
+  test.each(["missing", "cancelled", "different session"])("a ready profile cannot send into a %s conversation", async fault => {
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => {
+      if (fault === "different session") return emptySessionFor("5aaaaaaa-0000-4000-8000-000000000005");
+      if (fault === "cancelled") throw new DOMException("Interrupted", "AbortError");
+      throw new Error("Conversation unavailable");
+    });
+    const { host, operations } = await renderAgentic({ getAgentSession });
+    const draft = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    draft.value = "Keep this draft in its original conversation";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await waitFor(() => host.textContent?.includes("This conversation has not finished loading") === true);
+    expect(draft.value).toBe("Keep this draft in its original conversation");
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
 
   test("keeps the current tool profile and draft across warm view switches without reloading profiles", async () => {
     const { functionToolOperations, CONVERSATION_TOOL_PROFILE } = await import("../../../../test-support/functionToolConversation");

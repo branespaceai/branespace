@@ -52,8 +52,7 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
     validate_sequential_computer_operation_approval_for_t1,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    SEQUENTIAL_COMPUTER_BINDING_SCHEMA_ID,
-    SEQUENTIAL_COMPUTER_EXECUTION_PROFILE,
+    sequential_computer_binding_from_direct,
     validate_sequential_computer_binding,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
@@ -66,29 +65,6 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
     ComputerExecutionLimits,
 )
 
-_COMMON_MOUNT_BINDING_FIELDS = (
-    "capability_name",
-    "host_generation_id",
-    "provider_id",
-    "provider_plugin_id",
-    "activated_manifest_digest",
-    "runtime_artifact_revision",
-    "contract_steward_plugin_id",
-    "contract_id",
-    "contract_digest",
-    "runtime_sidecar_steward_plugin_id",
-    "runtime_sidecar_contract_id",
-    "runtime_sidecar_contract_digest",
-    "resource_reference",
-    "provider_resource_id",
-    "resource_descriptor_revision",
-    "resource_descriptor_digest",
-    "physical_resource_lock_id",
-    "principal_class",
-    "principal_digest",
-    "trust_class",
-    "containment",
-)
 _PROFILE_PREPARATION_GUARD = object()
 _CHALLENGE_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$", re.ASCII)
 
@@ -573,7 +549,6 @@ def prepare_sequential_run_computer_resource(
             delegation_lifetime_seconds=delegation_lifetime_seconds,
         )
     descriptor = prepared_resource.mounted_resource.descriptor
-    platform_family = "windows" if direct.platform_family == "windows" else "posix"
     limits = sequential_run_computer_limits_from_direct(
         descriptor.limits,
         platform_family=direct.platform_family,
@@ -589,19 +564,8 @@ def prepare_sequential_run_computer_resource(
         remote_actor_id=None if channel_grant_review is None else channel_grant_review.actor_id,
     )
     exact_challenge_token = _canonical_challenge_token(challenge_token)
-    binding = validate_sequential_computer_binding(
-        {
-            "schema_id": SEQUENTIAL_COMPUTER_BINDING_SCHEMA_ID,
-            "schema_version": 1,
-            "profile_id": SEQUENTIAL_COMPUTER_EXECUTION_PROFILE,
-            **{
-                field_name: getattr(direct, field_name)
-                for field_name in _COMMON_MOUNT_BINDING_FIELDS
-            },
-            "platform_family": platform_family,
-            "policy_digest": policy.digest,
-            "limits_digest": limits.digest,
-        }
+    binding = sequential_computer_binding_from_direct(
+        direct, policy_digest=policy.digest, limits_digest=limits.digest
     )
     presenter_pair = (presenter_id, approval_method)
     web_pair = (

@@ -10,6 +10,7 @@ export function ProviderSetupTable(props: {
   selection: ProviderSelection;
   snapshot: OnboardingSnapshot;
   busy: boolean;
+  single?: boolean;
   runtimeSetup?: RuntimeSetupOperations;
   prepareOllamaSetup?: () => Promise<void>;
   useOllamaModels?: (inferenceModel: string, embeddingModel: string) => void;
@@ -22,7 +23,7 @@ export function ProviderSetupTable(props: {
     <div class="onboarding__provider-table-wrap">
       <table class="onboarding__provider-table">
         <caption class="br-sr-only">{selection.label} providers</caption>
-        <thead><tr><th scope="col">Provider</th><th scope="col">Connection</th><th scope="col">Initial default</th><th scope="col"><span class="br-sr-only">Options</span></th></tr></thead>
+        <thead><tr><th scope="col">Provider</th><th scope="col">Connection</th><Show when={!props.single}><th scope="col">Initial default</th></Show><th scope="col"><span class="br-sr-only">Options</span></th></tr></thead>
         <For each={props.snapshot.providers}>
           {(provider) => {
             const key = provider.providerKey;
@@ -39,7 +40,7 @@ export function ProviderSetupTable(props: {
               <tbody classList={{ "is-selected": checked() }}>
                 <tr>
                   <th scope="row">
-                    <Checkbox class="br-checkbox" name={`${selection.role}-providers`} value={key}
+                    <Show when={props.single} fallback={<Checkbox class="br-checkbox" name={`${selection.role}-providers`} value={key}
                       checked={checked()} disabled={props.busy || !supported()}
                       onChange={(value) => selection.toggle(key, value)}>
                       <Checkbox.Input aria-label={`Use ${provider.label} for ${selection.role === "embedding" ? "embeddings" : "inference"}`} />
@@ -47,15 +48,18 @@ export function ProviderSetupTable(props: {
                         <Checkbox.Indicator><Icon name="check" /></Checkbox.Indicator>
                       </Checkbox.Control>
                       <Checkbox.Label>{provider.label}</Checkbox.Label>
-                    </Checkbox>
+                    </Checkbox>}>
+                      <label><input type="radio" class="br-native-choice" name="chat-provider" checked={checked()}
+                        disabled={props.busy || !supported()} onChange={() => selection.chooseOne(key)} /> {provider.label}</label>
+                    </Show>
                   </th>
                   <td><span class="onboarding__provider-kind">{provider.kind === "local" ? "Local runtime" : "Cloud API"}</span>
                     <small>{connectionStatus()}</small>
                   </td>
-                  <td><input type="radio" class="br-native-choice" name={`${selection.role}-default`} value={key}
+                  <Show when={!props.single}><td><input type="radio" class="br-native-choice" name={`${selection.role}-default`} value={key}
                     aria-label={`Use ${provider.label} as the initial ${selection.role === "embedding" ? "embedding " : ""}default`}
                     checked={selection.defaultKey() === key} disabled={props.busy || !checked()}
-                    onChange={() => selection.setDefault(key)} /></td>
+                    onChange={() => selection.setDefault(key)} /></td></Show>
                   <td><Button variant="quiet" size="small" type="button"
                     aria-label={`${expanded() ? "Collapse" : "Expand"} ${provider.label}${selection.role === "embedding" ? " embedding" : ""} options`}
                     aria-expanded={expanded()} aria-controls={id} disabled={props.busy || !checked()}
@@ -64,7 +68,7 @@ export function ProviderSetupTable(props: {
                   </Button></td>
                 </tr>
                 <Show when={checked()}>
-                  <tr hidden={!expanded()}><td colSpan={4} class="onboarding__provider-options-cell">
+                  <tr hidden={!expanded()}><td colSpan={props.single ? 3 : 4} class="onboarding__provider-options-cell">
                     <div id={id} role="group" aria-label={`${provider.label} ${selection.role} options`} class="onboarding__fields onboarding__provider-options">
                       <Show when={!selection.sharesConnection(key)}>
                         <For each={Object.entries(provider.connectionSecretRequirements)}>{([name, requirement]) =>

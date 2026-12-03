@@ -109,7 +109,7 @@ def _binding_descriptor(
 
         descriptor, _ = admitted_package(home, binding.provider_id, fresh=fresh)
     else:
-        descriptor = (admitted_provider.__wrapped__ if fresh else admitted_provider)(engine=engine)
+        descriptor = admitted_provider(engine=engine, fresh=fresh)
     if (binding.provider_id, binding.profile, binding.contract_id, binding.destination) != (
         descriptor.provider_id,
         descriptor.profile,
@@ -199,9 +199,16 @@ def _artifact_digest(root) -> str:
     return digest.hexdigest()
 
 
-@lru_cache(maxsize=8)
+def _bundled_artifact_digest() -> str:
+    return _artifact_digest(resources.files("branespace"))
+
+
+# Every bundled engine and profile ships in the same Core package.
+_process_bundled_artifact_digest = lru_cache(maxsize=1)(_bundled_artifact_digest)
+
+
 def admitted_provider(
-    profile: str = FULL_CORE_PROFILE, *, engine: str | None = None
+    profile: str = FULL_CORE_PROFILE, *, engine: str | None = None, fresh: bool = False
 ) -> StorageProviderEligibility:
     if engine is None:
         engine = "postgresql" if profile == MANAGED_MODEL_PROFILE else "sqlite"
@@ -211,30 +218,34 @@ def admitted_provider(
         "mysql": BUNDLED_MYSQL_PROVIDER,
         "sqlserver": BUNDLED_SQLSERVER_PROVIDER,
     }
-    if engine in remote and profile in (FULL_CORE_PROFILE, MANAGED_MODEL_PROFILE):
+    if engine == "sqlite" and profile == FULL_CORE_PROFILE:
+        from branespace.data_layer.sqlite.database.manager import DEFAULT_DB_FILENAME
+
+        provider_id = BUNDLED_SQLITE_PROVIDER
+        destination = f"data/{DEFAULT_DB_FILENAME}"
+        destination_kind = "local-path"
+    elif engine in remote and profile in (FULL_CORE_PROFILE, MANAGED_MODEL_PROFILE):
         from branespace.bootstrap.storage.destination import DESTINATION_REFERENCE
 
-        return StorageProviderEligibility(
-            remote[engine],
-            engine,
-            profile,
-            CORE_STORAGE_CONTRACT,
-            _artifact_digest(resources.files("branespace")),
-            DESTINATION_REFERENCE,
-            "coordinates",
-        )
-    if engine != "sqlite" or profile != FULL_CORE_PROFILE:
+        provider_id = remote[engine]
+        destination = DESTINATION_REFERENCE
+        destination_kind = "coordinates"
+    else:
         raise CoreStorageUnavailable("Requested Core storage profile is not admitted.")
-    from branespace.data_layer.sqlite.database.manager import DEFAULT_DB_FILENAME
 
     return StorageProviderEligibility(
-        BUNDLED_SQLITE_PROVIDER,
-        "sqlite",
-        FULL_CORE_PROFILE,
+        provider_id,
+        engine,
+        profile,
         CORE_STORAGE_CONTRACT,
-        _artifact_digest(resources.files("branespace")),
-        f"data/{DEFAULT_DB_FILENAME}",
+        _bundled_artifact_digest() if fresh else _process_bundled_artifact_digest(),
+        destination,
+        destination_kind,
     )
+
+
+# Keep the existing process-admission invalidation used by update and recovery checks.
+admitted_provider.cache_clear = _process_bundled_artifact_digest.cache_clear
 
 
 @dataclass(frozen=True, slots=True)

@@ -111,6 +111,10 @@ def default_secret_vault_registry(
         os_vault: SecretVault = MacOSKeychainSecretVault()
     elif sys.platform.startswith("linux"):
         os_vault = LinuxSecretServiceVault()
+    elif sys.platform == "win32":
+        from .windows_vault import WindowsSecretVault
+
+        os_vault = WindowsSecretVault()
     else:
         os_vault = UnavailableSecretVault(namespace="os")
 

@@ -149,6 +149,7 @@ describe("Agentic workspace interaction boundary", () => {
       '"/usr/bin/env" "lp" "-d" "HP30138B534DD6" "summary.pdf"',
     );
     expect(panel.textContent).toContain("approval applies once");
+    expect(queryButton(panel, "Allow for this request")?.hidden).toBe(true);
     const facts = panel.querySelector<HTMLElement>(
       ".agentic-operation-approval__facts",
     );

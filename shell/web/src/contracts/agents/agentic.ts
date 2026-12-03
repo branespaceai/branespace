@@ -1,6 +1,6 @@
 import type { WorkspaceConversation, WorkspaceDocument } from "../plugins/workspaceDocument";
 import type { SpatialSemanticNeighborhood } from "../relevance/spatial";
-import type { NativeToolOption, NativeToolSelection, SequentialCompositionPresetList } from "../onboarding/onboarding";
+import type { NativeToolOption, NativeToolSelection, SequentialCompositionPresetList, WindowsShellProfile } from "../onboarding/onboarding";
 import type { FunctionToolConversationOperations } from "../functionTools/functionToolRuns";
 import type { RunRequestControls } from "./runRequestControls";
 
@@ -642,6 +642,8 @@ export type SpatialSemanticNeighborhoodQueryOptions =
     };
 
 export interface AgenticViewOperations {
+  readComputerShellReview?(profile: WindowsShellProfile, signal: AbortSignal): Promise<"not_required" | "selected" | "review_required">;
+  readChatOnlyPresetId?(options?: { signal?: AbortSignal }): Promise<string | null>;
   readSavedNativeTools?(selections: readonly NativeToolSelection[], signal: AbortSignal): Promise<readonly NativeToolOption[]>;
   readonly pendingInputs?: import("./pendingInputs").PendingInputOperations;
   readonly routing?: import("../routing/routingRuns").RoutingConversationOperations;

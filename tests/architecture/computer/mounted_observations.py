@@ -6,6 +6,8 @@ from pathlib import Path
 # Each named reader observes the exact mounted result. A new reader in a
 # sibling function or a nested function needs its own review.
 OBSERVATION_OWNERS = {
+    # ADR-146: inspect only required Basic participants in the same Personal mount.
+    "app/services/agents/chat_onboarding/profile.py": {"chat_only_account"},
     # ADR-133/159: inspect native options from the current onboarding mount.
     "app/server/features/onboarding/composition.py": {
         "AppOnboardingReader.list_native_tool_options"

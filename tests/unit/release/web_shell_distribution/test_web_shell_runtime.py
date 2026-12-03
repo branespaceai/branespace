@@ -18,6 +18,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import patch
 
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
@@ -305,6 +306,61 @@ class WebShellRuntimeTests(unittest.TestCase):
         self.assertEqual(
             captured["shell_host_values"],
             [f"127.0.0.1:{self.shell.server_address[1]}"],
+        )
+
+    def test_setup_waits_for_response_headers_once_and_preserves_other_io_timeouts(self) -> None:
+        calls = []
+
+        def delayed(handler):
+            handler.rfile.read(int(handler.headers.get("Content-Length", "0")))
+            calls.append((handler.command, handler.path))
+            delay_body = handler.headers.get("X-Test-Delay") == "body"
+            close = handler.headers.get("X-Test-Close") == "yes"
+            if not delay_body:
+                time.sleep(0.4)
+            with contextlib.suppress(ConnectionError):
+                handler.send_response_only(200)
+                handler.send_header("Content-Length", "2")
+                if close:
+                    handler.send_header("Connection", "close")
+                handler.end_headers()
+                if delay_body:
+                    time.sleep(0.4)
+                handler.wfile.write(b"{}")
+            handler.close_connection = close
+
+        cases = (
+            ("POST", "/api/v1/storage-setup/inspect", 200),
+            ("POST", "/api/v1/onboarding/prepare-provider", 200),
+            ("POST", "/api/v1/onboarding/apply", 200),
+            ("POST", "/api/v1/onboarding/apply-chat-only", 200),
+            ("GET", "/api/v1/onboarding/apply", 502),
+            ("POST", "/api/v1/onboarding/apply?other=1", 502),
+            ("POST", "/api/v1/storage-setup/create", 502),
+        )
+        runtime = _runtime_http()
+        with (
+            patch.object(runtime, "PROXY_TIMEOUT_SECONDS", 0.15),
+            patch.object(runtime, "SETUP_RESPONSE_TIMEOUT_SECONDS", 3.0),
+            patch.object(_CoreHandler, "do_POST", delayed),
+            patch.object(_CoreHandler, "do_GET", delayed, create=True),
+        ):
+            for method, path, status in cases:
+                with self.subTest(method=method, path=path):
+                    response, body = self._request(method, path)
+                    self.assertEqual(response.status, status)
+                    self.assertEqual(body, b"{}" if status == 200 else b"Core is unavailable.")
+            for close in ("yes", "no"):
+                with self.subTest(close=close), self.assertRaises(http.client.IncompleteRead):
+                    self._request(
+                        "POST",
+                        "/api/v1/onboarding/apply",
+                        headers={"X-Test-Delay": "body", "X-Test-Close": close},
+                    )
+        self.assertEqual(
+            calls,
+            [(method, path) for method, path, _ in cases]
+            + [("POST", "/api/v1/onboarding/apply")] * 2,
         )
 
     def test_preparation_credential_is_forwarded_only_for_one_exact_activation(self) -> None:
@@ -709,12 +765,12 @@ class WebShellRuntimeTests(unittest.TestCase):
         body: bytes | None = None,
         headers: dict[str, str] | None = None,
     ) -> tuple[http.client.HTTPResponse, bytes]:
-        connection = http.client.HTTPConnection(*self.shell.server_address, timeout=2)
-        connection.request(method, path, body=body, headers={} if headers is None else headers)
-        response = connection.getresponse()
-        contents = response.read()
-        connection.close()
-        return response, contents
+        with contextlib.closing(
+            http.client.HTTPConnection(*self.shell.server_address, timeout=2)
+        ) as connection:
+            connection.request(method, path, body=body, headers={} if headers is None else headers)
+            response = connection.getresponse()
+            return response, response.read()
 
     def _raw_exchange(self, request: bytes) -> bytes:
         with socket.create_connection(self.shell.server_address, timeout=2) as connection:

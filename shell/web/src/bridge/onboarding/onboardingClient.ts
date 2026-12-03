@@ -10,6 +10,9 @@ import type {
   PresetCreateInput,
   SequentialCompositionPresetCreateInput,
   SequentialCompositionPresetList,
+  WindowsPowerShellOperations,
+  WindowsPowerShellSelection,
+  WindowsShellProfile,
 } from "../../contracts/onboarding/onboarding";
 import { ApiClientError } from "../transport/apiClient";
 import { createFunctionToolProfileOperations } from "../functionTools/profiles/functionToolClient";
@@ -17,6 +20,7 @@ import { profileReasoningOperations } from "../models/profileReasoning";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   parseOnboarding,
+  parseChatOnlyApply,
   rejectOnboardingFailure,
   parsePresetList,
   parsePreset,
@@ -91,6 +95,7 @@ export function createOnboardingOperations(
 ): OnboardingOperations {
   return Object.freeze({
     runtimeSetup: runtimeSetupOperations(client),
+    windowsPowerShell: windowsPowerShellOperations(client),
     profileReasoning: profileReasoningOperations(client),
     async reviewFunctionModel(input: FunctionModelTarget & { signal?: AbortSignal }) {
       const target = modelCheckTarget(input);
@@ -256,6 +261,12 @@ export function createOnboardingOperations(
         completedSteps: array(response.completed_steps).map(string),
         restartRequired: boolean(response.restart_required),
       };
+    },
+    async applyChatOnlyOnboarding(input: Parameters<OnboardingOperations["applyChatOnlyOnboarding"]>[0]) {
+      return parseChatOnlyApply(await client.post("/api/v1/onboarding/apply-chat-only", {
+        signal: input.signal, acceptedStatuses: [422], maxResponseBytes: MAX_RESPONSE_BYTES,
+        body: { provider_key: input.providerKey, model_id: input.modelId },
+      }));
     },
     async applyOnboarding(
       input: Parameters<OnboardingOperations["applyOnboarding"]>[0],
@@ -711,6 +722,54 @@ function rejectPresetConflict(value: unknown): unknown {
   throw new ApiClientError(detail, "http", 409);
 }
 
+
+function windowsPowerShellOperations(client: TrustedRouteClient): WindowsPowerShellOperations {
+  const route = "/api/v1/onboarding/windows-powershell";
+  function profileBody(profile: WindowsShellProfile) {
+    if (!/^preset_[0-9a-f]{32}$/.test(profile.presetId) || !/^rev_[0-9a-f]{32}$/.test(profile.presetRevision))
+      throw new TypeError("A current Agent profile is required.");
+    return { preset_id: profile.presetId, preset_revision: profile.presetRevision };
+  }
+  function parse(value: unknown): WindowsPowerShellSelection | null {
+    const invalid = "The current PowerShell selection could not be verified.";
+    const response = exactRecord(value, ["schema_version", "selection"], invalid);
+    if (response.schema_version !== 1) throw new TypeError(invalid);
+    if (response.selection === null) return null;
+    const item = exactRecord(response.selection, ["state", "computer_selection_id", "selection_revision", "review_token",
+      "shell_profile_id", "dialect_id", "executable", "executable_revision"], invalid);
+    const state = item.state as WindowsPowerShellSelection["state"];
+    if (!["not_selected", "selected", "disabled", "stale", "unavailable"].includes(state) ||
+      typeof item.selection_revision !== "number" || !Number.isSafeInteger(item.selection_revision) ||
+      item.selection_revision < 0) throw new TypeError(invalid);
+    const executable = item.executable === null ? null : string(item.executable);
+    const executableRevision = item.executable_revision === null ? null : checkScopeDigest(item.executable_revision);
+    const reviewToken = item.review_token === null ? null : checkScopeDigest(item.review_token);
+    if (executable === null ? item.shell_profile_id !== null || item.dialect_id !== null || executableRevision !== null || state === "selected"
+      : item.shell_profile_id !== "shell.windows.powershell.desktop.v1" || item.dialect_id !== "shell.powershell.desktop.v1" ||
+        !executableRevision || !reviewToken || /[\u0000-\u001f\u007f]/u.test(executable)) throw new TypeError(invalid);
+    return { state, computerSelectionId: checkScopeDigest(item.computer_selection_id), selectionRevision: item.selection_revision,
+      executable, executableRevision, reviewToken };
+  }
+  return {
+    async inspect(signal) { return parse(await client.get(route, { signal, maxResponseBytes: 8192 })); },
+    async reviewProfile(profile, signal) {
+      const body = await client.post(route + "/review-profile", { signal, maxResponseBytes: 8192, body: profileBody(profile) });
+      const { required, ...response } = exactRecord(body, ["schema_version", "required", "selection"], "Invalid Computer review.");
+      const selection = parse(response);
+      if (typeof required !== "boolean" || (!required && selection !== null)) throw new TypeError("Invalid Computer review.");
+      return { required, selection };
+    },
+    async save({ choice, reviewToken, expectedRevision, profile, signal }) {
+      if (!["powershell", "disabled"].includes(choice) || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
+        throw new TypeError("Review the current PowerShell choice before saving.");
+      const current = parse(await client.post(route, { signal, maxResponseBytes: 8192,
+        body: { choice, review_token: checkScopeDigest(reviewToken), expected_revision: expectedRevision,
+          ...(profile ? { profile: profileBody(profile) } : {}) } }));
+      if (current?.state !== (choice === "powershell" ? "selected" : "disabled")) throw new TypeError("Refresh the saved PowerShell choice.");
+      return current;
+    },
+  };
+}
 
 function runtimeSetupOperations(client: TrustedRouteClient): RuntimeSetupOperations {
   const route = "/api/v1/onboarding/runtime-setup";

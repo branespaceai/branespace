@@ -77,4 +77,8 @@ def default_boot_credential_vault() -> BootCredentialVault:
         from .linux_secret_service import LibsecretAPI
 
         return BootCredentialVault(LibsecretAPI())
+    if sys.platform == "win32":
+        from .windows_vault import WindowsSecretVault
+
+        return BootCredentialVault(WindowsSecretVault())
     raise SecretBackendPreconditionUnavailable("secret backend is unavailable: os")

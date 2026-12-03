@@ -323,7 +323,7 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
         </Show>
       </UiAlert>
     }>
-      <Show when={snapshot()} fallback={<Show when={busy()} fallback={<p>Storage status is unavailable. Check setup status to continue.</p>}><UiLoadingIndicator label="Reading storage setup…" /></Show>}>
+      <Show when={snapshot()} fallback={<Show when={busy()} fallback={<p>Storage status is unavailable. Check setup status to continue.</p>}><UiLoadingIndicator label="Checking installed database components. The first check can take a few minutes." /></Show>}>
         {state => <>
           <Show when={state().state === "blank" || state().state === "setup"}>
             <header class="storage-setup__intro">

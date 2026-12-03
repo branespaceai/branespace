@@ -9,7 +9,10 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.storage import selection
 from branespace.app.runtime.storage.selection import _artifact_digest
+from branespace.app.runtime.storage_setup import profiles
+from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.common.native_files import resources
 from branespace.data_layer.sqlite.database import manager
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -31,6 +34,34 @@ def inventory(root, prefix=""):
 
 
 class PackageResourceTests(unittest.TestCase):
+    def test_all_bundled_storage_choices_share_one_digest_and_fresh_admission_rereads(self):
+        selection.admitted_provider.cache_clear()
+        self.addCleanup(selection.admitted_provider.cache_clear)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(profiles, "importlib") as modules,
+            patch.object(profiles, "_sqlserver_unavailable_reason", return_value=None),
+            patch.object(
+                selection, "_artifact_digest", side_effect=["a" * 64, "b" * 64, "c" * 64]
+            ) as hash_package,
+        ):
+            modules.util.find_spec.return_value = object()
+            home = Path(directory) / "workspace"
+            ensure_home(home)
+            first = profiles.setup_catalog(home)
+            second = profiles.setup_catalog(home)
+            self.assertEqual(len(first), 9)
+            self.assertEqual(first, second)
+            self.assertEqual({choice["artifact_digest"] for choice in first}, {"a" * 64})
+            hash_package.assert_called_once()
+
+            fresh = selection.admitted_provider(engine="sqlserver", fresh=True)
+            self.assertEqual(fresh.artifact_digest, "b" * 64)
+            self.assertEqual(selection.admitted_provider(engine="sqlite").artifact_digest, "a" * 64)
+            selection.admitted_provider.cache_clear()
+            self.assertEqual(selection.admitted_provider(engine="sqlite").artifact_digest, "c" * 64)
+            self.assertEqual(hash_package.call_count, 3)
+
     def test_windows_resource_addresses_keep_local_unc_and_extended_identity(self):
         for source, expected in (
             ("C:\\app\\pkg", "\\\\?\\C:\\app\\pkg"),

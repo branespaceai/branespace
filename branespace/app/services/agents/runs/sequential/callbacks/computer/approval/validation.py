@@ -23,6 +23,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 )
 
 from .errors import (
+    SequentialComputerOperationApprovalOutcomeUnknown,
     SequentialComputerOperationApprovalUnavailable,
 )
 
@@ -296,6 +297,20 @@ def require_timestamp(field_name: str, value: object) -> str:
 
 def utc_timestamp() -> str:
     return datetime.now(UTC).replace(microsecond=0).strftime(_TIMESTAMP_FORMAT)
+
+
+def presenter_utc_snapshot(clock) -> datetime:
+    value = clock()
+    if (
+        type(value) is not datetime
+        or value.tzinfo is None
+        or value.utcoffset() != UTC.utcoffset(value)
+        or value.microsecond != 0
+    ):
+        raise SequentialComputerOperationApprovalOutcomeUnknown(
+            "Web computer operation presenter clock is unavailable."
+        )
+    return value
 
 
 def new_uuid() -> str:

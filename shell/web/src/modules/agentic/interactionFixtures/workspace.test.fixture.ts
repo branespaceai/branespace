@@ -29,6 +29,9 @@ export interface RenderOptions {
   readonly listModelOnlyCompositionPresets?: AgenticViewOperations["listModelOnlyCompositionPresets"];
   readonly listSequentialCompositionPresets?: AgenticViewOperations["listSequentialCompositionPresets"];
   readonly readSavedNativeTools?: AgenticViewOperations["readSavedNativeTools"];
+  readonly readChatOnlyPresetId?: AgenticViewOperations["readChatOnlyPresetId"];
+  readonly readComputerShellReview?: AgenticViewOperations["readComputerShellReview"];
+  readonly onReviewWindowsShell?: AgenticModuleBindings["onReviewWindowsShell"];
   readonly durableSession?: AgentSessionView;
   readonly importLocalArtifact?: AgenticViewOperations["importLocalArtifact"];
   readonly submitModelOnlyRun?: AgenticViewOperations["submitModelOnlyRun"];
@@ -228,6 +231,8 @@ export function createWorkspaceFixture() {
         options.listModelOnlyCompositionPresets ??
         vi.fn(async () => options.catalog ?? defaultCatalog()),
       readSavedNativeTools: options.readSavedNativeTools,
+      readChatOnlyPresetId: options.readChatOnlyPresetId,
+      readComputerShellReview: options.readComputerShellReview,
       listSequentialCompositionPresets:
         options.listSequentialCompositionPresets ??
         vi.fn(async () => options.sequentialCatalog ?? defaultSequentialCatalog()),
@@ -370,6 +375,7 @@ export function createWorkspaceFixture() {
       onOpenProfiles: options.onOpenProfiles,
       onOpenRoutingProfileDetails: options.onOpenRoutingProfileDetails,
       onOpenRunControls: options.onOpenRunControls,
+      onReviewWindowsShell: options.onReviewWindowsShell,
       onForkResponse: options.onForkResponse,
       subscribeAgentSessionSummary: options.subscribeAgentSessionSummary,
       subscribeCoreConfigurationInvalidation:

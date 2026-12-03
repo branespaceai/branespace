@@ -146,7 +146,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(accountModels.mock.calls.filter(([id]) => id === "ai.branespace.provider.ollama.local")).toHaveLength(1);
     retry.reject(new Error("Account catalog unavailable."));
     await waitFor(() => !fetchButton.disabled);
-    expect(host.textContent).toContain("Account catalog unavailable.");
+    expect(host.textContent).toContain("Check your connection settings and credentials for OpenAI");
     expect(fetchButton.getAttribute("aria-busy")).toBe("false");
     expect(fetchButton.querySelector(".ui-async-button__spinner")).toBeNull();
   });
@@ -327,13 +327,15 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(host.textContent).not.toContain("HTTP 422");
   });
 
-  test("labels static inference fallbacks when account discovery is unavailable", async () => {
+  const catalogResults = ["suggestions", "no suggestions", "empty account"] as const;
+  test.each(catalogResults)("explains inference model discovery with %s", async (scenario) => {
+    const accountReady = scenario === "empty account";
     const accountModels = vi.fn<AgenticViewOperations["listProviderAccountModels"]>(
       async (providerId) => ({
-        state: "unavailable",
-        reason: "The provider account catalog is unavailable.",
+        state: accountReady ? "ready" : "unavailable",
+        reason: accountReady ? null : "The provider account catalog is unavailable.",
         requestedProviderId: providerId,
-        providerId: null,
+        providerId: accountReady ? providerId : null,
         providerPluginId: null,
         capabilityName: null,
         providerClass: null,
@@ -355,17 +357,21 @@ describe("OnboardingWizard mixed-provider composition", () => {
         dataEgressClass: "external_provider",
         connectionTypeId: "ai.branespace.provider.openai.connection.account",
         providerArtifactDigest: `sha256:${"e".repeat(64)}`,
-        options: [{ modelId: "gpt-5.6", availability: "available" }],
+        options: scenario === "suggestions" ? [{ modelId: "gpt-5.6", availability: "available" }] : [],
       }),
     );
     const container = document.createElement("div");
     document.body.append(container);
     const host = document.body;
+    const snapshot = onboardingSnapshot();
     const disposeSolid = render(
       () => (
         <OnboardingWizard
           operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
+            inspectOnboarding: vi.fn().mockResolvedValue({
+              ...snapshot,
+              providers: snapshot.providers.map((provider) => ({ ...provider, suggestedModelIds: [] })),
+            }),
           })}
           agenticHost={agenticHost({
             listProviderAccountModels: accountModels,
@@ -383,15 +389,25 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     buttonByLabel(host, "Next: Inference").click();
-    await waitFor(() => staticModels.mock.calls.length === 1);
+    await waitFor(() => !!host.querySelector(".onboarding__notice[role=status]"));
     expect(labeledControl(host, "Inference model ID").getAttribute("role")).toBe("combobox");
-    buttonByLabel(host, "Show inference models").click();
-    expect(host.textContent).toContain(
-      "supported by adapter · account availability unconfirmed",
-    );
-    expect(host.textContent).toContain(
-      "Showing adapter-supported models; account availability is unconfirmed.",
-    );
+    const notice = host.querySelector(".onboarding__notice[role=status]")!.textContent;
+    if (accountReady) {
+      expect(staticModels).not.toHaveBeenCalled();
+      expect(notice).toContain("OpenAI returned no models for this account");
+    } else {
+      expect(staticModels).toHaveBeenCalledOnce();
+      expect(notice).toContain("Check your connection settings and credentials for OpenAI");
+    }
+    if (scenario === "suggestions") {
+      expect(notice).toContain("Account access to the suggested models is unconfirmed");
+      buttonByLabel(host, "Show inference models").click();
+      expect(host.textContent).toContain("supported by adapter · account availability unconfirmed");
+    } else {
+      expect(notice).toContain("Enter model ID manually");
+      expect(notice).not.toContain("suggested models");
+    }
+    expect(host.textContent).not.toContain("Setup could not continue");
   });
 
   test("prepares a first cloud provider before loading its account models", async () => {

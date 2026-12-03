@@ -213,7 +213,7 @@ def set_socket_inheritable(handle, value):
         borrowed.detach()
 
 
-def create_worker(arguments, *, inherited_sockets, before_create):
+def create_worker(arguments, *, inherited_sockets, before_create, environment=None):
     """Return custody even if Python interrupts after CreateProcessW returns."""
     api = WindowsProcessApi()
     receipt = WindowsProcessReceipt(api)
@@ -233,8 +233,9 @@ def create_worker(arguments, *, inherited_sockets, before_create):
         startup.startup.size = c.sizeof(startup)
         for handle in inherited_sockets:
             set_socket_inheritable(handle, True)
-        with windows_application_child(api.environment()) as (values, leases):
-            environment = c.create_unicode_buffer(
+        child_environment = {**(environment or {}), **api.environment()}
+        with windows_application_child(child_environment) as (values, leases):
+            environment_block = c.create_unicode_buffer(
                 "\0".join(
                     f"{key}={value}"
                     for key, value in sorted(values.items(), key=lambda item: item[0].upper())
@@ -251,7 +252,7 @@ def create_worker(arguments, *, inherited_sockets, before_create):
                     None,
                     True,
                     0x08080400,  # NO_WINDOW | EXTENDED_STARTUPINFO | UNICODE_ENVIRONMENT
-                    environment,
+                    environment_block,
                     None,
                     c.byref(startup),
                     c.byref(receipt.info),

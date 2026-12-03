@@ -578,6 +578,7 @@ class _WebLiveFixture:
         )
         self.utc.set("2026-08-01T12:01:00Z")
         self.presenter = SequentialWebComputerOperationApprovalPresenter(
+            computer_plan=approval_cases._operation_computer_plan(approval_cases._request()),
             storage_provider=self.run_storage.provider,
             expected_history=self.run_storage.history,
             challenge_id=self.delegation.scope.challenge_id,

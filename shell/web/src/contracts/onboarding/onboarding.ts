@@ -38,6 +38,7 @@ export interface OnboardingReadinessBlocker {
 
 export interface OnboardingSnapshot {
   readonly state: "needs_setup" | "configured";
+  readonly chatOnlyState: "unavailable" | "available" | "profile_configured";
   readonly hasDefaultPreset: boolean;
   readonly hasDefaultEmbeddingPreset: boolean;
   readonly defaultInference: OnboardingDefaultSelection | null;
@@ -328,7 +329,36 @@ export interface ProfileReasoningOperations {
   save(scope: ProfileReasoningScope, expected: ReasoningEffort | null, effort: ReasoningEffort | null, signal: AbortSignal): Promise<ReasoningEffort | null>;
 }
 
+export interface WindowsPowerShellSelection {
+  readonly state: "not_selected" | "selected" | "disabled" | "stale" | "unavailable";
+  readonly computerSelectionId: string;
+  readonly selectionRevision: number;
+  readonly reviewToken: string | null;
+  readonly executable: string | null;
+  readonly executableRevision: string | null;
+}
+
+export interface WindowsPowerShellOperations {
+  inspect(signal?: AbortSignal): Promise<WindowsPowerShellSelection | null>;
+  reviewProfile(profile: WindowsShellProfile, signal?: AbortSignal): Promise<{
+    required: boolean; selection: WindowsPowerShellSelection | null;
+  }>;
+  save(input: {
+    choice: "powershell" | "disabled";
+    reviewToken: string;
+    expectedRevision: number;
+    profile?: WindowsShellProfile;
+    signal?: AbortSignal;
+  }): Promise<WindowsPowerShellSelection>;
+}
+
+export interface WindowsShellProfile {
+  readonly presetId: string;
+  readonly presetRevision: string;
+}
+
 export interface OnboardingOperations {
+  readonly windowsPowerShell?: WindowsPowerShellOperations;
   reviewFunctionModel?(input: FunctionModelTarget & { signal?: AbortSignal }): Promise<FunctionModelReview>;
   checkFunctionModel?(input: FunctionModelTarget & {
     readonly operationId: string;
@@ -352,6 +382,11 @@ export interface OnboardingOperations {
     readonly secretValues: Readonly<Record<string, string>>;
     readonly signal?: AbortSignal;
   }): Promise<OnboardingProviderPreparationResult>;
+  applyChatOnlyOnboarding(input: {
+    readonly providerKey: string;
+    readonly modelId: string;
+    readonly signal?: AbortSignal;
+  }): Promise<ChatOnlyApplyResult>;
   applyOnboarding(input: {
     readonly inference: OnboardingRoleInput;
     readonly embedding: OnboardingRoleInput;
@@ -450,6 +485,11 @@ export interface OnboardingRoleInput {
   readonly modelId: string;
   readonly settings: Readonly<Record<string, JsonValue>>;
   readonly secretValues: Readonly<Record<string, string>>;
+}
+
+export interface ChatOnlyApplyResult {
+  readonly state: "profile_configured";
+  readonly inferencePresetId: string;
 }
 
 export interface OnboardingApplyResult {

@@ -366,17 +366,28 @@ class _ComputerMountCatalogState:
     def selection_provider_plugin_id(self, selection_id: ComputerSelectionId) -> str | None:
         return computer_catalog_metadata.selection_provider_plugin_id(self, selection_id)
 
+    def resolve_current_selection_id_for_resource_reference(
+        self,
+        *,
+        resource_reference: str,
+        durable_quarantined_physical_resource_lock_ids: Iterable[str],
+    ) -> ComputerSelectionId:
+        return self.inspect_ready_selection(
+            resource_reference=resource_reference,
+            durable_quarantined_physical_resource_lock_ids=durable_quarantined_physical_resource_lock_ids,
+        )[0]
+
     def _inspection_records(
         self, *, durable_quarantine_ids: frozenset[str]
     ) -> tuple[ComputerResourceInspectionRecord, ...]:
         return computer_catalog_metadata.inspection_records(self, durable_quarantine_ids)
 
-    def _resolve_current_selection_id_for_resource_reference(
+    def _inspect_ready_selection(
         self,
         *,
         resource_reference: str,
         durable_quarantine_ids: frozenset[str],
-    ) -> ComputerSelectionId:
+    ):
         with self._lock:
             self._ensure_running_locked()
             self._ensure_initialized_locked()
@@ -401,7 +412,7 @@ class _ComputerMountCatalogState:
                 raise MountedComputerResourcesUnavailable(
                     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
                 )
-            return selection_id
+            return selection_id, resource.mounted_resource.descriptor, resource.binding
 
     def _resolve_current_resource_reference_for_selection(
         self,

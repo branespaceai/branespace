@@ -7,6 +7,7 @@ import { SystemManagedWorkspacesPanel } from "../../system/managed/SystemManaged
 import type {
   OnboardingProviderStatus,
   OnboardingSnapshot,
+  WindowsPowerShellOperations,
 } from "../../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
 import { OnboardingPermissionFooter, OnboardingPermissionsStep } from "./OnboardingPermissionsStep";
@@ -20,6 +21,7 @@ import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator, UiTooltip 
 import { ProviderSetupTable } from "../providers/ProviderSetupTable";
 import type { ProviderRole, ProviderSelection } from "../providers/providerSelection";
 import { MissingPluginSources, OnboardingPluginRepairActions } from "./OnboardingNotices";
+import { WindowsPowerShellSetup } from "../computer/WindowsPowerShellSetup";
 
 export type DiscoveryRole = ProviderRole;
 export type OnboardingStepIndex = 0 | 1 | 2 | 3 | 4;
@@ -37,6 +39,10 @@ export interface OnboardingActivity {
 
 export interface OnboardingWizardViewModel {
   readonly snapshot: Accessor<OnboardingSnapshot | undefined>;
+  readonly chatOnly: Accessor<boolean>;
+  readonly chooseChatOnly: () => void;
+  readonly unconfirmedChat: Accessor<boolean>;
+  readonly checkChatSetup: () => Promise<void>;
   readonly operationsAvailable: Accessor<boolean>;
   readonly runtimeSetup?: RuntimeSetupOperations;
   readonly prepareOllamaSetup: () => Promise<void>;
@@ -83,10 +89,17 @@ export interface OnboardingWizardViewModel {
 
 interface OnboardingWizardViewProps {
   readonly model: OnboardingWizardViewModel;
+  readonly windowsPowerShell?: WindowsPowerShellOperations;
+  readonly shellSaved?: () => void;
+  readonly shellSaving?: (saving: boolean) => void;
   readonly managedContexts?: ManagedContextOperations;
 }
 
 const ONBOARDING_STEPS = ["Registry", "Inference", "Embeddings", "Review", "Permissions"] as const;
+
+function stepNumber(model: OnboardingWizardViewModel, step: OnboardingStepIndex): string {
+  return `Step ${step + 1 - (model.chatOnly() && step > 2 ? 1 : 0)} of ${model.chatOnly() ? 4 : 5}`;
+}
 
 export function OnboardingWizardView(props: OnboardingWizardViewProps) {
   const model = props.model;
@@ -96,10 +109,10 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
     <DialogWindow class={model.activeStep() === 4 ? "onboarding onboarding--permissions" : "onboarding"}
       open={model.expanded()} size={model.activeStep() === 4 ? "medium" : "wide"} fill
       title={model.activeStep() === 4 ? "Branespace setup" : "branespace.ai setup - onboarding Wizard"} titleId="onboarding-title"
-      headerActions={<Show when={model.activeStep() === 4}><span class="br-caption">Step 5 of 5</span></Show>}
+      headerActions={<Show when={model.activeStep() === 4}><span class="br-caption">{stepNumber(model, 4)}</span></Show>}
       closeLabel="Close" closeDisabled={model.busy()} dismissOnOutside={false} onClose={model.close}
       initialFocus={() => document.getElementById("onboarding-title") ?? undefined}
-      titleAccessory={<UiTooltip material="glass" label="Set up Branespace in five steps: choose where to discover plugins, connect a provider and model for Agent responses, choose a separate provider and model for semantic search, review and save your defaults, then explicitly authorize their permissions. Next checks your chosen registry and lets you confirm its identity before it is saved. The Branespace app includes the starter plugins; choosing a registry does not install additional plugins. You can change model defaults later in Settings.">
+      titleAccessory={<UiTooltip material="glass" label={model.chatOnly() ? "Choose a plugin source and a chat model, save the profile, then review its permissions." : "Set up Branespace in five steps: choose where to discover plugins, connect a provider and model for Agent responses, choose a separate provider and model for semantic search, review and save your defaults, then explicitly authorize their permissions. Next checks your chosen registry and lets you confirm its identity before it is saved. The Branespace app includes the starter plugins; choosing a registry does not install additional plugins. You can change model defaults later in Settings."}>
         {id => <Button variant="quiet" class="br-icon-button" aria-label="About onboarding" aria-describedby={id}><InfoIcon /></Button>}
       </UiTooltip>}
       footer={
@@ -121,7 +134,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
           </Show>
           <Show
             when={
-              !model.error() && !model.progress() &&
+              !model.chatOnly() && !model.error() && !model.progress() &&
               model.snapshot()?.state === "configured" &&
               model.snapshot()?.readinessState !== "ready"
             }
@@ -174,6 +187,14 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 </SegmentedControl>
                 <Show when={!managed()}><p class="br-caption">Personal uses this Core’s selected database. No braneID account is needed.</p></Show>
               </section>
+              <Show when={!managed() && model.snapshot()?.chatOnlyState === "available"}>
+                <section class="onboarding__workspace-choice" aria-label="Chat setup for this Windows account">
+                  <h3>Computer access is unavailable on this Windows account</h3>
+                  <p>Use a standard Windows account for full setup with computer access, or set up a chat model here.</p>
+                  <Button variant={model.chatOnly() ? "secondary" : "primary"} aria-pressed={model.chatOnly()}
+                    disabled={model.busy()} onClick={model.chooseChatOnly}>Chat only</Button>
+                </section>
+              </Show>
               <Show when={managed()}>
                 <SystemManagedWorkspacesPanel operations={props.managedContexts} active={model.expanded() && managed()} onboarding />
               </Show>
@@ -184,12 +205,18 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
               {(snapshot) => (
                 <>
                   <InferenceStep model={model} snapshot={snapshot()} />
-                  <EmbeddingStep model={model} snapshot={snapshot()} />
+                  <Show when={!model.chatOnly()}><EmbeddingStep model={model} snapshot={snapshot()} /></Show>
                   <ReviewStep model={model} snapshot={snapshot()} />
                 </>
               )}
             </Show>
             <Show when={model.activeStep() === 4}><OnboardingPermissionsStep model={model} /></Show>
+            <Show when={model.expanded() && !model.chatOnly() && model.snapshot()?.chatOnlyState === "unavailable" &&
+              (model.activeStep() === 4 || (model.activeStep() === 0 && model.snapshot()?.state === "configured")) &&
+              model.snapshot()?.foundations.some(item => item.required && item.pluginId === "ai.branespace.provider.computer.local_windows") &&
+              props.windowsPowerShell}>{ops =>
+              <WindowsPowerShellSetup operations={ops()} onSaved={props.shellSaved} onSaving={props.shellSaving} />
+            }</Show>
             <MissingPluginSources model={model} />
             </Show>
           </div>
@@ -240,7 +267,7 @@ function RegistryStep(props: { model: OnboardingWizardViewModel }) {
     >
       <StepHeading
         id="onboarding-step-registry"
-        step="Step 1 of 5"
+        step={stepNumber(model, 0)}
         title="Choose a plugin source"
         description="Use the official registry, connect a private registry, or explicitly continue with local source roots only."
       />
@@ -272,13 +299,13 @@ function InferenceStep(props: {
     >
       <StepHeading
         id="onboarding-step-inference"
-        step="Step 2 of 5"
+        step={stepNumber(model, 1)}
         title="Choose inference"
-        description="Select the providers and exact models Branespace should use for Agent responses, and choose an initial default. You can add or switch providers later in Branespace Settings, and choose a different profile or model for any run."
+        description={model.chatOnly() ? "Choose one provider and the model that will receive your chat messages." : "Select the providers and exact models Branespace should use for Agent responses, and choose an initial default. You can add or switch providers later in Branespace Settings, and choose a different profile or model for any run."}
       />
       <p class="onboarding__provider-help">These providers are available during setup. Don’t see yours? Start with Ollama for local AI, or another provider below. After setup, browse the Plugin Registry for additional providers.</p>
       <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
-        runtimeSetup={model.runtimeSetup} prepareOllamaSetup={model.prepareOllamaSetup} useOllamaModels={model.useOllamaModels}
+        single={model.chatOnly()} runtimeSetup={model.runtimeSetup} prepareOllamaSetup={model.prepareOllamaSetup} useOllamaModels={model.useOllamaModels}
         discoveringProviderKey={model.activity()?.role === "inference" ? model.activity()?.providerKey : undefined}
         discoveryDisabled={(provider) => model.discoveryButtonDisabled("inference", provider)}
         discover={(key) => void model.configureAndDiscover("inference", key)} />
@@ -327,9 +354,9 @@ function ReviewStep(props: {
     >
       <StepHeading
         id="onboarding-step-review"
-        step="Step 4 of 5"
+        step={stepNumber(model, 3)}
         title="Review your setup"
-        description="Core will validate, install, configure, and compile these exact defaults."
+        description={model.chatOnly() ? "Save a Basic Inference Profile for text chat. Computer access is unavailable on this Windows account." : "Core will validate, install, configure, and compile these exact defaults."}
       />
       <UiKeyValueTable class="onboarding__review-table" label="Default models">
           <Show when={model.inference.provider(model.inference.defaultKey())}>{(provider) => (
@@ -340,7 +367,7 @@ function ReviewStep(props: {
               local={provider().kind === "local"}
             />
           )}</Show>
-          <Show when={model.embedding.provider(model.embedding.defaultKey())}>{(provider) => (
+          <Show when={!model.chatOnly() && model.embedding.provider(model.embedding.defaultKey())}>{(provider) => (
             <ReviewRow
               label="Default embedding model"
               provider={provider().label}
@@ -349,7 +376,7 @@ function ReviewStep(props: {
             />
           )}</Show>
       </UiKeyValueTable>
-      <Accordion class="br-accordion onboarding__review-providers" collapsible>
+      <Show when={!model.chatOnly()}><Accordion class="br-accordion onboarding__review-providers" collapsible>
         <Accordion.Item class="br-accordion__item" value="selected-providers">
           <Accordion.Header class="br-accordion__heading">
             <Accordion.Trigger class="br-accordion__trigger">All selected providers<Icon name="plus" /></Accordion.Trigger>
@@ -388,13 +415,14 @@ function ReviewStep(props: {
             )}
           </For>
         </div>
-      </section>
+      </section></Show>
       <div class="onboarding__review-note">
         <span aria-hidden="true">i</span>
         <p>
           Cloud providers receive the request data sent to them. Local providers
-          keep that model path on this host. Saving creates defaults. The next
-          step lets you review and explicitly authorize the profile and semantic permissions.
+          keep that model path on this host. {model.chatOnly()
+            ? "Saving configures your profile. Review model and conversation access before sending your first message."
+            : "Saving creates defaults. The next step lets you review and explicitly authorize the profile and semantic permissions."}
         </p>
       </div>
     </section>
@@ -407,7 +435,7 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
   return (
     <div class="onboarding__footer">
       <span>
-        Step {model.activeStep() + 1} of {ONBOARDING_STEPS.length}
+        {stepNumber(model, model.activeStep())}
         <small>{ONBOARDING_STEPS[model.activeStep()]}</small>
       </span>
       <div>
@@ -417,7 +445,7 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
         <Button variant="secondary"
           class="shell-button"
           type="button"
-          disabled={model.busy() || model.activeStep() === 0}
+          disabled={model.busy() || model.activeStep() === 0 || model.unconfirmedChat()}
           onClick={model.goBack}
         >
           Back
@@ -433,17 +461,17 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
             >
               {model.activeStep() === 0
                 ? model.registryAction()?.label ?? "Next: Inference"
-                : `Next: ${ONBOARDING_STEPS[(model.activeStep() + 1) as OnboardingStepIndex]}`}
+                : `Next: ${model.chatOnly() && model.activeStep() === 1 ? "Review" : ONBOARDING_STEPS[(model.activeStep() + 1) as OnboardingStepIndex]}`}
             </Button>
           }
         >
           <UiAsyncButton variant="primary"
             class="system-action shell-button shell-button--primary"
             type="button"
-            disabled={model.busy() || model.stepIssue(3) !== undefined}
-            onClick={model.finish}
+            disabled={model.busy() || (!model.unconfirmedChat() && model.stepIssue(3) !== undefined)}
+            onClick={() => model.unconfirmedChat() ? model.checkChatSetup() : model.finish()}
           >
-            Save and review permissions
+            {model.unconfirmedChat() ? "Check saved chat profile" : "Save and review permissions"}
           </UiAsyncButton>
         </Show>
       </div>

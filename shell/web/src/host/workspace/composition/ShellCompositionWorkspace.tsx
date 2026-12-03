@@ -127,6 +127,7 @@ export function ShellCompositionWorkspace(
           onOpenProfiles: props.onOpenProfiles,
           onOpenRoutingProfileDetails: props.onOpenRoutingProfileDetails,
           onOpenRunControls: props.onOpenRunControls,
+          onReviewWindowsShell: props.onReviewWindowsShell,
           runControls: props.runControls,
         });
       },

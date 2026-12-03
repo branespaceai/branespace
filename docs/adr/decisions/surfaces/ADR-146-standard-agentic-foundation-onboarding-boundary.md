@@ -6,6 +6,8 @@ Date: 2026-08-27
 
 Accepted
 
+On 2026-12-02 the owner approved the explicit Windows Chat only choice and optional, individually reviewed PowerShell commands for Standard setup.
+
 Owner-approved in-place amendment, 2026-11-30, coordinated across ADR-081, ADR-133 and ADR-146.
 The six additional eligible providers below may be selected independently
 from the native starter inventory when their catalog or installation is present.
@@ -135,19 +137,10 @@ inspection failure receives no mutation, fallback, authority, or model effect.
 
 ## Context
 
-ADR-133 made model providers, the Agentic Engine and local spatial semantics usable at first run
-without restarting Core. It excluded Memory active-generation resolvers and computer-resource facets, which require
-process-local mount and cleanup ownership. ADR-135 made the full model, Memory and computer selection
-durable, but onboarding did not create its standard sequential composition.
-
-A first-time user could finish setup and still face refusals for local computation or physical effects.
-Using the shipped Engine required finding plugins, adding a nested source root, configuring Memory selectors,
-creating a sequential profile and restarting Core.
-
-The decision covers activation, process-generation ownership, computer cleanup custody, durable
-standard configuration and onboarding readiness. The alternatives include manual restart, eager
-startup activation, generic hot reload and one closed monotonic foundation expansion. Participating
-first-party identities and their existing contracts are exact.
+ADR-133 made model providers, the Agentic Engine and local spatial semantics usable at first run.
+ADR-135 made model, Memory and computer selections durable. Users still had to configure Memory,
+create a sequential Profile and restart Core. Computer mounting and cleanup require process-generation
+ownership. A filtered Windows administrator can use model-only conversation without the computer.
 
 ## Decision
 
@@ -295,11 +288,29 @@ because its document is equal. A deleted managed identity or an incompatible
 document at that identity fails closed without a random fallback; explicit
 reinitialization, not a compatibility heuristic, is required.
 
-Onboarding readiness is `ready` only when every standard source and runtime is
+Standard onboarding readiness is `ready` only when every standard source and runtime is
 current, the Memory settings snapshot matches the exact activated Memory
 plugin version and manifest digest, and a sequential family default exists.
 Saved inference and embedding defaults or a stale settings row alone are not
 readiness.
+
+### Optional PowerShell Selection on Windows
+
+On ordinary Windows, Personal Standard setup may offer the inbox Windows PowerShell Desktop advertised by the selected ADR-122 Computer.
+The user reviews its executable and fingerprint. Core records the preference for the stable ADR-163 selection and rechecks provider, resource, principal and executable for each Run.
+The Agent requires a current selection before sending, including for previously saved profiles. Users may skip, decline, turn it off or review a changed selection.
+Each proposed command requires separate ADR-122 approval of the executable, ordered arguments `-NoLogo -NoProfile -NonInteractive -Command`, the complete script argument and the working directory.
+
+### Optional Chat-Only Setup on Windows
+
+Personal Windows Core may offer **Chat only** after independently verifying the interactive user's non-elevated UAC limited token
+and deny-only Administrators SID, and the sources and runtimes for the selected Basic Profile.
+An existing Standard Computer refusal stays visible. An explicit choice saves the selected provider and model as the ADR-127 Basic Inference Profile and default, using the Agentic Engine, standard compactor and reviewed connection.
+Computer execution and bindings, embedding and sequential Agent defaults, and Memory configuration are outside this operation. Sending requires the exact Profile review, model permission and applicable conversation-context disclosure grant.
+
+Core reports chat configuration separately from Standard readiness. On reopen it verifies the current default revision and exact document
+at the host-owned chat-only preset ID derived from the provider plugin, provider and model, and rechecks runtime and connection availability.
+Unrelated, edited, stale or deleted presets cannot establish this choice. When the Standard foundations become available the user may select Standard setup.
 
 ### Generation-Local Standard Resource Rebinding
 
@@ -368,9 +379,7 @@ requires every ADR-123 operation-local decision.
 
 Installation, activation, mounting, settings, and preset selection grant no
 model, Memory, computer, filesystem, network, physical-effect, or plugin
-authority. Every Run still performs its governing binding, policy, approval,
-and provenance flow. The wizard may explain the standard capabilities but may
-not silently authorize them.
+authority. Every Run requires its governing binding, policy, approval and provenance.
 
 ## Alternatives Considered
 
@@ -378,22 +387,12 @@ not silently authorize them.
   understanding process generations and repeating configuration.
 - **Activate standard plugins at startup before consent.** Source presence and first-party
   authorship confer no activation authority. This would bypass durable lifecycle intent.
-
-### Add Memory And Computer To The Existing Registration-Only Swap
-
-Rejected because replacing only the loading result would omit computer mount,
-supervisor, stop, and Memory resolver custody.
-
-### Admit Generic Runtime Reload
-
-Rejected because replacement, unload, lifecycle replay, active effects,
-quarantine, and arbitrary plugin cleanup are far beyond first-run need.
+- **Reuse the registration-only swap for Memory and computer.** Replacing only the loading
+  result omits computer mount, supervisor, stop, and Memory resolver custody.
+- **Generic runtime reload.** Replacement, unload, lifecycle replay, active effects,
+  quarantine and arbitrary plugin cleanup exceed first-run needs.
 
 ## Consequences
 
-A user can finish the normal wizard with the shipped Agentic Engine, selected
-model targets, local Memory, and local computer composition ready in the same
-Core process. The cost is one narrowly proved resource-bearing generation swap
-and stricter onboarding readiness. This decision does not itself connect the
-durable conversation surface to the sequential tool loop or weaken any
-effect-time approval.
+Standard setup makes the complete composition available in one Core process through a
+resource-bearing generation swap. Chat-only setup uses the existing registration-only path.

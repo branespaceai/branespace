@@ -422,6 +422,7 @@ class _Endpoint:
             approval_id=operation_packet.plan.approval_id,
             packet_payload=operation_packet.payload,
             computer_contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+            can_remember_for_request=True,
         )
 
     def _record(self, name: str, values: dict[str, object]) -> None:
@@ -661,6 +662,15 @@ class SequentialHttpRouteTests(unittest.TestCase):
         self.assertEqual(modern.status_code, 200, modern.text)
         self.assertNotIn("can_remember_for_request", legacy.json())
         self.assertEqual(modern.json(), legacy.json() | {"can_remember_for_request": True})
+
+        self.endpoint.operation_query = replace(
+            self.endpoint.operation_query, can_remember_for_request=False
+        )
+        individual = self.client.get(
+            path, headers=headers | {"Accept": "application/json; profile=request-domain-approval"}
+        )
+        self.assertEqual(individual.status_code, 200, individual.text)
+        self.assertEqual(individual.json(), legacy.json())
 
     def test_duplicate_authority_and_required_headers_fail_before_endpoint(self) -> None:
         duplicate_authority = [

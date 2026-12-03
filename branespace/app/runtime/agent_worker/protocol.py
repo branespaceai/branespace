@@ -226,6 +226,7 @@ def _send_handshake(
 def _receive_handshake(
     stream: socket.socket,
     *,
+    app_home: Path,
     deadline_monotonic_ns: int,
 ) -> _AgentRunSequentialWorkerIdentity:
     body = _receive_frame(
@@ -248,7 +249,7 @@ def _receive_handshake(
         execution_profile=body["execution_profile"],
     )
     launch = _seal_launch(
-        app_home=Path("/private/identity-only"),
+        app_home=app_home,
         recipe=recipe,
         launch_nonce=body["launch_nonce"],
         parent_pid=body["parent_pid"],
