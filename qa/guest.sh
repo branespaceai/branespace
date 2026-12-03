@@ -82,11 +82,20 @@ for n in {1..35}; do [[ -S /run/user/17701/bus ]] && break; sleep 1; done
 report ordinary-session
 stage=first-open
 rc=0
-setpriv --reuid=braneqa --regid=braneqa --clear-groups env -i HOME=/home/braneqa USER=braneqa LOGNAME=braneqa LANG=C LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin XDG_RUNTIME_DIR=/run/user/17701 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/17701/bus /opt/branespace/runtime/bin/python3.14 -I -B /mnt/braneq/open.py || rc=$?
+if setpriv --reuid=braneqa --regid=braneqa --clear-groups /usr/bin/test -r /mnt/braneq/open.py &&
+   setpriv --reuid=braneqa --regid=braneqa --clear-groups /usr/bin/test -r /mnt/braneq/browser.py; then
+    report observer-readable
+fi
+start=$SECONDS
+setpriv --reuid=braneqa --regid=braneqa --clear-groups env -i HOME=/home/braneqa USER=braneqa LOGNAME=braneqa LANG=C LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin XDG_RUNTIME_DIR=/run/user/17701 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/17701/bus /opt/branespace/runtime/bin/python3.14 -I -B /mnt/braneq/open.py >/run/public-ordinary-observer.log 2>&1 || rc=$?
+elapsed=$((SECONDS-start))
 if [[ -f /home/braneqa/timing-phases ]]; then
     while IFS= read -r line; do
-        case "$line" in blank|sample-ready|open-requested) report "$line" ;; *) exit 2 ;; esac
+        case "$line" in blank|catalog-checked|prepared|personal-ready|sample-ready|open-requested|stop-requested) report "$line" ;; *) exit 2 ;; esac
     done < /home/braneqa/timing-phases
+fi
+if [[ $rc != 0 ]]; then
+    /usr/bin/python3 -I -B /mnt/braneq/receipt.py failure /run/public-ordinary-observer.log /dev/hvc0 "$rc" "$elapsed"
 fi
 if [[ -f /home/braneqa/timing-result.json ]]; then
     /usr/bin/python3 -I -B /mnt/braneq/receipt.py /home/braneqa/timing-result.json /dev/hvc0

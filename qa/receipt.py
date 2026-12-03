@@ -5,6 +5,39 @@ from pathlib import Path
 import sys
 
 
+ERROR_TYPES = {'AssertionError', 'PermissionError', 'FileNotFoundError', 'ModuleNotFoundError',
+               'ImportError', 'OSError', 'RuntimeError', 'ValueError', 'KeyError', 'TypeError',
+               'CalledProcessError', 'TimeoutExpired', 'OperationalError', 'Other'}
+
+
+def failure_from(stderr, returncode, elapsed):
+    # Keep only numeric positions in the public observer and fixed error labels.
+    # The native stderr itself can include a URL, argument or workspace selector.
+    detail = {'exit': returncode, 'seconds': elapsed, 'error': 'Other',
+              'observerLine': None, 'entrypointUnreadable': False}
+    for line in stderr.splitlines():
+        frame = re.match(r'^  File "/mnt/braneq/open[.]py", line ([0-9]{1,4}),', line)
+        if frame:
+            detail['observerLine'] = int(frame[1])
+        category = re.match(r'^(?:[A-Za-z_][A-Za-z0-9_]*[.])*([A-Za-z_][A-Za-z0-9_]*)(?::|$)', line)
+        if category and category[1] in ERROR_TYPES:
+            detail['error'] = category[1]
+        if re.search(r": can't open file '/mnt/braneq/open[.]py': \[Errno 13\]", line):
+            detail.update(error='PermissionError', entrypointUnreadable=True)
+    return admit_failure(detail)
+
+
+def admit_failure(row):
+    assert set(row) == {'exit', 'seconds', 'error', 'observerLine', 'entrypointUnreadable'}
+    assert type(row['exit']) is int and 1 <= row['exit'] <= 255
+    assert type(row['seconds']) is int and 0 <= row['seconds'] <= 420
+    assert row['error'] in ERROR_TYPES and type(row['entrypointUnreadable']) is bool
+    assert row['observerLine'] is None or (type(row['observerLine']) is int and 1 <= row['observerLine'] <= 9999)
+    if row['entrypointUnreadable']:
+        assert row['error'] == 'PermissionError' and row['observerLine'] is None
+    return row
+
+
 def admit(row):
     fixed={'schema':1,'uid':17701,'cpu':'x86_64','networkInterfaces':1,
            'source':'f8582a1f09c04dd92934c11dde187de6f188caef'}
@@ -27,7 +60,16 @@ def admit(row):
 
 
 if __name__=='__main__':
-    path, destination=map(Path,sys.argv[1:]); assert path.stat().st_size<=1000
-    row=admit(json.loads(path.read_bytes()))
+    if len(sys.argv) > 1 and sys.argv[1] == 'failure':
+        path, destination = map(Path, sys.argv[2:4])
+        code, elapsed = map(int, sys.argv[4:6])
+        with path.open('rb') as raw:
+            raw.seek(max(0, path.stat().st_size - 32768))
+            row = failure_from(raw.read().decode('utf-8', 'replace'), code, elapsed)
+        kind = 'failure'
+    else:
+        path, destination=map(Path,sys.argv[1:]); assert path.stat().st_size<=1000
+        row=admit(json.loads(path.read_bytes()))
+        kind = 'result'
     with destination.open('w') as stream:
-        stream.write('\nPUBLIC_QA result '+json.dumps(row,sort_keys=True,separators=(',',':'))+'\n')
+        stream.write('\nPUBLIC_QA '+kind+' '+json.dumps(row,sort_keys=True,separators=(',',':'))+'\n')

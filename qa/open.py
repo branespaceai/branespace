@@ -51,11 +51,14 @@ def main():
     try:
         before = owner.inspect()
         assert before['state'] == 'blank'
+        phase('catalog-checked')
         role, = (r for r in before['profiles'] if r['is_default'] and r['id'] == 'personal-core.v1')
         review = dispatch(owner, 'prepare', {'profile':role['id'], 'provider_id':role['provider_id'],
                          'artifact_digest':role['artifact_digest'], 'destination':None})['intent']
+        phase('prepared')
         assert dispatch(owner, 'create', {'intent_id':review['intent_id'], 'expected_revision':review['revision'],
                                           'passwords':{}})['state'] == 'personal_ready'
+        phase('personal-ready')
     finally:
         owner.close()
     cli = '/usr/bin/branespace'
@@ -103,6 +106,7 @@ def main():
             time.sleep(.15)
         if application.running_origin(paths) is not None:
             stop_started = time.monotonic()
+            phase('stop-requested')
             stopped = subprocess.run([cli,'shell','desktop','stop',*args],stdin=subprocess.DEVNULL,
                                      capture_output=True,timeout=90,env=env)
             result['stopSeconds'] = round(time.monotonic() - stop_started, 3)

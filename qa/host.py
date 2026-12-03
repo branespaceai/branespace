@@ -13,10 +13,12 @@ import time
 
 QA = Path(__file__).resolve().parent
 sys.path.insert(0, str(QA))
-from receipt import admit
+from receipt import admit, admit_failure
 
 SELECTION = json.loads((QA / 'selection.json').read_bytes())
-SIMPLE = {'identity', 'package-verified', 'ordinary-session', 'blank', 'sample-ready', 'open-requested', 'completed'}
+SIMPLE = {'identity', 'package-verified', 'ordinary-session', 'observer-readable', 'blank',
+          'catalog-checked', 'prepared', 'personal-ready', 'sample-ready', 'open-requested',
+          'stop-requested', 'completed'}
 
 
 def check(condition, message):
@@ -26,9 +28,9 @@ def check(condition, message):
 
 def closed_records(path):
     if not path.exists():
-        return [], None
+        return [], None, None
     check(path.stat().st_size <= 1024 * 1024, 'oversize guest observation')
-    stages, result = [], None
+    stages, result, failure = [], None, None
     for raw in path.read_bytes().splitlines():
         if not raw.startswith(b'PUBLIC_QA '):
             continue
@@ -36,12 +38,15 @@ def closed_records(path):
         if line.startswith('result '):
             check(result is None, 'duplicate guest result')
             result = admit(json.loads(line[len('result '):]))
+        elif line.startswith('failure '):
+            check(failure is None, 'duplicate guest failure')
+            failure = admit_failure(json.loads(line.removeprefix('failure ')))
         elif line in SIMPLE or re.fullmatch(r'(exit [0-9]{1,3}|failed (identity|vendor|package|principal|first-open) [0-9]{1,3})', line):
             stages.append(line)
         else:
             raise ValueError('unexpected guest observation')
-    check(len(stages) <= 9, 'excess guest progress')
-    return stages, result
+    check(len(stages) <= len(SIMPLE) + 2, 'excess guest progress')
+    return stages, result, failure
 
 
 def seed(stage, phase):
@@ -49,6 +54,11 @@ def seed(stage, phase):
     folder.mkdir()
     for name in ('guest.sh', 'open.py', 'browser.py', 'receipt.py'):
         shutil.copyfile(QA / name, folder / name)
+    # Rock Ridge preserves the runner's restrictive umask and ownership. Only
+    # the two public helpers used by the guest's ordinary account need reading.
+    folder.chmod(0o755)
+    for name in ('open.py', 'browser.py'):
+        (folder / name).chmod(0o444)
     command = (
         'set -eu; mkdir -p /mnt/braneq; '
         'mount -o ro,nosuid,nodev,noexec "$(blkid -L cidata || blkid -L CIDATA)" /mnt/braneq; '
@@ -83,14 +93,16 @@ def boot(stage, phase, host_vendor):
     start = time.monotonic()
     with (stage / f'{phase}.log').open('xb') as private:
         run = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=private, stderr=private)
-    stages, result = closed_records(proof)
+    stages, result, failure = closed_records(proof)
     if result is not None:
         check(result['cpuVendor'] == host_vendor, 'guest CPU vendor differs from host')
     report = dict(phase=phase, bootSeconds=round(time.monotonic()-start, 3), qemuExit=run.returncode,
-                  stages=stages, native=result)
+                  stages=stages, native=result, observerFailure=failure)
     print('PUBLIC_UBUNTU_DESKTOP ' + json.dumps(report, sort_keys=True), flush=True)
-    wanted = ['identity','package-verified','exit 0'] if phase == 'provision' else ['identity','ordinary-session','blank','sample-ready','open-requested','completed','exit 0']
-    check(run.returncode == 0 and stages == wanted, 'guest phase incomplete')
+    wanted = ['identity','package-verified','exit 0'] if phase == 'provision' else [
+        'identity','ordinary-session','observer-readable','blank','catalog-checked','prepared',
+        'personal-ready','sample-ready','open-requested','stop-requested','completed','exit 0']
+    check(run.returncode == 0 and failure is None and stages == wanted, 'guest phase incomplete')
     if phase == 'observe':
         check(result is not None and result['passed'] is True, 'ordinary Open/Stop incomplete')
     else:
