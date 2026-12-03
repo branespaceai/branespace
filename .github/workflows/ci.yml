@@ -1,80 +1,18 @@
-name: Native Windows Arm dependency R&D
-run-name: Native Windows Arm public dependencies · ${{ github.sha }}
+name: Native Windows Arm Psycopg R&D
+run-name: Native Windows Arm public Psycopg · ${{ github.sha }}
 on:
   workflow_dispatch:
     inputs:
       retain_wheels:
-        description: Retain the two public-source research wheels as one-day CI artifacts
+        description: Retain the public-source research wheel as a one-day CI artifact
         type: boolean
         default: false
 permissions: {}
 jobs:
-  cryptography:
-    if: github.event.repository.private == false && github.run_attempt == 1 && github.ref == 'refs/heads/codex/public-win-arm-dependencies-20261203'
-    runs-on: windows-11-arm
-    timeout-minutes: 45
-    steps:
-      - name: Fetch and authenticate the selected public QA source
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $selected = @{
-            'qa/windows-arm/control/original.py' = 'b970dc7e2db4e8aa4b69c1a9672f77084d8c0bdb3ea002fa80f91980fe790a24'
-            'qa/windows-arm/control/probe-inputs.json' = '99c47823f251cc8097ae10d2d039e3bed59990968299c4d2a153c5820adfecfc'
-            'qa/windows-arm/control/probe.py' = 'ec983ff52b14dd647fb15d88ae9e34ad99833c511b939f6059ea41ee13691a91'
-            'qa/windows-arm/control/test_probe.py' = '3a706b4c642803e215a87feae736fd478415debb1cae67c17d573d1f02b99a56'
-            'qa/windows-arm/crypto/build.ps1' = '2501873573395c034dfb2395aa2299705761b83800cbc8644199a1d804a3f72f'
-            'qa/windows-arm/crypto/build.py' = '80f0b0ef3da5cfb57fcf40de8b91a49442dec62db022a5aad44475760c964755'
-            'qa/windows-arm/crypto/sources.json' = '4fbe4ea840c705124c60527fc29410e6377c4763089088811d62727d1c43c671'
-            'qa/windows-arm/crypto/verify_native.py' = 'c60e36eee91729463084c99a424d5f045725f6f4f2796953fbf8c6564c76fb36'
-          }
-          foreach ($rel in $selected.Keys) {
-            $dst = Join-Path $env:RUNNER_TEMP $rel
-            $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
-            $url = 'https://raw.githubusercontent.com/branespaceai/branespace/' + $env:GITHUB_SHA + '/' + $rel
-            curl.exe --disable --fail --silent --show-error --proto '=https' --max-time 25 --retry 2 --output $dst $url
-            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -ne $selected[$rel]) { throw 'Public source digest mismatch' }
-          }
-      - name: Observe the original and independent native and x64 capability surfaces
-        id: capability
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: pwsh
-        run: |
-          $control = Join-Path $env:RUNNER_TEMP 'qa/windows-arm/control'
-          python -I -B (Join-Path $control 'test_probe.py') -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -I -B (Join-Path $control 'probe.py')
-          exit $LASTEXITCODE
-      - name: Build and verify the source-pinned cryptography ARM64 wheel
-        shell: pwsh
-        run: |
-          & (Join-Path $env:RUNNER_TEMP 'qa/windows-arm/crypto/build.ps1')
-          exit $LASTEXITCODE
-      - name: Return original native observations
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: cryptography-native-observations
-          retention-days: 1
-          if-no-files-found: warn
-          path: |
-            ${{ runner.temp }}/branespace-capability-return/*.json
-            ${{ runner.temp }}/branespace-cryptography-return/*.json
-            ${{ runner.temp }}/branespace-cryptography-return/sha256.txt
-      - name: Retain the verified research wheel when explicitly selected
-        if: success() && inputs.retain_wheels
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: cryptography-arm64-research-wheel
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
-          path: ${{ runner.temp }}/branespace-cryptography-return/cryptography-46.0.7-cp311-abi3-win_arm64.whl
   psycopg:
-    if: github.event.repository.private == false && github.run_attempt == 1 && github.ref == 'refs/heads/codex/public-win-arm-dependencies-20261203'
+    if: github.event.repository.private == false && github.run_attempt == 1 && github.ref == 'refs/heads/codex/public-win-arm-dependency-fix-20261203'
     runs-on: windows-11-arm
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - name: Fetch and authenticate the selected public QA source
         shell: pwsh
@@ -83,7 +21,7 @@ jobs:
           $selected = @{
             'qa/windows-arm/psycopg/arm_psycopg.py' = '3c020137f8667911a37fd24d45f1bf551dcbf2f9f2bf45de0e2401c67cc54055'
             'qa/windows-arm/psycopg/build.ps1' = '7465b72503e6f1ac3e6f457e11444acafa8e129fc6568cc0213faf935d8c7c52'
-            'qa/windows-arm/psycopg/driver_probe.py' = '862019b4bb9cd640fba575e6f0ac44f364787ab7806ce79977e5353bf7c0742f'
+            'qa/windows-arm/psycopg/driver_probe.py' = '5b1e49fcb38c7618eacdadad14ff2c5cd56e12d45f7a63d0067ef71daa5636c8'
             'qa/windows-arm/psycopg/inputs.json' = 'b70acda41061e343489f821adad0c60ec7785a41de67a9fb205d68d8a175c168'
           }
           foreach ($rel in $selected.Keys) {

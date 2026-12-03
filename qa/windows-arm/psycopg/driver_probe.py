@@ -157,8 +157,10 @@ def loaded_libpq():
 if __name__ == "__main__" and sys.argv[1:] == ["--peer"]:
     serve()
 elif __name__ == "__main__":
-    import psycopg_binary
     from psycopg import pq
+
+    # The binary distribution requires its owning driver to load first.
+    import psycopg_binary
 
     require(
         sys.platform == "win32" and sysconfig.get_platform() == "win-arm64", "wrong interpreter"
