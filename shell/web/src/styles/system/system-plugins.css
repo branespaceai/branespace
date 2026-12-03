@@ -1,5 +1,27 @@
 
 @layer br.layout {
+.plugin-discovery-bar,
+.plugin-registry-discovery__actions,
+.plugin-registry-discovery__sources li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.plugin-discovery-bar { justify-content: space-between; }
+.plugin-discovery-bar h3 { margin: 0; color: var(--br-text-secondary); font-size: .83rem; font-weight: 550; }
+.plugin-registry-discovery {
+  display: grid;
+  gap: 8px;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--br-border);
+}
+.plugin-registry-discovery p,
+.plugin-registry-discovery__sources { margin: 0; }
+.plugin-registry-discovery__sources { display: grid; gap: 6px; padding: 0; list-style: none; }
+.plugin-registry-discovery__sources .br-button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+.plugin-registry-discovery__sources span { overflow-wrap: anywhere; color: var(--br-text-muted); font-size: .75rem; }
+
 /* One row: the filter, search, the batch actions when they apply, then an even square pair. */
 .plugin-agenda-toolbar {
   display: flex;

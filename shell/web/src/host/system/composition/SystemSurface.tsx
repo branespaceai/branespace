@@ -792,6 +792,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
             authorityAvailable={props.pluginLifecycle !== undefined}
             runtimeReconciliationPending={managedRuntimeReconciliationPending() || props.commandsReconnecting}
             registryOperations={props.pluginRegistries}
+            active={props.visible !== false && section() === "plugins"}
+            onManageRegistries={() => openSection("registries")}
             previewOperations={props.pluginPreviews}
             settingsCatalog={settingsCatalog()}
             contractProfiles={profiles()}

@@ -70,7 +70,7 @@ export function RegistryPriorityField(props: {
   </NumberField>;
 }
 
-export function RegistryCatalogDialog(props: { manager: RegistryManagerController }) {
+export function RegistryCatalogDialog(props: { manager: RegistryManagerController; localInstallLabels?: ReadonlyMap<string, string> }) {
   const { dialogKind, dialogSource, closeDialog, catalog, catalogLoading, catalogError, catalogQuery, query, setQuery, browseSource } = props.manager;
   const [selectedPlugin, setSelectedPlugin] = createSignal<PluginCatalogDetail>();
   const canSearch = () => !props.manager.busy() && (!catalogLoading() || query().trim() !== catalogQuery());
@@ -153,7 +153,12 @@ export function RegistryCatalogDialog(props: { manager: RegistryManagerControlle
                   <For each={page().items}>
                     {(plugin) => (
                       <PluginCard pluginId={plugin.pluginId} name={plugin.displayName} summary={plugin.summary}
-                        release={<span class="plugin-version">v{plugin.currentVersion} · {plugin.releaseChannel}</span>}
+                        release={<>
+                          <span class="plugin-version">v{plugin.currentVersion} · {plugin.releaseChannel}</span>
+                          <Show when={props.localInstallLabels?.get(plugin.pluginId)}>{(label) =>
+                            <span class="plugin-version">{label()}</span>
+                          }</Show>
+                        </>}
                         onOpen={(origin) => { origin.focus(); setSelectedPlugin({ item: plugin, source: source() }); }} />
                     )}
                   </For>
