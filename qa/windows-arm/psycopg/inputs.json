@@ -1,0 +1,62 @@
+{
+  "cython-3.3.2-cp39-abi3-win_arm64.whl": {
+    "sha256": "5e7e8d959ad262d1cda9e4a43b19cfc8c84b78830cf39d8a402e985dd9e7b5e5",
+    "size": 2606612,
+    "url": "https://files.pythonhosted.org/packages/1d/a5/dd56265af26da1c92cf8203a3d34dbcc6d4fd41171da3b123a126157a4a2/cython-3.3.2-cp39-abi3-win_arm64.whl"
+  },
+  "delvewheel-1.13.4-py3-none-any.whl": {
+    "sha256": "30bf2b6397e33a2523abf0a318eeb2bfa4960d3ce543c7bf65097fa8c981010f",
+    "size": 60423,
+    "url": "https://files.pythonhosted.org/packages/e3/f7/c6ce0a2069148e573b3f93761f763489a20167a7af8bc41fb39b3158a066/delvewheel-1.13.4-py3-none-any.whl"
+  },
+  "packaging-26.4-py3-none-any.whl": {
+    "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
+    "size": 140049,
+    "url": "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"
+  },
+  "pefile-2024.8.26-py3-none-any.whl": {
+    "sha256": "76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f",
+    "size": 74766,
+    "url": "https://files.pythonhosted.org/packages/54/16/12b82f791c7f50ddec566873d5bdd245baa1491bac11d15ffb98aecc8f8b/pefile-2024.8.26-py3-none-any.whl"
+  },
+  "psycopg-3.3.6-py3-none-any.whl": {
+    "sha256": "a1db9f7148b06a28606767efaca51fa6f9398c5c0a3810519be69d7000bdb631",
+    "size": 215490,
+    "url": "https://files.pythonhosted.org/packages/4e/de/748bd7609c71cae5d737f0ba9192f19329f70180ecda8fff3cac02c5abe3/psycopg-3.3.6-py3-none-any.whl"
+  },
+  "psycopg-source.tar.gz": {
+    "sha256": "46bb3717e3246c12d3e335007df1269017545156a54107c98b44266f3b3a69f9",
+    "size": 774059,
+    "url": "https://codeload.github.com/psycopg/psycopg/tar.gz/a67654d1e7afbf9b3a619557838f62de1c790e7c"
+  },
+  "python-3.14.8-arm64.zip": {
+    "sha256": "b147a5719d871f5b16b18a7da8533db1926f06018c2b00f1ecd20444f7a40057",
+    "size": 31945395,
+    "url": "https://www.python.org/ftp/python/3.14.8/python-3.14.8-arm64.zip"
+  },
+  "setuptools-83.0.0-py3-none-any.whl": {
+    "sha256": "29b23c360f22f414dc7336bb39178cc7bcbf6021ed2733cde173f09dba19abb3",
+    "size": 1008090,
+    "url": "https://files.pythonhosted.org/packages/5d/40/e1e72872c6354b306daef1703549e8e83b4d43cfea356311bf722a043752/setuptools-83.0.0-py3-none-any.whl"
+  },
+  "tzdata-2026.6-py2.py3-none-any.whl": {
+    "sha256": "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec",
+    "size": 348210,
+    "url": "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl"
+  },
+  "vcpkg-arm64.exe": {
+    "sha256": "54b9c0ad081aca41bd07c2bb2c661d66b7e4788c7c2d40c500468bb5b7f122a5",
+    "size": 7063904,
+    "url": "https://github.com/microsoft/vcpkg-tool/releases/download/2026-09-26/vcpkg-arm64.exe"
+  },
+  "vcpkg-source.tar.gz": {
+    "sha256": "0e41e3fc97abf18bd84f52e711eff88ba88726aa316c4f0f41d5bbd7d7b4690e",
+    "size": 5433688,
+    "url": "https://codeload.github.com/microsoft/vcpkg/tar.gz/9eec002df1cd109f8f104cd966a763daf9751489"
+  },
+  "wheel-0.48.0-py3-none-any.whl": {
+    "sha256": "3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab",
+    "size": 33320,
+    "url": "https://files.pythonhosted.org/packages/2e/29/69cfbb602cd91690c55d38ba9fe53e6a7e76a6fa647bf38f19c138d25449/wheel-0.48.0-py3-none-any.whl"
+  }
+}
