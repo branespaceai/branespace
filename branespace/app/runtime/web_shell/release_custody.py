@@ -510,7 +510,8 @@ def _validate_runtime_envelope(*, record: Mapping[str, object], lock: Mapping[st
         platform.mac_ver()[0] if current_platform == "darwin" else platform.release()
     )
     if (
-        runtime.get("implementation") != "cpython"
+        not current_architecture
+        or runtime.get("implementation") != "cpython"
         or runtime.get("version") != current_python
         or runtime.get("platform") != current_platform
         or str(runtime.get("architecture", "")).lower() != current_architecture

@@ -279,8 +279,14 @@ class MountedComputerResourcesArchitectureTests(_CheckedImports):
             "branespace.app.runtime.computer.host",
             "branespace.app.runtime.computer.linux_host",
             "branespace.app.runtime.computer.windows_host",
+            "branespace.app.runtime.inspection.windows_architecture",
         )
-        paths = tuple(directory / name for name in ("host.py", "linux_host.py", "windows_host.py"))
+        paths = (
+            directory / "host.py",
+            directory / "linux_host.py",
+            directory / "windows_host.py",
+            directory.parent / "inspection" / "windows_architecture.py",
+        )
         for path in paths:
             with self.subTest(path=path.name):
                 references = import_references_with_package_context(path, PACKAGE_ROOT)
