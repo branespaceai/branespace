@@ -12,8 +12,6 @@ import argparse
 import hashlib
 import json
 import re
-import sys
-import sysconfig
 from contextlib import suppress
 from pathlib import Path
 
@@ -39,7 +37,7 @@ from pathlib import Path
 from branespace.app.runtime.desktop.catalog import catalog_roots,starter_plugin_ids
 from branespace.app.runtime.desktop.selection import runtime_path
 resources=Path(sys.argv[1]);runtime=resources/'runtime'
-assert sys.platform=='win32' and sysconfig.get_platform()=='win-amd64'
+assert sys.platform=='win32' and sysconfig.get_platform()==sys.argv[2]
 assert platform.python_version()=='3.14.8' and sys.flags.isolated
 assert runtime_path(sys.executable)==runtime/'python.exe'
 assert runtime_path(sys.prefix)==runtime and sys.prefix==sys.base_prefix
@@ -48,6 +46,9 @@ for name in ('fastapi','uvicorn','pydantic','PIL.Image','numpy','usearch.index',
              'psycopg','oracledb','pymysql','pyodbc','tkinter',
              'branespace.kernel.domain.agents.sequential.computer.sequential_computer_execution_authority'):
     importlib.import_module(name)
+if sys.argv[2]=='win-arm64':
+    from psycopg import pq
+    assert pq.__impl__=='binary' and pq.version()>0
 import tkinter,oracledb,sqlite3,numpy
 from usearch.index import Index
 index=Index(ndim=3,metric='cos',dtype='f32')
@@ -70,7 +71,10 @@ print(json.dumps({'packages':packages,'starter_plugins':sorted(starter_plugin_id
 """
 
 
-def capture_launchers(images: dict[str, tuple[Path, str]]) -> dict[str, bytes]:
+def capture_launchers(
+    images: dict[str, tuple[Path, str]], *, architecture: str = "x86_64"
+) -> dict[str, bytes]:
+    target = python_input.python_target(architecture)
     if set(images) != {"Branespace.exe", "BranespaceService.exe"}:
         raise ReleaseValidationError("Both explicitly pinned Windows launchers are required")
     captured = {}
@@ -82,6 +86,7 @@ def capture_launchers(images: dict[str, tuple[Path, str]]) -> dict[str, bytes]:
             raise ReleaseValidationError("Prepared Windows launcher is not a bounded native image")
         if hashlib.sha256(raw).hexdigest() != digest:
             raise ReleaseValidationError("Prepared Windows launcher differs from its explicit pin")
+        python_input.require_pe_image(raw, machine=target.machine, executable=True)
         captured[name] = raw
     return captured
 
@@ -102,12 +107,12 @@ def _fresh_paths(workspace: Path, output: Path, sources: tuple[Path, ...]) -> No
         raise ReleaseValidationError("Application publication requires the same local volume")
 
 
-def _probe(application: Path, workspace: Path, label: str) -> tuple[dict, dict]:
+def _probe(application: Path, workspace: Path, label: str, abi: str) -> tuple[dict, dict]:
     # The product launchers use this same spelling; no LongPathsEnabled setting is needed.
     interpreter = "\\\\?\\" + str(application / "runtime/python.exe")
     result = json.loads(
         commands.run_step(
-            [interpreter, "-I", "-B", "-c", _PROBE, str(application)],
+            [interpreter, "-I", "-B", "-c", _PROBE, str(application), abi],
             workspace=workspace,
             label=label,
             timeout=60,
@@ -134,9 +139,9 @@ def prepare_runtime(
     launchers: dict[str, tuple[Path, str]],
     workspace: Path,
     output: Path,
+    architecture: str = "x86_64",
 ) -> dict:
-    if sys.platform != "win32" or sysconfig.get_platform() != "win-amd64":
-        raise ReleaseValidationError("Prepare the application on native x64 Windows")
+    target = python_runtime.require_native_target(architecture)
     _fresh_paths(
         workspace,
         output,
@@ -153,13 +158,13 @@ def prepare_runtime(
     starter_files, starter_inventory = starter.read_starter(
         starter_archive, expected_starter_sha256
     )
-    images = capture_launchers(launchers)
+    images = capture_launchers(launchers, architecture=architecture)
     create_private_directory(workspace)
     try:
         application = workspace / "application"
         tree.write_tree(application, starter_files)
         runtime = python_runtime.prepare_runtime(
-            archive=python_archive, output=workspace / "python-base"
+            archive=python_archive, output=workspace / "python-base", architecture=architecture
         )
         runtime.rename(application / "runtime")
         runtime = application / "runtime"
@@ -177,8 +182,8 @@ def prepare_runtime(
             "schema": "branespace.desktop_runtime_preparation.v1",
             "release_qualified": False,
             "publication_eligible": False,
-            "architecture": "x86_64",
-            "python_archive_sha256": python_input.SOURCE_SHA256,
+            "architecture": architecture,
+            "python_archive_sha256": target.sha256,
             "dependency_lock_sha256": hashlib.sha256(lock).hexdigest(),
             "starter_archive_sha256": expected_starter_sha256,
             "starter_inventory_sha256": hashlib.sha256(
@@ -204,7 +209,7 @@ def prepare_runtime(
                 moved = workspace / "relocated application with spaces"
                 application.rename(moved)
                 application = moved
-            probe, tls = _probe(application, workspace, label)
+            probe, tls = _probe(application, workspace, label, target.abi)
             if probe["packages"] != {name: wheel.version for name, wheel in captured.items()}:
                 raise ReleaseValidationError("Prepared application package closure differs")
             if set(probe["starter_plugins"]) != set(starter_inventory["plugins"]):
@@ -245,6 +250,7 @@ def prepare_runtime(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=("x86_64", "arm64"), default="x86_64")
     for name in (
         "python-archive",
         "wheelhouse",
@@ -272,6 +278,7 @@ def main() -> int:
             },
             workspace=args.workspace,
             output=args.output,
+            architecture=args.architecture,
         )
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Windows application preparation failed: {error}\n")

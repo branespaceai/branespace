@@ -11,8 +11,6 @@ import argparse
 import hashlib
 import json
 import re
-import sys
-import sysconfig
 from contextlib import suppress
 from pathlib import Path
 
@@ -30,12 +28,20 @@ from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.delivery.render import render_updater
-from tools.web_shell.windows.preparation import commands, starter, tree
+from tools.web_shell.windows.preparation import (
+    commands,
+    python_input,
+    python_runtime,
+    starter,
+    tree,
+)
 from tools.web_shell.windows.preparation.application_runtime import _fresh_paths
 from tools.web_shell.windows.preparation.distribution import write_distribution
 
 
-def validate_prepared_contents(contents: dict[str, bytes | None]) -> None:
+def validate_prepared_contents(
+    contents: dict[str, bytes | None], *, architecture: str = "x86_64"
+) -> None:
     """Bind the copied runtime, launchers and desktop to their preparation record."""
     tree.tree_paths(contents)
     fixed_files = {
@@ -72,7 +78,7 @@ def validate_prepared_contents(contents: dict[str, bytes | None]) -> None:
             record["schema"] != "branespace.desktop_runtime_preparation.v1"
             or record["release_qualified"] is not False
             or record["publication_eligible"] is not False
-            or record["architecture"] != "x86_64"
+            or record["architecture"] != architecture
             or record["files"] != tree.inventory(runtime)
             or record["starter_inventory_sha256"] != hashlib.sha256(starter_bytes).hexdigest()
             or set(launchers) != {"Branespace.exe", "BranespaceService.exe"}
@@ -91,6 +97,14 @@ def validate_prepared_contents(contents: dict[str, bytes | None]) -> None:
             )
         ):
             raise ValueError
+        machine = python_input.python_target(architecture).machine
+        for name in (
+            "bin/Branespace.exe",
+            "bin/BranespaceService.exe",
+            "runtime/python.exe",
+            "runtime/pythonw.exe",
+        ):
+            python_input.require_pe_image(contents[name], machine=machine, executable=True)
         # Verify source bytes as well as the inventory document. Discovery alone
         # checks manifest identities, not every plugin implementation file.
         starter._validate(
@@ -120,10 +134,13 @@ def capture_release_inputs(release: Path, expected_digest: str) -> dict[str, byt
 
 
 def validate_prepared_release(
-    contents: dict[str, bytes | None], release_inputs: dict[str, bytes]
+    contents: dict[str, bytes | None],
+    release_inputs: dict[str, bytes],
+    *,
+    architecture: str = "x86_64",
 ) -> None:
     """Prove the selected runtime binding before executing its interpreter."""
-    validate_prepared_contents(contents)
+    validate_prepared_contents(contents, architecture=architecture)
     try:
         record = strict_canonical_object(
             release_inputs["shell-compatibility.json"], label="Windows application release"
@@ -205,20 +222,20 @@ def assemble_application(
     output: Path,
     distribution: dict | None = None,
     nuget_package: Path | None = None,
+    architecture: str = "x86_64",
 ) -> dict:
-    if sys.platform != "win32" or sysconfig.get_platform() != "win-amd64":
-        raise ReleaseValidationError("Assemble the application on native x64 Windows")
+    python_runtime.require_native_target(architecture)
     _fresh_paths(workspace, output, (prepared, release))
     manager_inputs = {}
     if distribution is not None and distribution.get("installation_owner") == "chocolatey":
-        if nuget_package is None:
+        if architecture != "x86_64" or nuget_package is None:
             raise ReleaseValidationError("Chocolatey assembly requires the fixed NuGet package")
         manager_inputs = verifier.capture(nuget_package)
     elif nuget_package is not None:
         raise ReleaseValidationError("NuGet belongs only to Chocolatey application assembly")
     contents = tree.read_tree(prepared)
     release_inputs = capture_release_inputs(release, expected_digest)
-    validate_prepared_release(contents, release_inputs)
+    validate_prepared_release(contents, release_inputs, architecture=architecture)
     contents.update(manager_inputs)
     contents.update({"release/" + name: raw for name, raw in release_inputs.items()})
     contents["desktop.json"] = json_bytes(
@@ -263,6 +280,7 @@ def assemble_application(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=("x86_64", "arm64"), default="x86_64")
     for name in ("prepared", "release", "workspace", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--expected-compatibility-sha256", required=True)
@@ -284,6 +302,7 @@ def main() -> int:
             output=args.output,
             distribution=distribution,
             nuget_package=args.nuget_package,
+            architecture=args.architecture,
         )
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"Windows application assembly failed: {error}\n")

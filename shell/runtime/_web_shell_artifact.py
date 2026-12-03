@@ -526,7 +526,7 @@ def validate_browser_coordinate(value: object, *, manifest_version: int) -> dict
         exact_version = r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){3}"
         if (
             browser["platform"] != "win32"
-            or browser["architecture"] != "x86_64"
+            or browser["architecture"] not in {"x86_64", "arm64"}
             or re.fullmatch(exact_version, browser["version"]) is None
             or re.fullmatch(exact_version, browser["msedgedriver_version"]) is None
             or browser["version"].split(".")[:3] != browser["msedgedriver_version"].split(".")[:3]

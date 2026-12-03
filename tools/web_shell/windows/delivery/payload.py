@@ -12,8 +12,6 @@ import json
 import os
 import re
 import stat
-import sys
-import sysconfig
 import zipfile
 from contextlib import suppress
 from pathlib import Path
@@ -24,11 +22,18 @@ from branespace.bootstrap.windows.custody import create_private_directory, priva
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.chocolatey import verifier
-from tools.web_shell.windows.preparation import application_bundle, tree
+from tools.web_shell.windows.preparation import (
+    application_bundle,
+    python_input,
+    python_runtime,
+    tree,
+)
 from tools.web_shell.windows.preparation.application_runtime import _fresh_paths
 
 
-def validate_application(contents: dict[str, bytes | None], expected_digest: str) -> str:
+def validate_application(
+    contents: dict[str, bytes | None], expected_digest: str, *, architecture: str = "x86_64"
+) -> str:
     """Bind the captured runtime and complete release to the caller's selection."""
     if re.fullmatch(r"sha256:[0-9a-f]{64}", expected_digest) is None:
         raise ReleaseValidationError("An explicit compatibility SHA-256 is required")
@@ -51,11 +56,15 @@ def validate_application(contents: dict[str, bytes | None], expected_digest: str
             *("release/" + name for name in RELEASE_FILES.values()),
         }
         distribution = json.loads(contents.get("distribution.json", b"{}"))
+        if distribution and distribution["architecture"] != architecture:
+            raise ValueError
         if distribution.get("installation_owner") == "chocolatey":
+            if architecture != "x86_64":
+                raise ValueError
             verifier.validate(contents)
             assembled.update(verifier.FILES)
         prepared = {name: raw for name, raw in contents.items() if name not in assembled}
-        application_bundle.validate_prepared_release(prepared, release)
+        application_bundle.validate_prepared_release(prepared, release, architecture=architecture)
         version = json.loads(release["compatibility-lock.json"])["release"]["version"]
         if not re.fullmatch(
             r"(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})(?:(?:a|b|rc)[1-9][0-9]{0,3})?",
@@ -121,9 +130,9 @@ def prepare_payload(
     expected_digest: str,
     workspace: Path,
     output: Path,
+    architecture: str = "x86_64",
 ) -> dict:
-    if sys.platform != "win32" or sysconfig.get_platform() != "win-amd64":
-        raise ReleaseValidationError("Prepare the application payload on native x64 Windows")
+    target = python_runtime.require_native_target(architecture)
     _fresh_paths(workspace, output, (application, installer))
     if re.fullmatch(r"[0-9a-f]{64}", installer_sha256) is None:
         raise ReleaseValidationError("An explicit installer SHA-256 is required")
@@ -134,11 +143,12 @@ def prepare_payload(
         or hashlib.sha256(image).hexdigest() != installer_sha256
     ):
         raise ReleaseValidationError("Installer differs from its selected bytes")
+    python_input.require_pe_image(image, machine=target.machine, executable=True)
     create_private_directory(workspace)
     try:
         application_bundle.verify_application(application, workspace, "payload-application")
         contents = tree.read_tree(application)
-        version = validate_application(contents, expected_digest)
+        version = validate_application(contents, expected_digest, architecture=architecture)
         create_private_directory(output)
         archive = write_archive(contents, output / "application.zip")
         with private_directory(output) as retained:
@@ -146,7 +156,7 @@ def prepare_payload(
         document = {
             "schema": "branespace.windows_download.v1",
             "version": version,
-            "architecture": "x86_64",
+            "architecture": architecture,
             "compatibility_sha256": expected_digest.removeprefix("sha256:"),
             "archive_sha256": archive["sha256"],
             "archive_bytes": archive["bytes"],
@@ -180,6 +190,7 @@ def prepare_payload(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=("x86_64", "arm64"), default="x86_64")
     for name in ("application", "installer", "workspace", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--installer-sha256", required=True)

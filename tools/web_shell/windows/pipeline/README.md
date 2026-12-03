@@ -13,7 +13,7 @@ Core and Plugins commits in `core_commit` and `plugins_commit`, the stable
 `version`, positive packaging `revision`, publisher `signer_sha256`, the
 selected support `profile`, exact `browser_observation`, and the production distribution
 with origin `https://branespace.ai`, channel `production` and track `stable`.
-The ordinary Windows x64 client and fresh Edge profile provide the observations.
+The selected native Windows client and a fresh matching Edge profile provide the observations.
 The OS and Edge support intervals include the measured versions and can cover
 adjacent supported builds. The desktop input and Shell archive record the exact
 observed client OS and Edge identity. Native assembly checks that OS against
@@ -40,6 +40,41 @@ stage can authenticate the completed payload for a later installation rehearsal.
 
 The complete four-job hosted build and subsequent signing/staging delivery now
 pass. See the final checkpoint below; earlier failure records remain for context.
+
+## Native Windows ARM64 direct preparation
+
+Select `--architecture arm64 --installation-owner direct` throughout source capture,
+Windows runtime preparation, release binding and assembly. The four stages carry the
+same architecture. An ordinary Windows 11 ARM64 client supplies the real OS,
+CPython, Edge and matching driver observations for the v2 profile. A staging
+rehearsal supplies `--staging-target-path` and `--staging-target-sha256` to release
+binding and assembly. Each production or staging target has one selected origin.
+
+The native-source preparation command reads the selected Git blobs and stages the
+ARM64 MSVC target in a fresh directory. Its compiler script builds each unsigned
+entrypoint from those sources. For example, from a checkout on the builder:
+
+```powershell
+python -m tools.web_shell.windows.arm64.native_sources --repository $PWD --commit $commit --output $sources
+foreach ($entry in 'desktop','service','installer') {
+    & "$sources\preparation\installer.ps1" -EntryPoint $entry -OutputDirectory (Join-Path $build $entry)
+}
+```
+
+`pipeline.sources` additionally takes `--arm-dependency-lock`, its independently
+selected `--arm-dependency-lock-sha256`, and `--arm-wheelhouse`. The ARM64 lock
+must preserve all 37 desktop dependency names and versions. It retains the portable
+wheels, selects eight published Windows ARM64 wheels and requires genuine native
+`cryptography` and `psycopg-binary` wheels. All platform-wheel PE members are checked
+before the normal offline install and runtime probes. The full PSF ARM64 Python
+3.14.8 archive is pinned independently.
+
+A signed application build needs three new authenticated ARM64 entrypoints, an
+architecture-bound signing receipt, and a reviewed `pipeline/native-inputs-arm64.json`
+selection for those exact bytes and source inputs. For an unsigned local runtime
+rehearsal, the `preparation.application_runtime` command accepts the two locally
+selected launcher images and their hashes. The direct installer coordinate is
+`/downloads/windows/<channel>/<version>/arm64/<revision>/install.ps1`.
 
 ## Build stages
 

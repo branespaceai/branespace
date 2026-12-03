@@ -43,7 +43,6 @@ $selected=[regex]::Match($selectedText,$selectionPattern,[Text.RegularExpression
 if (-not $selected.Success -or $selected.Groups['configuration'].Value -cne $InstalledConfigurationSha256) {throw 'The update selection no longer matches this application.'}
 $ExpectedVersion=$selected.Groups['version'].Value
 $ExpectedRevision=[int]$selected.Groups['revision'].Value
-$ExpectedArchitecture='x86_64'
 $ExpectedCompatibilitySha256=$selected.Groups['compatibility'].Value
 $ExpectedManifestSha256=$selected.Groups['manifest'].Value
 $ExpectedManifestBytes=[int]$selected.Groups['bytes'].Value
@@ -53,7 +52,7 @@ $comparison=0
 for ($i=0;$i -lt $before.Length -and $comparison -eq 0;++$i) {$comparison=$after[$i].CompareTo($before[$i])}
 if ($comparison -lt 0 -or ($comparison -eq 0 -and $ExpectedRevision -le $InstalledRevision)) {throw 'The selected release is not newer than this application.'}
 $ApplicationDirectory=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$BaseUrl=$UpdateOrigin+'/downloads/windows/'+$Channel+'/'+$ExpectedVersion+'/x86_64/'+$ExpectedRevision
+$BaseUrl=$UpdateOrigin+'/downloads/windows/'+$Channel+'/'+$ExpectedVersion+'/'+$ExpectedArchitecture+'/'+$ExpectedRevision
 if ($InstalledOwner -ceq 'chocolatey') {$BaseUrl+='/chocolatey'}
 Assert-UpdateConfiguration
 if ($DesktopProcess -ne 0) {

@@ -38,6 +38,7 @@ def capture(
     installation_owner: str = "direct",
     revision: int = 1,
     *,
+    architecture: str = "x86_64",
     production: dict | None = None,
 ) -> tuple[dict, bytes, dict, bytes]:
     """Reject crossed jobs before constructing any candidate output."""
@@ -61,6 +62,7 @@ def capture(
         core_commit,
         installation_owner=installation_owner,
         revision=revision,
+        architecture=architecture,
     )
     wheel = files["wheels/" + record["core_wheel"]]
     if production is not None:
@@ -85,12 +87,26 @@ def prepare(
     output: Path,
     installation_owner: str = "direct",
     revision: int = 1,
+    architecture: str = "x86_64",
     production_target_path: Path | None = None,
     production_target_sha256: str | None = None,
+    staging_target_path: Path | None = None,
+    staging_target_sha256: str | None = None,
 ) -> dict:
-    production = production_target.load(
-        production_target_path, production_target_sha256, core_commit, revision
+    selected_target = production_target.select(
+        production_target_path,
+        production_target_sha256,
+        core_commit,
+        revision,
+        staging_path=staging_target_path,
+        staging_sha=staging_target_sha256,
     )
+    if architecture == "arm64" and selected_target is None:
+        raise ReleaseValidationError(
+            "Native ARM64 release inputs require their own observed target"
+        )
+    if selected_target is not None and selected_target["profile"]["architecture"] != architecture:
+        raise ReleaseValidationError("Selected Windows build and release architectures differ")
     build, raw, core, wheel = capture(
         shell_output,
         desktop_inputs,
@@ -100,11 +116,12 @@ def prepare(
         core_commit,
         installation_owner,
         revision,
-        production=production,
+        production=selected_target,
+        architecture=architecture,
     )
-    target = production or json.loads((HERE / "rnd-target.json").read_bytes())
+    target = selected_target or json.loads((HERE / "rnd-target.json").read_bytes())
     if target["qualified"] is not False or (
-        production is None and target["distribution"]["channel"] != "staging"
+        selected_target is None and target["distribution"]["channel"] != "staging"
     ):
         raise ReleaseValidationError(
             "Production release binding requires its own explicitly selected target"
@@ -137,13 +154,13 @@ def prepare(
                 "implementation": "cpython",
                 "version": host["python_version"],
                 "platform": "win32",
-                "architecture": "x86_64",
+                "architecture": profile["architecture"],
             },
             operating_systems=(
                 {
                     "name": "windows",
                     "version": host["operating_system_version"],
-                    "architecture": "x86_64",
+                    "architecture": profile["architecture"],
                 },
             ),
             browsers=(browser,),
@@ -184,14 +201,14 @@ def prepare(
             bundle.write(path, path.name)
     result = {
         "qualified": False,
-        **build_selection(installation_owner, revision),
+        **build_selection(installation_owner, revision, architecture),
         "release_published": False,
         "source_commit": core_commit,
         "sha256": digest(packaged),
         "compatibility_sha256": "sha256:" + hashlib.sha256(record).hexdigest(),
         "shell_sha256": identity.artifact_sha256,
-        "target_sha256": production_target_sha256
-        if production is not None
+        "target_sha256": (production_target_sha256 or staging_target_sha256)
+        if selected_target is not None
         else digest(HERE / "rnd-target.json"),
         "new_browser_rehearsal": False,
     }
@@ -203,8 +220,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
     parser.add_argument("--revision", type=int, required=True)
+    parser.add_argument("--architecture", choices=("x86_64", "arm64"), default="x86_64")
     parser.add_argument("--production-target-path", type=Path)
     parser.add_argument("--production-target-sha256")
+    parser.add_argument("--staging-target-path", type=Path)
+    parser.add_argument("--staging-target-sha256")
     for name in ("shell-output", "desktop-inputs", "source-archive", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("desktop-inputs-sha256", "source-sha256", "core-commit"):

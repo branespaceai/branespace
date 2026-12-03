@@ -14,7 +14,7 @@ installation owner must retain or reacquire verified custody before replacement.
 param(
     [Parameter(Mandatory=$true)][string]$Directory,
     [Parameter(Mandatory=$true)][string]$ExpectedVersion,
-    [Parameter(Mandatory=$true)][ValidateSet('x86_64')][string]$ExpectedArchitecture,
+    [Parameter(Mandatory=$true)][ValidateSet('x86_64','arm64')][string]$ExpectedArchitecture,
     [Parameter(Mandatory=$true)][string]$ExpectedCompatibilitySha256,
     [Parameter(Mandatory=$true)][string]$ExpectedArchiveSha256,
     [Parameter(Mandatory=$true)][long]$ExpectedArchiveBytes,
@@ -124,6 +124,23 @@ public sealed class WindowsDownloadInputs : IDisposable {
         if (stream.Length < 1 || stream.Length > maximum) throw new IOException("Input size is invalid.");
         return stream;
     }
+    // Verify the actual held desktop installer, independently of its signed manifest label.
+    public static bool IsExecutableFor(FileStream image, string architecture) {
+        using (BinaryReader reader = new BinaryReader(image, System.Text.Encoding.UTF8, true)) {
+            image.Position = 0;
+            if (image.Length < 64 || reader.ReadUInt16() != 0x5a4d) return false;
+            image.Position = 60;
+            long offset = reader.ReadUInt32();
+            if (offset < 64 || offset > image.Length - 26) return false;
+            image.Position = offset;
+            if (reader.ReadUInt32() != 0x4550) return false;
+            ushort machine = reader.ReadUInt16();
+            image.Position = offset + 22;
+            ushort flags = reader.ReadUInt16();
+            return (flags & 0x2002) == 2 && reader.ReadUInt16() == 0x20b &&
+                ((architecture == "x86_64" && machine == 0x8664) || (architecture == "arm64" && machine == 0xaa64));
+        }
+    }
     public void Dispose() {
         for (int i=owned.Count-1; i>=0; i--) owned[i].Dispose();
         owned.Clear();
@@ -188,7 +205,7 @@ try {
     # A canonical closed JSON object avoids duplicate/case-folded property keys
     # and keeps this bootstrap compatible with Windows PowerShell 5.1.
     $pattern = '\A\{"schema":"branespace\.windows_download\.v1","version":"(?<version>' + $version +
-        ')","architecture":"(?<architecture>x86_64)","compatibility_sha256":"(?<compatibility>' + $hex +
+        ')","architecture":"(?<architecture>x86_64|arm64)","compatibility_sha256":"(?<compatibility>' + $hex +
         ')","archive_sha256":"(?<archive>' + $hex + ')","archive_bytes":(?<archiveBytes>[1-9][0-9]{0,18}),' +
         '"installer_sha256":"(?<installer>' + $hex + ')","installer_bytes":(?<installerBytes>[1-9][0-9]{0,18})\}\n\z'
     $matched = [regex]::Match($text, $pattern, [Text.RegularExpressions.RegexOptions]::CultureInvariant)
@@ -202,6 +219,7 @@ try {
         (-not $InstallerOnly -and ($archiveStream.Length -ne $ExpectedArchiveBytes -or
             (Get-StreamDigest $archiveStream) -cne $ExpectedArchiveSha256)) -or
         [long]$fields['installerBytes'].Value -ne $installerStream.Length -or
+        -not [Branespace.WindowsDownloadInputs]::IsExecutableFor($installerStream,$ExpectedArchitecture) -or
         (Get-StreamDigest $installerStream) -cne $fields['installer'].Value) {
         throw 'The payload differs from the selected release.'
     }
