@@ -815,7 +815,9 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                       summary={offer.releases.length === 1 ? first.item.summary : "Choose a registry to review its release."}
                       release={<span class="plugin-version">{offer.releases.length === 1 ? "v" + first.item.currentVersion + " · " + first.source.displayName : offer.releases.length + " registry sources"}</span>}
                       onOpen={origin => { origin.focus(); setSelectedOffer(offer); }}
-                      status={<Button variant="secondary" size="small" type="button" onClick={event => {
+                      status={<Button class="plugin-card__action" variant="secondary" size="small" type="button"
+                        aria-label={offer.releases.length > 1 ? "Choose source for " + offer.pluginId : "Review install for " + first.item.displayName}
+                        onClick={event => {
                         event.currentTarget.focus(); setSelectedOffer(offer);
                       }}>{offer.releases.length > 1 ? "Choose source" : "Review install"}</Button>} />;
                   }}</For></div>
