@@ -58,8 +58,13 @@ export function SystemPluginTabs(props: {
   detailsRequestId?: number;
   /** A plugin's details asked to show its skills. */
   skillsRequestId?: number;
+  browseRequest?: number;
+  onListVisible?(visible: boolean): void;
+  onBrowse?(): void;
 }) {
   const [active, setActive] = createSignal("plugins");
+  createEffect(() => props.onListVisible?.(active() === "plugins"));
+  createEffect(on(() => props.browseRequest, request => { if (request) setActive("plugins"); }));
   createEffect(on(() => props.detailsRequestId, (id) => {
     if (id !== undefined) setActive("plugins");
   }));
@@ -69,7 +74,10 @@ export function SystemPluginTabs(props: {
     setActive("skills");
     skillsTab?.focus();
   }));
-  return <Tabs class="br-tabs plugin-sections" value={active()} onChange={setActive}>
+  return <Tabs class="br-tabs plugin-sections" value={active()} onChange={value => {
+    setActive(value);
+    if (value === "plugins") props.onBrowse?.();
+  }}>
     <Tabs.List class="br-tab-list" aria-label="Plugins and skills">
       <Tabs.Trigger class="br-tab" value="plugins">Plugins</Tabs.Trigger>
       <Tabs.Trigger class="br-tab" value="skills" disabled={!props.skillsAvailable}

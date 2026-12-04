@@ -3,6 +3,7 @@ import type { JSX } from "solid-js";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { UiAlert, UiLoadingIndicator } from "../../../ui/UiPrimitives";
+import type { PluginRegistrySource } from "../../../../contracts/plugins/pluginRegistry";
 import type { RegistryManagerController } from "./registryManagerController";
 import { PluginCard } from "../manager/pluginLifecyclePresentation";
 import { RegistryPluginDetailsDialog, type PluginCatalogDetail } from "../manager/PluginDetailsDialog";
@@ -70,6 +71,21 @@ export function RegistryPriorityField(props: {
   </NumberField>;
 }
 
+export function RegistryRootReview(props: { manager: RegistryManagerController; source: PluginRegistrySource }) {
+  return <Show when={!props.source.acquisitionAvailable}>
+    <p>Confirm this registry’s signing root before installing its plugins.</p>
+    <Show when={props.manager.packageRoot()} fallback={
+      <Button variant="secondary" disabled={props.manager.busy()}
+        onClick={() => void props.manager.checkPackageRoot(props.source)}>Check package signing root</Button>
+    }>{(root) => <section aria-label="Confirm registry signing root">
+      <p>Compare this fingerprint with the one provided by the registry owner. Trusting it allows this registry to supply plugin code.</p>
+      <code style={{ "overflow-wrap": "anywhere" }}>{root().rootSha256}</code>
+      <Button variant="primary" disabled={props.manager.busy() || props.source.revision !== root().sourceRevision}
+        onClick={() => void props.manager.trustPackageRoot(props.source)}>Trust this signing root</Button>
+    </section>}</Show>
+  </Show>;
+}
+
 export function RegistryCatalogDialog(props: { manager: RegistryManagerController; localInstallLabels?: ReadonlyMap<string, string> }) {
   const { dialogKind, dialogSource, closeDialog, catalog, catalogLoading, catalogError, catalogQuery, query, setQuery, browseSource } = props.manager;
   const [selectedPlugin, setSelectedPlugin] = createSignal<PluginCatalogDetail>();
@@ -96,18 +112,7 @@ export function RegistryCatalogDialog(props: { manager: RegistryManagerControlle
         >
           <Show when={props.manager.error()}>{(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}</Show>
           <Show when={props.manager.status()}>{(text) => <UiAlert severity="success" role="status">{text()}</UiAlert>}</Show>
-          <Show when={!source().acquisitionAvailable}>
-            <p>Confirm this registry’s signing root before installing its plugins.</p>
-            <Show when={props.manager.packageRoot()} fallback={
-              <Button variant="secondary" disabled={props.manager.busy()}
-                onClick={() => void props.manager.checkPackageRoot(source())}>Check package signing root</Button>
-            }>{(root) => <section aria-label="Confirm registry signing root">
-              <p>Compare this fingerprint with the one provided by the registry owner. Trusting it allows this registry to supply plugin code.</p>
-              <code style={{ "overflow-wrap": "anywhere" }}>{root().rootSha256}</code>
-              <Button variant="primary" disabled={props.manager.busy() || source().revision !== root().sourceRevision}
-                onClick={() => void props.manager.trustPackageRoot(source())}>Trust this signing root</Button>
-            </section>}</Show>
-          </Show>
+          <RegistryRootReview manager={props.manager} source={source()} />
           <form class="registry-catalog-search" onSubmit={(event) => { event.preventDefault(); if (canSearch()) void browseSource(source()); }}>
             <label>
               <span>Search catalog</span>

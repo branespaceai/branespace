@@ -1536,6 +1536,8 @@ Branespace is currently a local-first, same-user, trusted-host system:
   forensic erasure; backups, snapshots, SQLite remnants, exported copies, and
   provider copies remain outside that claim.
 - Registry probing and catalog browsing are explicit network-egress decisions.
+  Opening or refreshing Plugins Manager requests a bounded catalog read for each
+  enabled source. Its search filters those results locally.
   Core validates and performs those reads, including to operator-approved
   private or loopback destinations; it does not claim DNS pinning or complete
   SSRF containment. Under ADR-176, HTTPS package acquisition requires a separate

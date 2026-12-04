@@ -5,7 +5,6 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  createUniqueId,
   on,
   onCleanup,
   untrack,
@@ -42,10 +41,12 @@ import { UiAlert, UiLoadingIndicator, UiTooltip } from "../../../ui/UiPrimitives
 import { pluginVersionLabel } from "./pluginReleasePresentation";
 import {
   checkInstalledPluginRegistryReleases,
+  compareRegistryRelease,
   type PluginUpdateCheckResult,
 } from "./pluginUpdateCheck";
 import { PluginUpdateCheckPanel, pluginUpdateBadgeLabel, pluginUpdateFindings } from "./PluginUpdateCheckPanel";
-import { PluginRegistryDiscovery } from "../registries/PluginRegistryDiscovery";
+import { createPluginRegistryOffers, type PluginOffer } from "./pluginRegistryOffers";
+import { RegistryOfferDetails } from "./RegistryOfferDetails";
 
 export { PluginIcon, lifecycleOperationLabel } from "./pluginLifecyclePresentation";
 
@@ -88,6 +89,8 @@ interface SystemPluginsPanelProps {
   lifecycleFeedbackPluginId: string | undefined;
   activationConfirmation: string | undefined;
   registryOperations?: PluginRegistryOperations;
+  browseRequest?: number;
+  onRegistryInstalled?: (pluginId: string) => void;
   active?: boolean;
   onManageRegistries?: () => void;
   previewOperations?: PluginPreviewOperations;
@@ -123,6 +126,41 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   const [updateCheckLoading, setUpdateCheckLoading] = createSignal(false);
   const [updateCheckError, setUpdateCheckError] = createSignal<string>();
   const entries = createMemo(() => props.inventory?.entries ?? []);
+  const registry = createPluginRegistryOffers(() => props.registryOperations);
+  const [selectedOffer, setSelectedOffer] = createSignal<PluginOffer>();
+  function reviewableOffer(plugin: PluginLifecycleProjection): PluginOffer | undefined {
+    if (plugin.sourceOnly) return;
+    const releases = registry.offers().get(plugin.pluginId)?.releases
+      ?? updateFinding(plugin.pluginId)?.claims.map(({ source, item }) => ({ source, item }));
+    return releases?.length ? { pluginId: plugin.pluginId, releases } : undefined;
+  }
+  function canAcquire(id: string, detail: PluginCatalogDetail): boolean {
+    if (!knownInventory() || lifecycleControlsDisabled() || props.loading || props.busyPluginId || props.updateBatchRunning) return false;
+    const plugin = localById().get(id);
+    if (!plugin) return true;
+    if (plugin.sourceOnly || plugin.installed === null) return false;
+    return !plugin.installed || (!!plugin.lifecycleVersion && compareRegistryRelease(plugin.lifecycleVersion, detail.item.currentVersion) === "higher");
+  }
+  const knownInventory = () => props.inventory !== undefined && !props.error && !props.inventory.lifecycleError;
+  const localById = createMemo(() => new Map(entries().map(plugin => [plugin.pluginId, plugin])));
+  const registryRows = createMemo(() => [...registry.offers().values()].filter(offer => {
+    const local = localById().get(offer.pluginId);
+    return !local || (local.installed === false && !local.sourceDiscovered && !local.sourceOnly);
+  }).sort((a, b) => a.releases[0].item.displayName.localeCompare(b.releases[0].item.displayName) || a.pluginId.localeCompare(b.pluginId)));
+  const registryRowIds = createMemo(() => new Set(registryRows().map(row => row.pluginId)));
+  const localRows = createMemo(() => entries().filter(plugin => !registryRowIds().has(plugin.pluginId)));
+  const allCount = () => localRows().length + registryRows().length;
+  const incompleteCatalog = () => registry.loading() || registry.listFailed() || registry.sources().some(row => row.failed || row.nextPage);
+  let lastBrowse = 0;
+  createEffect(on(() => [props.browseRequest, props.active] as const, ([requested, active]) => {
+    if (active === false) {
+      registry.clear();
+      setSelectedOffer(undefined);
+    } else if (requested && requested !== lastBrowse) {
+      lastBrowse = requested;
+      void registry.load();
+    }
+  }));
   const selectedPlugin = createMemo(() =>
     entries().find((plugin) => plugin.pluginId === selectedPluginId()),
   );
@@ -137,26 +175,30 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   // Shared contract packages need no installation, so Available lists only what can be installed.
   const installable = (plugin: PluginLifecycleProjection) =>
     plugin.sourceDiscovered && plugin.installed === false && !plugin.sourceOnly;
-  const availableCount = createMemo(() => entries().filter(installable).length);
+  const availableCount = createMemo(() => entries().filter(installable).length + (knownInventory() ? registryRows().length : 0));
   const activeView = createMemo<PluginCatalogView>(
     () =>
       selectedView() ??
-      (installedCount() > 0
+      (props.browseRequest && props.registryOperations ? "all" : installedCount() > 0
         ? "installed"
         : availableCount() > 0
           ? "available"
           : "all"),
   );
   const viewPlugins = createMemo(() => {
-    if (activeView() === "all") return entries();
-    return entries().filter((plugin) =>
+    if (activeView() === "all") return localRows();
+    return localRows().filter((plugin) =>
       activeView() === "installed" ? plugin.installed === true : installable(plugin),
     );
   });
   const normalizedQuery = createMemo(() => query().trim().toLocaleLowerCase());
-  const registryRegionId = createUniqueId();
-  const [discoveryOpen, setDiscoveryOpen] = createSignal(false);
-  createEffect(on(() => activeView() === "available" || normalizedQuery().length > 0, (offer) => setDiscoveryOpen(offer)));
+  const viewOffers = createMemo(() => activeView() === "installed" || (activeView() === "available" && !knownInventory()) ? [] : registryRows());
+  const matchesOffer = (offer: PluginOffer | undefined, query: string) => offer?.releases.some(({ item, source }) =>
+    [item.displayName, item.pluginId, item.summary, item.currentVersion, source.displayName, ...item.categories]
+      .some(value => value.toLocaleLowerCase().includes(query))) ?? false;
+  const filteredOffers = createMemo(() => viewOffers().filter(offer => matchesOffer(offer, normalizedQuery())));
+  const visibleOffers = () => filteredOffers().slice(0, Math.max(0, visibleLimit() - visiblePlugins().length));
+  const matchCount = () => filteredPlugins().length + filteredOffers().length;
   const matchesQuery = (plugin: PluginLifecycleProjection, normalized: string) =>
     [
       plugin.name,
@@ -175,7 +217,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   const filteredPlugins = createMemo(() => {
     const normalized = normalizedQuery();
     if (normalized.length === 0) return viewPlugins();
-    return viewPlugins().filter((plugin) => matchesQuery(plugin, normalized));
+    return viewPlugins().filter(plugin => matchesQuery(plugin, normalized) || matchesOffer(registry.offers().get(plugin.pluginId), normalized));
   });
   /** Shared contract packages that match while Available leaves them out. */
   const hiddenSharedMatches = createMemo(() =>
@@ -198,7 +240,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   });
   /** Entries Core could not place as installed or not; Installed and Available cannot list them. */
   const unknownInstallCount = createMemo(() => entries().filter((plugin) => plugin.installed === null).length);
-  const searchCount = () => `${filteredPlugins().length} of ${viewPlugins().length}`;
+  const searchCount = () => `${matchCount()} of ${viewPlugins().length + viewOffers().length}`;
   /** An empty filter's message; it never states what Core could not report. */
   const emptyMessage = () => {
     const unknown = activeView() === "all" ? 0 : unknownInstallCount();
@@ -208,6 +250,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       return [`No ${activeView()} plugins match “${query().trim()}”.`, unreported].filter(Boolean).join(" ");
     }
     if (unreported !== undefined) return unreported;
+    if (activeView() === "available" && registry.sources().length && !incompleteCatalog()) return "No more plugins are available from these sources.";
     if (activeView() !== "available") return `No ${activeView()} plugins yet.`;
     const unreadSources = (props.inventory?.sourceErrorCount ?? 0) + (props.inventory?.sourceConflictCount ?? 0);
     return unreadSources > 0 ? "Nothing else can be installed from the local sources Core could read."
@@ -433,6 +476,12 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     const sequence = ++detailSequence;
     setCatalogDetail(undefined);
     setCatalogDetailError(undefined);
+    const releases = registry.offers().get(pluginId)?.releases;
+    if (releases || (props.browseRequest && !incompleteCatalog() && registry.sources().length)) {
+      if (releases?.length === 1) setCatalogDetail(releases[0]);
+      setCatalogDetailLoading(false);
+      return;
+    }
     const operations = props.registryOperations;
     if (operations === undefined) {
       setCatalogDetailLoading(false);
@@ -609,15 +658,24 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           label="Reading Core plugin projections…"
         />
       </Show>
-      <div class="plugin-discovery-bar">
-        <h3>On this device</h3>
-        <Button variant="secondary" type="button" aria-expanded={discoveryOpen()} aria-controls={registryRegionId}
-          onClick={() => setDiscoveryOpen((open) => !open)}>Registry catalog</Button>
-      </div>
-      <Show when={(props.inventory?.entries.length ?? 0) > 0}>
+      <Show when={registry.loading()}><UiLoadingIndicator label="Reading plugins from enabled registries…" variant="linear" /></Show>
+      <Show when={registry.listFailed() || registry.sources().some(row => row.failed)}>
+        <UiAlert severity="warning" title="Some plugin listings are unavailable">
+          {registry.listFailed() ? "Core could not list your registries." : registry.sources().filter(row => row.failed).map(row => row.source.displayName).join(", ")} Counts cover the sources that responded.
+          <Button variant="quiet" disabled={registry.loading()} onClick={() => void registry.load()}>Retry registry listings</Button>
+        </UiAlert>
+      </Show>
+      <Show when={props.browseRequest && props.active !== false && props.registryOperations && !registry.loading() &&
+          !registry.listFailed() && !registry.sources().length && props.onManageRegistries}>
+        <p>Enable a registry to see more plugins. <Button variant="quiet" onClick={() => props.onManageRegistries?.()}>Manage registries</Button></p>
+      </Show>
+      <Show when={registry.sources().some(row => row.nextPage)}>
+        <Button variant="quiet" disabled={registry.loading()} onClick={() => void registry.load(true)}>Load more registry plugins</Button>
+      </Show>
+      <Show when={allCount() > 0 || props.browseRequest}>
         <div class="plugin-agenda-toolbar" ref={(element) => { toolbarElement = element; }}>
           <SegmentedControl class="br-segmented plugin-filter-group" value={activeView()} orientation="horizontal"
-            aria-label="Plugins on this device" onChange={(value) => {
+            aria-label="Plugin filters" onChange={(value) => {
               if (value === "all" || value === "installed" || value === "available") selectView(value);
             }}>
             <For each={["all", "installed", "available"] as const}>{(value) =>
@@ -625,7 +683,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 <SegmentedControl.ItemInput />
                 <SegmentedControl.ItemLabel class="br-segmented__label">
                   {value === "all" ? "All" : value === "installed" ? "Installed" : "Available"}{" "}
-                  <span class="br-tab-count">{value === "all" ? entries().length : value === "installed" ? installedCount() : availableCount()}</span>
+                  <span class="br-tab-count">{value === "all" ? allCount() : value === "installed" ? installedCount() : availableCount()}{value !== "installed" && incompleteCatalog() ? "+" : ""}</span>
                 </SegmentedControl.ItemLabel>
               </SegmentedControl.Item>
             }</For>
@@ -698,7 +756,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu>
-            <UiTooltip label="All counts plugins and shared contracts on this device. Available counts local plugins you can install. Browse an enabled registry for its published releases. Enable and activate a plugin to use it. Plugin changes may require Branespace to reconnect or restart. Follow the instructions shown after each change.">
+            <UiTooltip label="All counts each ID once across this device and its enabled registries, including shared contracts. Installed uses this device’s installation records. Available shows uninstalled plugins. Enable and activate a plugin to use it. Plugin changes may require Branespace to reconnect or restart. Follow the instructions shown after each change.">
               {(descriptionId) => (
                 <Button variant="quiet"
                   class="br-icon-button plugin-help"
@@ -713,16 +771,8 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           </div>
         </div>
       </Show>
-      <div id={registryRegionId} hidden={!discoveryOpen()}>
-        <Show when={discoveryOpen() && props.active !== false}>
-          <Show when={props.registryOperations} keyed fallback={<p>Open the Shell from Branespace Core to browse registries.</p>}>
-            {(operations) => <PluginRegistryDiscovery operations={operations} query={query()}
-              localPlugins={props.error || props.inventory?.lifecycleError ? [] : entries()} onManageRegistries={props.onManageRegistries} />}
-          </Show>
-        </Show>
-      </div>
-      <Show when={(props.inventory?.entries.length ?? 0) > 0} fallback={
-        <Show when={!props.loading && props.error === undefined}>
+      <Show when={allCount() > 0} fallback={
+        <Show when={!props.loading && !registry.loading() && props.error === undefined}>
           <p class="system-empty">No plugin projections are available.</p>
         </Show>
       }>
@@ -747,7 +797,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           )}
         </Show>
         <Show
-          when={filteredPlugins().length > 0}
+          when={matchCount() > 0}
           fallback={
             <p class="system-empty">{emptyMessage()}</p>
           }
@@ -755,7 +805,22 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           <div id="plugin-catalog-results" class="plugin-catalog" role="region" aria-label={`${activeView()} plugins`}
             ref={(element) => { catalogElement = element; }}>
             {/* Fixed sections keep each card mounted while searching; only cards that leave are removed. */}
-            <For each={GROUP_ORDER}>{(id) =>
+            <For each={GROUP_ORDER}>{(id) => <>
+              <Show when={id === "shared" && visibleOffers().length > 0}>
+                <section class="plugin-group" aria-label="Published plugins">
+                  <h3 class="plugin-group__heading">From your registries <span class="plugin-group__count">{filteredOffers().length}</span></h3>
+                  <div class="plugin-grid"><For each={visibleOffers()}>{offer => {
+                    const first = offer.releases[0];
+                    return <PluginCard pluginId={offer.pluginId} name={offer.releases.every(row => row.item.displayName === first.item.displayName) ? first.item.displayName : offer.pluginId}
+                      summary={offer.releases.length === 1 ? first.item.summary : "Choose a registry to review its release."}
+                      release={<span class="plugin-version">{offer.releases.length === 1 ? "v" + first.item.currentVersion + " · " + first.source.displayName : offer.releases.length + " registry sources"}</span>}
+                      onOpen={origin => { origin.focus(); setSelectedOffer(offer); }}
+                      status={<Button variant="secondary" size="small" type="button" onClick={event => {
+                        event.currentTarget.focus(); setSelectedOffer(offer);
+                      }}>{offer.releases.length > 1 ? "Choose source" : "Review install"}</Button>} />;
+                  }}</For></div>
+                </section>
+              </Show>
               <Show when={visibleGroups().find((group) => group.id === id)}>{(group) =>
               <section class="plugin-group" aria-label={`${groupLabel(group(), visibleGroups())} (${group().total})`}>
                 <Show when={id !== "rest" || visibleGroups().length > 1}>
@@ -808,9 +873,9 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 </div>
               </section>
               }</Show>
-            }</For>
+            </>}</For>
           </div>
-          <Show when={visiblePlugins().length < filteredPlugins().length}>
+          <Show when={visiblePlugins().length + visibleOffers().length < matchCount()}>
             <div class="plugin-load-more">
               <Button variant="quiet"
                 class="system-action system-action--quiet"
@@ -822,7 +887,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 Show{" "}
                 {Math.min(
                   PLUGIN_PAGE_SIZE,
-                  filteredPlugins().length - visiblePlugins().length,
+                  matchCount() - visiblePlugins().length - visibleOffers().length,
                 )}{" "}
                 more
               </Button>
@@ -837,6 +902,10 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           </p>
         </Show>
       </Show>
+      <Show when={selectedOffer()} keyed>{offer => <Show when={props.registryOperations}>{operations =>
+        <RegistryOfferDetails offer={offer} operations={operations()} canInstall={detail => canAcquire(offer.pluginId, detail)}
+          onInstalled={id => props.onRegistryInstalled?.(id)} onClose={() => setSelectedOffer(undefined)} />
+      }</Show>}</Show>
       <Show keyed when={uninstallTarget()}>{target =>
         <DialogWindow role="alertdialog" size="small" title={`Uninstall ${target.name}?`}
           onCloseAutoFocus={() => (liveFocusOrigin(uninstallOrigin, target.pluginId) ?? searchInput)?.focus()}
@@ -862,6 +931,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             inventory={props.inventory}
             previewOperations={props.previewOperations}
             updateFinding={updateFinding(plugin().pluginId)}
+            onReviewRegistry={reviewableOffer(plugin()) ? () => setSelectedOffer(reviewableOffer(plugin())) : undefined}
             catalogDetail={catalogDetail()}
             catalogLoading={catalogDetailLoading()}
             catalogError={catalogDetailError()}

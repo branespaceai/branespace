@@ -1,5 +1,5 @@
 import { Accordion, Badge, Button, DialogWindow, Icon } from "@brane-uikit";
-import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../../contracts/plugins/pluginLifecycle";
 import type {
@@ -50,6 +50,7 @@ interface PluginDetailsDialogProps {
   readonly inventory?: PluginInventory;
   readonly previewOperations?: PluginPreviewOperations;
   readonly updateFinding?: PluginUpdateFinding;
+  readonly onReviewRegistry?: () => void;
   readonly catalogDetail?: PluginCatalogDetail;
   readonly catalogLoading: boolean;
   readonly catalogError?: string;
@@ -155,6 +156,9 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
         </div>
 
         <Show when={props.updateFinding}>{(finding) => <PluginUpdateFindingDetails finding={finding()} />}</Show>
+        <Show when={props.onReviewRegistry}>{review =>
+          <Button type="button" variant="secondary" onClick={() => review()()}>Review registry release</Button>
+        }</Show>
         <PluginDetailContent name={props.plugin.name} pluginId={props.plugin.pluginId}
           plugin={props.plugin} inventory={props.inventory} catalogDetail={props.catalogDetail}
           catalogLoading={props.catalogLoading} catalogError={props.catalogError}
@@ -267,7 +271,7 @@ function PluginStatusChip(props: { plugin: PluginLifecycleProjection; inventory?
 }
 
 export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail; onClose: () => void;
-  onInstall?: () => void; busy?: boolean; error?: string; status?: string }) {
+  onInstall?: () => void; busy?: boolean; error?: string; status?: string; children?: JSX.Element }) {
   return <DialogWindow class="plugin-detail-dialog" size="large" title={props.detail.item.displayName}
     description={`v${props.detail.item.currentVersion} · ${props.detail.item.pluginId}`}
     closeLabel="Close plugin details" onClose={props.onClose}
@@ -280,6 +284,7 @@ export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail
     </div>}>
     <Show when={props.error}>{(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}</Show>
     <Show when={props.status}>{(text) => <UiAlert severity="success" role="status">{text()}</UiAlert>}</Show>
+    {props.children}
     <PluginDetailContent name={props.detail.item.displayName} pluginId={props.detail.item.pluginId}
       catalogDetail={props.detail} />
   </DialogWindow>;
