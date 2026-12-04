@@ -1,6 +1,5 @@
-# The current download always has its own release pins. These older selections
-# come from the issued direct installers, so a newer bootstrap can finish their
-# original transactions without fetching or executing another PowerShell script.
+# Only select an explicit, same-owner public release identified by the original
+# update record. A previous release supplies its pins as signed inert data.
 function Get-BranespaceDirectRepair($Pending) {
     $root = 'https://branespace.ai/downloads/windows/production'
     $versionPattern = '[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}'
@@ -17,28 +16,57 @@ function Get-BranespaceDirectRepair($Pending) {
     if ($version -isnot [string] -or $version -cnotmatch ('\A' + $versionPattern + '\z') -or
         ($revision -isnot [int] -and $revision -isnot [long]) -or $revision -lt 1 -or $revision -gt 9999) {return}
     $original = "$root/$version/x86_64/$revision"
-    if ($Pending.RecoveryInstaller -cne ($original + '/install.ps1')) {return}
+    if ($Pending.RecoveryInstaller -cne ($original + '/install.ps1') -or
+        $Pending.RecoveryCompatibilitySha256 -cnotmatch '\A[0-9a-f]{64}\z') {return}
     if ($original -ceq $BaseUrl) {
         if ($Pending.RecoveryCompatibilitySha256 -cne $ExpectedCompatibilitySha256) {return}
-        return @{BaseUrl=$BaseUrl; Version=$ExpectedVersion; Compatibility=$ExpectedCompatibilitySha256
-            Archive=$ExpectedArchiveSha256; Bytes=$ExpectedArchiveBytes; Signers=$AllowedSignerSha256}
+        return @{Historical=$false; BaseUrl=$BaseUrl; Version=$ExpectedVersion; Compatibility=$ExpectedCompatibilitySha256}
     }
 
-    $signer = 'c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af'
-    if ($AllowedSignerSha256 -cnotcontains $signer -or [version]$version -gt [version]$ExpectedVersion -or
+    if ([version]$version -gt [version]$ExpectedVersion -or
         ([version]$version -eq [version]$ExpectedVersion -and $revision -ge [int]$target.Groups['revision'].Value)) {return}
-    $releases = @{
-        '0.1.0/1' = @{Compatibility='aaf5d3914b0efb7e73ffba438d3474e4f050e88748c964e49016f48b05dfbd2f'
-            Archive='eebcdce40c7d6f183acf24f8bdbd0f835cecf1e805ec3bc203633c1bb3411bd2'; Bytes=95293098}
-        '0.1.0/2' = @{Compatibility='c4c81a95c97982632a328f5b16bc39b593c51d1164b3a7e2cd50a609f1b5e542'
-            Archive='4bd2bf22b3d0884a99ab6c9cd415769c9f5087e39c1d47477d48c57ceb50bbbc'; Bytes=95305389}
-        '0.1.0/3' = @{Compatibility='46dba8bf52e3cbe82f2c7dc077adb4952333361df595b01162eabe94aa834641'
-            Archive='d5372cc1a265d0f8791c5880f1a0ffb17a7a1ee8bc2ee918f1432e1689d30cea'; Bytes=95387374}
-    }
-    $release = $releases["$version/$revision"]
-    if (!$release -or $release.Compatibility -cne $Pending.RecoveryCompatibilitySha256) {return}
-    return @{BaseUrl=$original; Version=$version; Compatibility=$release.Compatibility
-        Archive=$release.Archive; Bytes=$release.Bytes; Signers=@($signer)}
+    return @{Historical=$true; BaseUrl=$original; Version=$version; Compatibility=$Pending.RecoveryCompatibilitySha256}
+}
+
+function Read-BranespaceOriginalPins([string]$Text,[string]$VerifiedSigner) {
+    # Match the generated literal header. No part of the old script is evaluated.
+    $header = @(
+        ('$Channel=''production'''), ('$BaseUrl=''' + $BaseUrl + ''''),
+        ('$ExpectedVersion=''' + $ExpectedVersion + ''''), ('$ExpectedArchitecture=''x86_64'''),
+        ('$ExpectedCompatibilitySha256=''' + $ExpectedCompatibilitySha256 + '''')
+    ) -join [char]10
+    $pattern = '(?m)^' + [regex]::Escape($header) + '\n' +
+        '\$ExpectedArchiveSha256=''(?<archive>[0-9a-f]{64})''\n' +
+        '\[long\]\$ExpectedArchiveBytes=(?<bytes>[1-9][0-9]{0,18})\n' +
+        '\$AllowedSignerSha256=@\(''(?<pin>[0-9a-f]{64})''(?:,''(?<pin>[0-9a-f]{64})''){0,7}\)$'
+    $records = [regex]::Matches($Text.Replace(([string][char]13 + [char]10),[string][char]10),$pattern)
+    if ($records.Count -ne 1) {throw 'The original signed installer does not match the recorded update.'}
+    $fields = $records[0].Groups
+    $size = [long]0
+    if (![long]::TryParse($fields['bytes'].Value,[ref]$size) -or $size -le 0) {throw 'The original release size is invalid.'}
+    $declared = @($fields['pin'].Captures | ForEach-Object {$_.Value})
+    $signers = @($AllowedSignerSha256 | Where-Object {$declared -ccontains $_})
+    if ($signers -cnotcontains $VerifiedSigner) {throw 'The original installer does not match the allowed publisher.'}
+    return @{Archive=$fields['archive'].Value; Bytes=$size; Signers=$signers}
+}
+
+function Get-BranespaceOriginalPins([string]$Path) {
+    # The protected staging directory is held. Keep this file immutable across
+    # Windows signature validation and reading the exact same bytes.
+    $stream = [IO.File]::Open($Path,'Open','Read','Read')
+    try {
+        if ($stream.Length -lt 1 -or $stream.Length -gt 262144) {throw 'The original installer has an invalid size.'}
+        $signature = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $Path
+        if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode' -or
+            !$signature.SignerCertificate -or !$signature.TimeStamperCertificate) {throw 'Windows could not verify the original installer signature.'}
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try {$pin = [BitConverter]::ToString($hash.ComputeHash($signature.SignerCertificate.RawData)).Replace('-','').ToLowerInvariant()}
+        finally {$hash.Dispose()}
+        if ($AllowedSignerSha256 -cnotcontains $pin) {throw 'The original installer publisher is no longer allowed.'}
+        $reader = [IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true),$true)
+        try {return Read-BranespaceOriginalPins ($reader.ReadToEnd()) $pin}
+        finally {$reader.Dispose()}
+    } finally {$stream.Dispose()}
 }
 
 function Confirm-BranespaceDirectRepair([string]$Question) {

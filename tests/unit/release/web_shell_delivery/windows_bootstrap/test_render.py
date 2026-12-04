@@ -115,20 +115,25 @@ function Get-BranespaceVerifiedPayload {
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         directory = Path("tools/web_shell/windows/delivery")
         report_source = (directory / "inspect_pending.ps1").read_text()
-        production = "https://branespace.ai/downloads/windows/production/0.1.0/x86_64"
-        signer = "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af"
+        version = "1.7.3"
+        production = f"https://branespace.ai/downloads/windows/production/{version}/x86_64"
+        signer = "c" * 64
+        current_release = self.selection | {
+            "version": version,
+            "channel": "production",
+            "base_url": production + "/4",
+            "signer_sha256": [signer],
+        }
+        previous = current_release | {
+            "base_url": production + "/2",
+            "signer_sha256": [signer, "d" * 64],
+            "archive_sha256": "e" * 64,
+            "archive_bytes": 12345,
+            "compatibility_sha256": "f" * 64,
+        }
+        (root / "previous.ps1").write_text(render_installer(**previous))
         probe = root / "install.ps1"
-        script = render_installer(
-            **(
-                self.selection
-                | {
-                    "version": "0.1.0",
-                    "channel": "production",
-                    "base_url": production + "/4",
-                    "signer_sha256": [signer],
-                }
-            )
-        )
+        script = render_installer(**current_release)
         # Exercise the generated entry point up through its native dispatch selection.
         # The Windows probe separately reads the real on-disk records. This fixture
         # supplies the same report on other OSes and never opens a package or network.
@@ -149,6 +154,16 @@ return $observed
             script[:begin]
             + """
 function Invoke-BranespacePackageTransaction {
+    if ($repair -and $original -and $original.Historical) {
+        $text = $previousText
+        $signer = $AllowedSignerSha256[0]
+        if ($case.badHeader -ceq 'duplicate') {$text += ([string][char]10 + $previousText)}
+        if ($case.badHeader -ceq 'publisher') {$signer = 'd' * 64}
+        $verifiedPins = Read-BranespaceOriginalPins $text $signer
+        $ExpectedArchiveSha256 = $verifiedPins.Archive
+        $ExpectedArchiveBytes = $verifiedPins.Bytes
+        $AllowedSignerSha256 = $verifiedPins.Signers
+    }
     $operation = if ($requireExistingApplication) {'Update'} else {$Action}
     $dispatch = [pscustomobject]@{Action=$operation; Id=$RepairRequestId; Url=$BaseUrl; Archive=$ExpectedArchiveSha256
         Size=$ExpectedArchiveBytes; Compatibility=$ExpectedCompatibilitySha256; Signers=$AllowedSignerSha256}
@@ -166,14 +181,14 @@ function Invoke-BranespacePackageTransaction {
             "RunningInstallers": 0,
             "Record": "branespace.windows_package_reservation.v1",
             "Owner": "direct",
-            "Version": "0.1.0",
+            "Version": version,
             "Revision": 2,
             "Request": request,
             "Journal": "retain-old-tree",
             "Receipt": False,
             "RemovalHelper": False,
             "RecoveryInstaller": f"{production}/2/install.ps1",
-            "RecoveryCompatibilitySha256": "c4c81a95c97982632a328f5b16bc39b593c51d1164b3a7e2cd50a609f1b5e542",
+            "RecoveryCompatibilitySha256": previous["compatibility_sha256"],
             "RecoveryDistributionSha256": hashlib.sha256(b"{}").hexdigest(),
             "RepairArguments": f"-Action Repair -RepairRequestId {request}",
             "Guidance": "Pause.",
@@ -208,13 +223,14 @@ function Invoke-BranespacePackageTransaction {
         ]
         inputs = root / "cases.json"
 
-        def case(action, changes, arguments=None, *, failure=False, running=0):
+        def case(action, changes, arguments=None, *, failure=False, running=0, bad_header=""):
             return {
                 "action": action,
                 "report": original | changes,
                 "arguments": arguments or {},
                 "failure": failure,
                 "running": running,
+                "badHeader": bad_header,
             }
 
         inputs.write_text(
@@ -227,6 +243,8 @@ function Invoke-BranespacePackageTransaction {
                     case("Install", {"RecoveryDistributionSha256": "0" * 64}, {"Resume": True}),
                     case("Repair", {}, {"RepairRequestId": "f40e852b-cf0a-4473-9a7a-287760674c48"}),
                     case("Install", {}, {"Resume": True, "PayloadDirectory": str(root)}),
+                    case("Repair", {}, bad_header="duplicate"),
+                    case("Repair", {}, bad_header="publisher"),
                 ]
             )
         )
@@ -234,6 +252,7 @@ function Invoke-BranespacePackageTransaction {
         driver.write_text("""
 param($Installer,$Cases)
 $ErrorActionPreference='Stop'
+$previousText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'previous.ps1'))
 $outcomes = foreach ($case in (Get-Content -LiteralPath $Cases -Raw | ConvertFrom-Json)) {
     $observed = $case.report
     $settled = [pscustomobject]@{Record='absent'; RunningInstallers=$case.running}
@@ -274,16 +293,13 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
         self.assertEqual(historical["Id"], request)
         self.assertEqual(historical["Url"], production + "/2")
         self.assertEqual(historical["Compatibility"], original["RecoveryCompatibilitySha256"])
-        self.assertEqual(
-            historical["Archive"],
-            "4bd2bf22b3d0884a99ab6c9cd415769c9f5087e39c1d47477d48c57ceb50bbbc",
-        )
-        self.assertEqual(historical["Size"], 95305389)
+        self.assertEqual(historical["Archive"], previous["archive_sha256"])
+        self.assertEqual(historical["Size"], previous["archive_bytes"])
         self.assertEqual(historical["Signers"], [signer])
         self.assertEqual(current["Url"], production + "/4")
         self.assertEqual(current["Archive"], self.selection["archive_sha256"])
         self.assertEqual(basic[-1]["calls"][0]["Action"], "Install")
-        combined, failed, busy, changed, wrong_id, offline = followup
+        combined, failed, busy, changed, wrong_id, offline, duplicate, wrong_publisher = followup
         self.assertEqual(combined["message"], "")
         self.assertEqual(
             [(c["Action"], c["Url"], c["Id"]) for c in combined["calls"]],
@@ -295,6 +311,8 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
             (busy, "no longer ready", 1),
             (changed, "installed release changed", 1),
             (wrong_id, "different update", 0),
+            (duplicate, "does not match the recorded update", 0),
+            (wrong_publisher, "allowed publisher", 0),
         ]:
             self.assertIn(message, outcome["message"])
             self.assertEqual(len(outcome["calls"]), count)
@@ -308,7 +326,7 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
         check = script[start:end]
         system_directory = "[Environment]::SystemDirectory"
         self.assertIn(f"[IO.Path]::Combine({system_directory},'msvcp140.dll')", check)
-        self.assertLess(end, script.index("$staging=[Branespace.BootstrapStaging]::new()"))
+        self.assertLess(end, script.index("$staging=[Branespace.BootstrapStagingV2]::new()"))
         self.assertNotIn("$env:", check)
 
         powershell = (

@@ -698,8 +698,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   bootstrap requires the full payload scope for install/update/repair and the
   installer scope for removal. The direct installer can read the original request
   ID from a recognized interrupted update. Repair requires that ID and the
-  original pinned payload. The native coordinator validates the reservation and
-  file journal. When a user confirms both builds or supplies `-Resume`, a newer
+  original pinned payload. For an earlier official x64 release, Windows must
+  verify the timestamped signature of its original bootstrap under a currently
+  allowed publisher. Only its literal release coordinates, size, hash and
+  intersecting publisher pins are read. The native coordinator validates the
+  reservation and file journal. When a user confirms both builds or supplies `-Resume`, a newer
   direct update can follow only after confirmed completion, a cleared reservation
   and a match with the original worker's distribution. It gets a new request ID.
   Chocolatey recipes

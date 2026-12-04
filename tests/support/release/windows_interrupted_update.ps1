@@ -88,6 +88,16 @@ try {
     catch {$refusal = $_.Exception.Message}
     if ($refusal -notlike '*different update*' -or (Get-FileHash -LiteralPath $marker).Hash -cne $before) {throw 'A different request changed the original operation.'}
 
+    $unsigned = Join-Path $scripts 'unsigned-package'
+    $null = New-Item -ItemType Directory -Path $unsigned
+    [IO.File]::WriteAllText((Join-Path $unsigned 'install.ps1'),'# Unsigned file for the installation test.')
+    $refusal = ''
+    try {$null = & $current -Action Repair -PayloadDirectory $unsigned -ApplicationDirectory $app}
+    catch {$refusal = $_.Exception.Message}
+    if ($refusal -notlike '*original installer signature*' -or (Get-FileHash -LiteralPath $marker).Hash -cne $before) {
+        throw ('Expected an unsigned installer to be refused before touching the interrupted update. Observed: ' + $refusal)
+    }
+
     # One invocation must both finish the original reservation and install the selected release.
     $updated = & $current -Resume -ApplicationDirectory $app
     $state = & $current -Action Status -ApplicationDirectory $app
@@ -99,7 +109,7 @@ try {
         !(Test-Path -LiteralPath "$app.branespace-completed.$($updated.request_id)" -PathType Leaf)) {throw 'The two native operations did not finish in order.'}
     $removed = & $current -Action Uninstall -ApplicationDirectory $app
     if (!$removed.completed -or $removed.operation -cne 'remove' -or (Test-Path -LiteralPath $app)) {throw 'Native removal failed.'}
-    Write-Host 'Passed: clean install, interrupted update, refusal of a different request, one-command resume to the selected build, and removal.'
+    Write-Host 'Passed clean install, interrupted update, refusal of a different request and unsigned input, one-command resume to the selected build, and removal.'
 } finally {
     Dismount-DiskImage -ImagePath $vhd -ErrorAction Stop
     [IO.File]::Delete($vhd)

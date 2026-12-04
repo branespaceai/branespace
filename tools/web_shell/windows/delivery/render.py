@@ -85,6 +85,7 @@ def render_installer(
         parameters,
         pins,
         status=status,
+        acquire=(directory / "direct_manifest.ps1").read_text(),
         transaction_start="function Invoke-BranespacePackageTransaction {",
         transaction_end="}\n" + (directory / "complete_direct_repair.ps1").read_text(),
     )

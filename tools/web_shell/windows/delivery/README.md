@@ -92,10 +92,11 @@ make that choice on the command line.
 .\install.ps1 -Resume
 ```
 
-To finish only the interrupted update, use `-Action Repair`. For an offline
-repair, supply the original payload directory. The installer finds the request
-ID and verifies the original signed files. It recognizes its own release and
-the earlier official Intel/AMD builds whose payload hashes it includes.
+To finish only the interrupted update, use `-Action Repair`. The installer
+finds the request ID. For an earlier official Intel/AMD release it reads the
+archive hash and size from that release's signed installer and verifies the
+original package. For offline use, place the original signed `install.ps1`
+beside its package files and pass that directory with `-PayloadDirectory`.
 Private distributions can use their original installer and request ID.
 
 The native installer checks the original protected update record. A newer

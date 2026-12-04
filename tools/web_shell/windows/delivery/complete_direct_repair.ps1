@@ -12,12 +12,9 @@ $completed = & {
     $BaseUrl = $original.BaseUrl
     $ExpectedVersion = $original.Version
     $ExpectedCompatibilitySha256 = $original.Compatibility
-    $ExpectedArchiveSha256 = $original.Archive
-    $ExpectedArchiveBytes = $original.Bytes
-    $AllowedSignerSha256 = $original.Signers
     Invoke-BranespacePackageTransaction
 }
-if ($completed.completed -ne $true -or $completed.operation -cne 'repair' -or
+if (@($completed).Count -ne 1 -or $completed.completed -isnot [bool] -or !$completed.completed -or $completed.operation -cne 'repair' -or
     $completed.request_id -cne $pending.Request -or $completed.application -cne $ApplicationDirectory -or
     $completed.version -cne $original.Version -or $completed.architecture -cne $ExpectedArchitecture) {
     throw 'The original update has no matching completion. Keep the installer files.'

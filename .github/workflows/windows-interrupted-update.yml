@@ -2,13 +2,18 @@ name: Windows interrupted update
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main, "codex/**"]
+  pull_request:
     paths:
       - ".github/workflows/windows-interrupted-update.yml"
       - "tools/web_shell/windows/delivery/**"
-      - "tools/web_shell/windows/installation/**"
-      - "tools/web_shell/windows/custody/**"
+      - "tools/web_shell/delivery/verify_windows.ps1"
+      - "tests/support/release/windows_interrupted_update.ps1"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-interrupted-update.yml"
+      - "tools/web_shell/windows/delivery/**"
+      - "tools/web_shell/delivery/verify_windows.ps1"
       - "tests/support/release/windows_interrupted_update.ps1"
 
 permissions:
