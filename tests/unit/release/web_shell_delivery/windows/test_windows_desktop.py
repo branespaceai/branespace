@@ -343,7 +343,12 @@ class WindowsDesktopTests(unittest.TestCase):
         self.assertEqual(
             writes[1][1], Path(ui.__file__).with_name("desktop_text.json").read_bytes()
         )
-        self.assertEqual(json.loads(writes[2][1]), result)
+        self.assertEqual(writes[2][0], self.app / "desktop/branespace.png")
+        self.assertEqual(
+            writes[2][1],
+            (Path(ui.__file__).parents[3] / "shell/desktop/icons/branespace.png").read_bytes(),
+        )
+        self.assertEqual(json.loads(writes[3][1]), result)
         self.assertEqual(set(result["interpreters"]), {"python.exe", "pythonw.exe"})
 
     def test_explicit_invalid_distribution_does_not_silently_disable_updates(self):

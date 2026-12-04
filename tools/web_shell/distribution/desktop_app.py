@@ -330,12 +330,16 @@ def build_app(
                 environment=environment,
                 timeout=120,
             )
+        (resources / "Branespace.icns").write_bytes(
+            (ROOT / "shell/desktop/icons/Branespace.icns").read_bytes()
+        )
         (app / "Contents/Info.plist").write_bytes(
             plistlib.dumps(
                 {
                     "CFBundleIdentifier": "ai.branespace.desktop",
                     "CFBundleName": "Branespace",
                     "CFBundleDisplayName": "Branespace",
+                    "CFBundleIconFile": "Branespace.icns",
                     "CFBundleExecutable": "Branespace",
                     "CFBundlePackageType": "APPL",
                     **coordinates.plist_values(),
