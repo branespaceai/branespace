@@ -21,6 +21,13 @@ MAX_TREE_BYTES = 512 * 1024 * 1024
 MAX_ENTRIES = 32768
 
 
+def native_source_bytes(name: str, raw: bytes) -> bytes:
+    """Normalize native build text across Git checkouts and preserve binary resources."""
+    if PurePosixPath(name).suffix.lower() in {".c", ".h", ".manifest", ".ps1", ".rc"}:
+        return raw.replace(b"\r\n", b"\n")
+    return raw
+
+
 def _facts(api, handle, *, private: bool):
     facts = api.facts(handle)
     api.no_named_streams(handle, facts)
