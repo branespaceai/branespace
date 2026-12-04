@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onCleanup } from "solid-js";
 import type { PluginRegistryCatalogItem, PluginRegistryOperations, PluginRegistrySource } from "../../../../contracts/plugins/pluginRegistry";
-import type { PluginCatalogDetail } from "./PluginDetailsDialog";
+import type { PluginCatalogDetail } from "../manager/PluginDetailsDialog";
 
 interface SourceOffers {
   source: PluginRegistrySource;

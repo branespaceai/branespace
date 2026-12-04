@@ -45,28 +45,15 @@ import {
   type PluginUpdateCheckResult,
 } from "./pluginUpdateCheck";
 import { PluginUpdateCheckPanel, pluginUpdateBadgeLabel, pluginUpdateFindings } from "./PluginUpdateCheckPanel";
-import { createPluginRegistryOffers, type PluginOffer } from "./pluginRegistryOffers";
-import { RegistryOfferDetails } from "./RegistryOfferDetails";
+import { createPluginRegistryOffers, type PluginOffer } from "../catalog/pluginRegistryOffers";
+import { GROUP_ORDER, groupLabel, groupPlugins, visiblePluginGroups } from "../catalog/pluginGroups";
+import { RegistryOfferDetails } from "../catalog/RegistryOfferDetails";
 
 export { PluginIcon, lifecycleOperationLabel } from "./pluginLifecyclePresentation";
 
 /** The whole list renders at once; this bound only guards a very large plugin folder. */
 const PLUGIN_PAGE_SIZE = 200;
 type PluginCatalogView = "all" | "installed" | "available";
-
-interface PluginGroup {
-  readonly id: "release" | "attention" | "rest" | "shared";
-  readonly label: string;
-  readonly note?: string;
-  readonly plugins: readonly PluginLifecycleProjection[];
-}
-
-/** A group's cards within the bound; its heading still counts the whole group. */
-interface VisiblePluginGroup extends PluginGroup {
-  readonly total: number;
-}
-
-const GROUP_ORDER: readonly PluginGroup["id"][] = ["release", "attention", "rest", "shared"];
 
 interface SystemPluginsPanelProps {
   detailsRequest?: { readonly id: number; readonly pluginId: string };
@@ -230,14 +217,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     groupPlugins([...filteredPlugins()].sort(comparePluginNames), props.inventory));
   const visiblePlugins = createMemo(() =>
     groupedPlugins().flatMap((group) => group.plugins).slice(0, visibleLimit()));
-  const visibleGroups = createMemo<readonly VisiblePluginGroup[]>(() => {
-    let remaining = visibleLimit();
-    return groupedPlugins().map((group) => {
-      const shown = group.plugins.slice(0, Math.max(0, remaining));
-      remaining -= shown.length;
-      return { ...group, total: group.plugins.length, plugins: shown };
-    }).filter((group) => group.plugins.length > 0);
-  });
+  const visibleGroups = createMemo(() => visiblePluginGroups(groupedPlugins(), visibleLimit()));
   /** Entries Core could not place as installed or not; Installed and Available cannot list them. */
   const unknownInstallCount = createMemo(() => entries().filter((plugin) => plugin.installed === null).length);
   const searchCount = () => `${matchCount()} of ${viewPlugins().length + viewOffers().length}`;
@@ -968,29 +948,6 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       </Show>
     </>
   );
-}
-
-/** Release changes and attention items lead; the rest follow; shared contract packages close the list. */
-function groupPlugins(
-  plugins: readonly PluginLifecycleProjection[],
-  inventory: PluginInventory | undefined,
-): readonly PluginGroup[] {
-  const groups = { release: [], attention: [], rest: [], shared: [] } as Record<PluginGroup["id"], PluginLifecycleProjection[]>;
-  for (const plugin of plugins) {
-    groups[plugin.sourceOnly ? "shared" : pluginCardStatus(plugin, inventory)?.group ?? "rest"].push(plugin);
-  }
-  return ([
-    { id: "release", label: "Release changes", plugins: groups.release },
-    { id: "attention", label: "Needs attention", plugins: groups.attention },
-    { id: "rest", label: "Plugins", plugins: groups.rest },
-    { id: "shared", label: "Shared contracts", note: "Definitions other plugins build on. There is nothing to install.", plugins: groups.shared },
-  ] as const).filter((group) => group.plugins.length > 0);
-}
-
-/** "Other plugins" only when groups above them lead the list. */
-function groupLabel(group: PluginGroup, groups: readonly PluginGroup[]): string {
-  return group.id === "rest" && groups.some((other) => other.id === "release" || other.id === "attention")
-    ? "Other plugins" : group.label;
 }
 
 /** A card offers its status's next step only where the lifecycle actions include it. */

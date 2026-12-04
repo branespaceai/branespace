@@ -4,7 +4,7 @@ import type { PluginRegistryOperations, PluginRegistrySource } from "../../../..
 import {
   button, buttonByAriaLabel, catalogPage, deferred, disposers, filterInput, inventory, plugin, registryOperations,
   registrySource, renderPanel, setInput,
-} from "./pluginManager.test.fixture";
+} from "../manager/pluginManager.test.fixture";
 
 const official = { ...registrySource(), sourceId: "official", displayName: "Official registry" };
 const team = { ...registrySource(), sourceId: "team", displayName: "Team registry" };
