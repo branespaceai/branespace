@@ -1,0 +1,27 @@
+name: Windows interrupted update
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "codex/**"]
+    paths:
+      - ".github/workflows/windows-interrupted-update.yml"
+      - "tools/web_shell/windows/delivery/**"
+      - "tools/web_shell/windows/installation/**"
+      - "tools/web_shell/windows/custody/**"
+      - "tests/support/release/windows_interrupted_update.ps1"
+
+permissions:
+  contents: read
+
+jobs:
+  signed-upgrade:
+    runs-on: windows-2025
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Resume an interrupted public Windows update in one invocation
+        shell: powershell
+        run: ./tests/support/release/windows_interrupted_update.ps1

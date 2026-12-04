@@ -7,9 +7,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $uninstall=$Action -eq 'Uninstall'
 $repair=$Action -eq 'Repair'
-if ($repair) {
+$requireExistingApplication=$false
+if ($repair -and $PSBoundParameters.ContainsKey('RepairRequestId')) {
     if ($RepairRequestId -cnotmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z') {
-        throw 'Repair requires the original request ID printed by the interrupted update.'
+        throw 'The supplied repair request ID is invalid.'
     }
 } elseif ($PSBoundParameters.ContainsKey('RepairRequestId')) {
     throw 'RepairRequestId is accepted only with -Action Repair.'
@@ -25,6 +26,7 @@ if ($ApplicationDirectory -cne [IO.Path]::GetFullPath($ApplicationDirectory) -or
     throw 'Choose an absolute application directory without a trailing separator.'
 }
 # PENDING_STATUS
+# TRANSACTION_START
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 try {
     $principal=[Security.Principal.WindowsPrincipal]::new($identity)
@@ -130,3 +132,4 @@ try {
     }
 # COMMAND_FINISH
 }
+# TRANSACTION_END

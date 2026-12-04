@@ -57,8 +57,8 @@ try {
     $tokens=$null;$errors=$null
     $null=[Management.Automation.Language.Parser]::ParseFile($bootstrap,[ref]$tokens,[ref]$errors)
     if ($errors.Count) {throw ('Generated PowerShell parse failure: '+($errors.Message -join '; '))}
-    InvokeBootstrap 'repair-requires-original-id-before-acquisition' (Join-Path $parent 'MissingId') $false $false 'Repair requires the original request ID' 'Repair'
-    InvokeBootstrap 'repair-rejects-malformed-id-before-acquisition' (Join-Path $parent 'MalformedId') $false $false 'Repair requires the original request ID' 'Repair' 'not-a-request'
+    InvokeBootstrap 'repair-requires-an-identifiable-update-before-acquisition' (Join-Path $parent 'MissingId') $false $false 'No interrupted direct update could be confirmed' 'Repair'
+    InvokeBootstrap 'repair-rejects-malformed-id-before-acquisition' (Join-Path $parent 'MalformedId') $false $false 'supplied repair request ID is invalid' 'Repair' 'not-a-request'
     InvokeBootstrap 'repair-id-cannot-turn-install-into-repair' (Join-Path $parent 'UnexpectedId') $false $false 'RepairRequestId is accepted only with -Action Repair' 'Install' 'de584783-0a80-4ac6-862f-dd6c9bd5825b'
     if ($server.Requests -ne 0 -or @([IO.Directory]::GetDirectories($env:ProgramFiles,'BranespaceInstaller-*') | Where-Object {$_ -notin $baseline}).Count) {
         throw 'Rejected repair input acquired files or created a workspace.'

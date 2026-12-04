@@ -82,31 +82,27 @@ earlier bootstraps the same read-only report is available from the source
 checkout as `.\tools\web_shell\windows\delivery\inspect_pending.ps1`.
 Pass the original `-ApplicationDirectory` for a custom installation.
 
-When the records identify a pending public direct update, the report lists
-`RecoveryInstaller`, the versioned URL of the original signed installer, and
-`RepairArguments`, which includes the original request ID. Verify that
-installer's publisher as on first installation. Run it from administrator
-PowerShell with the displayed arguments and the original application directory.
-The native installer checks the package, workspace owners and recorded file
-identities before completing the operation. For other outcomes follow
-`Guidance` and preserve the files for the reported recovery path.
-
-`-Action Repair -RepairRequestId <original-request-id>` explicitly continues an
-interrupted update through the native recovery coordinator. Use the same release
-script and payload selection as the failed update, and the request ID printed by
-that attempt. For example:
+Run the direct installer in an administrator PowerShell window. If it finds a
+recognized interrupted update, it shows the build involved. Press **Y** to
+finish it. If you downloaded a newer build, the prompt names both builds and
+the installer continues to the new one in the same window. For unattended use,
+make that choice on the command line.
 
 ```powershell
-$originalRequest = Read-Host 'Request ID from the interrupted update'
-& .\install.ps1 -Action Repair -RepairRequestId $originalRequest
+.\install.ps1 -Resume
 ```
 
-Repair authenticates the payload again and checks the original protected update
-record before continuing. It preserves the original update identity and earlier
-attempt files; it never silently starts a new update. Missing, malformed or
-inapplicable repair IDs fail. A missing or contradictory native file journal still
-requires inspection, and recovery after file completion uses the separate native
-owner repair action. Ordinary Install does not automatically switch to Repair.
+To finish only the interrupted update, use `-Action Repair`. For an offline
+repair, supply the original payload directory. The installer finds the request
+ID and verifies the original signed files. It recognizes its own release and
+the earlier official Intel/AMD builds whose payload hashes it includes.
+Private distributions can use their original installer and request ID.
+
+The native installer checks the original protected update record. A newer
+update starts only after the original request reports completion and the
+installed distribution still matches. Each update has its own receipt.
+A missing or contradictory journal and recovery after file completion still
+require the native owner's separate inspection or repair.
 
 Confirmed success removes the bootstrap's acquired files and empty
 workspace. Failures preserve that attempt's files and request ID. A timed-out

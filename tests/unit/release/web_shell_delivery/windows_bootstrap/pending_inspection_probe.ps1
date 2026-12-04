@@ -42,7 +42,8 @@ try {
     $expectedInstaller = 'https://branespace.ai/downloads/windows/production/0.1.0/x86_64/2/install.ps1'
     $expectedArgs = '-Action Repair -RepairRequestId ' + $id
     $prepared = & $tool -ApplicationDirectory $app
-    if ($prepared.RecoveryInstaller -cne $expectedInstaller -or $prepared.RepairArguments -cne $expectedArgs) {throw 'Original signed update was not identified.'}
+    if ($prepared.RecoveryInstaller -cne $expectedInstaller -or $prepared.RepairArguments -cne $expectedArgs -or
+        $prepared.RecoveryCompatibilitySha256 -cne $sha) {throw 'Original signed update was not identified.'}
     $bootstrap = Join-Path $directory 'install.ps1'
     $pin = '1' * 64
     & python -B -m tools.web_shell.windows.delivery.render --channel staging --base-url https://example.invalid/fixture --version 0.1.1 --architecture x86_64 --compatibility-sha256 $pin --archive-sha256 $pin --archive-bytes 1 --signer-sha256 $pin --output $bootstrap

@@ -696,11 +696,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   and installer without acquiring the archive. Its observation is scoped to the
   installer and cannot authorize candidate installation or payload use. The
   bootstrap requires the full payload scope for install/update/repair and the
-  installer scope for removal. Explicit Repair requires the original update request
-  ID; malformed IDs or a repair ID attached to another action refuse before
-  acquisition. Repair passes the same pinned payload selection to the native
-  coordinator, which alone validates the original reservation and file journal.
-  It never becomes an ordinary retry or a new logical update. Chocolatey recipes
+  installer scope for removal. The direct installer can read the original request
+  ID from a recognized interrupted update. Repair requires that ID and the
+  original pinned payload. The native coordinator validates the reservation and
+  file journal. When a user confirms both builds or supplies `-Resume`, a newer
+  direct update can follow only after confirmed completion, a cleared reservation
+  and a match with the original worker's distribution. It gets a new request ID.
+  Chocolatey recipes
   embed these same pinned inputs and invoke
   the bootstrap for each lifecycle action; application files remain outside the
   package recipe directory. No before-modify script deletes the installed app.

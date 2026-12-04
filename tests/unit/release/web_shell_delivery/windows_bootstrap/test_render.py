@@ -1,5 +1,7 @@
 """Owner-selected Windows bootstrap coordinates, without executing a payload."""
 
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -101,6 +103,203 @@ function Get-BranespaceVerifiedPayload {
         self.assertNotIn("# EMBEDDED_", script)
         self.assertNotIn("# RELEASE_PINS", script)
         self.assertNotIn("$PSScriptRoot", script)
+
+    def test_interrupted_public_update_uses_original_pins_and_requires_a_choice(self):
+        powershell = (
+            os.environ.get("BRANESPACE_TEST_POWERSHELL")
+            or shutil.which("powershell.exe")
+            or shutil.which("pwsh")
+        )
+        if not powershell:
+            self.skipTest("PowerShell required for the installer selection checks")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = Path("tools/web_shell/windows/delivery")
+        report_source = (directory / "inspect_pending.ps1").read_text()
+        production = "https://branespace.ai/downloads/windows/production/0.1.0/x86_64"
+        signer = "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af"
+        probe = root / "install.ps1"
+        script = render_installer(
+            **(
+                self.selection
+                | {
+                    "version": "0.1.0",
+                    "channel": "production",
+                    "base_url": production + "/4",
+                    "signer_sha256": [signer],
+                }
+            )
+        )
+        # Exercise the generated entry point up through its native dispatch selection.
+        # The Windows probe separately reads the real on-disk records. This fixture
+        # supplies the same report on other OSes and never opens a package or network.
+        script = script.replace(
+            report_source,
+            """
+param($ApplicationDirectory)
+if ($calls.Count) {return $settled}
+return $observed
+""",
+        )
+        platform_guard = "if ($env:OS -cne 'Windows_NT')"
+        self.assertIn(platform_guard, script)
+        script = script.replace(platform_guard, "if ($false)")
+        begin = script.index("function Invoke-BranespacePackageTransaction {")
+        end = script.index("if (!$original) {", begin)
+        probe.write_text(
+            script[:begin]
+            + """
+function Invoke-BranespacePackageTransaction {
+    $operation = if ($requireExistingApplication) {'Update'} else {$Action}
+    $dispatch = [pscustomobject]@{Action=$operation; Id=$RepairRequestId; Url=$BaseUrl; Archive=$ExpectedArchiveSha256
+        Size=$ExpectedArchiveBytes; Compatibility=$ExpectedCompatibilitySha256; Signers=$AllowedSignerSha256}
+    $calls.Add($dispatch)
+    if ($case.failure) {throw 'Original operation failed.'}
+    [pscustomobject]@{completed=$true; operation=$Action.ToLowerInvariant(); request_id=$RepairRequestId
+        version=$ExpectedVersion; architecture=$ExpectedArchitecture; application=$ApplicationDirectory}
+}
+"""
+            + script[end:]
+        )
+        (root / "distribution.json").write_bytes(b"{}")
+        request = "a57f1657-78db-4aeb-99e3-c1608c6b2613"
+        original = {
+            "RunningInstallers": 0,
+            "Record": "branespace.windows_package_reservation.v1",
+            "Owner": "direct",
+            "Version": "0.1.0",
+            "Revision": 2,
+            "Request": request,
+            "Journal": "retain-old-tree",
+            "Receipt": False,
+            "RemovalHelper": False,
+            "RecoveryInstaller": f"{production}/2/install.ps1",
+            "RecoveryCompatibilitySha256": "c4c81a95c97982632a328f5b16bc39b593c51d1164b3a7e2cd50a609f1b5e542",
+            "RecoveryDistributionSha256": hashlib.sha256(b"{}").hexdigest(),
+            "RepairArguments": f"-Action Repair -RepairRequestId {request}",
+            "Guidance": "Pause.",
+        }
+        cases = [
+            ("Repair", {}, ""),
+            (
+                "Repair",
+                {
+                    "Revision": 4,
+                    "RecoveryInstaller": f"{production}/4/install.ps1",
+                    "RecoveryCompatibilitySha256": "a" * 64,
+                },
+                "",
+            ),
+            ("Install", {}, "earlier update is paused"),
+            ("Repair", {"RecoveryCompatibilitySha256": "0" * 64}, "original signed installer"),
+            (
+                "Repair",
+                {"RecoveryInstaller": "https://example.test/other"},
+                "original signed installer",
+            ),
+            ("Repair", {"Receipt": True}, "original signed installer"),
+            ("Repair", {"RemovalHelper": True}, "original signed installer"),
+            (
+                "Repair",
+                {"Record": "installer-running-with-reservation", "RunningInstallers": 1},
+                "Pause.",
+            ),
+            ("Repair", {"Owner": "chocolatey", "RecoveryInstaller": None}, "could be confirmed"),
+            ("Install", {"Record": "absent", "RecoveryInstaller": None, "Request": None}, ""),
+        ]
+        inputs = root / "cases.json"
+
+        def case(action, changes, arguments=None, *, failure=False, running=0):
+            return {
+                "action": action,
+                "report": original | changes,
+                "arguments": arguments or {},
+                "failure": failure,
+                "running": running,
+            }
+
+        inputs.write_text(
+            json.dumps(
+                [case(action, changes) for action, changes, _ in cases]
+                + [
+                    case("Install", {}, {"Resume": True}),
+                    case("Install", {}, {"Resume": True}, failure=True),
+                    case("Install", {}, {"Resume": True}, running=1),
+                    case("Install", {"RecoveryDistributionSha256": "0" * 64}, {"Resume": True}),
+                    case("Repair", {}, {"RepairRequestId": "f40e852b-cf0a-4473-9a7a-287760674c48"}),
+                    case("Install", {}, {"Resume": True, "PayloadDirectory": str(root)}),
+                ]
+            )
+        )
+        driver = root / "check.ps1"
+        driver.write_text("""
+param($Installer,$Cases)
+$ErrorActionPreference='Stop'
+$outcomes = foreach ($case in (Get-Content -LiteralPath $Cases -Raw | ConvertFrom-Json)) {
+    $observed = $case.report
+    $settled = [pscustomobject]@{Record='absent'; RunningInstallers=$case.running}
+    $calls = [Collections.Generic.List[object]]::new()
+    $arguments = @{}
+    foreach ($field in $case.arguments.PSObject.Properties) {$arguments[$field.Name]=$field.Value}
+    $message = ''
+    try { $null = & $Installer -Action $case.action -ApplicationDirectory $PSScriptRoot @arguments 6>$null }
+    catch { $message = $_.Exception.Message }
+    [pscustomobject]@{message=$message;calls=$calls}
+}
+ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
+""")
+        run = subprocess.run(
+            [
+                powershell,
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                str(driver),
+                str(probe),
+                str(inputs),
+            ],
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        outcomes = json.loads(run.stdout.strip())
+        basic, followup = outcomes[: len(cases)], outcomes[len(cases) :]
+        for (action, changes, rejection), outcome in zip(cases, basic, strict=True):
+            with self.subTest(action=action, changes=changes):
+                if rejection:
+                    self.assertIn(rejection, outcome["message"])
+                else:
+                    self.assertEqual("", outcome["message"])
+        historical, current = (value["calls"][0] for value in basic[:2])
+        self.assertEqual(historical["Id"], request)
+        self.assertEqual(historical["Url"], production + "/2")
+        self.assertEqual(historical["Compatibility"], original["RecoveryCompatibilitySha256"])
+        self.assertEqual(
+            historical["Archive"],
+            "4bd2bf22b3d0884a99ab6c9cd415769c9f5087e39c1d47477d48c57ceb50bbbc",
+        )
+        self.assertEqual(historical["Size"], 95305389)
+        self.assertEqual(historical["Signers"], [signer])
+        self.assertEqual(current["Url"], production + "/4")
+        self.assertEqual(current["Archive"], self.selection["archive_sha256"])
+        self.assertEqual(basic[-1]["calls"][0]["Action"], "Install")
+        combined, failed, busy, changed, wrong_id, offline = followup
+        self.assertEqual(combined["message"], "")
+        self.assertEqual(
+            [(c["Action"], c["Url"], c["Id"]) for c in combined["calls"]],
+            [("Repair", production + "/2", request), ("Update", production + "/4", "")],
+        )
+        self.assertEqual(combined["calls"][1]["Archive"], self.selection["archive_sha256"])
+        for outcome, message, count in [
+            (failed, "Original operation failed", 1),
+            (busy, "no longer ready", 1),
+            (changed, "installed release changed", 1),
+            (wrong_id, "different update", 0),
+        ]:
+            self.assertIn(message, outcome["message"])
+            self.assertEqual(len(outcome["calls"]), count)
+        self.assertEqual(offline["message"], "")
+        self.assertEqual([c["Action"] for c in offline["calls"]], ["Repair"])
 
     def test_first_install_guides_missing_cpp_runtime_before_creating_a_workspace(self):
         script = render_installer(**self.selection)

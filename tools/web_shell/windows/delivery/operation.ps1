@@ -1,4 +1,4 @@
-    $operation=if ($uninstall) {'remove'} elseif ($repair) {'repair'} elseif ([IO.Directory]::Exists($ApplicationDirectory)) {'update'} else {'install'}
+    $operation=if ($uninstall) {'remove'} elseif ($repair) {'repair'} elseif ($requireExistingApplication -or [IO.Directory]::Exists($ApplicationDirectory)) {'update'} else {'install'}
     $arguments=@($operation,$ApplicationDirectory,$request)
     if (-not $uninstall) {$arguments+=@($ExpectedVersion,$ExpectedArchitecture,
         $ExpectedCompatibilitySha256,$ExpectedArchiveSha256,[string]$ExpectedArchiveBytes)+$AllowedSignerSha256}
