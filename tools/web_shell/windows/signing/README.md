@@ -39,9 +39,55 @@ python -B -m tools.web_shell.windows.signing.chocolatey_recipe admit-production 
 
 Admission recomputes the archive digest, checks its protected owner, production origin, signer policy and release records, renders the recipe again, and matches the packed package to its trusted scripts and approved unsigned digest. A successful command prints that digest. Pass it to the existing native recipe signer and retain the distinct final NuGet author/timestamp, SHA-256 and exact payload observations. A timed-out signing request requires provider readback before any retry. The historical R&D workflow remains staging-only. Final signing requires an explicitly authorized protected operation. Publishing the signed recipe to Chocolatey Community is a later maintainer action.
 
+## Enrolling a dedicated production signer
+
+The release custodian approves the exact unsigned files. A separate eSigner
+credential can authenticate those requests without someone entering a phone
+code for every file. The production signer currently uses manual authentication.
+
+1. In SSL.com, open **Orders**, select the code-signing order, and check its
+   product, validation type and included signing credentials. SSL.com documents
+   team sharing for organization-validated and EV code-signing certificates.
+   Individual code-signing certificates are limited to their named subscriber.
+   For **Personal ID Code Signing** with an **IV+OV** order label, ask SSL.com
+   whether that order allows a separately revocable CI credential on the
+   existing certificate, and what role and fee it requires.
+   [Signing credentials](https://www.ssl.com/guide/esigner-signing-credential-guide/) ·
+   [Current eSigner prices](https://www.ssl.com/guide/esigner-pricing-for-code-signing/)
+2. Once SSL.com confirms eligibility, use a dedicated release account and enroll
+   its own credential through the provider. For the documented team-sharing
+   flow, SSL.com names `account_admin` or `owner` as the recipient role.
+   The recipient opens the certificate details in their own account, sets a PIN
+   and selects **Create OTP**. Provision only the release account's credentials
+   into the protected private signer. Its enrollment can be disabled under
+   **Signing Credentials** on the order. The owner's authenticator stays with
+   the owner. If a separate organization certificate is needed, plan and
+   test the publisher-pin transition with an installation that trusts the old
+   certificate before using the new certificate for updates.
+   [Team enrollment](https://www.ssl.com/how-to/team-sharing-for-esigner-document-and-ev-code-signing-certificates/) ·
+   [SSL.com CI integration](https://www.ssl.com/how-to/integrating-esigner-with-ci-cd-pipelines-a-complete-setup-and-configuration-guide/)
+3. Keep signing credentials outside public Core and the private acceptance
+   builder. The historical workflow below requires Core itself to be private.
+   A GitHub Team private environment can restrict deployment branches and hold
+   secrets. Independent required environment reviewers for private repositories
+   require an eligible Enterprise plan. On Team, a separately controlled private
+   signer must enforce approval of the release inputs before using credentials.
+   [GitHub environment controls](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+4. First verify credential access and the independently selected certificate
+   fingerprint. Rehearse file admission and native signature and timestamp
+   verification on disposable inputs before authorizing a production signing.
+   CodeSignTool supports up to 100 ready files per batch with one OTP and
+   counts each successfully signed file toward the subscription. Limit a batch
+   to the exact approved files, pre-scan each file and verify each returned
+   file. Build dependent catalogs and packages after their signed inputs are
+   final. Record completed files and reconcile an interrupted request with the
+   provider before retrying.
+   [CodeSignTool batch signing](https://www.ssl.com/guide/esigner-codesigntool-command-guide/#ftoc-heading-8) ·
+   [How signatures are counted](https://www.ssl.com/guide/esigner-pricing/)
+
 ## Private staging workflow
 
-This manual R&D check uses the private `windows-signing` GitHub environment on
+This manual R&D check used the `windows-signing` GitHub environment on
 `codex/macos-package-coordinator-rnd`. Its default `signing_access_only=true`
 checks certificate loading without requesting a signature. With that input
 explicitly false, it signs one inert executable and one file catalog, verifies
@@ -50,12 +96,9 @@ existing complete-payload verifier and changed-payload refusal.
 It neither builds nor publishes a release. Successful authentication alone is
 not a successful signature or release qualification.
 
-The environment holds `ESIGNER_USERNAME`, `ESIGNER_PASSWORD`,
-`ESIGNER_TOTP_SECRET` and `ESIGNER_CREDENTIAL_ID`; `WINDOWS_SIGNER_SHA256` holds the public certificate pin.
-The signing secret is the complete, case-sensitive Base64 value displayed by
-eSigner, including any `+`, `/` and `=` characters. It is not the signing PIN or
-a current one-time code. Enter credentials directly into GitHub secrets; never
-put them in source, logs or workflow inputs.
+The rehearsal used four environment secrets, `ESIGNER_USERNAME`,
+`ESIGNER_PASSWORD`, `ESIGNER_TOTP_SECRET` and `ESIGNER_CREDENTIAL_ID`.
+`WINDOWS_SIGNER_SHA256` selected the public certificate pin.
 
 The job downloads SSL.com eSigner CKA 1.1.2 using its recorded SHA-256, validates
 its native signature and exact vendor certificate, and installs it only on the
