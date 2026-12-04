@@ -318,6 +318,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/runtime/custody/application.py"),
             Path("app/runtime/custody/registrations.py"),
             Path("app/runtime/custody/application_guard.py"),
+            # ADR-162 gives the desktop the reviewed native package handoff below.
+            Path("app/runtime/desktop/application.py"),
             # ADR-162: signed app checks, native startup managers and admitted
             # OS/ABI observations. These are not plugin import entry points.
             Path("app/runtime/desktop/bundles.py"),
@@ -349,6 +351,36 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
 
         self.assertEqual(offenders, [])
+
+        desktop = PACKAGE_ROOT / "app/runtime/desktop/application.py"
+        tree = ast.parse(desktop.read_text(encoding="utf-8"))
+        (update,) = (
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "launch_application_update"
+        )
+        imports = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            and (
+                getattr(node, "module", None) == "subprocess"
+                or any(alias.name == "subprocess" for alias in node.names)
+            )
+        ]
+        self.assertEqual([ast.unparse(node) for node in imports], ["import subprocess"])
+        parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+        owner_nodes = set(ast.walk(update))
+        uses = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and node.id == "subprocess"
+        ]
+        self.assertTrue(all(node in owner_nodes for node in uses))
+        self.assertCountEqual(
+            [ast.unparse(parents[node]) for node in uses],
+            ["subprocess.Popen", "subprocess.DEVNULL", "subprocess.DEVNULL", "subprocess.DEVNULL"],
+        )
 
     def test_runtime_directory_cannot_hide_unadmitted_dynamic_imports(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
