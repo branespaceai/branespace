@@ -157,7 +157,24 @@
           return function () { post({ protocol: FILE_PREVIEW_PROTOCOL, kind: "ready", mount_nonce: nonce }); start(); };
         }
 
-        function install(event) {
+        function initializeMessage(parentSource, protocol, value, applicationPort) {
+          var message = new MessageEvent("message", {
+            data: {
+              protocol: protocol,
+              kind: "initialize",
+              mount_nonce: value.mount_nonce,
+              view_type_id: value.view_type_id,
+            },
+            origin: expectedParentOrigin,
+            ports: [applicationPort],
+          });
+          // Firefox rejects an opaque frame's parent in MessageEventInit. This
+          // local event reports the sender already verified by acceptChallenge.
+          Object.defineProperty(message, "source", { value: parentSource });
+          return message;
+        }
+
+        function install(parentSource, event) {
           var value = event.data;
           if (
             installed ||
@@ -190,7 +207,6 @@
           installed = true;
           var applicationPort = event.ports[0];
           var applicationProtocol = value.application_protocol || APPLICATION_PROTOCOL;
-          var trustedMessageEvent = window.MessageEvent;
           var trustedDispatch = window.dispatchEvent.bind(window);
           var closeApplicationPort = applicationPort.close.bind(applicationPort);
           var closeControlPort = controlPort.close.bind(controlPort);
@@ -208,6 +224,8 @@
             }
             var previewReady = applicationProtocol === FILE_PREVIEW_PROTOCOL
               ? installFilePreviewApi(applicationPort, value.mount_nonce) : null;
+            var initialization = previewReady ? null
+              : initializeMessage(parentSource, applicationProtocol, value, applicationPort);
             var indirectEvaluate = (0, eval);
             indirectEvaluate(source);
             source = "";
@@ -221,19 +239,7 @@
               return;
             }
             if (previewReady) previewReady();
-            else trustedDispatch(
-              new trustedMessageEvent("message", {
-                data: {
-                  protocol: applicationProtocol,
-                  kind: "initialize",
-                  mount_nonce: event.data.mount_nonce,
-                  view_type_id: event.data.view_type_id,
-                },
-                origin: expectedParentOrigin,
-                source: window.parent,
-                ports: [applicationPort],
-              }),
-            );
+            else trustedDispatch(initialization);
             postControl("installed");
             closeControlPort();
             controlPort = null;
@@ -261,7 +267,7 @@
           window.removeEventListener("message", acceptChallenge);
           challenge = value.challenge;
           controlPort = event.ports[0];
-          controlPort.onmessage = install;
+          controlPort.onmessage = install.bind(null, event.source);
           controlPort.onmessageerror = function () {
             try {
               controlPort.close();
