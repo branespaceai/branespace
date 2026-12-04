@@ -31,10 +31,11 @@ export function AboutDialog(props: { onClose(): void }) {
         capabilities to complete applications. It is designed to keep your conversations, artifacts,
         agentic work, databases, and all data connected - even as models, memory systems, agentic
         harnesses, local or remote computing infrastructure, devices, MCPs, tools, channels, routers,
-        and applications change. Everything is a module plugged into a universal latent space, letting
-        you compose working apps and features alongside the agentic AI conversations. It's open to
-        everyone, from hobbyists to large-scale enterprises on private networks that require strong
-        safety measures and a system of permissions.
+        and applications change. Any software can be delivered as a module: once installed, it plugs
+        into a universal latent space and your whole AI stack, letting you compose working apps and
+        features alongside the agentic AI conversations. It's open to everyone, from hobbyists to
+        large-scale enterprises on private networks that require strong safety measures and a system
+        of permissions.
       </p>
       <UiKeyValueTable label="Project details" compact>
         <Show when={about()?.packageVersion}>{(version) =>

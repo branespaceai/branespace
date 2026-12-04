@@ -10,9 +10,13 @@
 [![Python 3.14](https://img.shields.io/badge/Python-3.14-3776ab)](pyproject.toml)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-346147)](LICENSE)
 
+**Fully modular intelligence and an agentic AI system for personal and enterprise use.**
+
 Today’s software is fragmented. On one side, you have non-AI software, SaaS, business apps, and databases scattered across orgs and users. On the other side, you have the modern AI paradigm and assistants like OpenClaw, Claude, Codex, Hermes, n8n, etc. Attempts to adopt and unify these two worlds are often messy or painfully slow.
 
 That’s what Branespace wants to solve. A single, unified experience. Think of it as a universal, highly customizable AI-native assistant that gives you the modern agentic stack and can replace or work alongside the legacy software you use.
+
+Codex, Claude Code and other coding agents can write almost any software. But coding an app and running it in a team or a production enterprise are two completely different things. Branespace lets any part of the software be delivered as a module. Once installed, it becomes part of the larger system, fully connected to the AI stack, in personal, enterprise and organizational environments.
 
 Branespace is an open-source, personal AI operating space built around modular intelligence.
 
