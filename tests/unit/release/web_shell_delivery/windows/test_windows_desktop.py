@@ -24,6 +24,8 @@ from tools.web_shell.windows.delivery.render import render_updater
 from tools.web_shell.windows.preparation import desktop_entry as entry
 from tools.web_shell.windows.preparation.distribution import write_distribution
 
+SOURCE_ROOT = Path(__file__).resolve().parents[5]
+
 
 def _desktop_module():
     if sys.platform != "win32":
@@ -36,7 +38,7 @@ def _desktop_module():
     unittest.addModuleCleanup(temporary.cleanup)
     root = Path(temporary.name).resolve() / "desktop"
     files.directory(root, private=True, create=True)
-    source = Path(__file__).resolve().parents[5] / "tools/web_shell/native"
+    source = SOURCE_ROOT / "tools/web_shell/native"
     for name in ("desktop_ui.py", "desktop_text.json"):
         files.write_bytes(root / name, (source / name).read_bytes())
     spec = importlib.util.spec_from_file_location(
@@ -345,9 +347,9 @@ class WindowsDesktopTests(unittest.TestCase):
         )
         self.assertEqual(writes[2][0], self.app / "desktop/branespace.png")
         self.assertEqual(
-            writes[2][1],
-            (Path(ui.__file__).parents[3] / "shell/desktop/icons/branespace.png").read_bytes(),
+            writes[2][1], (SOURCE_ROOT / "shell/desktop/icons/branespace.png").read_bytes()
         )
+        self.assertEqual(result["desktop_icon_sha256"], hashlib.sha256(writes[2][1]).hexdigest())
         self.assertEqual(json.loads(writes[3][1]), result)
         self.assertEqual(set(result["interpreters"]), {"python.exe", "pythonw.exe"})
 
