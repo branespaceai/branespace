@@ -219,7 +219,11 @@ examples, not product boundaries. Subject to explicit contracts and authority,
 a plugin may contribute a complete application, domain brane types and
 capabilities, or a small contextual presentation. Conventional applications
 need not disappear; their objects and capabilities need not remain confined to
-one application surface.
+one application surface. Producing software is becoming cheap; operating it
+inside a team or an organization is not. A plugin therefore does not arrive as
+an isolated program: once admitted, it participates in the same contracts,
+permissions, provenance and intelligence as the rest of the space, whether
+that space belongs to one person or to an organization.
 
 Plugins should depend on named contracts rather than private knowledge of one
 another. Their collaboration is mediated through events, branes, relations,
