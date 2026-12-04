@@ -31,16 +31,18 @@ function Read-PackageText([string]$Path, [int]$Limit) {
     return [Text.UTF8Encoding]::new($false,$true).GetString((Read-PackageBytes $Path $Limit))
 }
 
+function Get-PackageDigest([byte[]]$Bytes) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-','').ToLowerInvariant()}
+    finally {$sha.Dispose()}
+}
+
 function Test-WorkerCompatibility([string]$Worker, [string]$Expected) {
     $release = Get-Item -LiteralPath (Join-Path $Worker 'release') -Force -ErrorAction SilentlyContinue
     if (!$release -or !$release.PSIsContainer -or ($release.Attributes -band [IO.FileAttributes]::ReparsePoint)) {return $false}
     $file = Join-Path $release.FullName 'shell-compatibility.json'
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) {return $false}
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try {
-        $digest = $sha.ComputeHash((Read-PackageBytes $file 1048576))
-        return ('sha256:' + [BitConverter]::ToString($digest).Replace('-','').ToLowerInvariant()) -ceq $Expected
-    } finally { $sha.Dispose() }
+    return ('sha256:' + (Get-PackageDigest (Read-PackageBytes $file 1048576))) -ceq $Expected
 }
 
 function Get-JournalStage([string]$Text, [string[]]$Record, [bool]$Archived) {
@@ -74,7 +76,8 @@ $result = [ordered]@{
     RunningInstallers = @(Get-Process -Name BranespaceInstaller -ErrorAction SilentlyContinue).Count
     Record = 'absent'; Request = $null; Owner = $null; Version = $null; Revision = $null
     Journal = 'absent'; Receipt = $false; RemovalHelper = $false
-    RecoveryInstaller = $null; RepairArguments = $null; Guidance = 'No pending package record was found.'
+    RecoveryInstaller = $null; RecoveryCompatibilitySha256 = $null; RecoveryDistributionSha256 = $null
+    RepairArguments = $null; Guidance = 'No pending package record was found.'
 }
 $directory = [IO.DirectoryInfo]::new($parent)
 while ($null -ne $directory) {
@@ -116,7 +119,8 @@ if ($result.RunningInstallers) {
     }
     $distribution = Join-Path "$app.branespace-worker.$id" 'distribution.json'
     if ($worker -and (Test-Path -LiteralPath $distribution -PathType Leaf)) {
-        $w = (Read-PackageText $distribution 8192) | ConvertFrom-Json
+        $bytes = Read-PackageBytes $distribution 8192
+        $w = [Text.UTF8Encoding]::new($false,$true).GetString($bytes) | ConvertFrom-Json
         $fields = @($w.PSObject.Properties.Name)
         if ($fields -ccontains 'schema' -and $fields -ccontains 'platform' -and $fields -ccontains 'architecture' -and
             $fields -ccontains 'installation_owner' -and $fields -ccontains 'version' -and $fields -ccontains 'revision' -and
@@ -139,6 +143,8 @@ if ($result.RunningInstallers) {
                 (Test-Path -LiteralPath $stageMarker -PathType Leaf) -and (Read-PackageText $stageMarker 192) -ceq $markerText -and
                 (Test-WorkerCompatibility $worker.FullName $w.compatibility_sha256)) {
                 $result.RecoveryInstaller = 'https://branespace.ai/downloads/windows/production/' + $w.version + '/x86_64/' + $w.revision + '/install.ps1'
+                $result.RecoveryCompatibilitySha256 = $w.compatibility_sha256.Substring(7)
+                $result.RecoveryDistributionSha256 = Get-PackageDigest $bytes
                 $result.RepairArguments = '-Action Repair -RepairRequestId ' + $id
                 $result.Guidance = 'Use the signed installer at RecoveryInstaller with RepairArguments and the original application directory. It will verify the retained update before completing it.'
             }

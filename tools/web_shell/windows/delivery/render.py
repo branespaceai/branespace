@@ -72,15 +72,23 @@ def render_installer(
     parameters = (
         "param([string]$ApplicationDirectory='', [string]$PayloadDirectory='',\n"
         "    [ValidateSet('Install','Uninstall','Repair','Status')][string]$Action='Install',\n"
-        "    [string]$RepairRequestId='')"
+        "    [string]$RepairRequestId='', [switch]$Resume)"
     )
     directory = Path(__file__).parent
     status = (
         (directory / "pending_action.ps1")
         .read_text()
+        .replace("# DIRECT_REPAIR", (directory / "direct_repair.ps1").read_text())
         .replace("# EMBEDDED_STATUS_REPORT", (directory / "inspect_pending.ps1").read_text())
     )
-    return _render(parameters, pins, status=status)
+    return _render(
+        parameters,
+        pins,
+        status=status,
+        acquire=(directory / "direct_manifest.ps1").read_text(),
+        transaction_start="function Invoke-BranespacePackageTransaction {",
+        transaction_end="}\n" + (directory / "complete_direct_repair.ps1").read_text(),
+    )
 
 
 def _render(
@@ -93,6 +101,8 @@ def _render(
     acquire=None,
     operation=None,
     status="",
+    transaction_start="",
+    transaction_end="",
 ) -> str:
     directory = Path(__file__).parent
     replacements = {
@@ -104,6 +114,8 @@ def _render(
         "# MANIFEST_SELECTION": manifest,
         "# VERIFIED_SELECTION": verified,
         "# COMMAND_FINISH": finish,
+        "# TRANSACTION_START": transaction_start,
+        "# TRANSACTION_END": transaction_end,
         "# EMBEDDED_VERIFIER": (directory.parents[1] / "delivery/verify_windows.ps1").read_text(),
         "# EMBEDDED_STAGING": (directory / "staging.cs").read_text(),
     }

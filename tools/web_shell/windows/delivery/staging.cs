@@ -4,8 +4,9 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 namespace Branespace {
-// Bootstrap-owned inert download files. No executable is launched here.
-public sealed class BootstrapStaging : IDisposable {
+// Add-Type definitions live for the PowerShell session. Use a new type for
+// the extra staging file when an earlier installer has run in this window.
+public sealed class BootstrapStagingV2 : IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct Info {
         public uint Attributes;
         public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
@@ -57,7 +58,7 @@ public sealed class BootstrapStaging : IDisposable {
         if (!GetFileInformationByHandle(handle,out info) || (info.Attributes & 0x410) != 0x10)
             throw new IOException("Unexpected installation directory object.");
     }
-    public BootstrapStaging() {
+    public BootstrapStagingV2() {
         string parent=Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)).TrimEnd('\\');
         if (parent.Length < 4 || parent[1] != ':' || parent[2] != '\\' ||
             new DriveInfo(parent.Substring(0,3)).DriveFormat != "NTFS")
@@ -79,7 +80,7 @@ public sealed class BootstrapStaging : IDisposable {
         } catch {Dispose();throw;}
     }
     public FileStream Create(string name) {
-        if (held.Count == 0 || (name != "payload.json" && name != "payload.cat" &&
+        if (held.Count == 0 || (name != "payload.json" && name != "payload.cat" && name != "install.ps1" &&
             name != "application.zip" && name != "BranespaceInstaller.exe" && name != "nuget.exe" &&
             name != "NuGet.Config" && !System.Text.RegularExpressions.Regex.IsMatch(name,
             @"\Abranespace\.[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(?:\.[1-9][0-9]{0,3}|-(?:alpha|beta|rc)[0-9]{4}r[0-9]{4})\.nupkg\z")))
