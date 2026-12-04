@@ -206,6 +206,11 @@ class DesktopAppPackagingTests(unittest.TestCase):
         def verify_launchers(app, **kwargs):
             binaries = app / "Contents/MacOS"
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+            icon = app / "Contents/Resources" / info["CFBundleIconFile"]
+            self.assertEqual(
+                icon.read_bytes(),
+                (desktop_app.ROOT / "shell/desktop/icons/Branespace.icns").read_bytes(),
+            )
             self.assertEqual(
                 (binaries / info["CFBundleExecutable"]).read_bytes(), b"DesktopApp.swift"
             )

@@ -58,6 +58,7 @@ class DesktopProtocolTests(unittest.TestCase):
             )
         }
         window.heading, window.detail, window.location = Mock(), Mock(), Mock()
+        window.view = Mock()
         window.perform, window.confirm = Mock(), Mock(return_value=True)
         return window
 

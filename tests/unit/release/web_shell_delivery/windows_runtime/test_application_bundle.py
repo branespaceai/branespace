@@ -27,6 +27,7 @@ def prepared_fixture():
         "bin/BranespaceService.exe": b"MZ service",
         "desktop/desktop_ui.py": b"fixed desktop entry",
         "desktop/desktop_text.json": b"{}",
+        "desktop/branespace.png": b"fixture artwork",
         "plugins/runtimes/windows/plugin.json": b'{"id":"fixture"}',
         "plugin-licenses/windows/LICENSE": b"license",
     }
@@ -72,6 +73,7 @@ def prepared_fixture():
         ),
         "desktop": {
             "desktop_source_sha256": hashlib.sha256(contents["desktop/desktop_ui.py"]).hexdigest(),
+            "desktop_icon_sha256": hashlib.sha256(contents["desktop/branespace.png"]).hexdigest(),
             "desktop_text_sha256": hashlib.sha256(
                 contents["desktop/desktop_text.json"]
             ).hexdigest(),
@@ -122,6 +124,7 @@ class ApplicationAssemblyTests(unittest.TestCase):
             "runtime/branespace-ca.d",
             "bin/Branespace.exe",
             "desktop/desktop_ui.py",
+            "desktop/branespace.png",
             "plugins/runtimes/windows/plugin.json",
             "plugin-licenses/windows/LICENSE",
         ):

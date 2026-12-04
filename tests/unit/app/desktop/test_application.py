@@ -623,8 +623,8 @@ class LinuxApplicationUpdateTests(unittest.TestCase):
         self.select = self.enterContext(
             patch.object(application_updates, "select_update", return_value=self.selection)
         )
-        self.spawn = self.enterContext(patch.object(os, "posix_spawn"))
-        self.enterContext(patch.object(os, "POSIX_SPAWN_CLOSEFROM", 987, create=True))
+        self.native_popen = subprocess.Popen
+        self.spawn = self.enterContext(patch.object(subprocess, "Popen"))
         self.enterContext(
             patch.dict(
                 os.environ,
@@ -649,9 +649,8 @@ class LinuxApplicationUpdateTests(unittest.TestCase):
                 self.assertEqual(self.launch(), {"state": "update_launch", "status": "launched"})
                 self.select.assert_called_with(self.resources, expected_proposal="d" * 64)
                 args, options = self.spawn.call_args
-                self.assertEqual(args[0], "/usr/bin/xterm")
                 self.assertEqual(
-                    args[1],
+                    args[0],
                     [
                         "/usr/bin/xterm",
                         "-hold",
@@ -672,7 +671,7 @@ class LinuxApplicationUpdateTests(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(
-                    args[2],
+                    options["env"],
                     {
                         "DISPLAY": ":42",
                         "XAUTHORITY": "/actual-user/.Xauthority",
@@ -681,8 +680,44 @@ class LinuxApplicationUpdateTests(unittest.TestCase):
                         "LANG": "C.UTF-8",
                     },
                 )
-                self.assertEqual(options["file_actions"][-1], (987, 3))
-                self.assertTrue(options["setsid"])
+                self.assertEqual(options["cwd"], "/")
+                for stream in ("stdin", "stdout", "stderr"):
+                    self.assertEqual(options[stream], subprocess.DEVNULL)
+                self.assertTrue(options["close_fds"])
+                self.assertTrue(options["start_new_session"])
+
+    def test_runtime_without_spawn_closefrom_launches_with_no_inherited_descriptors(self):
+        portable_os = Mock(wraps=self.os, environ=self.os.environ)
+        del portable_os.POSIX_SPAWN_CLOSEFROM
+        probe = """
+import errno, os, sys
+try:
+    os.fstat(int(sys.argv[1]))
+except OSError as exc:
+    assert exc.errno == errno.EBADF
+else:
+    raise AssertionError("inherited the caller's file descriptor")
+assert os.getsid(0) == os.getpid()
+assert all(os.path.samestat(os.fstat(fd), os.stat(os.devnull)) for fd in (0, 1, 2))
+assert "OPENAI_API_KEY" not in os.environ
+"""
+        child = None
+        with open(self.os.devnull, "rb") as lease:
+            self.os.set_inheritable(lease.fileno(), True)
+
+            def start_probe(arguments, **options):
+                nonlocal child
+                self.assertEqual(arguments[0], "/usr/bin/xterm")
+                child = self.native_popen(
+                    [sys.executable, "-I", "-S", "-B", "-c", probe, str(lease.fileno())], **options
+                )
+                return child
+
+            self.spawn.side_effect = start_probe
+            with patch.object(application, "os", portable_os):
+                self.assertEqual(self.launch(), {"state": "update_launch", "status": "launched"})
+            self.assertIsNotNone(child)
+            self.assertEqual(child.wait(timeout=10), 0)
 
     def test_changed_offer_or_unsupported_owner_never_launches(self):
         for changed in (
