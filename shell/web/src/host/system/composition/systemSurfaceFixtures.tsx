@@ -708,10 +708,12 @@ export function setupSystemSurfaceFixtures(): void {
     vi.stubGlobal("fetch", fetchMock);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     for (const dispose of activeDisposers.splice(0)) {
       dispose();
     }
+    // Let dialog focus and aria-hidden callbacks finish in this test's document.
+    await new Promise<void>(resolve => window.setTimeout(resolve, 0));
     vi.unstubAllGlobals();
     document.body.replaceChildren();
   });
