@@ -77,7 +77,7 @@ def native_selection(repository: Path) -> dict:
     for name, expected in selection["sources_lf_sha256"].items():
         tree.tree_paths({name: b""})
         raw = (repository / "tools/web_shell/windows" / name).read_bytes()
-        if hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest() != expected:
+        if hashlib.sha256(tree.native_source_bytes(name, raw)).hexdigest() != expected:
             raise ReleaseValidationError(
                 "Native source changed; select a newly signed native build before preparation"
             )

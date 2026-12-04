@@ -173,6 +173,23 @@ class BuildInputTests(unittest.TestCase):
                 with self.assertRaises(ReleaseValidationError):
                     inputs.native_selection(root)
 
+    def test_native_icon_must_match_the_selected_bytes_including_crlf(self):
+        name = "launchers/Branespace.ico"
+        original = (inputs.HERE.parent / name).read_bytes()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            icon = root / "tools/web_shell/windows" / name
+            icon.parent.mkdir(parents=True)
+            icon.write_bytes(original)
+            (root / "native-inputs.json").write_text(
+                json.dumps({"sources_lf_sha256": {name: sha(original)}})
+            )
+            with patch.object(inputs, "HERE", root):
+                inputs.native_selection(root)
+                icon.write_bytes(original.replace(b"\r\n", b"\n", 1))
+                with self.assertRaises(ReleaseValidationError):
+                    inputs.native_selection(root)
+
     def test_selected_signed_image_cannot_be_replaced_by_another_valid_image(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
