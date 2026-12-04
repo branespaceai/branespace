@@ -25,6 +25,11 @@ def install_desktop(payload: Path) -> dict:
     for source, destination, mode in (
         (Path(__file__).parents[1] / "native/desktop_ui.py", desktop / "desktop_ui.py", 0o600),
         (
+            Path(__file__).parents[3] / "shell/desktop/icons/branespace.png",
+            desktop / "branespace.png",
+            0o600,
+        ),
+        (
             Path(__file__).parents[1] / "native/desktop_text.json",
             desktop / "desktop_text.json",
             0o600,
@@ -54,6 +59,7 @@ def entry_contents(application: Path) -> str:
     quoted = "".join("\\" + char if char in '\\"`$' else char for char in value)
     # Desktop string escaping is decoded before Exec quoting/field expansion.
     quoted = quoted.replace("\\", "\\\\").replace("%", "%%")
+    icon = str(application / "desktop/branespace.png").replace("\\", "\\\\")
     return (
         "[Desktop Entry]\nType=Application\nVersion=1.5\nName=Branespace\n"
         "Comment=Open your personal Branespace workspace\n"
@@ -61,6 +67,7 @@ def entry_contents(application: Path) -> str:
         # trampoline keeps literal percent signs in the application argument.
         # '=' remains refused above because env treats it as an assignment.
         f'Exec=/usr/bin/env -- "{quoted}"\n'
+        f"Icon={icon}\n"
         "Terminal=false\nCategories=Utility;\nStartupWMClass=Branespace\n"
     )
 

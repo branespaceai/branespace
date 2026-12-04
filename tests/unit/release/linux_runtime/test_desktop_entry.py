@@ -54,7 +54,7 @@ class DesktopEntryTests(unittest.TestCase):
 
     def test_payload_and_entry_are_private_inert_and_never_overwritten(self):
         inventory = entry.install_desktop(self.application)
-        self.assertEqual(set(inventory), {"desktop_ui.py", "desktop_text.json"})
+        self.assertEqual(set(inventory), {"desktop_ui.py", "desktop_text.json", "branespace.png"})
         self.assertEqual(inventory["desktop_ui.py"]["mode"], 0o600)
         self.assertEqual(inventory["desktop_text.json"]["mode"], 0o600)
         launcher = self.application / "bin/branespace-desktop"
@@ -67,6 +67,12 @@ class DesktopEntryTests(unittest.TestCase):
         entry.write_entry(self.application, self.output)
         raw = self.output.read_bytes()
         self.assertIn(b"Terminal=false", raw)
+        icon = self.application / "desktop/branespace.png"
+        self.assertIn(f"Icon={icon}\n".encode(), raw)
+        self.assertEqual(
+            icon.read_bytes(),
+            (Path(entry.__file__).parents[3] / "shell/desktop/icons/branespace.png").read_bytes(),
+        )
         self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
         with self.assertRaises(FileExistsError):
             entry.write_entry(self.application, self.output)

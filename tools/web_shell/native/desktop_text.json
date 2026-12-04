@@ -63,7 +63,7 @@
     ],
     "running": [
       "Branespace is running",
-      "Your workspace is ready. You can close this window; Branespace will keep running and start when you sign in."
+      "You can close this window. Your workspace will keep running in the background."
     ],
     "setting_up": [
       "Complete setup in your browser",

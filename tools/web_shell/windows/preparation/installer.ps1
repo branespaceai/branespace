@@ -42,7 +42,7 @@ if($EntryPoint -ne 'installer') {
     if($EntryPoint -eq 'desktop') {
         $sources+=@('custody/consumer_command.c','custody/consumer_registry.c','custody/consumer_record.c',
             'custody/owner_channel.c','custody/owner_command.c')
-        $inputs+=@('launchers/desktop_arguments.h','custody/consumer_command.h','custody/consumer_registry.h',
+        $inputs+=@('launchers/Branespace.ico','launchers/desktop_arguments.h','custody/consumer_command.h','custody/consumer_registry.h',
             'custody/owner_channel.h','custody/owner_command.h')
     }
     $inputs+=$sources

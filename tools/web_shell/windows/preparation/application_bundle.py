@@ -45,6 +45,7 @@ def validate_prepared_contents(contents: dict[str, bytes | None]) -> None:
         "bin/BranespaceService.exe",
         "desktop/desktop_ui.py",
         "desktop/desktop_text.json",
+        "desktop/branespace.png",
         "desktop/preparation.json",
     }
     for name, raw in contents.items():
@@ -81,6 +82,8 @@ def validate_prepared_contents(contents: dict[str, bytes | None]) -> None:
             != hashlib.sha256(contents["desktop/desktop_ui.py"]).hexdigest()
             or desktop["desktop_text_sha256"]
             != hashlib.sha256(contents["desktop/desktop_text.json"]).hexdigest()
+            or desktop["desktop_icon_sha256"]
+            != hashlib.sha256(contents["desktop/branespace.png"]).hexdigest()
             or json.loads(contents["desktop/preparation.json"]) != desktop
             or any(
                 name in {"desktop.json", "distribution.json", "application-assembly.json"}

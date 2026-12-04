@@ -311,7 +311,7 @@ def core(arguments):
 def desktop_update_window(resources):
     """Real native-launched Tk window; only its advisory/status/confirmation are supplied."""
     import json
-    import os
+    import subprocess
     import tkinter
     from pathlib import Path
     from unittest.mock import patch
@@ -322,7 +322,7 @@ def desktop_update_window(resources):
     offer = json.loads(Path("/fixture/desktop-offer.json").read_text())
     assert application_updates.clean_check_observation(offer["check"]) == offer["check"]
     native_request = ui.NativeCommands.request
-    native_spawn = os.posix_spawn
+    native_popen = subprocess.Popen
     terminals = []
     confirmations = []
 
@@ -339,10 +339,11 @@ def desktop_update_window(resources):
         assert expected_proposal == offer["check"]["proposal_sha256"]
         return offer["selected"]
 
-    def spawned(*args, **options):
-        result = native_spawn(*args, **options)
-        terminals.append(result)
-        return result
+    def observe_launch(arguments, **options):
+        process = native_popen(arguments, **options)
+        if arguments[0] == "/usr/bin/xterm":
+            terminals.append(process.pid)
+        return process
 
     def confirm(window, title, text):
         confirmations.append(title)
@@ -351,7 +352,7 @@ def desktop_update_window(resources):
     with (
         patch.object(ui.NativeCommands, "request", request),
         patch.object(application_updates, "select_update", select),
-        patch.object(os, "posix_spawn", spawned),
+        patch.object(subprocess, "Popen", observe_launch),
         patch.object(ui.DesktopWindow, "confirm", confirm),
     ):
         display = tkinter.Tk(className="Branespace")

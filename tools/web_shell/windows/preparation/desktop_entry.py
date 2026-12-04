@@ -36,6 +36,9 @@ def prepare_desktop(application: Path, *, distribution: dict | None = None) -> d
     source = Path(__file__).parents[2] / "native/desktop_ui.py"
     contents = read_regular_input(source, label="shared desktop window source")
     text = read_regular_input(source.with_name("desktop_text.json"), label="shared desktop text")
+    icon = read_regular_input(
+        Path(__file__).parents[4] / "shell/desktop/icons/branespace.png", label="desktop icon"
+    )
     if not 0 < len(contents) <= 64 * 1024 or not 0 < len(text) <= 64 * 1024:
         raise ReleaseValidationError("Desktop window source exceeds its preparation bound")
     report = {
@@ -44,6 +47,7 @@ def prepare_desktop(application: Path, *, distribution: dict | None = None) -> d
         "publication_eligible": False,
         "desktop_source_sha256": hashlib.sha256(contents).hexdigest(),
         "desktop_text_sha256": hashlib.sha256(text).hexdigest(),
+        "desktop_icon_sha256": hashlib.sha256(icon).hexdigest(),
         "interpreters": images,
     }
     directory(desktop, private=True, create=True)
@@ -51,6 +55,7 @@ def prepare_desktop(application: Path, *, distribution: dict | None = None) -> d
     # or replace it. Native private writes retain the existing NTFS custody.
     write_bytes(desktop / "desktop_ui.py", contents)
     write_bytes(desktop / "desktop_text.json", text)
+    write_bytes(desktop / "branespace.png", icon)
     if distribution is not None:
         write_distribution(application, distribution)
         updater = render_updater(application).encode()

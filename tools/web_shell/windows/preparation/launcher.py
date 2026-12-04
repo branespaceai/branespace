@@ -43,8 +43,10 @@ def _unpack(data: bytes, offset: int, format: str) -> tuple:
     return struct.unpack_from(format, data, offset)
 
 
-def _manifest_bytes(image: bytes, optional: int, sections: int, section_count: int) -> bytes:
-    """Read only the one type-24, ID-1 manifest emitted by this build profile."""
+def _manifest_bytes(
+    image: bytes, optional: int, sections: int, section_count: int, icon: bytes | None
+) -> bytes:
+    """Verify the selected desktop artwork and return the single application manifest."""
     entries = [_unpack(image, sections + index * 40 + 12, "<III") for index in range(section_count)]
 
     def at_rva(rva: int, size: int) -> bytes:
@@ -61,27 +63,68 @@ def _manifest_bytes(image: bytes, optional: int, sections: int, section_count: i
     if size > 65536:
         raise ReleaseValidationError("Windows launcher resource exceeds its bound")
     resource = at_rva(rva, size)
-    offset = 0
-    for depth, expected_id in enumerate((24, 1, None)):
+
+    def children(offset: int, *, leaves: bool = False) -> dict[int, int]:
         named, numbered = _unpack(resource, offset + 12, "<HH")
-        identifier, target = _unpack(resource, offset + 16, "<II")
-        if (
-            named != 0
-            or numbered != 1
-            or identifier > 65535
-            or (expected_id is not None and identifier != expected_id)
-            or bool(target & 0x80000000) != (depth < 2)
-        ):
-            raise ReleaseValidationError("Windows launcher manifest resource is ambiguous")
-        offset = target & 0x7FFFFFFF
-    data_rva, data_size, codepage, reserved = _unpack(resource, offset, "<IIII")
-    if data_size > 16384 or codepage not in (0, 65001) or reserved:
-        raise ReleaseValidationError("Windows launcher manifest descriptor is invalid")
-    return at_rva(data_rva, data_size)
+        if named or not 1 <= numbered <= 32:
+            raise ReleaseValidationError("Windows launcher resource directory is ambiguous")
+        result = {}
+        for index in range(numbered):
+            identifier, target = _unpack(resource, offset + 16 + index * 8, "<II")
+            if identifier > 65535 or identifier in result or bool(target & 0x80000000) == leaves:
+                raise ReleaseValidationError("Windows launcher resource entry is ambiguous")
+            result[identifier] = target & 0x7FFFFFFF
+        return result
+
+    def data(offset: int) -> bytes:
+        languages = children(offset, leaves=True)
+        if len(languages) != 1:
+            raise ReleaseValidationError("Windows launcher resource language is ambiguous")
+        leaf = next(iter(languages.values()))
+        data_rva, data_size, codepage, reserved = _unpack(resource, leaf, "<IIII")
+        if data_size > 16384 or codepage not in (0, 65001) or reserved:
+            raise ReleaseValidationError("Windows launcher resource descriptor is invalid")
+        return at_rva(data_rva, data_size)
+
+    types = children(0)
+    if set(types) != ({3, 14, 24} if icon is not None else {24}):
+        raise ReleaseValidationError("Windows launcher resource types differ from its inputs")
+    manifests = children(types[24])
+    if set(manifests) != {1}:
+        raise ReleaseValidationError("Windows launcher manifest resource is ambiguous")
+    if icon is not None:
+        groups, images = children(types[14]), children(types[3])
+        if set(groups) != {1} or _unpack(icon, 0, "<HHH") != (0, 1, len(images)):
+            raise ReleaseValidationError("Windows launcher icon directory differs")
+        group = data(groups[1])
+        if len(group) != 6 + 14 * len(images) or group[:6] != icon[:6]:
+            raise ReleaseValidationError("Windows launcher icon group differs")
+        used = set()
+        for index in range(len(images)):
+            entry, source = 6 + 14 * index, 6 + 16 * index
+            number = _unpack(group, entry + 12, "<H")[0]
+            length, start = _unpack(icon, source + 8, "<II")
+            if (
+                group[entry : entry + 12] != icon[source : source + 12]
+                or number in used
+                or number not in images
+                or start + length > len(icon)
+                or data(images[number]) != icon[start : start + length]
+            ):
+                raise ReleaseValidationError(
+                    "Windows launcher embedded icon differs from its input"
+                )
+            used.add(number)
+    return data(manifests[1])
 
 
 def inspect_image(
-    image: bytes, *, manifest: bytes, imports_report: bytes, entrypoint: str = "service"
+    image: bytes,
+    *,
+    manifest: bytes,
+    imports_report: bytes,
+    entrypoint: str = "service",
+    icon: bytes | None = None,
 ) -> dict:
     """Check this preparation profile; this is not an Authenticode verifier."""
     if entrypoint not in _ENTRYPOINTS:
@@ -110,7 +153,7 @@ def inspect_image(
     for index in (4, 13):
         if _unpack(image, optional + 112 + index * 8, "<II") != (0, 0):
             raise ReleaseValidationError("Windows launcher has an unexpected image directory")
-    embedded = _manifest_bytes(image, optional, optional + size, count)
+    embedded = _manifest_bytes(image, optional, optional + size, count, icon)
     if embedded != manifest or len(manifest) > 16384 or b"<!" in manifest:
         raise ReleaseValidationError("Windows launcher embedded manifest differs from its input")
     try:
@@ -175,6 +218,7 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
         else (
             "launcher.py",
             "Branespace.c",
+            "Branespace.ico",
             "application_lease.c",
             "application_lease.h",
             "application_files.c",
@@ -286,7 +330,11 @@ def prepare_launcher(*, workspace: Path, output: Path, entrypoint: str = "servic
         )
         image = read_regular_input(workspace / image_name, label="compiled Windows launcher")
         inspection = inspect_image(
-            image, manifest=captured[source_names[-1]], imports_report=report, entrypoint=entrypoint
+            image,
+            manifest=captured[stem + ".manifest"],
+            imports_report=report,
+            entrypoint=entrypoint,
+            icon=captured.get("Branespace.ico"),
         )
         record = {
             "schema": f"branespace.windows_{entrypoint}_launcher_preparation.v1",

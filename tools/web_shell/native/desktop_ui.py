@@ -357,8 +357,12 @@ class Preferences:
 
 
 class DesktopWindow:
-    def __init__(self, root, commands: NativeCommands, home: Path, preferences: Preferences):
-        from tkinter import filedialog, messagebox, ttk
+    def __init__(
+        self, root, commands: NativeCommands, home: Path, preferences: Preferences, icon=None
+    ):
+        from tkinter import filedialog, messagebox
+
+        from branespace.surfaces.desktop.launcher import LauncherView
 
         self.root, self.commands, self.home, self.preferences = root, commands, home, preferences
         self.dialogs, self.files = messagebox, filedialog
@@ -375,50 +379,29 @@ class DesktopWindow:
         self.epoch = 0
         self.state, self.reason = "loading", ""
         root.title("Branespace")
-        root.minsize(600, 360)
         root.protocol("WM_DELETE_WINDOW", self.close)
-        frame = ttk.Frame(root, padding=24)
-        frame.grid(sticky="nsew")
-        root.columnconfigure(0, weight=1)
-        root.rowconfigure(0, weight=1)
-        frame.columnconfigure(0, weight=1)
-        self.heading = ttk.Label(frame, font=("sans-serif", 22, "bold"))
-        self.heading.grid(row=0, sticky="w", pady=(0, 16))
-        self.detail = ttk.Label(frame, wraplength=560, justify="left")
-        self.detail.grid(row=1, sticky="ew", pady=(0, 20))
-        self.buttons = {}
-        for row, entries in enumerate(
-            (
-                (
-                    ("open", "Set up Branespace", self.open),
-                    ("enable", "Enable background startup", self.enable),
-                ),
-                (
-                    ("pair", "Pair this browser…", self.pair),
-                    ("stop", "Stop Branespace…", self.stop),
-                ),
-                (
-                    ("disable", "Disable background startup…", self.disable),
-                    ("check", "Check for updates…", self.check_updates),
-                ),
-                (
-                    ("choose", "Choose instance…", self.choose),
-                    ("storage", "Review storage…", self.storage),
-                    ("update", "Review app update…", self.update),
-                ),
-            ),
-            start=2,
-        ):
-            actions = ttk.Frame(frame)
-            actions.grid(row=row, sticky="w", pady=(0, 12))
-            for column, (key, title, action) in enumerate(entries):
-                button = ttk.Button(actions, text=title, command=action)
-                button.grid(row=0, column=column, padx=(0, 8))
-                self.buttons[key] = button
-        self.location = ttk.Label(frame, wraplength=560, justify="left")
-        self.location.grid(row=6, sticky="ew", pady=(8, 10))
-        self.buttons["refresh"] = ttk.Button(frame, text="Refresh status", command=self.refresh)
-        self.buttons["refresh"].grid(row=7, sticky="w")
+        self.view = LauncherView(
+            root,
+            {
+                "open": self.open,
+                "enable": self.enable,
+                "disable": self.disable,
+                "pair": self.pair,
+                "stop": self.stop,
+                "choose": self.choose,
+                "storage": self.storage,
+                "update": self.update,
+                "check": self.check_updates,
+                "refresh": self.refresh,
+            },
+            icon,
+        )
+        self.heading, self.detail, self.location = (
+            self.view.heading,
+            self.view.detail,
+            self.view.location,
+        )
+        self.buttons = self.view.buttons
         self.render()
         self.refresh()
         self.timer = root.after(100, self.tick)
@@ -497,7 +480,11 @@ class DesktopWindow:
             )
         self.heading.configure(text=heading)
         self.detail.configure(text=detail)
-        self.location.configure(text="Instance: " + str(self.home))
+        self.location.configure(text=str(self.home))
+        self.view.reveal_attention(
+            self.state in {"needs_attention", "update_review_required"}
+            or self.reason in {"package_registration_incomplete", "package_registration_retiring"}
+        )
 
     def check_updates(self):
         if not self.busy and not self.closing and not self.checking_updates:
@@ -959,7 +946,16 @@ def main() -> int:
             root.destroy()
             return 1
         home = instance_path(chosen)
-    DesktopWindow(root, commands, home, preferences)
+    from branespace.app.runtime.desktop.files import DesktopServiceError
+    from branespace.app.runtime.desktop.inputs import read_bytes
+
+    try:
+        icon = tkinter.PhotoImage(
+            master=root, data=read_bytes(args.resources / "desktop/branespace.png")
+        )
+    except DesktopServiceError, OSError, tkinter.TclError:
+        icon = None
+    DesktopWindow(root, commands, home, preferences, icon=icon)
     root.mainloop()
     return 0
 
