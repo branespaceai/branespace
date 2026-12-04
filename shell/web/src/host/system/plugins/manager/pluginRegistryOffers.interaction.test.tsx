@@ -21,16 +21,16 @@ function setup(configured: PluginRegistrySource[], total = 84) {
   const list = vi.fn<PluginRegistryOperations["listPluginRegistries"]>().mockImplementation(async () => ({
     sources, recommended: official, acquisitionAvailable: false, acquisitionUnavailableReason: "",
   }));
-  const pages = vi.fn<PluginRegistryOperations["listPluginRegistryCatalog"]>().mockImplementation(async request => {
-    const source = sources.find(entry => entry.sourceId === request.sourceId)!;
+  const pages = vi.fn<PluginRegistryOperations["listPluginRegistryCatalog"]>().mockImplementation(async ({ sourceId, page = 1, pageSize = 50 }) => {
+    const source = sources.find(entry => entry.sourceId === sourceId)!;
     const seed = catalogPage(source, "", "Published by " + source.displayName);
-    const start = (request.page - 1) * request.pageSize;
-    const items = Array.from({ length: Math.min(request.pageSize, Math.max(0, total - start)) }, (_, offset) => {
+    const start = (page - 1) * pageSize;
+    const items = Array.from({ length: Math.min(pageSize, Math.max(0, total - start)) }, (_, offset) => {
       const index = start + offset;
       return { ...seed.items[0], pluginId: index < 15 ? plugin(index).pluginId : "ai.branespace.catalog." + index,
         displayName: index === 83 ? "Shumbark Studio" : "Published plugin " + index };
     });
-    return { ...seed, items, page: request.page, pageSize: request.pageSize, total, totalPages: Math.ceil(total / request.pageSize) };
+    return { ...seed, items, page, pageSize, total, totalPages: Math.ceil(total / pageSize) };
   });
   const denied = vi.fn().mockRejectedValue(new Error("Unexpected registry change"));
   const probe = vi.fn<NonNullable<PluginRegistryOperations["probeRegistryAcquisition"]>>()
