@@ -1,6 +1,6 @@
 schema_version = 4
-test_count = 33852
-test_id_sha256 = "f423f810e639faaa4111bd855456058fb4841501f54ef9ca1d8e3e0f5b45a757"
+test_count = 33855
+test_id_sha256 = "c6bf2c5865a147124b7747a2d872a6ea87c2493598f613ab6b75575cb055ea74"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 # The blocking integration selection uses complete modules so class and worker fixtures stay intact.
 first_stable_modules = [
@@ -47,8 +47,8 @@ module_files = [
 ]
 
 [lanes.unit]
-test_count = 6313
-test_id_sha256 = "32dcc8f1bec665071ca52e4b870ba598d8e26637360c39cfc24a2ad1e69a9b85"
+test_count = 6316
+test_id_sha256 = "ebc75830b2d3d41c3f97ade329e28b926d348a782fe55d161191c157252b323a"
 
 [lanes.contract]
 test_count = 1051
@@ -59,8 +59,8 @@ test_count = 756
 test_id_sha256 = "06d4a89168d5029f62a048c7e1be8cf6593e87d46c67d51c4b14fa877e38e695"
 
 [lanes.fast]
-test_count = 8120
-test_id_sha256 = "03849776736729ecadd0145d16a729ca1206fe60cea5fdb0692e258a1da88bfb"
+test_count = 8123
+test_id_sha256 = "3aebf4841513371fb497521051c097575bf01427006e898a06e6532e34e7669d"
 
 [lanes.integration]
 test_count = 24637
