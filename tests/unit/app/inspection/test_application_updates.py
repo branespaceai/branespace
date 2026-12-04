@@ -130,6 +130,37 @@ class UpdateSelectionTests(unittest.TestCase):
     def setUp(self):
         self.root, self.config, self.distribution = configured(self)
 
+    def test_about_reads_only_this_runtime_and_its_matching_distribution(self):
+        runtime = str(self.root / "runtime")
+        with (
+            patch.object(updates.sys, "prefix", runtime),
+            patch.object(updates.sys, "base_prefix", runtime),
+            patch.object(updates, "__version__", self.config["version"]),
+            patch.object(updates, "fetch_index", side_effect=AssertionError("unexpected network")),
+        ):
+            self.assertEqual(updates.installed_package_label(), "1.0.0 (build 1)")
+            with patch.object(updates.sys, "prefix", str(self.root / "venv")):
+                self.assertIsNone(updates.installed_package_label())
+            with patch.object(updates, "__version__", "2.0.0"):
+                self.assertIsNone(updates.installed_package_label())
+            (self.root / "release/shell-compatibility.json").write_bytes(b"{}")
+            self.assertIsNone(updates.installed_package_label())
+            (self.root / "distribution.json").unlink()
+            self.assertIsNone(updates.installed_package_label())
+
+    def test_package_labels_match_the_native_owner(self):
+        for owner, version, expected in (
+            ("apt", "0.1.0", "0.1.0-5"),
+            ("dnf", "0.1.0", "0.1.0-5"),
+            ("apt", "0.1.0rc2", "0.1.0~rc2-5"),
+            ("homebrew", "0.1.0", "0.1.0,5"),
+            ("chocolatey", "0.1.0", "0.1.0.5"),
+            ("chocolatey", "0.1.0rc2", "0.1.0-rc0002r0005"),
+            ("direct", "0.1.0", None),
+        ):
+            with self.subTest(owner=owner, version=version):
+                self.assertEqual(updates._package_version(owner, version, 5), expected)
+
     def test_native_selection_rechecks_exact_offer_and_never_reselects_changed_bytes(self):
         offered = release()
         with (

@@ -7,6 +7,7 @@ import {
   afterEach,
   describe,
   expect,
+  onTestFinished,
   test,
   vi,
 } from "vitest";
@@ -238,6 +239,15 @@ describe("Shell application surface composition", () => {
   });
 
   test("opens About as a modal with release details and project links, then returns focus to System", async () => {
+    const version = import.meta.env.BRANESPACE_VERSION;
+    const releaseIdentity = readFileSync(resolve(process.cwd(), "../../branespace/release_identity/__init__.py"), "utf8");
+    expect(releaseIdentity).toContain(`__version__ = "${version}"`);
+    const fetchAbout = vi.fn()
+      .mockResolvedValueOnce(Response.json({ version, package_version: `${version}-5` }))
+      .mockResolvedValueOnce(Response.json({ version, package_version: `${version}-6` }));
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      url === "/api/v1/about" ? fetchAbout() : Response.json({ contracts: [] }));
+    onTestFinished(() => fetch.mockRestore());
     const host = document.createElement("div");
     document.body.append(host);
     activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
@@ -255,10 +265,9 @@ describe("Shell application surface composition", () => {
     expect(host.querySelector("[data-workspace-surface]")).toBe(workspace);
     expect([...about.querySelectorAll<HTMLImageElement>(".about-dialog__logo img")].map(img => [img.getAttribute("src"), img.alt]))
       .toEqual([["/branespace-unified-gradient-on-dark.svg", "branespace.ai"], ["/branespace-unified-gradient-on-light.svg", ""]]);
-    const displayedVersion = about.querySelector("td")?.textContent;
-    const releaseIdentity = readFileSync(resolve(process.cwd(), "../../branespace/release_identity/__init__.py"), "utf8");
-    expect(displayedVersion).toBeTruthy();
-    expect(releaseIdentity).toContain(`__version__ = "${displayedVersion}"`);
+    await waitFor(() => about.querySelector("td")?.textContent === `${version}-5`);
+    expect(about.querySelector("th")?.textContent).toBe("Installed package");
+    expect(about.textContent).toContain(`Core version${version}`);
     expect(about.textContent).not.toContain("Coming soon");
     for (const [label, href] of [
       ["AGPL-3.0-only", "https://github.com/branespaceai/branespace/blob/main/LICENSE"],
@@ -277,10 +286,30 @@ describe("Shell application surface composition", () => {
 
     openSystemMenu(host);
     selectMenuItem("About");
-    await waitFor(() => document.querySelector(".system-agenda-dialog-layer[data-expanded]") !== null);
+    await waitFor(() => document.querySelector(".about-dialog td")?.textContent === `${version}-6`);
+    expect(fetchAbout).toHaveBeenCalledTimes(2);
     button(document.body, "Close About").click();
     await waitFor(() => document.querySelector(".system-agenda-dialog-layer") === null && document.activeElement === trigger);
     expect(host.querySelector("[data-workspace-surface]")).toBe(workspace);
+  });
+
+  test.each([
+    ["source checkout", 200, { version: "1.2.3", package_version: null }, "Core version", "1.2.3"],
+    ["older Core", 404, {}, "Web Shell version", import.meta.env.BRANESPACE_VERSION],
+    ["invalid metadata", 200, { version: "1.2.3", package_version: 5 }, "Web Shell version", import.meta.env.BRANESPACE_VERSION],
+  ] as const)("About identifies the version available from %s", async (_case, status, data, label, version) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
+      url === "/api/v1/about" ? Response.json(data, { status }) : Response.json({ contracts: [] }));
+    onTestFinished(() => fetch.mockRestore());
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    openSystemMenu(host);
+    selectMenuItem("About");
+    await waitFor(() => fetch.mock.calls.some(([url]) => url === "/api/v1/about")
+      && document.querySelector(".about-dialog th")?.textContent === label);
+    expect(document.querySelector(".about-dialog td")?.textContent).toBe(version);
+    expect(document.querySelector(".about-dialog")?.textContent).not.toContain("Installed package");
   });
 
   test("shows operational issues on System and opens status between Themes and About", async () => {

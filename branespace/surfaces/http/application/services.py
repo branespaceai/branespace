@@ -275,3 +275,4 @@ class HttpServices:
     shell_session_reattachment_command: ShellSessionReattachmentCommand | None = None
     web_shell_presenter_bootstrap_command: WebShellPresenterBootstrapCommand | None = None
     browser_binding_endpoint: BrowserBindingEndpoint | None = None
+    installed_package_version: str | None = None
