@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -12,7 +13,7 @@ from unittest.mock import patch
 from tests.unit.release.web_shell_delivery.windows_runtime.test_python_input import image
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.python_wheel import _locked_coordinates
-from tools.web_shell.windows.arm64 import wheelhouse
+from tools.web_shell.windows.arm64 import native_sources, wheelhouse
 from tools.web_shell.windows.pipeline import assemble, inputs
 
 
@@ -89,6 +90,20 @@ class Arm64SourceTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ReleaseValidationError):
                         wheelhouse.capture_native_wheel(path, digest(raw))
+
+    def test_native_build_preserves_the_archived_desktop_icon(self):
+        repository = inputs.HERE.parents[3]
+        commit = subprocess.check_output(
+            ["git", "-C", repository, "rev-parse", "HEAD"], text=True
+        ).strip()
+        name = "launchers/Branespace.ico"
+        original = subprocess.check_output(
+            ["git", "-C", repository, "show", f"{commit}:tools/web_shell/windows/{name}"]
+        )
+        output = self.root.resolve() / "native"
+        result = native_sources.stage(repository, commit, output)
+        self.assertEqual(digest((output / name).read_bytes()), digest(original))
+        self.assertEqual(result["sources_lf_sha256"][name], digest(original))
 
     def test_arm64_never_uses_legacy_signed_images_or_server_browser_observation(self):
         self.assertEqual(
