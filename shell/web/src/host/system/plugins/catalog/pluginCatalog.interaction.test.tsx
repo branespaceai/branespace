@@ -17,7 +17,7 @@ import {
   selectedFilter,
   setInput,
   verifiedInventory,
-} from "./pluginManager.test.fixture";
+} from "../manager/pluginManager.test.fixture";
 
 function named(entry: PluginLifecycleProjection, name: string): PluginLifecycleProjection {
   return { ...entry, name };

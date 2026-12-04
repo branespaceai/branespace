@@ -10,6 +10,10 @@ from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
+# Give ordinary request tasks a brief drain window, then let Uvicorn cancel the
+# transport task and enter ASGI lifespan shutdown. Long sequential work is
+# shielded from transport cancellation and is settled there by host custody.
+SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS = 1
 
 
 def run_local_uvicorn(

@@ -3,7 +3,7 @@ import { For, Show, createMemo, createSignal } from "solid-js";
 import type { PluginRegistryOperations } from "../../../../contracts/plugins/pluginRegistry";
 import { RegistryRootReview } from "../registries/RegistryPresentation";
 import { createRegistryManagerController } from "../registries/registryManagerController";
-import { RegistryPluginDetailsDialog, type PluginCatalogDetail } from "./PluginDetailsDialog";
+import { RegistryPluginDetailsDialog, type PluginCatalogDetail } from "../manager/PluginDetailsDialog";
 import type { PluginOffer } from "./pluginRegistryOffers";
 
 export function RegistryOfferDetails(props: {
