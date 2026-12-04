@@ -49,9 +49,9 @@ code for every file. The production signer currently uses manual authentication.
    product, validation type and included signing credentials. SSL.com documents
    team sharing for organization-validated and EV code-signing certificates.
    Individual code-signing certificates are limited to their named subscriber.
-   For **Personal ID Code Signing** with an **IV+OV** order label, ask SSL.com
-   whether that order allows a separately revocable CI credential on the
-   existing certificate, and what role and fee it requires.
+   If the order has mixed validation labels, ask SSL.com whether it allows a
+   separately revocable CI credential on the existing certificate, and what
+   role and fee it requires.
    [Signing credentials](https://www.ssl.com/guide/esigner-signing-credential-guide/) ·
    [Current eSigner prices](https://www.ssl.com/guide/esigner-pricing-for-code-signing/)
 2. Once SSL.com confirms eligibility, use a dedicated release account and enroll
@@ -84,6 +84,44 @@ code for every file. The production signer currently uses manual authentication.
    provider before retrying.
    [CodeSignTool batch signing](https://www.ssl.com/guide/esigner-codesigntool-command-guide/#ftoc-heading-8) ·
    [How signatures are counted](https://www.ssl.com/guide/esigner-pricing/)
+
+## Preparing the files for one batch
+
+Use the approved selection JSON and its independently recorded SHA-256. Each
+entry in the array supplies `role`, `file`, `alias`, `bytes` and the unsigned
+`sha256`. Keep the original in `$RoleRoot/<role>/<file>`. For example, two
+architectures can both supply `install.ps1` under separate roles, with
+`x64-install.ps1` and `arm64-install.ps1` as their flat provider names.
+This helper supports the PowerShell scripts, catalogs and NuGet packages used
+in the desktop batch. Each alias preserves its file format.
+
+Run these commands from the Core checkout in a private working directory.
+Choose fresh output directories outside the source and provider directories.
+
+```powershell
+$Batch = @('-B', '-m', 'tools.web_shell.windows.signing.batch',
+           '--selection', $Selection, '--sha256', $ApprovedSelectionSha256)
+python @Batch prepare --source $RoleRoot --output $Prepared
+if ($LASTEXITCODE -ne 0) { throw 'Batch preparation failed.' }
+$Inputs = Join-Path $Prepared 'files'
+python @Batch check --inputs $Inputs
+if ($LASTEXITCODE -ne 0) { throw 'The batch inputs differ from the approved selection.' }
+```
+
+Give that exact directory to the approved scanner and batch signer. Use a
+separate empty provider output directory. Once all expected outputs are present,
+restore their original filenames for the native checks.
+
+```powershell
+python @Batch restore --inputs $Inputs --returned $ProviderOutput --output $Review
+if ($LASTEXITCODE -ne 0) { throw 'Reconcile the provider results before continuing.' }
+```
+
+The command reports each alias, role and both hashes. Review the files under
+`$Review/files/<role>/<file>`. Before publication, verify the pinned publisher
+and timestamp plus the corresponding script body, catalog manifest, or NuGet
+package contents using the role's native verifier. A partial return remains
+available for provider reconciliation. None of these commands contacts eSigner.
 
 ## Private staging workflow
 

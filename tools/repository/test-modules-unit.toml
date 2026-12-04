@@ -387,6 +387,7 @@
 "tests.unit.release.web_shell_delivery.windows_runtime.test_starter" = "unit"
 "tests.unit.release.web_shell_delivery.windows_runtime.test_wheels" = "unit"
 "tests.unit.release.web_shell_delivery.windows_signing.test_application" = "unit"
+"tests.unit.release.web_shell_delivery.windows_signing.test_batch" = "unit"
 "tests.unit.release.web_shell_delivery.windows_signing.test_bootstrap" = "unit"
 "tests.unit.release.web_shell_delivery.windows_signing.test_credential_access" = "unit"
 "tests.unit.release.web_shell_delivery.windows_signing.test_payload" = "unit"

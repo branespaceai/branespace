@@ -199,13 +199,14 @@ jobs:
         run: >-
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
-      - name: Check desktop update selection and cancellation
+      - name: Check desktop update selection, cancellation and offline signing batches
         if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
         shell: powershell
         run: >-
           python -B -m unittest -v
           tests.unit.release.web_shell_delivery.windows.test_windows_desktop
           tests.unit.release.web_shell_delivery.windows_bootstrap.test_render
+          tests.unit.release.web_shell_delivery.windows_signing.test_batch
 
       - name: Inspect native image custody across file relocation
         if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
