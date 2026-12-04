@@ -342,7 +342,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "post",
             ): 1,
             ("features/onboarding/routes.py", "/apply", "post"): 1,
+            ("features/onboarding/routes.py", "/apply-chat-only", "post"): 1,
             ("features/onboarding/routes.py", "/prepare-provider", "post"): 1,
+            ("features/onboarding/routes.py", "/windows-powershell", "post"): 1,
+            ("features/onboarding/routes.py", "/windows-powershell/review-profile", "post"): 1,
             ("features/onboarding/runtime_setup_routes.py", "/review", "post"): 1,
             ("features/onboarding/runtime_setup_routes.py", "/approve", "post"): 1,
             ("features/onboarding/runtime_setup_routes.py", "/cancel", "post"): 1,
@@ -838,7 +841,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            383,  # Includes exact model compatibility review and check.
+            388,  # Includes Windows onboarding operations and About.
         )
         self.assertEqual(
             tuple(
