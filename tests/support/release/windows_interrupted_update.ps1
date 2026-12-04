@@ -6,7 +6,12 @@ $ProgressPreference = 'SilentlyContinue'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_OS -cne 'Windows' -or !$env:RUNNER_TEMP) {
     throw 'Run this test on a disposable Windows Actions runner.'
 }
-$root = Join-Path $env:ProgramFiles ('Branespace update test ' + [guid]::NewGuid().ToString('N'))
+# The original build allows two minutes to flush the complete extracted tree.
+# Use the runner's local temporary disk for that historical package.
+$scratchDrive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:RUNNER_TEMP))
+if ($scratchDrive.DriveType -ne 'Fixed' -or $scratchDrive.DriveFormat -cne 'NTFS' -or
+    $scratchDrive.AvailableFreeSpace -lt 6GB) {throw 'The native test requires a fixed NTFS scratch disk with 6 GB free.'}
+$root = Join-Path $scratchDrive.RootDirectory.FullName ('Branespace update test ' + [guid]::NewGuid().ToString('N'))
 $scripts = Join-Path $env:RUNNER_TEMP ('branespace-update-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $root,$scripts
 $acl = [Security.AccessControl.DirectorySecurity]::new()
@@ -36,7 +41,12 @@ $current = Join-Path $scripts 'install-3.ps1'
     --archive-sha256 d5372cc1a265d0f8791c5880f1a0ffb17a7a1ee8bc2ee918f1432e1689d30cea --archive-bytes 95387374 `
     --signer-sha256 $signer --output $current
 if ($LASTEXITCODE) {throw 'Bootstrap generation failed.'}
-$installed = & (Join-Path $scripts 'install-1.ps1') -ApplicationDirectory $app
+try {$installed = & (Join-Path $scripts 'install-1.ps1') -ApplicationDirectory $app}
+catch {
+    $written = @([IO.Directory]::EnumerateFiles($root,'*','AllDirectories')).Count
+    Write-Host ("Historical clean install on {0}: {1} retained files." -f $scratchDrive.Name,$written)
+    throw
+}
 if (!$installed.completed -or $installed.operation -cne 'install') {throw 'Original clean installation failed.'}
 
 # Leave a reader on the wheel while the native updater tries to publish the next tree.
