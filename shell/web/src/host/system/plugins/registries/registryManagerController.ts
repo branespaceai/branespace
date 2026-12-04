@@ -22,6 +22,7 @@ export interface RegistryManagerProps {
   onEnabledStateChange?(hasEnabledSource: boolean): void;
   onLocalOnlyChange?(useLocalSourcesOnly: boolean): void;
   onContinueActionChange?(action: RegistryContinueAction | undefined): void;
+  onInstalled?(pluginId: string): void;
 }
 
 export interface RegistryContinueAction {
@@ -553,9 +554,12 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     try {
       const result = await operation({ sourceId: source.sourceId, expectedRevision: source.revision,
         pluginId: plugin.pluginId, version: plugin.currentVersion });
+      props.onInstalled?.(result.pluginId);
       setStatus(result.runtimeReconciliation === "manual_development_restart"
         ? `${plugin.displayName} is installed. Restart Core, then enable and activate it in Plugins.`
-        : `${plugin.displayName} is installed. Core is reconnecting; enable and activate it in Plugins when ready.`);
+        : result.runtimeReconciliation === "not_required"
+          ? `${plugin.displayName} is installed. You can enable it in Plugins.`
+          : `${plugin.displayName} is installed. Core is reconnecting; enable and activate it in Plugins when ready.`);
       if (result.runtimeReconciliation === "not_required") await refreshSources({ preserveNotice: true });
     } catch (caught) { await handleMutationFailure(caught, source.sourceId); }
     finally { setBusy(false); }

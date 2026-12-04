@@ -2,13 +2,15 @@ from __future__ import annotations
 
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 
+from branespace import __version__
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.substrate_inspection.schemas import (
+    AboutResponse,
     BraneListResponse,
     CoreStorageResponse,
     EventListResponse,
@@ -272,6 +274,14 @@ def get_settings(
 
 
 status_router = APIRouter(prefix="/api/v1", tags=["status"])
+
+
+@status_router.get("/about", response_model=AboutResponse)
+def get_about(
+    response: Response, services: Annotated[HttpServices, Depends(get_http_services)]
+) -> AboutResponse:
+    response.headers.update(NO_STORE_HEADERS)
+    return AboutResponse(version=__version__, package_version=services.installed_package_version)
 
 
 @status_router.get("/status", response_model=KernelStatusResponse)

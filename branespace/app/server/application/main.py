@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import branespace.app.services.agents.sessions as agent_sessions
+from branespace.app.runtime.inspection.application_updates import installed_package_label
 from branespace.app.runtime.inspection.status import local_status_service
 from branespace.app.server.application import local_storage
 from branespace.app.server.application.lifespan import AppServerLifespan
@@ -638,6 +639,7 @@ def create_server_app(
             storage_close=selected_storage.close,
         )
         services = HttpServices(
+            installed_package_version=installed_package_label(),
             preparation_status_reader=PreparationStatusReader.for_supervisor(
                 app_home, trusted_shell_origin, core_port, record_preparation
             ),

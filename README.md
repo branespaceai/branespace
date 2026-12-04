@@ -33,11 +33,11 @@ On Apple silicon, download the disk image and open it in Finder. For other insta
 | Platform | Package manager | Install |
 | --- | --- | --- |
 | macOS | Homebrew 7.0.10 or later | `brew install --cask branespaceai/tap/branespace` |
-| Windows 11 x64 (23H2 or later) | Chocolatey | Download the signed package into an empty folder. From administrator PowerShell in that folder, run `choco install branespace --source .`. [Windows downloads](https://branespace.ai/get-started?platform=windows) |
+| Windows 11 x64 (23H2 or later) | Chocolatey | `choco install branespace --version=0.1.0.3` |
 | Ubuntu | APT | `sudo apt install branespace` |
 | Red Hat Enterprise Linux or CentOS Stream | DNF | `sudo dnf install branespace` |
 
-A version listed in the Chocolatey Community Repository can also be installed from its default source with `choco install branespace`.
+On Windows, run the Chocolatey command in 64-bit PowerShell as administrator. Close PowerShell, then paste `%ProgramFiles%\Branespace\bin\Branespace.exe` into File Explorer’s address bar to launch the app. Windows on Arm and PCs without Chocolatey can use the signed installer. [Windows installation options](https://branespace.ai/get-started?platform=windows)
 
 For a direct installation, download the script to a file so you can inspect it before running it. On macOS, use your ordinary account.
 
@@ -52,8 +52,6 @@ On Linux, the installer configures the system package manager and requires admin
 curl -fsSLo install.sh https://branespace.ai/install.sh
 sudo bash install.sh --version 0.1.0
 ```
-
-On Windows, install from 64-bit administrator PowerShell, then close it and open Branespace normally from File Explorer on your local desktop. With a standard Windows account outside the Administrators group, you can select **Windows PowerShell** in setup and review each proposed command before it runs. If you use an administrator account, choose **Chat only** when Personal setup offers it. You can chat with your model while computer access stays off. [Windows installation guide](https://docs.branespace.ai/source-installation#windows)
 
 ## Install from source
 

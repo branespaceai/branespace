@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from branespace import __version__
 from branespace.app.runtime.desktop import inputs
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.web_shell import installed_core, runtime_support
@@ -274,6 +276,37 @@ def read_distribution(resources: Path) -> Distribution | None:
         raise UpdateCheckError("update_configuration_invalid") from None
 
 
+def _package_version(owner: str, version: str, revision: int) -> str | None:
+    if owner in {"apt", "dnf"}:
+        # Both package managers order prereleases before the final version with '~'.
+        native = re.sub(r"(a|b|rc)([0-9]+)$", r"~\1\2", version)
+        return f"{native}-{revision}"
+    if owner == "homebrew":
+        return f"{version},{revision}"
+    if owner == "chocolatey":
+        return chocolatey_version(version, revision)
+    return None  # Direct installers use the product version and a separate build number.
+
+
+def installed_package_label() -> str | None:
+    """Snapshot the running desktop package without checking for an update."""
+    runtime = Path(sys.prefix)
+    if runtime.name != "runtime" or runtime != Path(sys.base_prefix):
+        return None
+    try:
+        distribution = read_distribution(runtime.parent)
+    except DesktopServiceError, OSError, ValueError:
+        return None
+    if distribution is None or distribution.version != __version__:
+        return None
+    return (
+        _package_version(
+            distribution.installation_owner, distribution.version, distribution.revision
+        )
+        or f"{distribution.version} (build {distribution.revision})"
+    )
+
+
 def fetch_index(distribution: Distribution) -> bytes:
     """Reuse the owned HTTPS worker for bounded DNS/TLS/response lifetime."""
     try:
@@ -366,18 +399,8 @@ def _candidate(value: object, distribution: Distribution) -> dict:
     ):
         raise UpdateCheckError("update_metadata_invalid")
     _digest(delivery["sha256"])
-    package = entry["package_version"]
-    if entry["installation_owner"] == "direct":
-        if package is not None:
-            raise UpdateCheckError("update_metadata_invalid")
-    elif (
-        type(package) is not str or re.fullmatch(r"[0-9][0-9A-Za-z.+_~,\-]{0,127}", package) is None
-    ):
-        raise UpdateCheckError("update_metadata_invalid")
-    if (
-        distribution.platform == "windows"
-        and entry["installation_owner"] == "chocolatey"
-        and package != chocolatey_version(entry["version"], entry["revision"])
+    if entry["package_version"] != _package_version(
+        entry["installation_owner"], entry["version"], entry["revision"]
     ):
         raise UpdateCheckError("update_metadata_invalid")
     if distribution.platform == "macos":
@@ -388,7 +411,7 @@ def _candidate(value: object, distribution: Distribution) -> dict:
             f"/downloads/{entry['version']}/macos-{minimum}/{distribution.architecture}/"
             f"{entry['revision']}/{filename}"
         )
-        if path != expected or (managed and package != f"{entry['version']},{entry['revision']}"):
+        if path != expected:
             raise UpdateCheckError("update_metadata_invalid")
     if distribution.platform == "linux":
         owner = entry["installation_owner"]
@@ -405,13 +428,6 @@ def _candidate(value: object, distribution: Distribution) -> dict:
             r"/downloads/linux/(?:staging|production)/(?:apt|dnf)/[^/]+/[^/]+/(?:arm64|x86_64)/",
             path,
         ):
-            raise UpdateCheckError("update_metadata_invalid")
-        # Native package labels are derived from the displayed release/revision.
-        # An advisory cannot advertise one release while selecting another.
-        native = ".".join(str(number) for number in version[:3])
-        if version[3] != 3:
-            native += "~" + ("a", "b", "rc")[version[3]] + str(version[4])
-        if package != f"{native}-{entry['revision']}":
             raise UpdateCheckError("update_metadata_invalid")
     return entry
 

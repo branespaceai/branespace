@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace import __version__
 from branespace.app.runtime.inspection.status import local_status_service
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
@@ -35,6 +36,20 @@ from tests.support.substrate.home import initialized_home
 
 
 class HttpStatusSurfaceTests(unittest.TestCase):
+    def test_about_returns_only_local_release_and_optional_installed_package(self) -> None:
+        for package in (None, "0.1.0-5"):
+            with self.subTest(package=package):
+                services = HttpServices(
+                    status_service=StaticStatusService(KernelStatus(checks=())),
+                    installed_package_version=package,
+                )
+                response = TestClient(create_asgi_app(services=services)).get("/api/v1/about")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response.json(), {"version": __version__, "package_version": package}
+                )
+                self.assertEqual(response.headers["cache-control"], "no-store")
+
     def test_status_endpoint_returns_kernel_status_projection(self) -> None:
         status = KernelStatus(
             checks=(

@@ -193,6 +193,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [activationConfirmation, setActivationConfirmation] =
     createSignal<string>();
   const [pluginDetailsRequest, setPluginDetailsRequest] = createSignal<{ id: number; pluginId: string }>();
+  const [pluginBrowseRequest, setPluginBrowseRequest] = createSignal(0);
+  const [pluginListVisible, setPluginListVisible] = createSignal(true);
+  const requestPluginList = () => setPluginBrowseRequest(id => id + 1);
   const [profileCategoryRequest, setProfileCategoryRequest] = createSignal<{ id?: number; category: "run" | "contracts" | "memory" }>();
   const [memoryCollectionRequest, setMemoryCollectionRequest] = createSignal<{ id: number; target: MemoryCollectionNavigationTarget }>();
   const [skillsRequest, setSkillsRequest] = createSignal<number>();
@@ -240,6 +243,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       setConnectionSetupRequest(undefined);
       setConnectionProfileRequest(undefined);
       setSection(request.section);
+      if (request.section === "plugins" && !request.pluginId) requestPluginList();
       setPluginDetailsRequest(request.section === "plugins" && request.pluginId
         ? { id: ++pluginDetailsRequestId, pluginId: request.pluginId } : undefined);
       if (request.profileCategory) setProfileCategoryRequest({ id: request.id, category: request.profileCategory });
@@ -255,6 +259,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
   }
   function openPlugin(pluginId?: string) {
     openSection("plugins");
+    if (!pluginId) requestPluginList();
     if (pluginId) setPluginDetailsRequest({ id: ++pluginDetailsRequestId, pluginId });
   }
 
@@ -696,7 +701,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
           aria-label="Refresh system settings"
           aria-describedby={descriptionId}
           disabled={systemLoading() || managedRuntimeReconciliationPending() || updateBatch.running()}
-          onClick={() => void refreshSystem()}
+          onClick={() => {
+            if (section() === "plugins" && pluginListVisible()) requestPluginList();
+            void refreshSystem();
+          }}
         >
           <RefreshIcon />
         </Button>
@@ -711,7 +719,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
   return (
     <Tabs as="section" class="br-tabs system-surface" value={section()}
-      onChange={(value) => setSection(value as SystemSection)}
+      onChange={(value) => {
+        setSection(value as SystemSection);
+        if (value === "plugins") requestPluginList();
+      }}
       aria-label={props.embedded ? "Settings sections" : undefined} aria-labelledby={props.embedded ? undefined : "system-surface-title"}>
       <Show when={!props.embedded}>
       <header class="system-surface__hero">
@@ -783,6 +794,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       <SystemPanel id="plugins" active={props.visible !== false && section() === "plugins"}>
         <Show when={!updateBatch.state() && preparationMonitor()}>{(monitor) => <DatabasePreparation monitor={monitor()} />}</Show>
         <SystemPluginTabs detailsRequestId={pluginDetailsRequest()?.id} skillsRequestId={skillsRequest()}
+          browseRequest={pluginBrowseRequest()} onListVisible={setPluginListVisible} onBrowse={requestPluginList}
           skillsAvailable={props.pluginLifecycle?.skills !== undefined}
           skills={<Show when={props.pluginLifecycle?.skills}>{(operations) =>
             <SystemSkillsPanel operations={operations()} inventory={inventory()} onChanged={() => { void refreshSystem(); }} />
@@ -792,7 +804,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
             authorityAvailable={props.pluginLifecycle !== undefined}
             runtimeReconciliationPending={managedRuntimeReconciliationPending() || props.commandsReconnecting}
             registryOperations={props.pluginRegistries}
-            active={props.visible !== false && section() === "plugins"}
+            active={props.visible !== false && section() === "plugins" && pluginListVisible()}
+            browseRequest={pluginBrowseRequest()} onRegistryInstalled={() => void refreshSystem()}
             onManageRegistries={() => openSection("registries")}
             previewOperations={props.pluginPreviews}
             settingsCatalog={settingsCatalog()}
@@ -861,7 +874,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
             setProfileCategoryRequest({ category: "run" });
             openSection("profiles");
           }}
-          onOpenPlugins={() => setSection("plugins")}
+          onOpenPlugins={() => openPlugin()}
         />
       </SystemPanel>
 

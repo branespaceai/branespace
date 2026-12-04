@@ -1,7 +1,15 @@
+import { createResource, onCleanup, Show } from "solid-js";
+import { fetchAbout } from "../../bridge/operational/aboutClient";
 import { SystemAgendaDialog } from "../ui/SystemAgendaDialog";
 import { UiKeyValueTable } from "../ui/UiPrimitives";
 
 export function AboutDialog(props: { onClose(): void }) {
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const [about] = createResource(async () => {
+    try { return await fetchAbout(controller.signal); }
+    catch { return undefined; }
+  });
   return <SystemAgendaDialog
     title="About branespace.ai"
     description="Modular Intelligence. Unified Experience."
@@ -29,7 +37,11 @@ export function AboutDialog(props: { onClose(): void }) {
         safety measures and a system of permissions.
       </p>
       <UiKeyValueTable label="Project details" compact>
-        <tr><th scope="row">Version</th><td>{import.meta.env.BRANESPACE_VERSION}</td></tr>
+        <Show when={about()?.packageVersion}>{(version) =>
+          <tr><th scope="row">Installed package</th><td>{version()}</td></tr>
+        }</Show>
+        <tr><th scope="row">{about() ? "Core version" : "Web Shell version"}</th>
+          <td>{about()?.version ?? import.meta.env.BRANESPACE_VERSION}</td></tr>
         <tr><th scope="row">License</th><td>
           <a href="https://github.com/branespaceai/branespace/blob/main/LICENSE"
             target="_blank" rel="noopener noreferrer">AGPL-3.0-only</a>

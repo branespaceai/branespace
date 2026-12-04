@@ -83,7 +83,7 @@ describe("Plugin update and activation recovery", () => {
     await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge")?.textContent).toBe("New version"));
     openDetails(host);
     const dialog = document.body.querySelector(".plugin-detail-dialog")!;
-    expect(dialog.textContent).toContain("open Registry catalog in Plugins Manager");
+    expect(button(dialog, "Review registry release")).toBeDefined();
     expect(dialog.textContent).not.toContain("Replace release");
     expect(action).not.toHaveBeenCalled();
   });

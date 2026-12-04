@@ -429,6 +429,11 @@ class StatusCheckResponse(BaseModel):
         return cls(name=check.name, state=check.state.value, detail=check.detail)
 
 
+class AboutResponse(BaseModel):
+    version: str
+    package_version: str | None
+
+
 class KernelStatusResponse(BaseModel):
     healthy: bool
     checks: tuple[StatusCheckResponse, ...]
