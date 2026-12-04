@@ -437,9 +437,11 @@ export function useOnboardingWizardTestSetup() {
     );
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     for (const dispose of activeDisposers.splice(0)) dispose();
     vi.useRealTimers();
+    // Let the dialog restore focus and aria-hidden while its document is still active.
+    await new Promise<void>(resolve => window.setTimeout(() => requestAnimationFrame(() => resolve()), 0));
     vi.unstubAllGlobals();
     document.body.replaceChildren();
   });

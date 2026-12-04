@@ -16,6 +16,7 @@ from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.application.local_transport import (
     DEFAULT_SERVER_HOST,
     DEFAULT_SERVER_PORT,
+    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
     require_server_dependency,
 )
 from branespace.app.server.application.local_transport import run_local_uvicorn as _run_uvicorn
@@ -216,10 +217,6 @@ from .local_transport import run_standalone_server
 from .runtime_restart import AppRuntimeRestartCommand
 from .shell_launch import validate_shell_launch_identity
 
-# Give ordinary request tasks a brief drain window, then let Uvicorn cancel the
-# transport task and enter ASGI lifespan shutdown. Long sequential work is
-# shielded from transport cancellation and is settled there by host custody.
-SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS = 1
 WEB_SHELL_PRESENTER_ACTOR_ID = "local.node.operator"
 
 

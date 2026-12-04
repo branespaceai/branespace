@@ -39,6 +39,39 @@ def fixture_image(manifest=MANIFEST):
     return bytes(image)
 
 
+def desktop_fixture(manifest, icon):
+    """Create the three standard PE resources emitted by a Windows resource compiler."""
+    count = struct.unpack_from("<H", icon, 4)[0]
+    images, group = {}, bytearray(icon[:6])
+    for index in range(count):
+        entry = 6 + 16 * index
+        size, start = struct.unpack_from("<II", icon, entry + 8)
+        images[index + 1] = {1033: icon[start : start + size]}
+        group.extend(icon[entry : entry + 12] + struct.pack("<H", index + 1))
+    data = bytearray()
+
+    def directory(entries):
+        base = len(data)
+        data.extend(bytes(16 + 8 * len(entries)))
+        struct.pack_into("<H", data, base + 14, len(entries))
+        for index, (key, value) in enumerate(entries.items()):
+            if isinstance(value, dict):
+                target = directory(value) | 0x80000000
+            else:
+                target = len(data)
+                data.extend(struct.pack("<IIII", 0x1000 + target + 16, len(value), 0, 0))
+                data.extend(value)
+                data.extend(bytes(-len(data) % 4))
+            struct.pack_into("<II", data, base + 16 + 8 * index, key, target)
+        return base
+
+    directory({3: images, 14: {1: {1033: bytes(group)}}, 24: {1: {1033: manifest}}})
+    image = bytearray(fixture_image(manifest)[:512])
+    struct.pack_into("<II", image, 0x98 + 128, 0x1000, len(data))
+    struct.pack_into("<III", image, 0x98 + 240 + 8, len(data), 0x1000, len(data))
+    return bytes(image + data)
+
+
 class WindowsLauncherImageTests(unittest.TestCase):
     def inspect(self, image, manifest=MANIFEST, report=IMPORTS):
         return launcher.inspect_image(image, manifest=manifest, imports_report=report)
@@ -59,6 +92,19 @@ class WindowsLauncherImageTests(unittest.TestCase):
         )
         self.assertEqual(result["subsystem"], "windows_gui")
         self.assertIn("USER32.dll", result["imports"])
+        icon = (SOURCE / "Branespace.ico").read_bytes()
+        branded = desktop_fixture(manifest, icon)
+        launcher.inspect_image(
+            branded, manifest=manifest, imports_report=report, entrypoint="desktop", icon=icon
+        )
+        with self.assertRaisesRegex(ReleaseValidationError, "icon"):
+            launcher.inspect_image(
+                branded,
+                manifest=manifest,
+                imports_report=report,
+                entrypoint="desktop",
+                icon=icon[:-1] + bytes([icon[-1] ^ 1]),
+            )
         for entrypoint, candidate, dependencies in (
             ("desktop", MANIFEST, report),
             ("service", manifest, report),
@@ -217,7 +263,8 @@ class WindowsLauncherPreparationTests(unittest.TestCase):
             if options["label"].endswith("-version"):
                 return b"fixture compiler version\n"
             if options["label"] == "compile-launcher":
-                (self.workspace / "Branespace.exe").write_bytes(fixture_image(manifest))
+                icon = (self.workspace / "Branespace.ico").read_bytes()
+                (self.workspace / "Branespace.exe").write_bytes(desktop_fixture(manifest, icon))
             return (
                 IMPORTS + b"DLL Name: USER32.dll\nDLL Name: BCRYPT.dll\n"
                 if options["label"] == "inspect-image"
@@ -236,7 +283,10 @@ class WindowsLauncherPreparationTests(unittest.TestCase):
         self.assertEqual(record["image"]["name"], "Branespace.exe")
         self.assertIn("desktop_arguments.h", record["sources"])
         self.assertNotIn("BranespaceService.c", record["sources"])
-        self.assertEqual((self.output / "Branespace.exe").read_bytes(), fixture_image(manifest))
+        icon = (SOURCE / "Branespace.ico").read_bytes()
+        self.assertEqual(
+            (self.output / "Branespace.exe").read_bytes(), desktop_fixture(manifest, icon)
+        )
         compiler = next(command for command in commands if "Branespace.c" in command)
         self.assertIn("-luser32", compiler)
 

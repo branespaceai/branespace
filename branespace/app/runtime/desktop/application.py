@@ -6,7 +6,9 @@ import hashlib
 import os
 import re
 import stat
+import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -444,9 +446,18 @@ def launch_application_update(resources: Path, *, expected_proposal: str | None)
         environment.update(
             HOME=pwd.getpwuid(os.getuid()).pw_dir, PATH="/usr/bin:/bin", LANG="C.UTF-8"
         )
-        actions = [(os.POSIX_SPAWN_OPEN, number, "/dev/null", os.O_RDWR, 0) for number in (0, 1, 2)]
-        actions.append((os.POSIX_SPAWN_CLOSEFROM, 3))
-        os.posix_spawn(str(terminal), arguments, environment, file_actions=actions, setsid=True)
+        process = subprocess.Popen(
+            arguments,
+            cwd="/",
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            start_new_session=True,
+        )
+        # The updater may wait for this desktop to exit. Reap an earlier exit without blocking it.
+        threading.Thread(target=process.wait, daemon=True).start()
         return {"state": "update_launch", "status": "launched"}
     except AttributeError, DesktopServiceError, OSError, ValueError, KeyError, TypeError:
         return result

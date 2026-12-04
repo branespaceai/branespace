@@ -66,6 +66,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var installButton: NSButton!
     private var backupButton: NSButton!
     private var checkUpdatesButton: NSButton!
+    private var optionsButton: NSButton!
+    private var optionsPanel: NSGridView!
+    private var contentStack: NSStackView!
+    private var optionsNeedAttention = false
     private var checkingUpdates = false
     private var acquiringUpdate = false
     private var timer: Timer?
@@ -114,17 +118,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(item)
         NSApp.mainMenu = menu
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 530),
-                          styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 590, height: 275),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.contentMinSize = NSSize(width: 545, height: 245)
         window.title = "Branespace"
         window.delegate = self
         window.isReleasedWhenClosed = false
         let view = window.contentView!
-        heading.font = .systemFont(ofSize: 26, weight: .semibold)
+        heading.font = .systemFont(ofSize: 23, weight: .semibold)
         detail.font = .systemFont(ofSize: 14)
-        location.font = .systemFont(ofSize: 11)
-        location.textColor = .secondaryLabelColor
+        location.font = .systemFont(ofSize: 13)
         location.maximumNumberOfLines = 2
+        location.lineBreakMode = .byTruncatingMiddle
         openButton = button("Open Branespace", #selector(openBranespace))
         openButton.keyEquivalent = "\r"
         enableButton = button("Enable background startup", #selector(enableBackground))
@@ -137,28 +142,75 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateButton = button("Review app update…", #selector(reviewAppUpdate))
         installButton = button("Install in Applications", #selector(installApp))
         checkUpdatesButton = button("Check for updates…", #selector(checkForUpdates))
-        let actions = NSStackView(views: [openButton, enableButton])
+        let icon = NSImageView(image: NSApp.applicationIconImage)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.setAccessibilityElement(false)
+        openButton.controlSize = .large
+        installButton.controlSize = .large
+        let actions = NSStackView(views: [openButton, installButton, checkUpdatesButton])
         actions.orientation = .horizontal
         actions.spacing = 10
-        let controls = NSStackView(views: [pairButton, stopButton, backupButton])
-        controls.orientation = .horizontal
-        controls.spacing = 8
-        let instanceActions = NSStackView(views: [chooseButton, storageButton, updateButton])
-        instanceActions.orientation = .horizontal
-        instanceActions.spacing = 8
-        let stack = NSStackView(views: [heading, detail, actions, installButton, controls, disableButton, instanceActions, checkUpdatesButton, location])
+        let message = NSStackView(views: [heading, detail, actions, updateButton])
+        message.orientation = .vertical
+        message.alignment = .leading
+        message.spacing = 5
+        message.setCustomSpacing(16, after: detail)
+        let header = NSStackView(views: [icon, message])
+        header.alignment = .top
+        header.spacing = 16
+        let caption = NSTextField(labelWithString: "Workspace folder")
+        caption.textColor = .secondaryLabelColor
+        caption.font = .systemFont(ofSize: 11, weight: .medium)
+        let folder = NSStackView(views: [caption, location])
+        folder.orientation = .vertical
+        folder.alignment = .leading
+        folder.spacing = 3
+        folder.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        folder.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        optionsButton = button("Workspace options", #selector(toggleWorkspaceOptions))
+        optionsButton.setButtonType(.pushOnPushOff)
+        optionsButton.bezelStyle = .accessoryBarAction
+        optionsButton.imagePosition = .imageRight
+        let footer = NSStackView(views: [folder, optionsButton])
+        footer.alignment = .centerY
+        footer.spacing = 16
+        let startup = NSStackView(views: [enableButton, disableButton])
+        startup.orientation = .vertical
+        startup.alignment = .width
+        optionsPanel = NSGridView(views: [
+            [pairButton!, chooseButton!],
+            [storageButton!, backupButton!],
+            [startup, stopButton!]
+        ])
+        optionsPanel.xPlacement = .fill
+        optionsPanel.yPlacement = .center
+        optionsPanel.rowSpacing = 6
+        optionsPanel.columnSpacing = 12
+        optionsPanel.isHidden = true
+        let separator = NSBox()
+        separator.boxType = .separator
+        let stack = NSStackView(views: [header, separator, footer, optionsPanel])
+        contentStack = stack
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 22
+        stack.spacing = 12
+        stack.setCustomSpacing(20, after: header)
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
             stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
             stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
-            detail.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            location.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -20),
+            icon.widthAnchor.constraint(equalToConstant: 52),
+            icon.heightAnchor.constraint(equalToConstant: 52),
+            separator.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            detail.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -68),
+            footer.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            optionsPanel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            pairButton.widthAnchor.constraint(equalTo: chooseButton.widthAnchor)
         ])
+        updateOptionsLayout(resize: false)
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -172,8 +224,34 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSButton(title: title, target: self, action: action)
     }
 
+    @objc private func toggleWorkspaceOptions() {
+        updateOptionsLayout(resize: true)
+    }
+
+    private func updateOptionsLayout(resize: Bool) {
+        let expanded = optionsButton.state == .on
+        optionsPanel.isHidden = !expanded
+        optionsButton.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right",
+                                      accessibilityDescription: nil)
+        guard resize else { return }
+        window.contentView?.layoutSubtreeIfNeeded()
+        var frame = window.frame
+        let content = NSSize(width: frame.width, height: max(245, ceil(contentStack.fittingSize.height) + 52))
+        let height = window.frameRect(forContentRect: NSRect(origin: .zero, size: content)).height
+        frame.origin.y += frame.height - height
+        frame.size.height = height
+        window.setFrame(frame, display: true)
+    }
+
     private func render(_ reason: String = "") {
-        location.stringValue = "Instance: " + home.path
+        location.stringValue = home.path
+        let attention = ["needs_attention", "update_review_required"].contains(state) ||
+            ["package_registration_incomplete", "package_registration_retiring"].contains(reason)
+        if attention && !optionsNeedAttention {
+            optionsButton.state = .on
+            updateOptionsLayout(resize: true)
+        }
+        optionsNeedAttention = attention
         checkUpdatesButton.isHidden = !installed
         checkUpdatesButton.isEnabled = !busy && !checkingUpdates
         checkUpdatesButton.title = checkingUpdates ? "Checking for updates…" : "Check for updates…"
@@ -223,7 +301,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     : "Finish pairing in your browser. You can use this workspace with background startup off."
             case "running":
                 heading.stringValue = "Branespace is running"
-                detail.stringValue = "Your workspace is ready in your browser. You can close this app; Branespace will keep running and start when you sign in to your Mac."
+                detail.stringValue = "You can close this window. Your workspace will keep running in the background."
             case "setting_up":
                 heading.stringValue = "Complete setup in your browser"
                 detail.stringValue = "Keep this app open while you choose your database and pair your browser."

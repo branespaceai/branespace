@@ -55,7 +55,7 @@ def stage(repository: Path, commit: str, output: Path) -> dict:
                     "Unexpected native build source in the selected commit"
                 )
             name = member.name[len(root) :]
-            files[name] = bundle.extractfile(member).read().replace(b"\r\n", b"\n")
+            files[name] = tree.native_source_bytes(name, bundle.extractfile(member).read())
     tree.tree_paths(files)
     target = canonical_absent_output(output, forbidden_roots=(repository,))
     target.mkdir(mode=0o700)

@@ -69,6 +69,14 @@ vi.mock("../system/composition/SystemSurface", () => ({
 }));
 
 const activeDisposers: Array<() => void> = [];
+
+function renderHost() {
+  const host = document.createElement("div");
+  document.body.append(host);
+  activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+  return host;
+}
+
 describe("Shell application surface composition", () => {
   afterEach(() => {
     for (const dispose of activeDisposers.splice(0)) {
@@ -122,9 +130,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("composes the Kobalte System menu with routed settings and persistent appearance choices", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const product = host.querySelector<HTMLElement>("[data-shell-surface-host]")!;
     expect(product.querySelector<HTMLImageElement>(".product-brand__mark")?.src).toContain("/branespace-mark.png");
     expect(product.querySelector('.product-brand[role="img"][aria-label="Branespace"]')?.textContent).toBe("");
@@ -221,8 +227,7 @@ describe("Shell application surface composition", () => {
 
   test("opens Notification Center first in System and restores keyboard focus without effects", async () => {
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    const host = document.createElement("div"); document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const trigger = openSystemMenu(host);
     expect(document.querySelector('[role="menuitem"]')?.textContent).toBe("Notification Center");
     expect(menuItem("Notification Center").getAttribute("aria-haspopup")).toBe("dialog");
@@ -248,9 +253,7 @@ describe("Shell application surface composition", () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
       url === "/api/v1/about" ? fetchAbout() : Response.json({ contracts: [] }));
     onTestFinished(() => fetch.mockRestore());
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const workspace = host.querySelector("[data-workspace-surface]");
     const trigger = openSystemMenu(host);
     expect(menuItem("About").getAttribute("aria-haspopup")).toBe("dialog");
@@ -301,9 +304,7 @@ describe("Shell application surface composition", () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
       url === "/api/v1/about" ? Response.json(data, { status }) : Response.json({ contracts: [] }));
     onTestFinished(() => fetch.mockRestore());
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     openSystemMenu(host);
     selectMenuItem("About");
     await waitFor(() => fetch.mock.calls.some(([url]) => url === "/api/v1/about")
@@ -483,9 +484,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("preserves workspace action guards while the System menu is open", () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const publish = captured.workspaceProps?.onUtilityStateChange as (state: unknown) => void;
     const state = { archiveDialogOpen: false, archivedSessionCount: 2, busy: true, safeMode: false, spatialEnabled: false };
     publish(state);
@@ -515,11 +514,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("invalidates run-profile catalogs without reusing an onboarding inference preference", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(
-      render(() => ProductSurfaceHost(emptyOperations), host),
-    );
+    renderHost();
 
     expect(captured.workspaceProps?.coreConfigurationRevision).toBe(0);
     expect(captured.workspaceProps?.preferredInferencePresetId).toBeUndefined();
@@ -599,9 +594,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("light-dismisses System, restores keyboard focus, and closes other shell popups", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const product = host.querySelector<HTMLElement>("[data-shell-surface-host]")!;
     const tab = product.querySelector<HTMLDetailsElement>("[data-workspace-surface] .entity-card-menu")!;
     tab.querySelector<HTMLElement>("summary")!.click();
@@ -622,11 +615,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("routes nested Settings sections through a dismissible modal and restores System focus", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(
-      render(() => ProductSurfaceHost(emptyOperations), host),
-    );
+    const host = renderHost();
     await Promise.resolve();
 
     const product = host.querySelector<HTMLElement>(
@@ -681,9 +670,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("the composer recovery link opens Run profiles in place and receives focus when Settings closes", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const workspace = host.querySelector<HTMLElement>("[data-workspace-surface]")!;
     const draft = document.createElement("textarea");
     draft.value = "Finish writing this later";
@@ -709,9 +696,7 @@ describe("Shell application surface composition", () => {
     const state = window.history.state;
     try {
       window.history.replaceState({ test: "draft" }, "", "?session=existing&settings=profiles");
-      const host = document.createElement("div");
-      document.body.append(host);
-      activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+      renderHost();
       expect(captured.systemProps?.sectionRequest).toMatchObject({ section: "profiles", profileCategory: "run" });
       expect(window.location.search).toBe("?session=existing");
       expect(window.history.state).toEqual({ test: "draft" });
@@ -721,9 +706,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("opens exact profile details without replacing the composer and restores its action focus", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const workspace = host.querySelector<HTMLElement>("[data-workspace-surface]")!;
     const draft = document.createElement("textarea");
     draft.value = "Preserve this unsent message and its context.";
@@ -765,9 +748,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("completes only the current direct profile review and cancels superseded navigation", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const open = captured.workspaceProps?.onOpenFunctionToolProfileDetails as OpenFunctionToolProfileDetails;
     const target: FunctionToolProfileDetailsRequest = {
       presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
@@ -814,9 +795,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("Escape completes its review and reopening creates a fresh modal", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    renderHost();
     const open = captured.workspaceProps?.onOpenFunctionToolProfileDetails as OpenFunctionToolProfileDetails;
     const target: FunctionToolProfileDetailsRequest = {
       presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
@@ -879,9 +858,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("explains unavailable run controls without replacing the workspace", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     expect(captured.systemProps?.runControls).toBeUndefined();
     (captured.systemProps?.onInventoryStateChange as (value: unknown) => void)({
       inventory: memoryInventory(), loading: false, error: undefined,
@@ -894,8 +871,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("run controls opens Capability contracts without choosing a concrete module", async () => {
-    const host = document.createElement("div"); document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    renderHost();
     (captured.workspaceProps?.onOpenRunControls as () => void)();
     button(document.body, "Capability contracts").click();
     expect(captured.systemProps?.sectionRequest).toMatchObject({ section: "profiles", profileCategory: "contracts" });
@@ -904,9 +880,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("supports top-level Modules keyboard navigation and restores System focus on Escape", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const trigger = openSystemMenu(host);
     openSubmenu("Modules");
     const moduleMenu = document.querySelector<HTMLElement>('[role="menu"][aria-label="Modules"]')!;
@@ -919,11 +893,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("surfaces local release differences and routes the review action to Plugins", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(
-      render(() => ProductSurfaceHost(emptyOperations), host),
-    );
+    const host = renderHost();
     const publishInventory = captured.systemProps?.onInventoryStateChange;
     expect(publishInventory).toBeTypeOf("function");
     (publishInventory as (state: {
@@ -954,8 +924,7 @@ describe("Shell application surface composition", () => {
   });
 
   test("opens the exact onboarding repair plugin without disposing setup or the conversation", async () => {
-    const host = document.createElement("div"); document.body.append(host);
-    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const host = renderHost();
     const setup = host.querySelector("[data-onboarding-surface]");
     const workspace = host.querySelector("[data-workspace-surface]");
     const repairButton = document.createElement("button");
