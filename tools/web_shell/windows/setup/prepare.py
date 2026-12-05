@@ -113,9 +113,9 @@ def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
                 raise ValueError("Unexpected Windows delivery size")
             digest = _digest(file)
             digests[field + "_sha256"] = digest
-            if base == direct:
-                pins[field.upper() + "_SHA"] = digest
-                pins[field.upper() + "_BYTES"] = size
+            prefix = "" if base == direct else "MANAGED_"
+            pins[prefix + field.upper() + "_SHA"] = digest
+            pins[prefix + field.upper() + "_BYTES"] = size
         _verify_report(
             base / "payload-verification.json",
             dict(
@@ -156,6 +156,7 @@ def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
     )
     directory = Path(__file__).parent
     text = (directory / "Program.cs").read_text()
+    recovery = (directory / "Recovery.cs").read_text()
     verifier_bytes, verifier_sha = VERIFIER_FILES["desktop/nuget.exe"]
     pins.update(
         {
@@ -174,13 +175,15 @@ def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
         }
     )
     for key, value in pins.items():
-        if f"@{key}@" not in text:
+        if f"@{key}@" not in text and f"@{key}@" not in recovery:
             raise ValueError(f"Unknown Setup input {key}")
         text = text.replace(f"@{key}@", str(value))
-    if re.search(r"@[A-Z_]+@", text):
+        recovery = recovery.replace(f"@{key}@", str(value))
+    if re.search(r"@[A-Z_]+@", text + recovery):
         raise ValueError("Setup contains an unbound release input")
     output.mkdir()
     (output / "Program.cs").write_text(text, encoding="utf-8-sig")
+    (output / "Recovery.cs").write_text(recovery, encoding="utf-8-sig")
     (output / "owners.txt").write_text("\n".join(sorted(set(entries))) + "\n", encoding="ascii")
     shutil.copyfile(script, output / "install.ps1")
     for source in (

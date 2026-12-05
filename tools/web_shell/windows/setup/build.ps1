@@ -15,6 +15,6 @@ if ($fingerprint -cne 'c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c589110
 Push-Location -LiteralPath $directory
 try {
     if (Test-Path -LiteralPath BranespaceSetup.exe) {throw 'The Setup output already exists.'}
-    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ /out:BranespaceSetup.exe /win32manifest:BranespaceInstaller.manifest /win32icon:Branespace.ico /resource:owners.txt,owners /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs protected.cs staging.cs
+    & $compiler /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ /out:BranespaceSetup.exe /win32manifest:BranespaceInstaller.manifest /win32icon:Branespace.ico /resource:owners.txt,owners /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs Recovery.cs protected.cs staging.cs
     if ($LASTEXITCODE -ne 0) {throw 'Windows Setup compilation failed.'}
 } finally {Pop-Location}

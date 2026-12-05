@@ -12,13 +12,12 @@ using System.Threading;
 using System.Windows.Forms;
 
 namespace Branespace {
-internal static class Setup {
+internal static partial class Setup {
     const string Version = "@PACKAGE_VERSION@";
     const string PackageName = "branespace." + Version + ".nupkg";
     const string Origin = "@DIRECT_ORIGIN@";
     const string Publisher = "@PUBLISHER@";
     static readonly string App = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Branespace");
-    static readonly string Label = Path.Combine(App, "distribution.json");
     static readonly string SystemDir = Environment.SystemDirectory;
 
     static string Hash(Stream stream) {
@@ -26,14 +25,29 @@ internal static class Setup {
             return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
     }
 
-    static string InstalledLabel() {
-        if ((File.GetAttributes(App) & FileAttributes.ReparsePoint) != 0 ||
-            (File.GetAttributes(Label) & FileAttributes.ReparsePoint) != 0)
+    static string InstalledLabel() { return DigestLabel(App); }
+
+    static string DigestLabel(string application) {
+        string label = Path.Combine(application, "distribution.json");
+        if ((File.GetAttributes(application) & FileAttributes.ReparsePoint) != 0 ||
+            (File.GetAttributes(label) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("Windows could not verify the Branespace installation folder.");
-        using (var file = new FileStream(Label, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+        using (var file = new FileStream(label, FileMode.Open, FileAccess.Read, FileShare.Read)) {
             if (file.Length < 1 || file.Length > 8192) throw new IOException("The installed application could not be identified.");
             return Hash(file);
         }
+    }
+
+    static bool KnownManagedVersion(string version) {
+        using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("owners"))
+        using (var reader = new StreamReader(stream, Encoding.ASCII)) {
+            string line;
+            while ((line = reader.ReadLine()) != null) {
+                string[] fields = line.Split(' ');
+                if (fields[1] == "chocolatey" && fields[2] == version) return true;
+            }
+        }
+        return false;
     }
 
     static string[] InstalledRelease() {
@@ -177,7 +191,7 @@ internal static class Setup {
         }
     }
 
-    static void ManagedInstall(BootstrapStagingV2 stage, string previousVersion) {
+    static void ManagedInstall(BootstrapStagingV2 stage, string previousVersion, Recovery recovery, bool nativeCompleted) {
         string managerRoot = Environment.GetEnvironmentVariable("ChocolateyInstall", EnvironmentVariableTarget.Machine);
         if (String.IsNullOrEmpty(managerRoot))
             managerRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "chocolatey");
@@ -187,17 +201,36 @@ internal static class Setup {
             string query = "list --exact branespace --limit-output";
             const string inventoryError = "Chocolatey could not confirm the installed package.";
             string before = Run(Command(choco, query, managerRoot), inventoryError);
+            RequireIdleManager(managerRoot);
+            if (nativeCompleted) recovery.CheckCompleted();
+            if (nativeCompleted && before == "branespace|" + Version) {
+                File.Delete(CompletionRecordPath);
+                return;
+            }
             if (before != "branespace|" + previousVersion)
                 throw new IOException("Chocolatey and Branespace must agree on the installed release.");
-            if (previousVersion == Version) return;
+            if (previousVersion == Version && recovery == null) return;
+            if (previousVersion == Version) throw new IOException(Unconfirmed);
             using (var file = Download(stage, Origin + "/chocolatey", PackageName, @PACKAGE_BYTES@, "@PACKAGE_SHA256@")) {
                 CheckPackageSignature(stage);
+                if (recovery != null) {
+                    if (!nativeCompleted) {
+                        RepairManaged(stage, recovery);
+                        RememberCompletion(recovery, previousVersion);
+                    }
+                    recovery.CheckCompleted(); RequireIdleManager(managerRoot);
+                    if (Run(Command(choco, query, managerRoot), inventoryError) != before) throw new IOException(Unconfirmed);
+                }
                 Run(Command(choco, "upgrade branespace --version " + Version + " --source \"" + stage.Root +
-                    "\" --yes --no-progress --ignore-dependencies --ignore-remembered-arguments --fail-on-not-installed --fail-on-unfound --execution-timeout 0", managerRoot),
+                    "\" --yes --no-progress --ignore-dependencies --ignore-remembered-arguments --fail-on-not-installed --fail-on-unfound --execution-timeout 0" +
+                    (recovery == null ? "" : " --skip-automation-scripts --skip-hooks"), managerRoot),
                     null, upgrading:true);
             }
             if (Run(Command(choco, query, managerRoot), inventoryError) != "branespace|" + Version)
                 throw new IOException("Chocolatey could not confirm the new version.");
+            if (recovery != null) {
+                recovery.CheckCompleted(); RequireIdleManager(managerRoot); File.Delete(CompletionRecordPath);
+            }
         }
     }
 
@@ -239,22 +272,34 @@ internal static class Setup {
         }
     }
 
-    static void Install(Action<string> progress) {
+    static void Install(Action<string> progress, Func<bool> finishUpdate) {
         if (!BootstrapStagingV2.SupportedHost()) throw new IOException("This installer is for Intel and AMD Windows PCs.");
-        string marker = Path.Combine(Path.GetDirectoryName(App), ".Branespace.branespace-update-pending");
-        if (File.Exists(marker) || Directory.Exists(marker))
-            throw new IOException("An earlier Branespace installation is unfinished. Its files have been retained.");
-        string[] installed = InstalledRelease();
-        bool managed = installed != null && installed[1] == "chocolatey";
+        string[] installed = null;
+        Recovery recovery = null;
+        string previous = null;
+        bool nativeCompleted = Exists(CompletionRecordPath);
+        if (nativeCompleted) {
+            recovery = ReadCompletion(out previous);
+        } else if (Exists(Pending)) {
+            recovery = new Recovery(ReadRecord(Pending, 192)); recovery.CheckPending();
+            installed = InstalledRelease();
+            if (installed == null || installed[1] != "chocolatey" || installed[2] == Version) throw new IOException(Unconfirmed);
+            previous = installed[2];
+        } else {
+            installed = InstalledRelease();
+            if (installed != null) previous = installed[2];
+        }
+        bool managed = recovery != null || (installed != null && installed[1] == "chocolatey");
         string expected = managed ? "@MANAGED_LABEL@" : "@DIRECT_LABEL@";
         if (!managed && installed != null && installed[0] == expected) return;
+        if (recovery != null && !finishUpdate()) throw new OperationCanceledException();
         string scratch = null;
         bool completed = false;
         try {
             using (var stage = new BootstrapStagingV2()) {
                 scratch = stage.Root;
-                progress(managed ? "Updating Branespace through Chocolatey…" : "Installing Branespace…");
-                if (managed) ManagedInstall(stage, installed[2]); else DirectInstall(stage, installed);
+                progress(recovery != null ? "Finishing your Branespace update…" : managed ? "Updating Branespace through Chocolatey…" : "Installing Branespace…");
+                if (managed) ManagedInstall(stage, previous, recovery, nativeCompleted); else DirectInstall(stage, installed);
                 if (InstalledLabel() != expected) throw new IOException("Branespace could not confirm the installed build.");
                 completed = true;
             }
@@ -262,7 +307,7 @@ internal static class Setup {
             // Leave all evidence after uncertainty. Only our known downloads are ours to remove.
             if (completed && scratch != null) {
                 try {
-                    var names = managed ? new[]{PackageName, "NuGet.Config", "nuget.exe"} :
+                    var names = managed ? new[]{PackageName, "NuGet.Config", "nuget.exe", "BranespaceInstaller.exe", "application.zip", "payload.json", "payload.cat"} :
                         new[]{"BranespaceInstaller.exe", "application.zip", "payload.json", "payload.cat"};
                     foreach (string name in names) File.Delete(Path.Combine(scratch, name));
                     Directory.Delete(scratch);
@@ -274,6 +319,18 @@ internal static class Setup {
 
     [STAThread] static int Main(string[] args) {
         if (args.Length != 0) return 64;
+        bool first;
+        Mutex single;
+        try { single = new Mutex(true, @"Global\Branespace.Desktop.Setup", out first); }
+        catch (UnauthorizedAccessException) { single = null; first = false; }
+        using (single) {
+            if (first) return RunWindow();
+            MessageBox.Show("Another Windows Setup session is using the Branespace installer. Close that session first.", "Branespace Setup");
+            return 1;
+        }
+    }
+
+    static int RunWindow() {
         Application.EnableVisualStyles();
         using (var form = new Form()) {
             form.Text = "Branespace Setup";
@@ -286,21 +343,48 @@ internal static class Setup {
             var bar = new ProgressBar { Left=20, Top=104, Width=420, Height=16, Style=ProgressBarStyle.Marquee };
             var copy = new Button { Left=20, Top=115, Width=150, Text="Copy error details", Visible=false };
             var close = new Button { Left=350, Top=115, Width=90, Text="Close", Visible=false };
-            form.Controls.AddRange(new Control[]{label,bar,copy,close});
+            var finish = new Button { Left=208, Top=115, Width=130, Text="Finish update", Visible=false };
+            var cancel = new Button { Left=350, Top=115, Width=90, Text="Cancel", Visible=false };
+            form.Controls.AddRange(new Control[]{label,bar,copy,close,finish,cancel});
             bool done=false; int code=1;
+            Action<bool> decide=null;
+            finish.Click += delegate { if (decide != null) decide(true); };
+            cancel.Click += delegate { if (decide != null) decide(false); };
             copy.Click += delegate {
                 try {Clipboard.SetText(label.Text); copy.Text="Copied";}
                 catch (System.Runtime.InteropServices.ExternalException) {copy.Text="Try copying again";}
             };
             close.Click += delegate {form.Close();};
-            form.FormClosing += delegate(object sender, FormClosingEventArgs e) { if (!done) e.Cancel=true; };
+            form.FormClosing += delegate(object sender, FormClosingEventArgs e) {
+                if (!done) { e.Cancel=true; if (decide != null) decide(false); }
+            };
             form.Shown += delegate {
                 new Thread(delegate() {
                     string message;
                     bool canCopy=false;
                     try {
-                        Install(delegate(string status) {form.BeginInvoke((Action)delegate {label.Text=status;});});
+                        Install(delegate(string status) {form.BeginInvoke((Action)delegate {label.Text=status;});},
+                            delegate {
+                                bool confirmed=false;
+                                using (var answered = new ManualResetEventSlim()) {
+                                    form.BeginInvoke((Action)delegate {
+                                        label.Text="Close any File Explorer or terminal windows open in the Branespace installation folder. Then finish your interrupted update to build @REVISION@.";
+                                        bar.Visible=false; finish.Visible=cancel.Visible=true; finish.Focus();
+                                        form.AcceptButton=finish; form.CancelButton=cancel;
+                                        decide=delegate(bool answer) {
+                                            decide=null; confirmed=answer;
+                                            finish.Visible=cancel.Visible=false; bar.Visible=answer;
+                                            form.AcceptButton=form.CancelButton=null;
+                                            answered.Set();
+                                        };
+                                    });
+                                    answered.Wait();
+                                }
+                                return confirmed;
+                            });
                         code=0;message="Branespace @PRODUCT_VERSION@ (build @REVISION@) is ready.";
+                    } catch (OperationCanceledException) {
+                        message="Update paused. Open Branespace Setup when you are ready.";
                     } catch (Exception e) {
                         message=e is IOException ? e.Message : "Branespace setup could not finish. Check your connection and the Windows installer policy.";
                         canCopy=e is UpgradeException;

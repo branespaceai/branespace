@@ -66,7 +66,7 @@ class GraphicalSetupTests(unittest.TestCase):
                 ("BranespaceInstaller.exe", "installer"),
             ):
                 file = payload / name
-                file.write_bytes(name.encode())
+                file.write_bytes(f"{owner}/{name}".encode())
                 report[field + "_sha256"] = prepare._digest(file)
             (directory / "payload-verification.json").write_text(json.dumps(report))
             old_archive = old / "payload/application.zip"
@@ -118,6 +118,10 @@ class GraphicalSetupTests(unittest.TestCase):
         )
         self.assertEqual((output / "install.ps1").read_bytes(), self.script)
         self.assertIn(hashlib.sha256(self.recipe).hexdigest(), (output / "Program.cs").read_text())
+        recovery = (output / "Recovery.cs").read_text()
+        for name in ("application.zip", "BranespaceInstaller.exe", "payload.json", "payload.cat"):
+            self.assertIn(prepare._digest(self.managed / "payload" / name), recovery)
+            self.assertNotIn(prepare._digest(self.direct / "payload" / name), recovery)
 
     def test_changed_recipe_or_script_or_payload_is_rejected_before_output(self):
         for path in (
@@ -125,6 +129,9 @@ class GraphicalSetupTests(unittest.TestCase):
             self.direct / "payload/BranespaceInstaller.exe",
             self.direct / "payload/payload.cat",
             self.managed / "branespace.0.1.0.9.nupkg",
+            self.managed / "payload/payload.json",
+            self.managed / "payload/payload.cat",
+            self.managed / "payload/BranespaceInstaller.exe",
             self.managed / "payload/application.zip",
             self.previous[0] / "payload/application.zip",
         ):
