@@ -37,6 +37,7 @@ class DesktopProtocolTests(unittest.TestCase):
     def recovery_window(self, phase):
         window = ui.DesktopWindow.__new__(ui.DesktopWindow)
         window.busy = window.closing = window.start_at_login = window.checking_updates = False
+        window.opening = False
         window.background_registered = True
         window.foreground = window.expected_update = None
         window.home = Path("/disposable-instance")
