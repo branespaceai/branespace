@@ -37,11 +37,11 @@ On Apple silicon, download the disk image and open it in Finder. For other insta
 | Platform | Package manager | Install |
 | --- | --- | --- |
 | macOS | Homebrew 7.0.10 or later | `brew install --cask branespaceai/tap/branespace` |
-| Windows 11 x64 (23H2 or later) | Chocolatey | `choco install branespace --version=0.1.0.3` |
+| Windows 11 x64 (23H2 or later) | Chocolatey | [Download the signed package](https://branespace.ai/get-started?platform=windows), then run `choco install branespace --source .` |
 | Ubuntu | APT | `sudo apt install branespace` |
 | Red Hat Enterprise Linux or CentOS Stream | DNF | `sudo dnf install branespace` |
 
-On Windows, run the Chocolatey command in 64-bit PowerShell as administrator. Close PowerShell, then paste `%ProgramFiles%\Branespace\bin\Branespace.exe` into File Explorer’s address bar to launch the app. Windows on Arm and PCs without Chocolatey can use the signed installer. [Windows installation options](https://branespace.ai/get-started?platform=windows)
+On Windows, save the package in an empty folder and run the Chocolatey command there as administrator. Then paste `%ProgramFiles%\Branespace\bin\Branespace.exe` into File Explorer’s address bar to open the app as your usual user. Windows on Arm and PCs without Chocolatey can use the signed installer. [Windows installation options](https://branespace.ai/get-started?platform=windows)
 
 For a direct installation, download the script to a file so you can inspect it before running it. On macOS, use your ordinary account.
 
