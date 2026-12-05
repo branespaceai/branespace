@@ -564,13 +564,17 @@ class DesktopWindow:
                 self.busy = False
                 if reply.get("state") == "update_launch" and reply.get("status") == "launched":
                     self.closing = True
-                elif reply.get("status") != "cancelled":
-                    self.dialogs.showerror(
-                        "Update could not be started",
-                        "Check for updates again. If an installer window opened, inspect its result "
-                        "before starting another attempt.",
-                        parent=self.root,
-                    )
+                    if sys.platform == "win32":
+                        # The installer waits for this exact desktop process.
+                        # An outstanding status read must not hold up the handoff.
+                        self.destroy()
+                        return
+                    continue
+                self.render()
+                if reply.get("status") != "cancelled":
+                    messages = _TEXT["update_handoff"]
+                    title, detail = messages.get(reply.get("status"), messages["failed"])
+                    self.dialogs.showerror(title, detail, parent=self.root)
                 continue
             if kind == "package-repair-plan":
                 self.busy = False

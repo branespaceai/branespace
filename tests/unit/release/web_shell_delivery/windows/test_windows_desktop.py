@@ -271,6 +271,7 @@ class WindowsDesktopTests(unittest.TestCase):
 
     def test_update_is_an_explicit_proposal_and_keeps_window_until_launch_confirmation(self):
         window = self.update_window()
+        window.polling = True  # A background status read can outlive the installer's wait.
         window.offer_application_update({"proposal_sha256": "a" * 64}, "Release available.")
         self.assertTrue(window.busy)
         window._request.assert_called_once_with(
@@ -284,7 +285,7 @@ class WindowsDesktopTests(unittest.TestCase):
         window.destroy.assert_called_once()
 
     def test_uac_cancellation_or_unconfirmed_launch_does_not_close_or_retry(self):
-        for status in ("cancelled", "failed"):
+        for status in ("cancelled", "failed", "unconfirmed"):
             with self.subTest(status=status):
                 window = self.update_window()
                 window.offer_application_update({"proposal_sha256": "a" * 64}, "Release available.")
@@ -296,7 +297,10 @@ class WindowsDesktopTests(unittest.TestCase):
                 self.assertFalse(window.closing)
                 window.destroy.assert_not_called()
                 self.assertEqual(window._request.call_count, 1)
-                self.assertEqual(window.dialogs.showerror.call_count, int(status == "failed"))
+                self.assertEqual(window.dialogs.showerror.call_count, int(status != "cancelled"))
+                if status == "unconfirmed":
+                    self.assertIn("installer window", window.dialogs.showerror.call_args.args[1])
+                    self.assertNotIn("again", window.dialogs.showerror.call_args.args[1])
 
     def test_foreground_workspace_or_declined_update_never_dispatches(self):
         window = self.update_window()

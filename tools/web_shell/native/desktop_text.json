@@ -41,6 +41,10 @@
     "plugin_preparation_failed": "Plugin setup could not finish. Check the plugin's activation status before trying again."
   },
   "generic_error": "Branespace could not complete the operation. Check its app files and saved database. Use Review storage if a database update is needed. Your data has been retained.",
+  "update_handoff": {
+    "unconfirmed": ["Windows installer opened", "Branespace could not confirm the handoff. The installer window will show the result."],
+    "failed": ["Update could not be started", "Branespace could not start the update. If an installer window is open, it will show the result."]
+  },
   "update_checks": {
     "available": "Branespace {available_version} (build {available_revision}) is available. Installed: {installed_version} (build {installed_revision}).",
     "none": "No newer compatible version is listed. Installed: {installed_version} (build {installed_revision}).",

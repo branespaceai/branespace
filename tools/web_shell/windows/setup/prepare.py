@@ -1,0 +1,201 @@
+"""Prepare an x64 graphical Setup from the exact selected public Windows deliveries."""
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import zipfile
+from pathlib import Path
+
+from branespace.app.runtime.inspection.chocolatey_version import package_version
+from tools.web_shell.windows.chocolatey.verifier import FILES as VERIFIER_FILES
+
+
+def _digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _verify_report(path: Path, fields: dict) -> None:
+    report = json.loads(path.read_bytes())
+    if report.get("verified") is not True or any(
+        report.get(key) != value for key, value in fields.items()
+    ):
+        raise ValueError(f"{path.parent.name} package verification differs from the selected input")
+
+
+def _label(path: Path):
+    with zipfile.ZipFile(path) as archive:
+        (entry,) = [
+            info for info in archive.infolist() if info.filename.casefold() == "distribution.json"
+        ]
+        if entry.filename != "distribution.json" or not 0 < entry.file_size <= 8192:
+            raise ValueError("Invalid distribution label size")
+        raw = archive.read(entry)
+    record = json.loads(raw)
+    if (
+        record["schema"] != "branespace.application_distribution.v1"
+        or record["platform"] != "windows"
+        or record["architecture"] != "x86_64"
+        or (record["channel"], record["track"], record["origin"])
+        != ("production", "stable", "https://branespace.ai")
+        or not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", record["version"])
+        or type(record["revision"]) is not int
+        or not 1 <= record["revision"] <= 9999
+        or record["installation_owner"] not in {"chocolatey", "direct"}
+    ):
+        raise ValueError("Expected a recognized production Windows distribution")
+    return record, hashlib.sha256(raw).hexdigest()
+
+
+def _previous_source(directory: Path, publisher: str):
+    archive = directory / "payload/application.zip"
+    row, label = _label(archive)
+    _verify_report(
+        directory / "payload-verification.json",
+        dict(
+            schema="branespace.windows_download_observation.v1",
+            scope="payload",
+            version=row["version"],
+            architecture="x86_64",
+            compatibility_sha256=row["compatibility_sha256"].removeprefix("sha256:"),
+            archive_sha256=_digest(archive),
+            archive_bytes=archive.stat().st_size,
+            catalog_signer_sha256=publisher,
+            installer_signer_sha256=publisher,
+        ),
+    )
+    return row, label
+
+
+def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
+    records = [_label(base / "payload/application.zip") for base in (direct, chocolatey)]
+    (target, direct_hash), (managed, managed_hash) = records
+    expected = target | {"installation_owner": "chocolatey"}
+    if target["installation_owner"] != "direct" or expected != managed:
+        raise ValueError("The direct and Chocolatey releases must match")
+    version, revision = target["version"], target["revision"]
+    package = package_version(version, revision)
+    (publisher,) = target["signer_sha256"]
+    if not re.fullmatch(r"[a-f0-9]{64}", publisher):
+        raise ValueError("A Windows publisher fingerprint is required")
+    entries = []
+    for row, digest in records + [_previous_source(directory, publisher) for directory in previous]:
+        if (
+            row["version"] != version
+            or row["revision"] > revision
+            or row["signer_sha256"] != target["signer_sha256"]
+        ):
+            raise ValueError("Unrecognized update source")
+        entries.append(
+            f"{digest} {row['installation_owner']} {package_version(version, row['revision'])}"
+        )
+    script, recipe = direct / "install.ps1", chocolatey / f"branespace.{package}.nupkg"
+    if not 0 < recipe.stat().st_size <= 16 * 1024**2 or not 0 < script.stat().st_size <= 262144:
+        raise ValueError("Unexpected installer resource size")
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", target["compatibility_sha256"]):
+        raise ValueError("Invalid selected compatibility digest")
+    compatibility = target["compatibility_sha256"][7:]
+    payload_inputs = (
+        ("payload.json", "manifest", 4096),
+        ("payload.cat", "catalog", 16 * 1024**2),
+        ("BranespaceInstaller.exe", "installer", 64 * 1024**2),
+        ("application.zip", "archive", 2**31 - 1),
+    )
+    pins = {}
+    for base in (direct, chocolatey):
+        digests = {}
+        for name, field, maximum in payload_inputs:
+            file = base / "payload" / name
+            size = file.stat().st_size
+            if not 0 < size <= maximum:
+                raise ValueError("Unexpected Windows delivery size")
+            digest = _digest(file)
+            digests[field + "_sha256"] = digest
+            if base == direct:
+                pins[field.upper() + "_SHA"] = digest
+                pins[field.upper() + "_BYTES"] = size
+        _verify_report(
+            base / "payload-verification.json",
+            dict(
+                schema="branespace.windows_download_observation.v1",
+                scope="payload",
+                version=version,
+                architecture="x86_64",
+                compatibility_sha256=compatibility,
+                archive_bytes=(base / "payload/application.zip").stat().st_size,
+                catalog_signer_sha256=publisher,
+                installer_signer_sha256=publisher,
+                **digests,
+            ),
+        )
+    script_sha, recipe_sha = _digest(script), _digest(recipe)
+    _verify_report(
+        direct / "owner-verification.json",
+        dict(
+            schema="branespace.windows_bootstrap_signature.v1",
+            signed_sha256=script_sha,
+            signed_bytes=script.stat().st_size,
+            timestamped=True,
+            signer_sha256=publisher,
+        ),
+    )
+    _verify_report(
+        chocolatey / "owner-verification.json",
+        dict(
+            schema="branespace.chocolatey_package_observation.v1",
+            version=version,
+            revision=revision,
+            package_version=package,
+            compatibility_sha256=compatibility,
+            package_sha256=recipe_sha,
+            package_bytes=recipe.stat().st_size,
+            allowed_signer_sha256=[publisher],
+        ),
+    )
+    directory = Path(__file__).parent
+    text = (directory / "Program.cs").read_text()
+    verifier_bytes, verifier_sha = VERIFIER_FILES["desktop/nuget.exe"]
+    pins.update(
+        {
+            "PACKAGE_VERSION": package,
+            "DIRECT_ORIGIN": f"https://branespace.ai/downloads/windows/production/{version}/x86_64/{revision}",
+            "PACKAGE_SHA256": recipe_sha,
+            "PACKAGE_BYTES": recipe.stat().st_size,
+            "DIRECT_LABEL": direct_hash,
+            "MANAGED_LABEL": managed_hash,
+            "PUBLISHER": publisher,
+            "COMPATIBILITY": compatibility,
+            "NUGET_SHA256": verifier_sha,
+            "NUGET_BYTES": verifier_bytes,
+            "PRODUCT_VERSION": version,
+            "REVISION": revision,
+        }
+    )
+    for key, value in pins.items():
+        if f"@{key}@" not in text:
+            raise ValueError(f"Unknown Setup input {key}")
+        text = text.replace(f"@{key}@", str(value))
+    if re.search(r"@[A-Z_]+@", text):
+        raise ValueError("Setup contains an unbound release input")
+    output.mkdir()
+    (output / "Program.cs").write_text(text, encoding="utf-8-sig")
+    (output / "owners.txt").write_text("\n".join(sorted(set(entries))) + "\n", encoding="ascii")
+    shutil.copyfile(script, output / "install.ps1")
+    for source in (
+        directory / "build.ps1",
+        directory.parent / "chocolatey/protected.cs",
+        directory.parent / "delivery/staging.cs",
+        directory.parent / "launchers/BranespaceInstaller.manifest",
+        directory.parent / "launchers/Branespace.ico",
+    ):
+        shutil.copyfile(source, output / source.name)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("output", "direct", "chocolatey"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--previous", action="append", type=Path, default=[])
+    prepare(**vars(parser.parse_args()))

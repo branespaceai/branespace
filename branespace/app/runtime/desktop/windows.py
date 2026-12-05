@@ -856,13 +856,14 @@ def _application_update_selection(resources: Path, expected_proposal: str | None
 def _elevate_application_update(resources: Path, selection: str) -> str:
     """Ask the Windows broker to run installed code outside this desktop's job.
 
-    A process handle confirms launch only. The updater waits for this exact
-    desktop process to exit before acquiring files; a missing/dubious handle
-    leaves this window alive and that wait expires without an installation.
+    A live independent process confirms dispatch. The updater separately
+    waits for this exact desktop process to exit before acquiring files.
     """
     import ctypes as c
     import os
     import subprocess
+
+    from branespace.app.runtime.inspection.windows_job import updater_is_independent
 
     class ExecuteInfo(c.Structure):
         _fields_ = [
@@ -893,8 +894,6 @@ def _elevate_application_update(resources: Path, selection: str) -> str:
     kernel.GetCurrentProcess.restype = c.c_void_p
     kernel.GetProcessTimes.argtypes = [c.c_void_p] + [c.POINTER(c.c_uint64)] * 4
     kernel.GetProcessTimes.restype = c.c_int32
-    kernel.IsProcessInJob.argtypes = [c.c_void_p, c.c_void_p, c.POINTER(c.c_int32)]
-    kernel.IsProcessInJob.restype = c.c_int32
     kernel.CloseHandle.argtypes = [c.c_void_p]
     kernel.CloseHandle.restype = c.c_int32
     ole.CoInitializeEx.argtypes = [c.c_void_p, c.c_uint32]
@@ -941,14 +940,11 @@ def _elevate_application_update(resources: Path, selection: str) -> str:
             if c.get_last_error() == 1223:  # ERROR_CANCELLED: no installer was launched.
                 return "cancelled"
             raise OSError("Windows did not confirm the updater launch")
-        in_job = c.c_int32()
-        if (
-            not info.process
-            or not kernel.IsProcessInJob(info.process, None, c.byref(in_job))
-            or in_job.value
-        ):
-            raise OSError("Updater independence could not be confirmed")
-        return "launched"
+        try:
+            independent = updater_is_independent(info.process)
+        except OSError:
+            independent = False
+        return "launched" if independent else "unconfirmed"
     finally:
         if info.process:
             kernel.CloseHandle(info.process)

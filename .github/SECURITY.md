@@ -796,8 +796,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Tk or worker startup. The updater additionally binds the exact reviewed manifest
   and candidate distribution policy before invoking the existing native installer.
   Launch confirmation is not installation completion; cancellation or uncertainty
-  never implicitly retries. Native broker/job independence still requires its
-  complete ordinary-user desktop rehearsal; this implementation is R&D.
+  never implicitly retries. The desktop checks that the live installer is outside
+  its own launcher job, including nested jobs. A limited broker handle can be
+  compared with that job's process handles. An unrelated job does not prevent
+  installation. A confirmed handoff releases the desktop even when a read-only
+  status request is outstanding.
   A compromised index can omit releases or advertise stale signed releases; it
   provides no cryptographic freshness or rollback guarantee. Opening the app does
   not check automatically. Scheduled checks and unattended installation are outside
@@ -812,6 +815,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   distribution readback are required for success. A nonzero or uncertain manager
   outcome is retained without automatic replay. This is focused R&D, not evidence
   of a qualified running-instance Chocolatey release.
+- The x64 graphical Setup selects the existing package owner from recognized
+  release labels at the default installation path. A fresh installation uses
+  direct delivery. The signed Setup binds the exact download bytes and publisher.
+  The direct route checks the Windows signatures and invokes the native installer,
+  which verifies its adjacent catalog and payload before applying any changes.
+  The managed route verifies the signed recipe with the pinned NuGet verifier,
+  runs the protected Chocolatey installation, and checks its inventory. Both
+  routes check the final distribution label. Pending transactions are retained.
 - Personal desktop login startup wraps the existing installed supervisor as the
   same OS user. Registration pins one prepared installation and exact release;
   automatic startup neither issues browser pairing nor initializes storage.

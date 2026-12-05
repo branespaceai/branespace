@@ -1,0 +1,135 @@
+import hashlib
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from tools.web_shell.windows.setup import prepare
+
+
+class GraphicalSetupTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.direct, self.managed = self.root / "direct", self.root / "chocolatey"
+        self.publisher = "a" * 64
+        self.compatibility = "b" * 64
+        self.script = b"fixture signed script"
+        self.recipe = b"fixture signed recipe"
+        self.previous = []
+        for owner, directory in (("direct", self.direct), ("chocolatey", self.managed)):
+            payload = directory / "payload"
+            payload.mkdir(parents=True)
+            for revision in (8, 9):
+                old = directory / "previous"
+                if revision == 8:
+                    (old / "payload").mkdir(parents=True)
+                path = (old / "payload" if revision == 8 else payload) / "application.zip"
+                with zipfile.ZipFile(path, "x") as archive:
+                    archive.writestr(
+                        "distribution.json",
+                        json.dumps(
+                            dict(
+                                schema="branespace.application_distribution.v1",
+                                origin="https://branespace.ai",
+                                track="stable",
+                                channel="production",
+                                platform="windows",
+                                architecture="x86_64",
+                                installation_owner=owner,
+                                version="0.1.0",
+                                revision=revision,
+                                signer_sha256=[self.publisher],
+                                compatibility_sha256="sha256:" + self.compatibility,
+                            )
+                        ),
+                    )
+                if revision == 8:
+                    self.previous.append(old)
+            report = dict(
+                schema="branespace.windows_download_observation.v1",
+                verified=True,
+                scope="payload",
+                version="0.1.0",
+                architecture="x86_64",
+                compatibility_sha256=self.compatibility,
+                archive_sha256=prepare._digest(payload / "application.zip"),
+                archive_bytes=(payload / "application.zip").stat().st_size,
+                catalog_signer_sha256=self.publisher,
+                installer_signer_sha256=self.publisher,
+            )
+            for name, field in (
+                ("payload.json", "manifest"),
+                ("payload.cat", "catalog"),
+                ("BranespaceInstaller.exe", "installer"),
+            ):
+                file = payload / name
+                file.write_bytes(name.encode())
+                report[field + "_sha256"] = prepare._digest(file)
+            (directory / "payload-verification.json").write_text(json.dumps(report))
+            old_archive = old / "payload/application.zip"
+            previous_report = report | {
+                "archive_sha256": prepare._digest(old_archive),
+                "archive_bytes": old_archive.stat().st_size,
+            }
+            (old / "payload-verification.json").write_text(json.dumps(previous_report))
+        (self.direct / "install.ps1").write_bytes(self.script)
+        (self.managed / "branespace.0.1.0.9.nupkg").write_bytes(self.recipe)
+        (self.direct / "owner-verification.json").write_text(
+            json.dumps(
+                dict(
+                    schema="branespace.windows_bootstrap_signature.v1",
+                    verified=True,
+                    timestamped=True,
+                    signed_sha256=hashlib.sha256(self.script).hexdigest(),
+                    signed_bytes=len(self.script),
+                    signer_sha256=self.publisher,
+                )
+            )
+        )
+        (self.managed / "owner-verification.json").write_text(
+            json.dumps(
+                dict(
+                    schema="branespace.chocolatey_package_observation.v1",
+                    verified=True,
+                    version="0.1.0",
+                    revision=9,
+                    package_version="0.1.0.9",
+                    compatibility_sha256=self.compatibility,
+                    package_sha256=hashlib.sha256(self.recipe).hexdigest(),
+                    package_bytes=len(self.recipe),
+                    allowed_signer_sha256=[self.publisher],
+                )
+            )
+        )
+
+    def prepare(self):
+        output = self.root / "prepared"
+        prepare.prepare(output, self.direct, self.managed, self.previous)
+        return output
+
+    def test_exact_release_recognizes_both_existing_owners_and_the_target(self):
+        output = self.prepare()
+        owners = [line.split()[1:] for line in (output / "owners.txt").read_text().splitlines()]
+        self.assertCountEqual(
+            owners, [[owner, f"0.1.0.{r}"] for owner in ("direct", "chocolatey") for r in (8, 9)]
+        )
+        self.assertEqual((output / "install.ps1").read_bytes(), self.script)
+        self.assertIn(hashlib.sha256(self.recipe).hexdigest(), (output / "Program.cs").read_text())
+
+    def test_changed_recipe_or_script_or_payload_is_rejected_before_output(self):
+        for path in (
+            self.direct / "install.ps1",
+            self.direct / "payload/BranespaceInstaller.exe",
+            self.direct / "payload/payload.cat",
+            self.managed / "branespace.0.1.0.9.nupkg",
+            self.managed / "payload/application.zip",
+            self.previous[0] / "payload/application.zip",
+        ):
+            original = path.read_bytes()
+            with self.subTest(path=path):
+                path.write_bytes(original + b"changed")
+                with self.assertRaisesRegex(ValueError, "verification differs"):
+                    self.prepare()
+                self.assertFalse((self.root / "prepared").exists())
+                path.write_bytes(original)
