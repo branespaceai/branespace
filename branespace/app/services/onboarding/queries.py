@@ -13,6 +13,7 @@ from branespace.app.runtime.plugins.sources import (
 from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.agents.chat_onboarding.profile import (
     chat_state,
+    offers_standard_windows_setup,
     previous_computer_stage_current,
 )
 from branespace.app.services.agents.composition_presets import (
@@ -239,6 +240,7 @@ def project_onboarding_observation(
         chat_only_state=chat_state(observation, plugins, default_connections)
         if chat_only_eligible
         else "unavailable",
+        windows_setup_choice=chat_only_eligible and offers_standard_windows_setup(plugins),
         connections=tuple(connection_record_result(record) for record in observation.connections),
         default_inference=(
             None
@@ -264,6 +266,7 @@ def _project_onboarding_status(
     *,
     plugin_result,
     chat_only_state="unavailable",
+    windows_setup_choice=False,
     connections,
     default_inference,
     default_embedding,
@@ -361,6 +364,7 @@ def _project_onboarding_status(
     return OnboardingResult(
         schema_version=7,
         chat_only_state=chat_only_state,
+        windows_setup_choice=windows_setup_choice,
         contribution_id=ONBOARDING_CONTRIBUTION_ID,
         state="configured" if has_default and has_embedding_default else "needs_setup",
         has_default_preset=has_default,

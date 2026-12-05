@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.services.agents.chat_onboarding.profile import chat_preset_id
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
     list_agent_run_composition_presets,
@@ -88,11 +89,14 @@ def _ensure_inference_preset(
     listing = list_agent_run_composition_presets(
         home=home, storage_provider=storage_provider, limit=100
     )
+    # That identity records the user's explicit Chat only choice across restarts.
+    chat_only_id = chat_preset_id(plan)
     exact = next(
         (
             preset
             for preset in listing.presets
             if preset.status == "active"
+            and preset.preset_id != chat_only_id
             and preset.agent_provider_id == plan.agent_provider_id
             and preset.agent_provider_plugin_id == plan.agent_provider_plugin_id
             and preset.model_provider_id == plan.model_provider_id

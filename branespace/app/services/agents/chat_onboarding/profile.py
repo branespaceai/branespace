@@ -74,17 +74,17 @@ def chat_document(provider, model_id):
     )
 
 
-def chat_preset_id(document):
+def chat_preset_id(selection):
     # The public ADR-127 create command cannot choose this host-owned identity.
-    selection = json.dumps(
-        [document.model_provider_plugin_id, document.model_provider_id, document.model_id],
+    identity = json.dumps(
+        [selection.model_provider_plugin_id, selection.model_provider_id, selection.model_id],
         ensure_ascii=True,
         separators=(",", ":"),
     )
     return (
         "preset_"
         + uuid5(
-            NAMESPACE_URL, "https://branespace.ai/ids/onboarding/chat-only-preset/v1/" + selection
+            NAMESPACE_URL, "https://branespace.ai/ids/onboarding/chat-only-preset/v1/" + identity
         ).hex
     )
 
@@ -167,3 +167,33 @@ def chat_state(observation, plugins, default_connections):
     ):
         return "available"
     return "profile_configured"
+
+
+def offers_standard_windows_setup(plugins) -> bool:
+    """Presentation for an already verified filtered login, never execution authority."""
+    if plugins.lifecycle_error is not None or plugins.activation_error is not None:
+        return False
+    computer = next(
+        (entry for entry in plugins.entries if entry.plugin_id == WINDOWS_COMPUTER), None
+    )
+    if computer is None or not computer.source_discovered or not computer.source_version:
+        return False
+    # Manifest versions are validated numeric triples. 0.1.4 first supports this token.
+    # An installed older release must go through the ordinary plugin update review.
+    try:
+        version = tuple(map(int, computer.source_version.split(".")))
+    except ValueError:
+        return False
+    return (
+        version >= (0, 1, 4)
+        and computer.activation_failure_code is None
+        and (
+            computer.installed is False
+            or computer.installed is True
+            and computer.lifecycle_version == computer.source_version
+        )
+        and (
+            not computer.installed_release_activated
+            or (computer.activated and computer.runtime_loaded)
+        )
+    )

@@ -6,13 +6,11 @@ export function WindowsPowerShellSetup(props: {
   operations: WindowsPowerShellOperations; profile?: WindowsShellProfile; onSaved?: () => void; onSaving?: (saving: boolean) => void;
 }) {
   const [view, setView] = createSignal<WindowsPowerShellSelection | null>(null);
-  const [useShell, setUseShell] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [notice, setNotice] = createSignal("");
   let current: AbortController | undefined;
   function accept(result: WindowsPowerShellSelection | null) {
     setView(result);
-    setUseShell(result?.state === "selected");
   }
   async function inspect() {
     current?.abort();
@@ -28,11 +26,10 @@ export function WindowsPowerShellSetup(props: {
   }
   createEffect(() => { props.operations; props.profile; untrack(() => void inspect()); });
   onCleanup(() => { current?.abort(); props.onSaving?.(false); });
-  async function save() {
+  async function save(choice: "powershell" | "disabled") {
     const reviewed = view();
-    if (busy() || !reviewed?.reviewToken || (useShell() && !reviewed.executable)) return;
+    if (busy() || !reviewed?.reviewToken || (choice === "powershell" && !reviewed.executable)) return;
     const request = current = new AbortController();
-    const choice = useShell() ? "powershell" : "disabled";
     setBusy(true); setNotice("Saving your choice…"); props.onSaving?.(true);
     try {
       const result = await props.operations.save({ choice, reviewToken: reviewed.reviewToken,
@@ -46,11 +43,11 @@ export function WindowsPowerShellSetup(props: {
     } finally { if (!request.signal.aborted) { setBusy(false); props.onSaving?.(false); } }
   }
   return <section class="onboarding__panel" aria-label="Windows PowerShell setup">
-    <h3>Windows PowerShell</h3>
-    <p>This Agent needs a shell before it can accept messages. Choosing PowerShell lets the Agent propose commands. You review the full command and working directory each time.</p>
+    <h3>Computer access</h3>
+    <p>Let your Agent use Windows PowerShell on this PC. You review each command and its working folder before it runs.</p>
     <Show when={view()}>{item => <>
       <p role="status">{{
-        not_selected: "No shell selected.", selected: "Windows PowerShell selected. Each command needs your approval.",
+        not_selected: "Computer commands are off.", selected: "Computer commands are on. Each command needs your approval.",
         disabled: "PowerShell commands are off.", stale: "PowerShell or this computer has changed. Review the current executable and save your choice again.",
         unavailable: "This computer does not currently advertise Windows PowerShell.",
       }[item().state]}</p>
@@ -61,11 +58,14 @@ export function WindowsPowerShellSetup(props: {
         <p>Executable <code>{path()}</code></p>
         <details><summary>Executable fingerprint</summary><code>{item().executableRevision}</code></details>
       </div>}</Show>
-      <label><input type="checkbox" checked={useShell()} disabled={busy() || !item().executable}
-        onChange={event => setUseShell(event.currentTarget.checked)} /> Use Windows PowerShell</label>
-      <Button variant="primary" type="button" disabled={busy() || !item().reviewToken ||
-        (item().state === "selected" && useShell()) || (item().state === "disabled" && !useShell())}
-        onClick={() => void save()}>Save PowerShell choice</Button>
+      <Show when={item().state !== "selected"}>
+        <Button variant="primary" type="button" disabled={busy() || !item().reviewToken || !item().executable}
+          onClick={() => void save("powershell")}>Enable computer commands</Button>
+      </Show>
+      <Show when={item().state !== "disabled" && item().state !== "unavailable"}>
+        <Button variant="secondary" type="button" disabled={busy() || !item().reviewToken}
+          onClick={() => void save("disabled")}>{item().state === "selected" ? "Turn off computer commands" : "Keep commands off"}</Button>
+      </Show>
     </>}</Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <Button variant="quiet" type="button" disabled={busy()} onClick={() => void inspect()}>Refresh PowerShell choice</Button>

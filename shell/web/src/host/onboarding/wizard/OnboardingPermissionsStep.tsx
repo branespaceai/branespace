@@ -59,7 +59,7 @@ export function OnboardingPermissionsStep(props: { model: Model }) {
   return <section class="onboarding__panel permission-review" aria-labelledby="onboarding-step-permissions">
     <header class="onboarding__panel-heading permission-review__heading">
       <h3 id="onboarding-step-permissions">Review permissions</h3>
-      <Show when={model.chatOnly()}><p>Your Basic Inference Profile is saved for text chat. Computer access is unavailable on this Windows account.</p></Show>
+      <Show when={model.chatOnly()}><p>Your text chat profile is saved. Computer commands are off for this profile.</p></Show>
       <span role="status" aria-live="polite">{review.commandError() ? "Refresh to check progress"
         : !model.profileAuthorization.authority() && model.busy() ? "Checking permissions…"
         : model.profileAuthorization.authority() && !review.readIssue() ? `${review.rows().filter(item => item.allowed).length} of ${keys().length} decisions complete` : undefined}</span>

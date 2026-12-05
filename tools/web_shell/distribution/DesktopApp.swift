@@ -56,6 +56,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let location = NSTextField(wrappingLabelWithString: "")
     private var openButton: NSButton!
+    private let openProgress = NSProgressIndicator()
+    private var opening = false
+    private var openGeneration = 0
     private var enableButton: NSButton!
     private var disableButton: NSButton!
     private var pairButton: NSButton!
@@ -147,7 +150,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         icon.setAccessibilityElement(false)
         openButton.controlSize = .large
         installButton.controlSize = .large
-        let actions = NSStackView(views: [openButton, installButton, checkUpdatesButton])
+        openProgress.style = .spinning
+        openProgress.controlSize = .small
+        openProgress.isDisplayedWhenStopped = false
+        openProgress.setAccessibilityLabel("Opening Branespace")
+        let actions = NSStackView(views: [openButton, openProgress, installButton, checkUpdatesButton])
         actions.orientation = .horizontal
         actions.spacing = 10
         let message = NSStackView(views: [heading, detail, actions, updateButton])
@@ -262,7 +269,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openButton.isHidden = !installed
         enableButton.isHidden = !installed || !["foreground", "prepared"].contains(state)
         enableButton.title = startAtLogin ? "Resume background startup" : "Enable background startup"
-        openButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state)
+        openButton.isEnabled = !opening && !busy && !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state)
         enableButton.isEnabled = !busy
         disableButton.isHidden = !installed || !backgroundRegistered || state == "app_update_required"
         disableButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
@@ -274,7 +281,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         storageButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
         updateButton.isHidden = !installed || state != "app_update_required"
         updateButton.isEnabled = !busy && expectedUpdate != nil
-        openButton.title = state == "setup_required" ? "Set up Branespace" : "Open Branespace"
+        openButton.title = opening ? "Opening…" : (state == "setup_required" ? "Set up Branespace" : "Open Branespace")
+        openProgress.isHidden = !opening
+        if opening { openProgress.startAnimation(nil) } else { openProgress.stopAnimation(nil) }
         if !installed {
             heading.stringValue = busy ? "Preparing Branespace" : "Install Branespace"
             detail.stringValue = busy
@@ -283,6 +292,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if acquiringUpdate {
             heading.stringValue = "Downloading Branespace"
             detail.stringValue = "The update will be verified before installation. Running workspaces remain available during the download."
+        } else if opening {
+            heading.stringValue = "Opening Branespace…"
+            detail.stringValue = "Your workspace will open in your browser."
         } else if busy {
             heading.stringValue = "Getting Branespace ready"
             detail.stringValue = "Please wait. Complete database setup in your browser if it opens."
@@ -546,9 +558,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard installed, !polling, !busy, !quitting else { return }
         polling = true
         let requestedHome = home
+        let generation = openGeneration
         request("status") { reply in
             self.polling = false
-            guard self.home == requestedHome else { self.refresh(); return }
+            guard self.home == requestedHome, self.openGeneration == generation else { self.refresh(); return }
             guard !self.busy else { return }
             self.state = reply["state"] as? String ?? "needs_attention"
             if self.foreground?.isRunning == true {
@@ -556,11 +569,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.state = "reviewing_storage"
                 } else if ["setup_required", "prepared"].contains(self.state) {
                     self.state = "setting_up"
+                } else if self.opening && self.state == "stopped" {
+                    self.state = "starting"
                 }
             }
             self.startAtLogin = reply["start_at_login"] as? Bool ?? false
             self.backgroundRegistered = reply["background_registered"] as? Bool ?? false
             self.expectedUpdate = reply["expected_update"] as? String
+            if self.state != "starting" { self.opening = false }
             self.render(reply["reason"] as? String ?? "")
             let reopen = self.firstObservation && self.startAtLogin && ["running", "stopped"].contains(self.state)
             self.firstObservation = false
@@ -569,7 +585,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func openBranespace() {
-        guard !busy, !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state) else { return }
+        guard !opening, !busy, !quitting, !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state) else { return }
+        openGeneration += 1
+        opening = true
+        render()
         if startAtLogin || foreground?.isRunning == true {
             perform("open")
             return
@@ -585,6 +604,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard self.foreground === finished else { return }
                 self.foreground = nil
                 self.reviewingStorage = false
+                self.opening = false
+                self.render()
                 if self.stoppingForeground {
                     self.stoppingForeground = false
                     self.busy = false
@@ -602,7 +623,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             state = "starting"
             render()
             openButton.isEnabled = false
-        } catch { showError("Branespace could not open", message("app_runtime_unavailable")) }
+        } catch {
+            opening = false
+            render()
+            showError("Branespace could not open", message("app_runtime_unavailable"))
+        }
     }
 
     private func perform(_ action: String) {
@@ -611,6 +636,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         render()
         request(action) { reply in
             self.busy = false
+            if action == "open" { self.opening = false; self.render() }
             if reply["state"] as? String == "needs_attention" {
                 self.showError("Branespace needs attention", self.message(reply["reason"] as? String ?? ""))
             } else if action == "disable" && self.foreground?.isRunning == true {

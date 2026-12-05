@@ -126,6 +126,30 @@ class DesktopWindowTests(unittest.TestCase):
             "open", self.home, foreground=True, expected_update=None
         )
         self.assertEqual(self.window.state, "starting")
+        self.assertTrue(self.window.view.opening)
+        self.assertEqual(self.window.buttons["open"].cget("text"), "Opening…")
+        self.window.open()
+        self.commands.spawn.assert_called_once()
+        self.deliver("stopped")
+        self.assertTrue(self.window.view.opening)
+        self.deliver("foreground")
+        self.assertFalse(self.window.view.opening)
+        self.assertEqual(self.window.buttons["open"].cget("text"), "Open Branespace")
+
+    def test_running_open_feedback_ignores_old_status_and_clears_on_failure(self):
+        self.window.first_observation = False
+        self.deliver("running", start_at_login=True)
+        before = self.window.epoch
+        self.window.buttons["open"].invoke()
+        self.assertTrue(self.window.view.opening)
+        self.assertEqual(self.window.heading.cget("text"), "Opening Branespace…")
+        self.window.open()
+        self.deliver("running", epoch=before)
+        self.assertTrue(self.window.view.opening)
+        self.assertEqual([r[0] for r in self.requests].count("open"), 1)
+        self.deliver("needs_attention", kind="open", reason="operation_unverified")
+        self.assertFalse(self.window.view.opening)
+        self.window.dialogs.showerror.assert_called_once()
 
     def test_update_check_is_explicit_and_does_not_change_running_controls(self):
         self.deliver("running", start_at_login=False, background_registered=True)
@@ -195,7 +219,7 @@ class DesktopWindowTests(unittest.TestCase):
     def test_first_registered_observation_opens_workspace_once(self):
         self.deliver("running", start_at_login=True)
         self.assertEqual([r[0] for r in self.requests].count("open"), 1)
-        self.deliver("opened", kind="action")
+        self.deliver("opened", kind="open")
         self.deliver("running", start_at_login=True)
         self.assertEqual([r[0] for r in self.requests].count("open"), 1)
         self.commands.spawn.assert_not_called()
@@ -279,7 +303,7 @@ class DesktopWindowTests(unittest.TestCase):
 
     def test_disable_failure_never_claims_off_or_retries(self):
         self.deliver("stopped", start_at_login=True, background_registered=True)
-        self.deliver("opened", kind="action")
+        self.deliver("opened", kind="open")
         self.window.buttons["disable"].invoke()
         self.deliver("needs_attention", kind="action", reason="service_stop_unverified")
         self.assertTrue(self.window.background_registered)

@@ -87,7 +87,8 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
 
     def test_dispatch_binds_principal_without_exposing_its_native_fields(self):
         api = Mock()
-        api.principal.return_value = {"user": "private-user", "groups": (("group", 7),)}
+        principal = {"user": "private-user", "groups": (("group", 7),)}
+        api.principal.side_effect = [(token, principal) for token in (b"A", b"A", b"B", b"B")]
         api.platform.return_value = ("10.0.26100", "nt.26100.product.3", "x86_64")
         with (
             patch.object(host, "sys", SimpleNamespace(platform="win32")),
@@ -103,7 +104,11 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
         self.assertEqual(repr(first), "<trusted computer host facts>")
 
     def test_drift_and_native_errors_have_content_free_diagnostics(self):
-        for principals in (({"user": "one"}, {"user": "two"}), OSError("private SID/path")):
+        for principals in (
+            ((b"A", {"user": "one"}), (b"A", {"user": "two"})),
+            ((b"A", {"user": "same"}), (b"B", {"user": "same"})),
+            OSError("private SID/path"),
+        ):
             api = Mock()
             api.principal.side_effect = principals
             api.platform.return_value = ("10.0.26100", "nt.26100.product.3", "x86_64")
@@ -262,17 +267,16 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
         ):
             return windows.is_local_windows_filtered_administrator()
 
-    def test_interactive_filtered_administrator_is_detected_without_admitting_computer(self):
+    def test_interactive_filtered_administrator_is_admitted_as_the_ordinary_user(self):
         for attributes in (0x10, 0x11):
             with self.subTest(attributes=attributes):
                 api, _, _ = self._filtered_api(
                     ((_sid_bytes(32, 544), attributes), (_sid_bytes(4), 7))
                 )
                 self.assertIs(self._observe_filtered(api), True)
-                with self.assertRaises(host.ComputerHostFactsUnavailable):
-                    api.principal()
+                self.assertEqual(api.principal()[1]["user"], "S-1-5-21-111-1001")
         ordinary, _, _ = self._principal_api()
-        self.assertIn("user", ordinary.principal())
+        self.assertIn("user", ordinary.principal()[1])
         self.assertIs(self._observe_filtered(ordinary), False)
 
     def test_filtered_role_needs_deny_only_membership_and_an_interactive_user(self):
@@ -290,7 +294,10 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
             ((admin, 0x10), (interactive, 7), (_sid_bytes(2), 7)),
         ):
             with self.subTest(groups=groups):
-                self.assertIs(self._observe_filtered(self._filtered_api(groups)[0]), False)
+                api, _, _ = self._filtered_api(groups)
+                self.assertIs(self._observe_filtered(api), False)
+                with self.assertRaises(host.ComputerHostFactsUnavailable):
+                    api.principal()
 
     def test_filtered_role_refuses_elevation_non_ordinary_and_incomplete_tokens(self):
         for kind, value in (
@@ -307,6 +314,8 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
             numbers[kind] = value
             with self.subTest(kind=kind, value=value):
                 self.assertIs(self._observe_filtered(api), False)
+                with self.assertRaises(host.ComputerHostFactsUnavailable):
+                    api.principal()
         for kind, value in (
             (1, _sid_record(_sid_bytes(18))),
             (1, _sid_record(_sid_bytes(19))),
@@ -321,6 +330,8 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
             buffers[kind] = value
             with self.subTest(kind=kind):
                 self.assertIs(self._observe_filtered(api), False)
+                with self.assertRaises(host.ComputerHostFactsUnavailable):
+                    api.principal()
         api, _, _ = self._filtered_api()
         api._privilege_names = Mock(side_effect=host.ComputerHostFactsUnavailable("uninspectable"))
         self.assertIs(self._observe_filtered(api), False)
@@ -342,7 +353,7 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
 
     def test_primary_medium_token_required_without_elevation_or_app_container(self):
         api, numbers, _ = self._principal_api()
-        self.assertEqual(api.principal()["user"], "S-1-5-21-111-1001")
+        self.assertEqual(api.principal()[1]["user"], "S-1-5-21-111-1001")
         for kind, value in ((8, 2), (18, 2), (18, 3), (20, 1), (29, 1)):
             original = numbers[kind]
             numbers[kind] = value

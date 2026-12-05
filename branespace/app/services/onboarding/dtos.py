@@ -79,6 +79,7 @@ class OnboardingResult:
     foundations: tuple[OnboardingPluginResult, ...]
     providers: tuple[OnboardingProviderResult, ...]
     chat_only_state: Literal["unavailable", "available", "profile_configured"] = "unavailable"
+    windows_setup_choice: bool = False
 
 
 @dataclass(frozen=True, slots=True)

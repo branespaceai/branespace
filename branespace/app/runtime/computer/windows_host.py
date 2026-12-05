@@ -112,7 +112,7 @@ def resolve_local_windows_computer_host_facts() -> ComputerHostFacts:
         if before != api.principal():
             raise _unavailable()
         canonical = json.dumps(
-            {"domain": "computer.host.windows.principal.v1", **before},
+            {"domain": "computer.host.windows.principal.v1", **before[1]},
             ensure_ascii=True,
             sort_keys=True,
             separators=(",", ":"),
@@ -131,7 +131,7 @@ def resolve_local_windows_computer_host_facts() -> ComputerHostFacts:
 
 
 def is_local_windows_filtered_administrator() -> bool:
-    """Observe the interactive filtered role for onboarding without admitting Computer."""
+    """Observe the interactive filtered role for onboarding's optional Basic profile."""
     if sys.platform != "win32":
         return False
     try:
@@ -309,14 +309,19 @@ class _WindowsHostApi:
             raise _unavailable()
         return tuple(sorted(result))
 
-    def principal(self) -> dict[str, object]:
-        elevation_type, _, principal = self._principal_snapshot()
-        if elevation_type != 1 or _ADMINISTRATORS in dict(principal["groups"]):
-            raise _unavailable()
-        return principal
+    def principal(self) -> tuple[bytes, dict[str, object]]:
+        snapshot = self._principal_snapshot()
+        elevation_type, statistics, principal = snapshot
+        if elevation_type == 1 and _ADMINISTRATORS not in dict(principal["groups"]):
+            return statistics, principal
+        return self._require_filtered_administrator(snapshot)
 
     def _filtered_administrator_snapshot(self) -> tuple[bytes, dict[str, object]]:
-        elevation_type, statistics, principal = self._principal_snapshot()
+        return self._require_filtered_administrator(self._principal_snapshot())
+
+    @staticmethod
+    def _require_filtered_administrator(snapshot) -> tuple[bytes, dict[str, object]]:
+        elevation_type, statistics, principal = snapshot
         groups = dict(principal["groups"])
         interactive = groups.get(_INTERACTIVE, 0)
         if (

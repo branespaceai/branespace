@@ -96,6 +96,7 @@ class OnboardingProjection:
     foundations: tuple[OnboardingPluginProjection, ...]
     providers: tuple[OnboardingProviderProjection, ...]
     chat_only_state: str = "unavailable"
+    windows_setup_choice: bool = False
 
 
 @dataclass(frozen=True, slots=True)

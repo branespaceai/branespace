@@ -57,15 +57,24 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [snapshot, setSnapshot] = createSignal<OnboardingSnapshot>();
   const inference = createProviderSelection(snapshot, "inference");
   const embedding = createProviderSelection(snapshot, "embedding", inference);
-  const [chatChoice, setChatChoice] = createSignal(false);
+  const [setupChoice, setSetupChoice] = createSignal<"standard" | "chat">();
   const [unconfirmedChat, setUnconfirmedChat] = createSignal(false);
-  const chatOnly = () => savedChat() || (chatChoice() && snapshot()?.chatOnlyState === "available");
   const savedChat = () => snapshot()?.chatOnlyState === "profile_configured";
+  const chatOnly = () => savedChat()
+    ? !(setupChoice() === "standard" && snapshot()?.windowsSetupChoice)
+    : setupChoice() === "chat" && snapshot()?.chatOnlyState === "available";
+  const needsChatChoice = () => snapshot()?.chatOnlyState === "available" && !snapshot()?.windowsSetupChoice && !chatOnly();
+  function chooseStandard() {
+    if (!snapshot()?.windowsSetupChoice || busy()) return;
+    setSetupChoice("standard"); setActiveStep(0); setExpanded(true);
+    setError(undefined); setProgress(undefined);
+  }
   function chooseChatOnly() {
-    if (snapshot()?.chatOnlyState !== "available" || busy()) return;
+    if (busy() || !(savedChat() || snapshot()?.chatOnlyState === "available")) return;
     if (inference.defaultKey()) inference.chooseOne(inference.defaultKey());
     embedding.clearSecrets();
-    setChatChoice(true);
+    setSetupChoice("chat");
+    if (savedChat()) setActiveStep(4);
     setError(undefined); setProgress(undefined);
   }
   const [wizardBusy, setBusy] = createSignal(false);
@@ -85,7 +94,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const profileHost = createMemo(() => props.agenticHost);
   const relevanceOperations = createMemo(() => props.relevanceAuthorizations);
   const profileAuthorization = createOnboardingProfileAuthorization({
-    active: () => reviewingPermissions() || savedChat(),
+    active: () => reviewingPermissions() || (savedChat() && chatOnly()),
     chatDefault: () => chatOnly() ? savedChat() ? snapshot()?.defaultInference ?? null : null : undefined,
     host: profileHost,
     changed: () => props.onAuthorizationChanged?.(chatOnly() ? "chat" : "standard"),
@@ -127,6 +136,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   createEffect(() => {
     if (props.openRequest !== undefined) {
       untrack(clearSecretDrafts);
+      setSetupChoice(undefined);
       setCloseRequested(false);
       setActiveStep(0);
       setError(undefined);
@@ -208,18 +218,19 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           setExpanded(next.chatOnlyState !== "profile_configured" && (next.state === "needs_setup" ||
             (next.chatOnlyState === "available" && next.readinessState !== "ready")));
         }
-        if (next.chatOnlyState === "profile_configured") {
-          setChatChoice(false);
+        if (next.chatOnlyState === "profile_configured" && !(setupChoice() === "standard" && next.windowsSetupChoice)) {
+          setSetupChoice(undefined);
           if (!options.preserveSelections) setActiveStep(4);
-        } else if (savedChat() || (next.chatOnlyState === "unavailable" && chatChoice())) {
+        } else if ((savedChat() && next.chatOnlyState !== "profile_configured") ||
+          (next.chatOnlyState === "unavailable" && setupChoice() === "chat")) {
           setActiveStep(0);
-          setChatChoice(false);
+          setSetupChoice(undefined);
         }
         if (!options.preserveSelections) {
           hydrateSelections(next);
           if (unconfirmedChat()) {
             setUnconfirmedChat(false);
-            if (next.chatOnlyState !== "profile_configured") { setChatChoice(false); setActiveStep(0); }
+            if (next.chatOnlyState !== "profile_configured") { setSetupChoice(undefined); setActiveStep(0); }
           }
         }
         setSnapshot(next);
@@ -507,7 +518,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   function stepIssue(step: OnboardingStepIndex): string | undefined {
     if (step === 0) {
-      if (snapshot()?.chatOnlyState === "available" && !chatOnly()) return "Choose Chat only to continue on this Windows account.";
+      if (needsChatChoice()) return "Choose Chat only to continue with the current setup.";
       return registryStepReady()
         ? undefined
         : "Choose and enable a checked registry, or explicitly continue with local plugin sources only.";
@@ -538,7 +549,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   async function goNext(): Promise<void> {
     if (busy() || registryAction()?.busy) return;
     const current = activeStep();
-    if (current === 0 && snapshot()?.chatOnlyState === "available" && !chatOnly()) {
+    if (current === 0 && needsChatChoice()) {
       setError(stepIssue(0)); return;
     }
     if (current === 0 && !registryStepReady()) {
@@ -566,7 +577,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   function confirmCloseWizard(): void {
     if (busy() || registryAction()?.busy) return;
     clearSecretDrafts();
-    if (!savedChat()) setChatChoice(false);
+    setSetupChoice(undefined);
     setCloseRequested(false);
     setExpanded(false);
   }
@@ -582,7 +593,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         setActiveStep(4);
         props.onConfigured?.({ state: "profile_configured", inferencePresetId: current.defaultInference.presetId });
       } else {
-        setActiveStep(0); setChatChoice(false);
+        setActiveStep(0); setSetupChoice(undefined);
         setProgress("Core has no current chat-only default. Review setup before choosing again.");
       }
     } finally { setBusy(false); }
@@ -726,7 +737,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   }
 
   const viewModel = {
-    snapshot, chatOnly, chooseChatOnly, unconfirmedChat, checkChatSetup,
+    snapshot, chatOnly, chooseChatOnly, chooseStandard, unconfirmedChat, checkChatSetup,
     operationsAvailable: () => props.operations !== undefined,
     get runtimeSetup() { return chatOnly() ? undefined : props.operations?.runtimeSetup; },
     prepareOllamaSetup: async () => {
@@ -798,6 +809,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           <Show when={profileAuthorization.ready()} fallback={<>
             Chat profile saved. <Button variant="quiet" onClick={() => { setActiveStep(4); setExpanded(true); }}>Review chat permissions</Button>
           </>}>Ready for chat</Show>
+          <Show when={snapshot()?.windowsSetupChoice}><Button variant="quiet" onClick={chooseStandard}>Set up computer access</Button></Show>
         </div>
       </Show>
       <OnboardingWizardView
