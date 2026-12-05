@@ -30,7 +30,7 @@
     "origin": "https://branespace.ai",
     "track": "stable"
   },
-  "plugins_commit": "c3a25aa9077861aaf5bd89824bd6587c89764276",
+  "plugins_commit": "f6f57e8de60c19da9989ac8e78bc3d7a4c1d6970",
   "profile": {
     "architecture": "arm64",
     "browser": {
