@@ -373,6 +373,7 @@ class DesktopWindow:
         self.foreground = None
         self.stopping_foreground = False
         self.after_stop = None
+        self.pending_update = None
         self.reviewing = False
         self.start_at_login = False
         self.background_registered = False
@@ -520,7 +521,12 @@ class DesktopWindow:
             self.busy = True
             self.epoch += 1
             self.render()
-            self._request("apply-update", "apply-update", expected_update=reply["proposal_sha256"])
+            proposal = reply["proposal_sha256"]
+            if sys.platform == "linux" and self.polling:
+                # The status child must release its package lease before the installer starts.
+                self.pending_update = proposal
+            else:
+                self._request("apply-update", "apply-update", expected_update=proposal)
 
     def refresh(self):
         if self.polling or self.busy or self.closing:
@@ -558,18 +564,18 @@ class DesktopWindow:
                 continue
             if kind == "status":
                 self.polling = False
+                if self.busy and self.pending_update is not None:
+                    proposal, self.pending_update = self.pending_update, None
+                    self._request("apply-update", "apply-update", expected_update=proposal)
+                    continue
             if epoch != self.epoch:
                 continue
             if kind == "apply-update":
                 self.busy = False
                 if reply.get("state") == "update_launch" and reply.get("status") == "launched":
                     self.closing = True
-                    if sys.platform == "win32":
-                        # The installer waits for this exact desktop process.
-                        # An outstanding status read must not hold up the handoff.
-                        self.destroy()
-                        return
-                    continue
+                    self.destroy()
+                    return
                 self.render()
                 if reply.get("status") != "cancelled":
                     messages = _TEXT["update_handoff"]
@@ -660,13 +666,8 @@ class DesktopWindow:
                 self.dialogs.showerror("Branespace could not open", GENERIC_ERROR, parent=self.root)
             self._continue_review()
             self.refresh()
-        if (
-            self.closing
-            and self.foreground is None
-            and not self.polling
-            and not self.busy
-            and not self.checking_updates
-        ):
+        idle = not (self.polling or self.busy or self.checking_updates)
+        if self.closing and self.foreground is None and idle:
             self.destroy()
             return
         self.render()

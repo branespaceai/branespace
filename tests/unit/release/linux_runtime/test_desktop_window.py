@@ -3,6 +3,7 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import suppress
 from pathlib import Path
@@ -183,6 +184,7 @@ class DesktopWindowTests(unittest.TestCase):
         self.commands.spawn.assert_not_called()
 
     def test_linux_update_waits_for_handoff_before_closing(self):
+        self.window.next_refresh = time.monotonic() + 60
         self.deliver("running", start_at_login=False, background_registered=True)
         self.window.buttons["check"].invoke()
         self.deliver(
@@ -215,6 +217,34 @@ class DesktopWindowTests(unittest.TestCase):
         self.deliver("update_check", kind="check-updates", status="not_configured")
         self.window.dialogs.showinfo.assert_not_called()
         self.assertNotIn("stop", [r[0] for r in self.requests])
+
+    def test_confirmed_linux_update_waits_for_the_status_child_to_release_the_app(self):
+        self.deliver("stopped")
+        self.window.refresh()
+        status_epoch = self.window.epoch
+        self.assertTrue(self.window.polling)
+        self.window.buttons["check"].invoke()
+        self.deliver(
+            "update_check",
+            kind="check-updates",
+            status="available",
+            installed_version="1.0.0",
+            installed_revision=1,
+            available_version="1.1.0",
+            available_revision=2,
+            checked_at=1792540000,
+            proposal_sha256="b" * 64,
+        )
+        self.assertTrue(self.window.busy)
+        self.assertNotIn("apply-update", [r[0] for r in self.requests])
+        self.window.buttons["check"].invoke()
+        self.deliver("stopped", epoch=status_epoch)
+        self.assertEqual([r[0] for r in self.requests].count("apply-update"), 1)
+        self.assertEqual(self.update_selections[-1], "b" * 64)
+        self.assertFalse(self.window.polling)
+        self.assertFalse(self.window.closing)
+        self.deliver("update_launch", kind="apply-update", status="launched")
+        self.assertTrue(self.window.closing)
 
     def test_first_registered_observation_opens_workspace_once(self):
         self.deliver("running", start_at_login=True)
