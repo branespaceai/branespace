@@ -288,6 +288,7 @@ class AppOnboardingReader:
             contribution_id=result.contribution_id,
             state=result.state,
             chat_only_state=result.chat_only_state,
+            windows_setup_choice=result.windows_setup_choice,
             has_default_preset=result.has_default_preset,
             has_default_embedding_preset=result.has_default_embedding_preset,
             default_inference=(

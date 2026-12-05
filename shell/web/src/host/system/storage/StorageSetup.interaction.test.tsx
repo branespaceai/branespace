@@ -110,13 +110,14 @@ describe("native database setup", () => {
     await vi.waitFor(() => expect(api.prepare).toHaveBeenCalledExactlyOnceWith(choice, { connection_type: "sid", service_name: "", sid: "FREE" }));
   });
   test.each([false, true])("completed setup keeps its Open action when expiry precedes acknowledgement: %s", async lateAck => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ version: "0.1.0", package_version: null })));
     const api = operations({ ...prepared(), state: "personal_ready", intent: { ...personal, state: "published" } });
     const pending = deferred<void>(); api.continueToCore.mockReturnValue(pending.promise);
     api.expiresAt = new Date(Date.now() + 1000).toISOString(); vi.useFakeTimers(); mount(api);
     await vi.advanceTimersByTimeAsync(0); button("Open Branespace").click();
     if (lateAck) await vi.advanceTimersByTimeAsync(1001);
     pending.resolve(); await vi.advanceTimersByTimeAsync(1001);
-    expect(document.body.textContent).toContain("Storage setup is complete"); expect(button("Open Branespace").disabled).toBe(false);
+    expect(document.body.textContent).toContain("Your workspace is ready"); expect(button("Open Branespace").disabled).toBe(false);
     expect(api.continueToCore).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
   });
   test("connection testing uses transient passwords without preparing or creating storage", async () => {
@@ -380,6 +381,7 @@ describe("native database setup", () => {
     expect(document.querySelector("form")).toBeNull(); expect(document.querySelector('input[type="password"]')).toBeNull();
   });
   test("defaults to personal SQLite and requires separate review and Create", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ version: "0.1.0", package_version: null })));
     const api = operations(); mount(api);
     await vi.waitFor(() => expect(radio("Personal SQLite").checked).toBe(true));
     const footer = document.querySelector(".storage-setup > .br-dialog-window__footer")!;
@@ -396,7 +398,7 @@ describe("native database setup", () => {
     expect(document.body.textContent).toContain("Personal storage is ready");
     expect(api.continueToCore).not.toHaveBeenCalled(); button("Open Branespace").click();
     await vi.waitFor(() => expect(api.continueToCore).toHaveBeenCalledExactlyOnceWith({ intent_id: personal.intent_id, expected_revision: 4 }));
-    expect(document.body.textContent).toContain("Storage setup is complete");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Your workspace is ready"));
     expect(button("Open Branespace").disabled).toBe(false);
     expect(button("Open Branespace").closest(".ui-alert")).not.toBeNull();
     expect(api.dispose).toHaveBeenCalled();
@@ -643,5 +645,40 @@ describe("native database setup", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("The handoff was not confirmed"));
     expect(button("Open Branespace").disabled).toBe(true);
     expect(api.continueToCore).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
+  });
+
+  test("Open shows progress through a slow handoff and Core startup; repeated clicks only read status", async () => {
+    vi.useFakeTimers();
+    const api = operations({ ...prepared(), state: "personal_ready", intent: { ...personal, state: "published" } });
+    const ack = deferred<void>(); api.continueToCore.mockReturnValue(ack.promise);
+    const read = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 502 }))
+      .mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({ version: "0.1.0", package_version: null }));
+    vi.stubGlobal("fetch", read); mount(api); await vi.advanceTimersByTimeAsync(0);
+    const open = button("Open Branespace"); open.click(); open.click();
+    expect(button("Opening Branespace…").disabled).toBe(true);
+    expect(open.getAttribute("aria-busy")).toBe("true"); expect(read).not.toHaveBeenCalled();
+    ack.resolve(); await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain("Starting your workspace");
+    expect(button("Opening Branespace…").disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1500); expect(button("Opening Branespace…").disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1500); expect(button("Open Branespace").disabled).toBe(false);
+    for (const [url, options] of read.mock.calls) {
+      expect(url).toBe("/api/v1/about"); expect(options.credentials).toBe("omit");
+      expect(options.headers).not.toHaveProperty("Authorization");
+    }
+    expect(api.continueToCore).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
+  });
+
+  test("checking after a startup timeout only probes the workspace and cancels on unmount", async () => {
+    vi.useFakeTimers();
+    const api = operations({ ...prepared(), state: "personal_ready", intent: { ...personal, state: "published" } });
+    const read = vi.fn(() => new Promise<Response>(() => {})); vi.stubGlobal("fetch", read);
+    mount(api); await vi.advanceTimersByTimeAsync(0); button("Open Branespace").click();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(document.body.textContent).toContain("has not answered yet");
+    button("Check workspace status").click(); expect(read).toHaveBeenCalledTimes(2);
+    expect(api.continueToCore).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
+    disposers.splice(0).forEach(dispose => dispose());
+    await vi.advanceTimersByTimeAsync(120_000); expect(read).toHaveBeenCalledTimes(2);
   });
 });

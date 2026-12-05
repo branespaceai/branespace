@@ -2128,6 +2128,9 @@ with the same consent, atomic reservation, fresh readback and uncertain-effect
 rules. The direct profile grants no Run delegation or agent computer role. ADR-163 adds a separate opaque restart-stable selection id
 for durable profile intent while preserving the generation-local resource
 reference as the mandatory direct-operation and anti-replay handle.
+Its 2026-12-05 clarification with ADR-146 includes normal Windows desktop
+launches with a verified interactive, medium-integrity UAC-limited token and
+deny-only Administrators membership. The current-user resource never elevates.
 
 ADR-123 admits the distinct synchronous
 `agent.run.sequential.trusted_host.v1` profile: plugin-owned semantic
@@ -2490,6 +2493,8 @@ Core recognizes the selected ADR-127 Basic Inference default by its host-owned i
 current revision and availability after restart. Standard readiness still requires the
 full foundation. ADR-122 retains computer admission and each chat retains its Profile,
 model and context permission boundaries.
+The 2026-12-05 amendment offers Standard setup by default on that login with a
+compatible Windows Computer provider. Existing Basic profiles can opt into Standard setup.
 On an ordinary Windows account, Standard setup may record a reviewed PowerShell Desktop
 selection for the exact ADR-163 Computer. Existing profiles require the same choice.
 The composer checks it before sending, and each concrete command still requires ADR-122

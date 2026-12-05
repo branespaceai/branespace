@@ -21,6 +21,10 @@ describe("onboarding trusted route client", () => {
     expect((await operations.inspectOnboarding()).chatOnlyState).toBe("unavailable");
     client.get.mockResolvedValueOnce({ ...onboarding(), chat_only_state: "available" });
     expect((await operations.inspectOnboarding()).chatOnlyState).toBe("available");
+    client.get.mockResolvedValueOnce({ ...onboarding(), chat_only_state: "available", windows_setup_choice: true });
+    expect((await operations.inspectOnboarding()).windowsSetupChoice).toBe(true);
+    client.get.mockResolvedValueOnce({ ...onboarding(), windows_setup_choice: "yes" });
+    await expect(operations.inspectOnboarding()).rejects.toThrow();
     client.get.mockResolvedValueOnce({ ...onboarding(), chat_only_state: "unknown" });
     await expect(operations.inspectOnboarding()).rejects.toThrow("chat-only state");
     client.get.mockResolvedValueOnce({ ...onboarding(), chat_only_state: "profile_configured" });

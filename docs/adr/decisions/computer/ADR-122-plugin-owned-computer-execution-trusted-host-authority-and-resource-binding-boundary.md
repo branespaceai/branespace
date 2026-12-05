@@ -6,6 +6,9 @@ Date: 2026-07-22
 
 Accepted
 
+On 2026-12-05, ADR-122 and ADR-146 clarified Windows current-user execution for
+an ordinary desktop launch by a member of the local Administrators group.
+
 Amended with ADR-123/175 on 2026-11-03 only for the shared Run-bound Move lifecycle:
 exact T1/T2 receipt validation occurs in its writer; custody is acknowledged only
 after confirmed commit and cleanup, without a separate normal receipt acquisition.
@@ -261,6 +264,13 @@ as a sandbox.
 The initial local resources execute as the current user. Administrator or
 elevated execution is a separate exact resource and authority contract; it is
 never a Boolean request option or automatic fallback.
+
+On Windows, the ordinary interactive UAC-filtered primary token qualifies when
+both Core and the provider independently verify its medium integrity, limited
+elevation type, deny-only Administrators membership and ordinary privileges.
+The child inherits that same authority. An elevated token, impersonation,
+or a service, batch or network logon cannot qualify through this path.
+Each proposed PowerShell command still requires review of its exact contents.
 
 Any future workspace-isolated contract has a different immutable semantic
 identity and independent conformance gate. An unavailable isolated request

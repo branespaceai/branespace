@@ -1,11 +1,13 @@
 """One real Basic-only composition. Native Windows token observations are tested separately."""
 
+import json
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -44,21 +46,61 @@ from tests.integration.onboarding.test_first_run_runtime_expansion import (
     stage_manifest_plugin,
 )
 from tests.support.extensions import runtime_artifacts
+from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
 
 STATUS = "/api/v1/onboarding"
 APPLY = STATUS + "/apply-chat-only"
 TARGET = {"provider_key": "ollama", "model_id": MODEL_ID}
 
 
+class WindowsSetupOfferTests(unittest.TestCase):
+    def test_incomplete_or_drifted_computer_projection_cannot_offer_full_setup(self):
+        computer = dict(
+            plugin_id=WINDOWS_COMPUTER,
+            source_discovered=True,
+            source_version="0.1.4",
+            installed=True,
+            lifecycle_version="0.1.4",
+            installed_release_activated=True,
+            activated=True,
+            runtime_loaded=True,
+            activation_failure_code=None,
+        )
+        for changes, offered in (
+            ({}, True),
+            ({"installed": None}, False),
+            ({"lifecycle_version": "0.1.3"}, False),
+            ({"source_discovered": False}, False),
+            ({"runtime_loaded": False}, False),
+            ({"activated": False}, False),
+            ({"activation_failure_code": "failed"}, False),
+            ({"source_version": "0.1." + "9" * 5000}, False),
+        ):
+            with self.subTest(changed_fields=tuple(changes)):
+                entry = SimpleNamespace(**(computer | changes))
+                result = SimpleNamespace(
+                    entries=(entry,), lifecycle_error=None, activation_error=None
+                )
+                self.assertIs(chat_profile.offers_standard_windows_setup(result), offered)
+        for field in ("lifecycle_error", "activation_error"):
+            result = SimpleNamespace(
+                entries=(SimpleNamespace(**computer),), lifecycle_error=None, activation_error=None
+            )
+            setattr(result, field, "unavailable")
+            self.assertFalse(chat_profile.offers_standard_windows_setup(result))
+
+
 class ChatOnlyOnboardingTests(unittest.TestCase):
     def setUp(self):
+        self.native_role = windows_host.is_local_windows_filtered_administrator
         windows_host_role = platforms.resolve_local_computer_platform().platform_family == "windows"
-        self.windows_without_verified_filtered_role = (
-            windows_host_role and not windows_host.is_local_windows_filtered_administrator()
+        self.native_filtered_windows = (
+            windows_host_role and windows_host.is_local_windows_filtered_administrator()
         )
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.ollama_url = self.enterContext(ollama_fixture())
         self.home = root / "personal"
+        self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)
         initialize_selected_core(self.home)
         self.roots = stage_first_run_bundle_catalogs(root / "package")
         if platforms.resolve_local_computer_platform().platform_family != "windows":
@@ -109,6 +151,23 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                 db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
                 for table in ("events", "permission_grants", "scoped_permission_grants", "jobs")
             )
+
+    def test_standard_choice_follows_the_discovered_windows_provider_without_activating_it(self):
+        manifest_path = next(
+            path
+            for root in self.roots
+            for path in root.glob("*/plugin.json")
+            if json.loads(path.read_text())["id"] == WINDOWS_COMPUTER
+        )
+        manifest = json.loads(manifest_path.read_text())
+        before = self.durable_counts()
+        for version, supported in (("0.1.3", False), ("0.1.4", True), ("0.1.10", True)):
+            manifest_path.write_text(json.dumps({**manifest, "version": version}))
+            with self.subTest(version=version), self.server() as client:
+                status = client.get(STATUS, headers=AUTHORIZATION).json()
+                self.assertEqual(status["chat_only_state"], "available")
+                self.assertIs(status["windows_setup_choice"], supported)
+        self.assertEqual(self.durable_counts(), before)
 
     def test_explicit_basic_only_save_and_cold_read_leave_standard_and_authority_separate(self):
         with self.server() as client:
@@ -197,9 +256,9 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             self.assertEqual(self.durable_counts(), counts)
 
     def test_partial_standard_apply_cannot_disguise_or_repair_the_excluded_windows_computer(self):
-        if self.windows_without_verified_filtered_role:
+        if platforms.resolve_local_computer_platform().platform_family == "windows":
             self.skipTest(
-                "The failed Standard fixture needs a Windows Computer registration refusal."
+                "This fixture deliberately mounts the Windows provider on a different OS."
             )
         selected = platforms.LocalComputerPlatform(
             "windows",
@@ -270,6 +329,66 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                     client.post(APPLY, headers=AUTHORIZATION, json=TARGET).status_code, 422
                 )
                 self.assertEqual(self.durable_counts(), counts)
+
+    def assert_saved_chat_upgrades_in_place(self):
+        computer = platforms.resolve_local_computer_platform().plugin_id
+        with self.server() as client:
+            self.prepare(client)
+            basic = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+            self.assertEqual(basic.status_code, 200, basic.text)
+            basic_id = basic.json()["inference_preset_id"]
+            original = client.get(
+                "/api/v1/agent-run-composition-presets", headers=AUTHORIZATION
+            ).json()["presets"][0]
+            grants = self.durable_counts()[1:3]
+        with self.server() as client:
+            status = client.get(STATUS, headers=AUTHORIZATION).json()
+            self.assertEqual(status["chat_only_state"], "profile_configured")
+            self.assertTrue(status["windows_setup_choice"])
+            role = dict(TARGET, settings={}, secret_values={})
+            full = client.post(
+                STATUS + "/apply",
+                headers=AUTHORIZATION,
+                json={"inference": role, "embedding": role},
+            )
+            self.assertEqual(full.status_code, 200, full.text)
+            full_id = full.json()["inference_preset_id"]
+            self.assertNotEqual(basic_id, full_id)
+            self.assertIn(computer, loaded_plugin_ids(runtime_document(client)))
+        with self.server() as client:
+            status = client.get(STATUS, headers=AUTHORIZATION).json()
+            self.assertEqual(status["readiness_state"], "ready")
+            self.assertNotEqual(status["chat_only_state"], "profile_configured")
+            self.assertEqual(status["default_inference"]["preset_id"], full_id)
+            presets = client.get(
+                "/api/v1/agent-run-composition-presets", headers=AUTHORIZATION
+            ).json()["presets"]
+            self.assertIn(original, presets)
+            self.assertEqual(len(presets), 2)
+            repeated = client.post(
+                STATUS + "/apply",
+                headers=AUTHORIZATION,
+                json={"inference": role, "embedding": role},
+            )
+            self.assertEqual(repeated.status_code, 200, repeated.text)
+            self.assertEqual(repeated.json()["inference_preset_id"], full_id)
+            self.assertEqual(self.durable_counts()[1:3], grants)
+
+    def test_saved_chat_upgrades_in_place_with_the_hosts_own_computer_plugin(self):
+        self.assert_saved_chat_upgrades_in_place()
+
+    def test_native_filtered_windows_can_move_from_saved_chat_to_standard_in_the_same_database(
+        self,
+    ):
+        if not self.native_filtered_windows:
+            self.skipTest(
+                "Requires an ordinary interactive Windows 11 login with a filtered token."
+            )
+        # All product observations in this test must use the actual native token.
+        with patch.object(
+            windows_host, "is_local_windows_filtered_administrator", wraps=self.native_role
+        ):
+            self.assert_saved_chat_upgrades_in_place()
 
     def test_optional_plugin_failure_cannot_grant_block_or_clear_chat_setup(self):
         extra = self.home.parent / "optional"

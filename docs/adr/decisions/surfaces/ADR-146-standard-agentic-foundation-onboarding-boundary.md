@@ -6,7 +6,7 @@ Date: 2026-08-27
 
 Accepted
 
-On 2026-12-02 the owner approved the explicit Windows Chat only choice and optional, individually reviewed PowerShell commands for Standard setup.
+On 2026-12-02 the owner approved the explicit Windows Chat only choice and optional, individually reviewed PowerShell commands for Standard setup. On 2026-12-05 the owner requested full setup on the ordinary, non-elevated desktop login of an administrator under ADR-122.
 
 Owner-approved in-place amendment, 2026-11-30, coordinated across ADR-081, ADR-133 and ADR-146.
 The six additional eligible providers below may be selected independently
@@ -306,6 +306,8 @@ Each proposed command requires separate ADR-122 approval of the executable, orde
 Personal Windows Core may offer **Chat only** after independently verifying the interactive user's non-elevated UAC limited token
 and deny-only Administrators SID, and the sources and runtimes for the selected Basic Profile.
 An existing Standard Computer refusal stays visible. An explicit choice saves the selected provider and model as the ADR-127 Basic Inference Profile and default, using the Agentic Engine, standard compactor and reviewed connection.
+When the installed or bundled Windows Computer supports the current token, full setup is the default. Users with a saved Basic Profile can start full setup in the same workspace.
+Opening the wizard preserves that profile and its permissions. Saving full setup selects a distinct inference default even when it uses the same model, and retains the saved Chat only Profile.
 Computer execution and bindings, embedding and sequential Agent defaults, and Memory configuration are outside this operation. Sending requires the exact Profile review, model permission and applicable conversation-context disclosure grant.
 
 Core reports chat configuration separately from Standard readiness. On reopen it verifies the current default revision and exact document

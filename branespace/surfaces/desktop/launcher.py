@@ -80,6 +80,10 @@ class LauncherView:
         button(main_actions, "check", "Check for updates…", "TButton").grid(
             row=0, column=1, padx=(8, 0)
         )
+        self.open_progress = ttk.Progressbar(main_actions, mode="indeterminate", length=58)
+        self.open_progress.grid(row=0, column=2, padx=(10, 0))
+        self.open_progress.grid_remove()
+        self.opening = False
         # A required repair stays directly reachable, including on narrow displays.
         button(main_actions, "update", "Review app update…", "TButton").grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(8, 0)
@@ -138,6 +142,17 @@ class LauncherView:
                     label.configure(wraplength=available)
 
         top.bind("<Configure>", wrap)
+
+    def show_open_progress(self, opening):
+        if self.opening == opening:
+            return
+        self.opening = opening
+        if opening:
+            self.open_progress.grid()
+            self.open_progress.start()
+        else:
+            self.open_progress.stop()
+            self.open_progress.grid_remove()
 
     def _show_options(self):
         if self.expanded.get():

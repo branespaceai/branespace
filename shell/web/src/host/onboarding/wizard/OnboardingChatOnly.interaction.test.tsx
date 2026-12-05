@@ -12,11 +12,11 @@ import { activeDisposers, agenticHost, buttonByLabel, onboardingOperations, onbo
 const basic = preset({ compactionProviderId: "ai.branespace.context.compaction.default",
   compactionProviderPluginId: "ai.branespace.context.compaction" });
 
-function setup(options: { saved?: boolean; permitted?: boolean; otherDefault?: boolean; incompleteGrants?: boolean; genericFailure?: boolean; lost?: "saved" | "uncertain"; changedBeforeGrant?: boolean; partialStandard?: boolean } = {}) {
+function setup(options: { saved?: boolean; fullSetup?: boolean; permitted?: boolean; otherDefault?: boolean; incompleteGrants?: boolean; genericFailure?: boolean; lost?: "saved" | "uncertain"; changedBeforeGrant?: boolean; partialStandard?: boolean } = {}) {
   let saved = !!options.saved, granted = !!options.permitted;
   const snapshot = (): OnboardingSnapshot => {
     const original = onboardingSnapshot({ openAiDefaultConnectionAvailable: saved });
-    return { ...original, state: options.partialStandard ? "configured" : "needs_setup", chatOnlyState: options.genericFailure ? "unavailable" : saved ? "profile_configured" : "available",
+    return { ...original, windowsSetupChoice: options.fullSetup, state: options.partialStandard ? "configured" : "needs_setup", chatOnlyState: options.genericFailure ? "unavailable" : saved ? "profile_configured" : "available",
       hasDefaultPreset: saved, defaultInference: saved ? { presetId: basic.presetId, providerId: basic.modelProviderId,
         providerPluginId: basic.modelProviderPluginId, modelId: basic.modelId, providerKey: "openai" } : null,
       readinessBlockers: [{ pluginId: "computer", phase: "runtime", code: "runtime_unavailable" }],
@@ -49,24 +49,45 @@ function setup(options: { saved?: boolean; permitted?: boolean; otherDefault?: b
     inspectRelevanceAuthorizations: unrelated, inspectRelevanceMaintenanceAuthorizations: unrelated, grantRelevanceAuthorization: unrelated,
     grantRelevanceMaintenanceAuthorization: unrelated, grantRelevanceEmbeddingAuthorization: unrelated,
     revokeRelevanceAuthorization: unrelated, revokeRelevanceMaintenanceAuthorization: unrelated };
+  const reviewPlugin = vi.fn();
   function mount() {
     const root = document.createElement("div"); document.body.append(root);
     const dispose = render(() => <OnboardingWizard operations={ops} agenticHost={view}
-      registryOperations={registryOperations()} relevanceAuthorizations={relevance} onAuthorizationChanged={changed} />, root);
+      registryOperations={registryOperations()} relevanceAuthorizations={relevance} onAuthorizationChanged={changed} onOpenPluginRepair={reviewPlugin} />, root);
     activeDisposers.push(dispose);
     return () => { dispose(); root.remove(); };
   }
-  return { mount, prepare, apply, standard, inspect, grant, unrelated, changed };
+  return { mount, prepare, apply, standard, inspect, grant, unrelated, changed, reviewPlugin };
 }
 
 describe("Windows chat-only setup", () => {
   useOnboardingWizardTestSetup();
 
+  test.each([false, true])("full setup can be selected without rewriting the existing profile (saved chat=%s)", async saved => {
+    const s = setup({ saved, fullSetup: true }); s.mount();
+    const page = document.body;
+    if (saved) {
+      await waitFor(() => page.textContent?.includes("Set up computer access"));
+      buttonByLabel(page, "Set up computer access").click();
+    }
+    await waitFor(() => page.textContent?.includes("Full setup"));
+    expect(page.textContent).not.toContain("Computer access needs attention");
+    expect(buttonByLabel(page, "Full setup").getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => !buttonByLabel(page, "Next: Inference").disabled);
+    buttonByLabel(page, "Next: Inference").click();
+    await waitFor(() => page.textContent?.includes("Next: Embeddings"));
+    expect(s.prepare).not.toHaveBeenCalled(); expect(s.apply).not.toHaveBeenCalled();
+    expect(s.standard).not.toHaveBeenCalled(); expect(s.grant).not.toHaveBeenCalled();
+  });
+
   test("requires a deliberate choice, saves one inference connection and verifies the Basic grants on reopen", async () => {
     const s = setup();
     const close = s.mount();
     const page = document.body;
-    await waitFor(() => page.textContent?.includes("Computer access is unavailable"));
+    await waitFor(() => page.textContent?.includes("Computer access needs attention"));
+    buttonByLabel(page, "Review Windows Computer plugin").click();
+    expect(s.reviewPlugin).toHaveBeenCalledExactlyOnceWith("ai.branespace.provider.computer.local_windows");
+    expect(s.apply).not.toHaveBeenCalled(); expect(s.grant).not.toHaveBeenCalled();
     const choice = buttonByLabel(page, "Chat only");
     expect(choice.getAttribute("aria-pressed")).toBe("false");
     buttonByLabel(page, "Next: Inference").click();
@@ -85,6 +106,7 @@ describe("Windows chat-only setup", () => {
     buttonByLabel(page, "Next: Review").click();
     buttonByLabel(page, "Save and review permissions").click();
     await waitFor(() => permissionReviewAction()?.textContent?.trim() === "Allow conversation profile");
+    expect(page.textContent).toContain("Computer commands are off for this profile");
     expect(s.prepare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ providerKey: "openai", secretValues: { api_key: "test-token" } }));
     expect(s.apply).toHaveBeenCalledExactlyOnceWith({ providerKey: "openai", modelId: basic.modelId, signal: expect.any(AbortSignal) });
     expect(s.inspect).toHaveBeenCalledWith({ selection: basicProfileAuthoritySelection(basic), signal: expect.any(AbortSignal) });

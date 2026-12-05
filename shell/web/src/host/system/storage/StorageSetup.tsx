@@ -5,6 +5,7 @@ import { parseSetupDestination } from "../../../bridge/onboarding/storageSetupCl
 import { UiAlert, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
 import { StorageChoices } from "./StorageChoices";
 import { StorageFields } from "./StorageFields";
+import { StorageHandoff } from "./StorageHandoff";
 import { StoragePasswords } from "./StoragePasswords";
 import { StorageSetupHelp } from "./StorageSetupHelp";
 import "./storage-setup.css";
@@ -46,6 +47,7 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
   const [error, setError] = createSignal<string>();
   const [unconfirmed, setUnconfirmed] = createSignal(false);
   const [handoffRequested, setHandoffRequested] = createSignal(false);
+  const [requestingOpen, setRequestingOpen] = createSignal(false);
   const [maintenanceDigest, setMaintenanceDigest] = createSignal<string>();
   const [decision, setDecision] = createSignal<{ action: "cleanup" | "abandon"; intent: StorageSetupIntent }>();
   const [testId, setTestId] = createSignal<string>();
@@ -192,10 +194,10 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
       ? { intent_id: current.intent_id, expected_revision: current.revision }
       : recovery?.profile === "personal-core.v1" ? { expected_binding_digest: recovery.binding_digest } : undefined;
     if (!target) return;
-    setBusy(true); setError(undefined);
+    setRequestingOpen(true); setBusy(true); setError(undefined);
     try { await props.operations!.continueToCore(target); if (!disposed) { setHandoffRequested(true); props.operations!.dispose(); } }
     catch { if (!disposed) { setUnconfirmed(true); setError("The handoff was not confirmed. Branespace may already be opening. Open Branespace from this computer to check; do not repeat database creation."); } }
-    finally { if (!disposed) setBusy(false); }
+    finally { if (!disposed) { setRequestingOpen(false); setBusy(false); } }
   }
   const activeStep = createMemo(() => intent() ? 2 : step());
   const stepCount = () => (intent() ? intent()!.destination !== null : selected()?.destination_kind === "coordinates") ? 3 : 2;
@@ -309,8 +311,8 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
           </div></Show>
         </Show>
       </div>}>
-    <div class="storage-setup__content" aria-busy={busy()}>
-    <Show when={props.operations && (!expired() || handoffRequested())} fallback={
+    <div class="storage-setup__content" aria-busy={busy() && !requestingOpen()}>
+    <Show when={props.operations && (!expired() || handoffRequested() || requestingOpen())} fallback={
       <UiAlert severity="warning" title={props.operations && expired() ? "Setup session expired" : "Open a new setup link"}>
         <Show when={props.operations && expired() && renewalAllowed()} fallback={<>
           <p>Close and reopen Branespace on this computer to get a new setup link. If you started Core in a terminal, stop and rerun that same launch command.</p>
@@ -381,18 +383,13 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
               </Accordion.Item>
             </Accordion></Show>
           </section>}</Show>
-          <Show when={state().state === "personal_ready"}><UiAlert severity="success" title="Personal storage is ready" actions={
-            <Show when={handoffRequested()} fallback={
-              <Button variant="primary" class="ui-async-button" aria-busy={busy()} disabled={disabled()} onClick={() => void continueToCore()}>
-                Open Branespace<span class="ui-async-button__spinner" aria-hidden="true" hidden={!busy()} />
+          <Show when={state().state === "personal_ready"}><UiAlert severity="success" title="Personal storage is ready">
+            <Show when={handoffRequested()} fallback={<>
+              <p role="status">{requestingOpen() ? "Opening your workspace…" : "Your database is ready. Open Branespace to continue."}</p>
+              <Button variant="primary" class="ui-async-button" aria-busy={requestingOpen()} disabled={disabled()} onClick={() => void continueToCore()}>
+                {requestingOpen() ? "Opening Branespace…" : "Open Branespace"}<span class="ui-async-button__spinner" aria-hidden="true" hidden={!requestingOpen()} />
               </Button>
-            }>
-              <Button variant="primary" onClick={() => window.location.assign("/")}>Open Branespace</Button>
-            </Show>
-          }>
-            <Show when={handoffRequested()} fallback={<p>Your database is ready. Open Branespace to continue.</p>}>
-              Storage setup is complete. Branespace will open in your browser. You can return to it here once it has opened.
-            </Show>
+            </>}><StorageHandoff /></Show>
           </UiAlert></Show>
           <Show when={state().state === "recovery_required" && !intent()}><UiAlert severity="warning" title="Storage recovery required">The existing selection could not be opened. No replacement database has been created.</UiAlert></Show>
           <Show when={state().recovery && state().state !== "personal_ready" && state().state !== "managed_storage_ready"}>

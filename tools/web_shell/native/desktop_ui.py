@@ -368,6 +368,7 @@ class DesktopWindow:
         self.dialogs, self.files = messagebox, filedialog
         self.results = queue.Queue()
         self.busy = self.polling = self.closing = self.checking_updates = False
+        self.opening = False
         self.first_observation = True
         self.foreground = None
         self.stopping_foreground = False
@@ -416,7 +417,7 @@ class DesktopWindow:
             "homebrew_repair_required",
         }
         allowed = {
-            "open": not initializing
+            "open": not self.opening and not initializing
             and not interrupted
             and self.state not in {"app_update_required", "update_review_required"}
             and self.reason
@@ -442,8 +443,10 @@ class DesktopWindow:
             text="Checking…" if self.checking_updates else "Check for updates…"
         )
         self.buttons["open"].configure(
-            text="Set up Branespace" if self.state == "setup_required" else "Open Branespace"
+            text="Opening…" if self.opening else "Set up Branespace"
+            if self.state == "setup_required" else "Open Branespace"
         )
+        self.view.show_open_progress(self.opening)
         self.buttons["enable"].configure(
             text="Finish enabling background startup"
             if self.reason == "package_registration_incomplete"
@@ -473,7 +476,9 @@ class DesktopWindow:
         )
         if self.reason == "package_registration_incomplete":
             heading, detail = "Finish enabling background startup", MESSAGES[self.reason]
-        if pending:
+        if self.opening:
+            heading, detail = "Opening Branespace…", "Your workspace will open in your browser."
+        elif pending:
             heading, detail = (
                 "Getting Branespace ready",
                 "Waiting for the current operation to finish. Please keep this window open.",
@@ -578,8 +583,11 @@ class DesktopWindow:
                     )
                     self.refresh()
                 continue
-            if kind in {"action", "disable", "foreground-stop"}:
+            if kind in {"action", "open", "disable", "foreground-stop"}:
                 self.busy = False
+                if kind == "open":
+                    self.opening = False
+                    self.render()
                 if kind == "foreground-stop" and reply["state"] != "stopped":
                     reply = {"state": "needs_attention", "reason": "operation_unverified"}
                 if reply["state"] == "needs_attention":
@@ -621,6 +629,10 @@ class DesktopWindow:
                     self.state = "reviewing_storage"
                 elif self.state in {"setup_required", "prepared"}:
                     self.state = "setting_up"
+                elif self.opening and self.state == "stopped":
+                    self.state = "starting"
+            if self.state != "starting":
+                self.opening = False
             reopen = (
                 self.first_observation
                 and self.start_at_login
@@ -633,6 +645,7 @@ class DesktopWindow:
             failed = self.foreground.returncode != 0
             self.foreground = None
             self.reviewing = False
+            self.opening = False
             if self.stopping_foreground:
                 self.stopping_foreground = self.busy = False
             elif failed and not self.closing:
@@ -660,7 +673,7 @@ class DesktopWindow:
         self.epoch += 1
         self.busy = True
         self.render()
-        kind = action if action in {"disable", "package-repair-plan"} else "action"
+        kind = action if action in {"open", "disable", "package-repair-plan"} else "action"
         if action == "stop" and sys.platform == "win32" and self.foreground is not None:
             kind = "foreground-stop"
         self._request(action, kind)
@@ -681,11 +694,12 @@ class DesktopWindow:
             self.state = "starting"
             self.render()
         except OSError, ValueError:
+            self.opening = False
             self.state, self.reason = "needs_attention", "app_runtime_unavailable"
             self.render()
 
     def open(self):
-        if self.state in {
+        if self.opening or self.busy or self.closing or self.state in {
             "loading",
             "starting",
             "setting_up",
@@ -694,6 +708,9 @@ class DesktopWindow:
             "update_review_required",
         }:
             return
+        self.opening = True
+        self.render()
+        self.root.update_idletasks()
         if self.start_at_login or self.foreground is not None:
             self.perform("open")
         else:
@@ -884,6 +901,7 @@ class DesktopWindow:
         if self.timer is not None:
             self.root.after_cancel(self.timer)
             self.timer = None
+        self.view.show_open_progress(False)
         self.root.destroy()
 
 

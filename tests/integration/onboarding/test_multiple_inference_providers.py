@@ -4,6 +4,7 @@ import inspect
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -28,6 +29,7 @@ from tests.integration.onboarding.test_first_run_runtime_expansion import (
 )
 from tests.support.secrets.local_http import RecordingSecretVault
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
+from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
 
 
 class MultipleModelProvidersTests(unittest.TestCase):
@@ -130,10 +132,12 @@ class MultipleModelProvidersTests(unittest.TestCase):
             with (
                 self.subTest(provider=key),
                 tempfile.TemporaryDirectory() as directory,
+                ExitStack() as cleanup,
                 ollama_fixture() as ollama_url,
             ):
                 root = Path(directory)
                 home = ensure_home(root / ".branespace")
+                cleanup.callback(restore_fixture_runtime_artifact_acls, home)
                 initialize_database(home)
                 roots = stage_first_run_bundle_catalogs(root / "catalog-fixture")
                 cloud_root = root / "cloud-provider"

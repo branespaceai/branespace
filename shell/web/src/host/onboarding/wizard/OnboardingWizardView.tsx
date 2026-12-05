@@ -41,6 +41,7 @@ export interface OnboardingWizardViewModel {
   readonly snapshot: Accessor<OnboardingSnapshot | undefined>;
   readonly chatOnly: Accessor<boolean>;
   readonly chooseChatOnly: () => void;
+  readonly chooseStandard: () => void;
   readonly unconfirmedChat: Accessor<boolean>;
   readonly checkChatSetup: () => Promise<void>;
   readonly operationsAvailable: Accessor<boolean>;
@@ -187,10 +188,24 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 </SegmentedControl>
                 <Show when={!managed()}><p class="br-caption">Personal uses this Core’s selected database. No braneID account is needed.</p></Show>
               </section>
-              <Show when={!managed() && model.snapshot()?.chatOnlyState === "available"}>
+              <Show when={!managed() && model.snapshot()?.windowsSetupChoice &&
+                model.snapshot()?.chatOnlyState !== "unavailable"}>
+                <section class="onboarding__workspace-choice" aria-label="Personal setup options">
+                  <h3>Computer access</h3>
+                  <p>Full setup lets your Agent propose local commands. You can enable them at the permissions step and review each one before it runs.</p>
+                  <Button variant={model.chatOnly() ? "secondary" : "primary"} aria-pressed={!model.chatOnly()}
+                    disabled={model.busy()} onClick={model.chooseStandard}>Full setup</Button>
+                  <Button variant={model.chatOnly() ? "primary" : "secondary"} aria-pressed={model.chatOnly()}
+                    disabled={model.busy()} onClick={model.chooseChatOnly}>Chat only</Button>
+                </section>
+              </Show>
+              <Show when={!managed() && !model.snapshot()?.windowsSetupChoice && model.snapshot()?.chatOnlyState === "available"}>
                 <section class="onboarding__workspace-choice" aria-label="Chat setup for this Windows account">
-                  <h3>Computer access is unavailable on this Windows account</h3>
-                  <p>Use a standard Windows account for full setup with computer access, or set up a chat model here.</p>
+                  <h3>Computer access needs attention</h3>
+                  <p>Check for updates to Branespace and its Windows Computer plugin to enable computer access. You can continue with chat now.</p>
+                  <Show when={model.pluginRepairAvailable()}>
+                    <Button variant="secondary" disabled={model.busy()} onClick={() => model.openPluginRepair("ai.branespace.provider.computer.local_windows")}>Review Windows Computer plugin</Button>
+                  </Show>
                   <Button variant={model.chatOnly() ? "secondary" : "primary"} aria-pressed={model.chatOnly()}
                     disabled={model.busy()} onClick={model.chooseChatOnly}>Chat only</Button>
                 </section>
@@ -211,7 +226,12 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
               )}
             </Show>
             <Show when={model.activeStep() === 4}><OnboardingPermissionsStep model={model} /></Show>
-            <Show when={model.expanded() && !model.chatOnly() && model.snapshot()?.chatOnlyState === "unavailable" &&
+            <Show when={model.activeStep() === 4 && model.chatOnly() && model.snapshot()?.windowsSetupChoice &&
+              model.snapshot()?.chatOnlyState === "profile_configured"}>
+              <Button variant="secondary" disabled={model.busy()} onClick={model.chooseStandard}>Set up computer access</Button>
+            </Show>
+            <Show when={model.expanded() && !model.chatOnly() &&
+              (model.snapshot()?.chatOnlyState === "unavailable" || model.snapshot()?.windowsSetupChoice) &&
               (model.activeStep() === 4 || (model.activeStep() === 0 && model.snapshot()?.state === "configured")) &&
               model.snapshot()?.foundations.some(item => item.required && item.pluginId === "ai.branespace.provider.computer.local_windows") &&
               props.windowsPowerShell}>{ops =>
@@ -356,7 +376,7 @@ function ReviewStep(props: {
         id="onboarding-step-review"
         step={stepNumber(model, 3)}
         title="Review your setup"
-        description={model.chatOnly() ? "Save a Basic Inference Profile for text chat. Computer access is unavailable on this Windows account." : "Core will validate, install, configure, and compile these exact defaults."}
+        description={model.chatOnly() ? "Save a Basic Inference Profile for text chat. This profile uses no local commands." : "Core will validate, install, configure, and compile these exact defaults."}
       />
       <UiKeyValueTable class="onboarding__review-table" label="Default models">
           <Show when={model.inference.provider(model.inference.defaultKey())}>{(provider) => (
