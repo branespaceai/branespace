@@ -92,6 +92,14 @@ if ($p.Count -ne 5) {exit 2}
         self.assertEqual(receipt["signer_sha256"], observed["pin"])
         self.assertTrue(receipt["timestamped"])
         self.assertEqual(receipt["signed_bytes"], len(signed))
+        for name, approved, suffix in (
+            ("oversized source", b"#" * 65536 + b"\n", signed[len(body) :]),
+            ("oversized signature", body, b"#" * 32769),
+        ):
+            with self.subTest(case=name):
+                result = verify(approved + suffix, approved)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("size is outside the release bound", result.stderr)
         altered = b"# changed\r\n" + signed
         for name, candidate, approved, pin in (
             ("source replaced", signed, b"# changed\r\n" + body, observed["pin"]),

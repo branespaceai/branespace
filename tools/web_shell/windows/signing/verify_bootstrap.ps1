@@ -10,8 +10,8 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-function Read-Bootstrap([IO.FileStream]$stream) {
-    if ($stream.Length -lt 1 -or $stream.Length -gt 65536) {throw 'Bootstrap size is outside the release bound.'}
+function Read-Bootstrap([IO.FileStream]$stream, [long]$maximum) {
+    if ($stream.Length -lt 1 -or $stream.Length -gt $maximum) {throw 'Bootstrap size is outside the release bound.'}
     $reader=[IO.BinaryReader]::new($stream,[Text.Encoding]::ASCII,$true)
     try { $bytes=$reader.ReadBytes([int]$stream.Length) } finally { $reader.Dispose() }
     if ($bytes.Length -ne $stream.Length) {throw 'Could not read the complete bootstrap.'}
@@ -27,8 +27,8 @@ $source=[IO.File]::OpenRead($UnsignedPath)
 try {
     $signed=[IO.File]::OpenRead($SignedPath)
     try {
-        $body=Read-Bootstrap $source
-        $file=Read-Bootstrap $signed
+        $body=Read-Bootstrap $source 65536
+        $file=Read-Bootstrap $signed ($body.Length + 32768)
         if ((Get-Digest $body) -cne $UnsignedSha256 -or (Get-Digest $file) -cne $SignedSha256) {
             throw 'Bootstrap bytes differ from the selected source or signed artifact.'
         }
