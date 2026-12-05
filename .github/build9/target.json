@@ -1,0 +1,82 @@
+{
+  "browser_observation": {
+    "existing_profile_used": false,
+    "features": {
+      "eventsource": true,
+      "indexeddb_write": true,
+      "same_origin_fetch": true,
+      "secure_context": true,
+      "webcrypto_ecdsa_p256": true
+    },
+    "identity": {
+      "architecture": "arm64",
+      "edge_binary_sha256": "sha256:236b29befacc1dee3a2627f14169706d09cf265767b92624ca59cb981349dc6e",
+      "msedgedriver_binary_sha256": "sha256:a2fd0653878a418c7ffe83144a6cb697996c4f7c8a0712912a0a96ff2011203f",
+      "msedgedriver_version": "158.0.4370.33",
+      "msedgedriver_version_output_sha256": "sha256:d39dd45ecdf162d1f73aaaa0c8fcb49f26984abdc993290b70539b5f567f02e5",
+      "name": "edge",
+      "platform": "win32",
+      "version": "158.0.4370.33"
+    },
+    "indexeddb_survived_reload": true,
+    "native_images_unchanged": true,
+    "passed": true,
+    "qualified": false,
+    "session_closed": true
+  },
+  "core_commit": "74a43a0805247e2894bb00e1aee76a9ace41f466",
+  "distribution": {
+    "channel": "production",
+    "origin": "https://branespace.ai",
+    "track": "stable"
+  },
+  "plugins_commit": "c3a25aa9077861aaf5bd89824bd6587c89764276",
+  "profile": {
+    "architecture": "arm64",
+    "browser": {
+      "name": "edge",
+      "required_features": [
+        "eventsource",
+        "indexeddb",
+        "same-origin-fetch",
+        "webcrypto-ecdsa-p256"
+      ],
+      "versions": {
+        "maximum_exclusive": "159.0",
+        "minimum": "158.0"
+      }
+    },
+    "operating_system": {
+      "kind": "client",
+      "name": "windows",
+      "versions": {
+        "maximum_exclusive": "10.0.26301",
+        "minimum": "10.0.26200"
+      }
+    },
+    "python": {
+      "implementation": "cpython",
+      "version": "3.14.8"
+    },
+    "service": {
+      "manager": "task-scheduler",
+      "scope": "user-login"
+    }
+  },
+  "qualified": false,
+  "revision": 9,
+  "schema": "branespace.windows_client_release_target.v1",
+  "signer_sha256": "c64f3415a57f2d893b92976f8313c69c5d481d44f11efb7dc0c5891106c225af",
+  "starter_selection": {
+    "inventory_sha256": "4716ae2d85f8bcbb9fca55b9d3a223b09187381698f39f43206014ded8af4899",
+    "source_commits": [
+      "74a43a0805247e2894bb00e1aee76a9ace41f466",
+      "acfb2b91762cb536f21ee5b95687e2b001a0cb2a",
+      "5aee9492d18feadbd723a3535442429040be0c6c",
+      "f6f57e8de60c19da9989ac8e78bc3d7a4c1d6970",
+      "dd1839adef6053be76fb111db9b31a8fd386d51a",
+      "c3a25aa9077861aaf5bd89824bd6587c89764276"
+    ]
+  },
+  "version": "0.1.0"
+}
