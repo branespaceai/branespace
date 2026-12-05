@@ -1,5 +1,7 @@
 import hashlib
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -133,3 +135,20 @@ class GraphicalSetupTests(unittest.TestCase):
                     self.prepare()
                 self.assertFalse((self.root / "prepared").exists())
                 path.write_bytes(original)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows .NET Framework")
+    def test_native_manager_failures_preserve_only_shareable_installer_details(self):
+        source = self.prepare()
+        system = Path(os.environ["SYSTEMROOT"]) / "System32"
+        subprocess.run(
+            [
+                system / "WindowsPowerShell/v1.0/powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                Path(__file__).with_name("graphical_setup_diagnostics.ps1"),
+                source,
+            ],
+            check=True,
+            timeout=60,
+        )

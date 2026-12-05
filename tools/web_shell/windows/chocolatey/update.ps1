@@ -35,7 +35,7 @@ function New-ChocolateyProcess([string[]]$arguments,[string]$handoff='') {
     return $start
 }
 function Assert-ChocolateyInventory([string]$version) {
-    $query=[Diagnostics.Process]::Start((New-ChocolateyProcess @('list','--exact','branespace','--limit-output','--no-color')))
+    $query=[Diagnostics.Process]::Start((New-ChocolateyProcess @('list','--exact','branespace','--limit-output')))
     try {
         $text=$query.StandardOutput.ReadToEndAsync();$errors=$query.StandardError.ReadToEndAsync()
         if(-not $query.WaitForExit(60000)) {throw 'Chocolatey inventory inspection did not finish; retain this attempt for inspection.'}

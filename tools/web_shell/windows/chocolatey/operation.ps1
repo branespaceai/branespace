@@ -3,8 +3,9 @@
     Assert-ChocolateyInventory (GetChocolateyVersion $InstalledVersion $InstalledRevision)
     Assert-UpdateConfiguration
     $handoff=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @($workspace,$ApplicationDirectory) -Compress)))
+    # Keep Chocolatey's file log active. Its 2.7.5 --no-color switch detaches that log.
     $arguments=@('upgrade','branespace','--version',$packageVersion,'--source',$workspace,
-        '--yes','--pre','--no-progress','--no-color','--ignore-dependencies','--ignore-remembered-arguments',
+        '--yes','--pre','--no-progress','--ignore-dependencies','--ignore-remembered-arguments',
         '--fail-on-not-installed','--fail-on-unfound','--execution-timeout','0')
     $process=[Diagnostics.Process]::Start((New-ChocolateyProcess $arguments $handoff))
     $output=$process.StandardOutput.ReadToEndAsync();$errors=$process.StandardError.ReadToEndAsync()
