@@ -1,0 +1,65 @@
+name: Assemble the Windows Arm build 8 installer
+on:
+  push:
+    branches: [codex/windows-build8-assembly-20261205]
+permissions:
+  contents: read
+jobs:
+  assemble:
+    if: github.repository_id == '1416971183' && github.event.repository.private == false && github.event.created == true && github.run_attempt == 1
+    runs-on: windows-11-arm
+    timeout-minutes: 9
+    steps:
+      - name: Preserve source line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          path: builder
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 85c068bb84abb391c856ca128e29d540f9fa7db9
+          persist-credentials: false
+          path: product
+      - name: Fetch and verify the three selected assembly inputs
+        shell: pwsh
+        env:
+          SOURCE_LINK: ${{ secrets.BUILD8_ARM_NATIVE_INPUT }}
+          RUNTIME_LINK: ${{ secrets.BUILD8_ARM_NATIVE_RUNTIME }}
+          RELEASE_LINK: ${{ secrets.BUILD8_ARM_NATIVE_RELEASE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'B8'
+          [IO.Directory]::CreateDirectory($work) | Out-Null
+          $seal = Get-Content -Raw 'builder/.github/build8/seal.json' | ConvertFrom-Json
+          $inputs = @(
+            @{name='direct.zip'; url=$env:SOURCE_LINK; hash='e694778a952df38603b67cf9285f2332133910a1cb0ac2b7e35b5e51cc1dd334'; size=73830063},
+            @{name='prepared-runtime.zip'; url=$env:RUNTIME_LINK; hash=$seal.'prepared-runtime.zip'; size=72784955},
+            @{name='release-inputs.zip'; url=$env:RELEASE_LINK; hash=$seal.'release-inputs.zip'; size=14938899}
+          )
+          foreach ($entry in $inputs) {
+            $uri = [Uri]$entry.url
+            if ($uri.Scheme -cne 'https' -or $uri.Host -cne 'release-assets.githubusercontent.com') { throw 'Input host differs' }
+            $path = Join-Path $work $entry.name
+            curl.exe --disable --fail --silent --proto '=https' --max-time 100 --output $path $uri.AbsoluteUri
+            if ($LASTEXITCODE -ne 0 -or (Get-Item $path).Length -ne $entry.size -or (Get-FileHash $path).Hash.ToLowerInvariant() -cne $entry.hash) { throw 'Input verification failed' }
+          }
+      - name: Assemble and verify relocation on Windows 11 Arm
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'B8'
+          python -I -B builder/.github/build8/native.py controller $work product
+          if ($LASTEXITCODE -ne 0) { throw 'Controller preparation failed' }
+          & (Join-Path $work 'control/python.exe') -I -B builder/.github/build8/native.py assemble $work product
+          if ($LASTEXITCODE -ne 0) { throw 'Native installation assembly failed' }
+          openssl cms -encrypt -binary -aes-256-cbc -in (Join-Path $work 'native-result.zip') -out (Join-Path $work 'arm-assemble.cms') -outform DER builder/.github/build8/return.pem
+          if ($LASTEXITCODE -ne 0 -or (Get-Item (Join-Path $work 'arm-assemble.cms')).Length -lt 1000000) { throw 'Encrypted result missing' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: build8-arm-assemble
+          path: ${{ runner.temp }}/B8/arm-assemble.cms
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
