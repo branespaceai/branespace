@@ -1,0 +1,55 @@
+name: Prepare the Windows Arm build 8 runtime
+on:
+  push:
+    branches: [codex/windows-build8-native-20261205]
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.repository_id == '1416971183' && github.event.repository.private == false && github.event.created == true && github.run_attempt == 1
+    runs-on: windows-11-arm
+    timeout-minutes: 9
+    steps:
+      - name: Preserve source line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          path: builder
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: 85c068bb84abb391c856ca128e29d540f9fa7db9
+          persist-credentials: false
+          path: product
+      - name: Fetch the single selected native build packet
+        shell: pwsh
+        env:
+          SOURCE_LINK: ${{ secrets.BUILD8_ARM_NATIVE_INPUT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'B8'
+          [IO.Directory]::CreateDirectory($work) | Out-Null
+          $url = [Uri]$env:SOURCE_LINK
+          if ($url.Scheme -cne 'https' -or $url.Host -cne 'release-assets.githubusercontent.com') { throw 'Input host differs' }
+          $target = Join-Path $work 'direct.zip'
+          curl.exe --disable --fail --silent --proto '=https' --max-time 100 --output $target $url.AbsoluteUri
+          if ($LASTEXITCODE -ne 0 -or (Get-Item $target).Length -ne 73830063 -or (Get-FileHash $target).Hash.ToLowerInvariant() -cne 'e694778a952df38603b67cf9285f2332133910a1cb0ac2b7e35b5e51cc1dd334') { throw 'Selected input download failed' }
+      - name: Prepare and relocate the selected Windows Arm runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'B8'
+          python -I -B builder/.github/build8/native.py controller $work product
+          if ($LASTEXITCODE -ne 0) { throw 'Controller preparation failed' }
+          & (Join-Path $work 'control/python.exe') -I -B builder/.github/build8/native.py prepare $work product
+          if ($LASTEXITCODE -ne 0) { throw 'Native package preparation failed' }
+          openssl cms -encrypt -binary -aes-256-cbc -in (Join-Path $work 'native-result.zip') -out (Join-Path $work 'arm-prepare.cms') -outform DER builder/.github/build8/return.pem
+          if ($LASTEXITCODE -ne 0 -or (Get-Item (Join-Path $work 'arm-prepare.cms')).Length -lt 1000000) { throw 'Encrypted result missing' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: build8-arm-prepare
+          path: ${{ runner.temp }}/B8/arm-prepare.cms
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
