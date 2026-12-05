@@ -417,7 +417,8 @@ class DesktopWindow:
             "homebrew_repair_required",
         }
         allowed = {
-            "open": not self.opening and not initializing
+            "open": not self.opening
+            and not initializing
             and not interrupted
             and self.state not in {"app_update_required", "update_review_required"}
             and self.reason
@@ -443,8 +444,11 @@ class DesktopWindow:
             text="Checking…" if self.checking_updates else "Check for updates…"
         )
         self.buttons["open"].configure(
-            text="Opening…" if self.opening else "Set up Branespace"
-            if self.state == "setup_required" else "Open Branespace"
+            text="Opening…"
+            if self.opening
+            else "Set up Branespace"
+            if self.state == "setup_required"
+            else "Open Branespace"
         )
         self.view.show_open_progress(self.opening)
         self.buttons["enable"].configure(
@@ -699,14 +703,20 @@ class DesktopWindow:
             self.render()
 
     def open(self):
-        if self.opening or self.busy or self.closing or self.state in {
-            "loading",
-            "starting",
-            "setting_up",
-            "reviewing_storage",
-            "app_update_required",
-            "update_review_required",
-        }:
+        if (
+            self.opening
+            or self.busy
+            or self.closing
+            or self.state
+            in {
+                "loading",
+                "starting",
+                "setting_up",
+                "reviewing_storage",
+                "app_update_required",
+                "update_review_required",
+            }
+        ):
             return
         self.opening = True
         self.render()

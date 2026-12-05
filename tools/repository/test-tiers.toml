@@ -1,6 +1,6 @@
 schema_version = 4
-test_count = 33855
-test_id_sha256 = "c6bf2c5865a147124b7747a2d872a6ea87c2493598f613ab6b75575cb055ea74"
+test_count = 33861
+test_id_sha256 = "9a5bfd352a690bf8cd1593bd28a622abecd3c1d6889a83bd353b343888640eef"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 # The blocking integration selection uses complete modules so class and worker fixtures stay intact.
 first_stable_modules = [
@@ -47,8 +47,8 @@ module_files = [
 ]
 
 [lanes.unit]
-test_count = 6316
-test_id_sha256 = "ebc75830b2d3d41c3f97ade329e28b926d348a782fe55d161191c157252b323a"
+test_count = 6318
+test_id_sha256 = "df8bc83a9200ace9c9af672a442f6ffb60cb2fe399729510498d62e5954e8411"
 
 [lanes.contract]
 test_count = 1051
@@ -59,32 +59,32 @@ test_count = 756
 test_id_sha256 = "06d4a89168d5029f62a048c7e1be8cf6593e87d46c67d51c4b14fa877e38e695"
 
 [lanes.fast]
-test_count = 8123
-test_id_sha256 = "3aebf4841513371fb497521051c097575bf01427006e898a06e6532e34e7669d"
+test_count = 8125
+test_id_sha256 = "6234774f30dd8cf4187d6eb8e7a3ab411a8e974d6db3ef1555c260c6e0453ca6"
 
 [lanes.integration]
-test_count = 24637
-test_id_sha256 = "399e2347fa47ab34cb70e64ae9937899259bf1e8e683722614b2508df60309da"
+test_count = 24641
+test_id_sha256 = "cb2cc080b22c14d85257d093457115485948f8932e00969ef7b076efe84c766e"
 
 [lanes.system]
 test_count = 1094
-test_id_sha256 = "4c86415f29a265bbf665cd349d2e318b7c7dd86890a1cd913220d5dfcb7a11de"
+test_id_sha256 = "f18623277c63a28ce90b65a4fa6053482137529ed4e721a97365da5d68acb2aa"
 
 [lanes.extended]
-test_count = 25731
-test_id_sha256 = "c76c9c4b407723d532aac7575d8610aece00ce87f32574e80825da9230cce101"
+test_count = 25735
+test_id_sha256 = "55b9922fff058c627c40479b34fe084e4b5ac5751ea8711e25c5f71070316505"
 
 [lanes.live]
 test_count = 1
 test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"
 
 [lanes.first-stable-focused]
-test_count = 289
-test_id_sha256 = "b6ed82e75f17979c192c36a200ab8fe37821d061cc53c2d51ae4ea0e6932f804"
+test_count = 293
+test_id_sha256 = "9214aba69ca893f0afe8e7fc246ece401bbb386b4bd33bc833cc9ce860b1e4a0"
 
 [lanes.first-stable-remaining]
 test_count = 25442
-test_id_sha256 = "a865b171e41f638947cd4dc614e93cd13d7cc40274e9c76cba3956a085f7e6fc"
+test_id_sha256 = "53f8620fb527b54d84be6ebbfd7f6069496f866c06b4787c8e2ca8045e1cf61f"
 
 [fast_support]
 "tests.support.capabilities.capability_contract_fixture" = "contract"
