@@ -345,6 +345,14 @@ class BuilderSystemToolTests(unittest.TestCase):
             ("installation/candidate.c", ("bw_start_menu_preflight", "bw_start_menu_publish")),
             ("installation/owner_group.c", ("bw_start_menu_preflight", "bw_start_menu_publish")),
             ("removal/files.c", ("bw_start_menu_remove",)),
+            (
+                "removal/start_menu.c",
+                (
+                    "start_menu_account_delete_sid",
+                    "IShellLinkW_SetWorkingDirectory(link, canonical_app)",
+                    "IShellLinkW_GetWorkingDirectory",
+                ),
+            ),
         ):
             source = (windows_root / rel).read_text(encoding="utf-8")
             for symbol in symbols:

@@ -60,7 +60,27 @@ static int trusted_start_menu_sid(PSID sid, const struct bw_principals *p) {
         *GetSidSubAuthority(sid, 4) == DOMAIN_USER_RID_ADMIN;
 }
 
-static int start_menu_directory_acl(HANDLE handle, const struct bw_principals *p, int allow_programdata_child_create) {
+/* Windows Client OOBE and Explorer stamp (A;OICIIO;DTSD;;;<AdminUserSID>) on
+ * Common Start Menu, which inherits onto Start Menu\Programs as 0x00010040
+ * (DELETE | FILE_DELETE_CHILD) for individual local/domain/Entra admin accounts,
+ * never broad unprivileged groups such as Users, Everyone, or Authenticated Users. */
+static int start_menu_account_delete_sid(PSID sid) {
+    if (!IsValidSid(sid)) return 0;
+    PUCHAR count = GetSidSubAuthorityCount(sid);
+    if (!count || *count != 5) return 0;
+    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    if (memcmp(GetSidIdentifierAuthority(sid), &nt, sizeof(nt)) == 0 &&
+        *GetSidSubAuthority(sid, 0) == SECURITY_NT_NON_UNIQUE) {
+        DWORD rid = *GetSidSubAuthority(sid, 4);
+        return rid == DOMAIN_USER_RID_ADMIN || rid == DOMAIN_GROUP_RID_ADMINS || rid >= 1000UL;
+    }
+    static const SID_IDENTIFIER_AUTHORITY aad = {{0, 0, 0, 0, 0, 12}};
+    return memcmp(GetSidIdentifierAuthority(sid), &aad, sizeof(aad)) == 0 &&
+        *GetSidSubAuthority(sid, 0) == 1UL;
+}
+
+static int start_menu_directory_acl(HANDLE handle, const struct bw_principals *p,
+    int allow_programdata_child_create, int allow_account_delete) {
     PSECURITY_DESCRIPTOR descriptor = NULL;
     PSID owner = NULL;
     PACL acl = NULL;
@@ -89,7 +109,11 @@ static int start_menu_directory_acl(HANDLE handle, const struct bw_principals *p
         if (!IsValidSid(sid) || GetLengthSid(sid) + offsetof(ACCESS_ALLOWED_ACE, SidStart) != ace->Header.AceSize) goto done;
         if (ace->Header.AceType == ACCESS_DENIED_ACE_TYPE || (ace->Header.AceFlags & INHERIT_ONLY_ACE) ||
             trusted_start_menu_sid(sid, p)) continue;
-        if (ace->Mask & ~allowed_untrusted) goto done;
+        DWORD allowed_for_sid = allowed_untrusted;
+        if (allow_account_delete && start_menu_account_delete_sid(sid)) {
+            allowed_for_sid |= (DWORD)(DELETE | FILE_DELETE_CHILD);
+        }
+        if (ace->Mask & ~allowed_for_sid) goto done;
     }
     ok = 1;
 done:
@@ -117,7 +141,8 @@ static int open_programs_directory(const wchar_t *programs_directory,
             return 0;
         }
         int allow_pd = (depth == 1 && index < length);
-        int valid = start_menu_directory_acl(current, principals, allow_pd);
+        int allow_sm_delete = (depth >= 4);
+        int valid = start_menu_directory_acl(current, principals, allow_pd, allow_sm_delete);
         if (valid && index == 3) {
             wchar_t drive[] = {path[0], L':', L'\\', L'\0'};
             valid = bw_local_ntfs(current, drive);
@@ -172,8 +197,8 @@ done:
  *   2 = regular trusted shortcut pointing to a DIFFERENT target (unrelated link)
  *  -1 = reparse point, directory, untrusted ACL, corrupt link, or I/O error
  */
-static int inspect_shortcut(const wchar_t *link_path, const wchar_t *expected_exe,
-    const struct bw_principals *principals, int require_profile_2) {
+static int inspect_shortcut(const wchar_t *link_path, const wchar_t *expected_app,
+    const wchar_t *expected_exe, const struct bw_principals *principals, int require_profile_2) {
     wchar_t native[PATH_CAPACITY];
     if (FAILED(StringCchPrintfW(native, PATH_CAPACITY, L"\\\\?\\%s", link_path))) return -1;
     DWORD attrs = GetFileAttributesW(native);
@@ -184,14 +209,14 @@ static int inspect_shortcut(const wchar_t *link_path, const wchar_t *expected_ex
     if (file == INVALID_HANDLE_VALUE) return -1;
     int acl_ok = require_profile_2
         ? (bw_access_profile(file, principals, 2, 0) == 2)
-        : start_menu_directory_acl(file, principals, 0);
+        : start_menu_directory_acl(file, principals, 0, 1);
     if (!CloseHandle(file) || !acl_ok) return -1;
 
     int uninit = 0, status = -1;
     IShellLinkW *link = NULL;
     IPersistFile *persist = NULL;
     IShellLinkDataList *datalist = NULL;
-    wchar_t target[PATH_CAPACITY] = {0}, args[PATH_CAPACITY] = {0}, icon[PATH_CAPACITY] = {0};
+    wchar_t target[MAX_PATH] = {0}, workdir[MAX_PATH] = {0}, args[1024] = {0}, icon[MAX_PATH] = {0};
     int icon_index = -1;
     DWORD flags = 0;
 
@@ -200,14 +225,16 @@ static int inspect_shortcut(const wchar_t *link_path, const wchar_t *expected_ex
                                 &IID_IShellLinkW, (void **)&link)) ||
         FAILED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&persist)) ||
         FAILED(IPersistFile_Load(persist, link_path, STGM_READ | STGM_SHARE_DENY_NONE)) ||
-        IShellLinkW_GetPath(link, target, PATH_CAPACITY, NULL, 0) != S_OK || !target[0]) goto done;
+        IShellLinkW_GetPath(link, target, MAX_PATH, NULL, 0) != S_OK || !target[0]) goto done;
 
     if (!equal_path(target, expected_exe)) {
         status = 2;
         goto done;
     }
-    if (FAILED(IShellLinkW_GetArguments(link, args, PATH_CAPACITY)) || args[0] != L'\0' ||
-        FAILED(IShellLinkW_GetIconLocation(link, icon, PATH_CAPACITY, &icon_index)) ||
+    if (FAILED(IShellLinkW_GetWorkingDirectory(link, workdir, MAX_PATH)) ||
+        !equal_path(workdir, expected_app) ||
+        FAILED(IShellLinkW_GetArguments(link, args, 1024)) || args[0] != L'\0' ||
+        FAILED(IShellLinkW_GetIconLocation(link, icon, MAX_PATH, &icon_index)) ||
         !equal_path(icon, expected_exe) || icon_index != 0 ||
         FAILED(IShellLinkW_QueryInterface(link, &IID_IShellLinkDataList, (void **)&datalist)) ||
         FAILED(IShellLinkDataList_GetFlags(datalist, &flags)) ||
@@ -221,7 +248,7 @@ done:
     return status;
 }
 
-static int seal_shortcut_acl(const wchar_t *path) {
+static int seal_shortcut_acl(const wchar_t *path, const struct bw_principals *principals) {
     wchar_t native[PATH_CAPACITY];
     PSECURITY_DESCRIPTOR sd = NULL;
     PSID owner = NULL;
@@ -234,12 +261,14 @@ static int seal_shortcut_acl(const wchar_t *path) {
             L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)", SDDL_REVISION_1, &sd, NULL) ||
         !GetSecurityDescriptorOwner(sd, &owner, &owner_defaulted) || !owner ||
         !GetSecurityDescriptorDacl(sd, &dacl_present, &dacl, &dacl_defaulted) || !dacl_present || !dacl) goto done;
-    handle = CreateFileW(native, READ_CONTROL | WRITE_DAC | WRITE_OWNER | FILE_WRITE_ATTRIBUTES,
-        0, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    int is_system = EqualSid(principals->user, principals->system);
+    DWORD access = READ_CONTROL | WRITE_DAC | FILE_WRITE_ATTRIBUTES | (is_system ? 0 : WRITE_OWNER);
+    SECURITY_INFORMATION info = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION |
+        (is_system ? 0 : OWNER_SECURITY_INFORMATION);
+    handle = CreateFileW(native, access, 0, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (handle == INVALID_HANDLE_VALUE || !bw_facts(handle, 0)) goto done;
-    if (SetSecurityInfo(handle, SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            owner, NULL, dacl, NULL) == ERROR_SUCCESS) {
+    if (SetSecurityInfo(handle, SE_FILE_OBJECT, info, is_system ? NULL : owner, NULL, dacl, NULL) == ERROR_SUCCESS &&
+        bw_access_profile(handle, principals, 2, 0) == 2) {
         ok = 1;
     }
 done:
@@ -249,7 +278,8 @@ done:
 }
 
 static int write_new_shortcut(const wchar_t *programs_dir, const wchar_t *link_path,
-    const wchar_t *canonical_exe, const struct bw_principals *principals) {
+    const wchar_t *canonical_app, const wchar_t *canonical_exe, const struct bw_principals *principals) {
+    if (wcslen(canonical_app) >= MAX_PATH || wcslen(canonical_exe) >= MAX_PATH) return 0;
     BYTE random_bytes[8];
     if (BCryptGenRandom(NULL, random_bytes, sizeof(random_bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return 0;
     wchar_t temp_path[PATH_CAPACITY], native_temp[PATH_CAPACITY], native_link[PATH_CAPACITY];
@@ -271,7 +301,7 @@ static int write_new_shortcut(const wchar_t *programs_dir, const wchar_t *link_p
                                    &IID_IShellLinkW, (void **)&link)) &&
         SUCCEEDED(IShellLinkW_SetPath(link, canonical_exe)) &&
         SUCCEEDED(IShellLinkW_SetArguments(link, L"")) &&
-        SUCCEEDED(IShellLinkW_SetWorkingDirectory(link, L"")) &&
+        SUCCEEDED(IShellLinkW_SetWorkingDirectory(link, canonical_app)) &&
         SUCCEEDED(IShellLinkW_SetIconLocation(link, canonical_exe, 0)) &&
         SUCCEEDED(IShellLinkW_SetShowCmd(link, SW_SHOWNORMAL)) &&
         SUCCEEDED(IShellLinkW_SetDescription(link, L"Branespace")) &&
@@ -294,13 +324,13 @@ static int write_new_shortcut(const wchar_t *programs_dir, const wchar_t *link_p
         DeleteFileW(native_temp);
         return 0;
     }
-    if (!seal_shortcut_acl(temp_path) ||
-        inspect_shortcut(temp_path, canonical_exe, principals, 1) != 1 ||
+    if (!seal_shortcut_acl(temp_path, principals) ||
+        inspect_shortcut(temp_path, canonical_app, canonical_exe, principals, 1) != 1 ||
         !MoveFileExW(native_temp, native_link, MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(native_temp);
         return 0;
     }
-    if (inspect_shortcut(link_path, canonical_exe, principals, 1) != 1) return 0;
+    if (inspect_shortcut(link_path, canonical_app, canonical_exe, principals, 1) != 1) return 0;
     SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, link_path, NULL);
     SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, programs_dir, NULL);
     return 1;
@@ -316,7 +346,7 @@ int bw_start_menu_preflight_in(const wchar_t *programs_directory, const wchar_t 
         !bw_normal_path(application, canonical_app) ||
         FAILED(StringCchPrintfW(expected_exe, PATH_CAPACITY, L"%s\\bin\\Branespace.exe", canonical_app)) ||
         FAILED(StringCchPrintfW(link_path, PATH_CAPACITY, L"%s\\%s", canonical_programs, SHORTCUT_NAME))) goto done;
-    int state = inspect_shortcut(link_path, expected_exe, &principals, 0);
+    int state = inspect_shortcut(link_path, canonical_app, expected_exe, &principals, 0);
     if (state == 0 || state == 1) {
         ok = 1;
     } else {
@@ -345,11 +375,11 @@ int bw_start_menu_publish_in(const wchar_t *programs_directory, const wchar_t *a
     exe_handle = INVALID_HANDLE_VALUE;
     if (FAILED(StringCchPrintfW(link_path, PATH_CAPACITY, L"%s\\%s", canonical_programs, SHORTCUT_NAME))) goto done;
 
-    int state = inspect_shortcut(link_path, canonical_exe, &principals, 0);
+    int state = inspect_shortcut(link_path, canonical_app, canonical_exe, &principals, 0);
     if (state == 1) {
         ok = 1; /* Existing valid shortcut preserved in place, keeping user Start pins. */
     } else if (state == 0) {
-        ok = write_new_shortcut(canonical_programs, link_path, canonical_exe, &principals);
+        ok = write_new_shortcut(canonical_programs, link_path, canonical_app, canonical_exe, &principals);
         if (!ok) fputs("Start Menu shortcut creation could not be verified.\n", stderr);
     } else {
         fputs("Start Menu already contains an unrelated or unverifiable Branespace shortcut; refusing to overwrite it.\n", stderr);
@@ -387,13 +417,13 @@ int bw_start_menu_remove_in(const wchar_t *programs_directory, const wchar_t *ap
         ok = (err == ERROR_FILE_NOT_FOUND || err == ERROR_INVALID_DATA);
         goto done;
     }
-    int trusted_acl = start_menu_directory_acl(file, &principals, 0);
+    int trusted_acl = start_menu_directory_acl(file, &principals, 0, 1);
     if (!CloseHandle(file)) goto done;
     if (!trusted_acl) {
         ok = 1; /* Untrusted owner/ACL: not created by this installation; leave untouched. */
         goto done;
     }
-    int state = inspect_shortcut(link_path, expected_exe, &principals, 0);
+    int state = inspect_shortcut(link_path, canonical_app, expected_exe, &principals, 0);
     if (state == 0 || state == 2) {
         ok = 1; /* Absent or points to a different target: preserve unrelated link. */
         goto done;

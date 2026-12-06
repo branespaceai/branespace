@@ -273,7 +273,7 @@ internal static partial class Setup {
     }
 
     static void Install(Action<string> progress, Func<bool> finishUpdate) {
-        if (!BootstrapStagingV2.SupportedHost()) throw new IOException("This installer is for Intel and AMD Windows PCs.");
+        if (!BootstrapStagingV2.SupportedHost("x86_64")) throw new IOException("This installer is for Intel and AMD Windows PCs.");
         string[] installed = null;
         Recovery recovery = null;
         string previous = null;
