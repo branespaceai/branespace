@@ -343,7 +343,10 @@ class BuilderSystemToolTests(unittest.TestCase):
         self.assertIn("ole32.lib", installer_ps1)
         for rel, symbols in (
             ("installation/candidate.c", ("bw_start_menu_preflight", "bw_start_menu_publish")),
-            ("installation/owner_group.c", ("bw_start_menu_preflight", "bw_start_menu_publish")),
+            (
+                "installation/owner_group.c",
+                ("bw_start_menu_preflight(application)", "bw_start_menu_publish(g->application)"),
+            ),
             ("removal/files.c", ("bw_start_menu_remove",)),
             (
                 "removal/start_menu.c",

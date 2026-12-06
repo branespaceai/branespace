@@ -1,10 +1,12 @@
 /* Installer-owned all-account preparation and stopped application custody. */
 #define _WIN32_WINNT 0x0A00
 #include "owner_preparation.h"
+#include "application_files.h"
 #include "application_guard.h"
 #include "extract.h"
 #include "../removal/start_menu.h"
 #include <string.h>
+#include <strsafe.h>
 
 #ifndef BRANESPACE_WINDOWS_INSTALLER
 #error All-account update coordination belongs only to the native installer.
@@ -20,6 +22,7 @@ struct bw_owner_group {
     size_t count;
     DWORD thread, intent_size;
     ULONGLONG until;
+    wchar_t application[PATH_CAPACITY];
     char intent[192];
     enum phase phase;
     int recovery;
@@ -62,11 +65,13 @@ static BwOwnerGroup *open_group(BwConsumerSnapshot *snapshot,
         own = order ? 1 : own + 1;
         if (own > 64) return NULL;
     }
-    if (!bw_start_menu_preflight(bw_consumers_application(snapshot))) return NULL;
+    const wchar_t *application = bw_consumers_application(snapshot);
+    if (!application || !bw_start_menu_preflight(application)) return NULL;
     BwOwnerGroup *g = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*g));
     if (!g) return NULL;
     g->inventory = snapshot; g->candidate = candidate; g->thread = GetCurrentThreadId();
     g->recovery = attempt != NULL;
+    if (FAILED(StringCchCopyW(g->application, PATH_CAPACITY, application))) goto failed;
     if (!bw_owner_preparation_intent(snapshot, candidate, id, g->intent, &g->intent_size) || !current(g)) goto failed;
     if (count) {
         g->owners = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, count * sizeof(*g->owners));
@@ -243,7 +248,7 @@ int bw_owner_group_complete(BwOwnerGroup *g) {
     for (size_t i = 0; i < g->count; ++i)
         if (!bw_owner_preparation_complete(g->owners[i], remaining(until))) return 0;
     if (!bw_consumers_thawed(g->inventory) || !bw_candidate_current(g->candidate)) return 0;
-    if (!bw_start_menu_publish(bw_consumers_application(g->inventory))) return 0;
+    if (!bw_start_menu_publish(g->application)) return 0;
     g->phase = COMPLETED;
     return 1;
 }
