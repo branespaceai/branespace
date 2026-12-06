@@ -13,6 +13,8 @@ import json
 import sys
 from contextlib import contextmanager
 
+from branespace.app.runtime.inspection.windows_architecture import native_windows_architecture
+
 from .host import (
     COMPUTER_HOST_FACTS_UNAVAILABLE_REASON,
     ComputerHostFacts,
@@ -206,7 +208,6 @@ class _WindowsHostApi:
             (self.kernel.GetCurrentThread, [], _HANDLE),
             (self.kernel.CloseHandle, [_HANDLE], _BOOL),
             (self.kernel.GetLastError, [], _DWORD),
-            (self.kernel.IsWow64Process2, [_HANDLE, c.POINTER(_WORD), c.POINTER(_WORD)], _BOOL),
             (self.security.OpenProcessToken, [_HANDLE, _DWORD, c.POINTER(_HANDLE)], _BOOL),
             (self.security.OpenThreadToken, [_HANDLE, _DWORD, _BOOL, c.POINTER(_HANDLE)], _BOOL),
             (
@@ -228,18 +229,12 @@ class _WindowsHostApi:
         version = _Version(size=c.sizeof(_Version))
         if self.nt.RtlGetVersion(c.byref(version)) != 0:
             raise _unavailable()
-        process_machine, native_machine = _WORD(), _WORD()
-        if not self.kernel.IsWow64Process2(
-            self.kernel.GetCurrentProcess(), c.byref(process_machine), c.byref(native_machine)
-        ):
-            raise _unavailable()
-        architecture = {0x8664: "x86_64", 0xAA64: "arm64"}.get(native_machine.value)
+        architecture = native_windows_architecture(self.kernel)
         if (
             version.platform != 2
             or version.major < 10
             or version.product_type not in (1, 3)
-            or process_machine.value != 0
-            or architecture is None
+            or not architecture
         ):
             raise _unavailable()
         return (

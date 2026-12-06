@@ -39,14 +39,17 @@ if (-not ('Branespace.BootstrapStagingV2' -as [type])) {
 # EMBEDDED_STAGING
 '@
 }
-if (-not [Branespace.BootstrapStagingV2]::SupportedHost()) {throw 'This download requires 64-bit PowerShell on Windows x64.'}
+if (-not [Branespace.BootstrapStagingV2]::SupportedHost($ExpectedArchitecture)) {
+    throw ('This download requires 64-bit PowerShell on Windows '+$ExpectedArchitecture+'.')
+}
 if ($Action -eq 'Install' -and -not [IO.Directory]::Exists($ApplicationDirectory)) {
     # The packaged vector index imports this system DLL. Check the host without
     # loading code into the administrator's PowerShell process.
     $cppRuntime=[IO.Path]::Combine([Environment]::SystemDirectory,'msvcp140.dll')
     if (-not [IO.File]::Exists($cppRuntime)) {
-        throw ('Branespace needs the Microsoft Visual C++ v14 Redistributable (x64). ' +
-            'Windows is missing MSVCP140.dll. Download https://aka.ms/vc14/vc_redist.x64.exe ' +
+        $redistributable=if ($ExpectedArchitecture -ceq 'arm64') {'https://aka.ms/vc14/vc_redist.arm64.exe'} else {'https://aka.ms/vc14/vc_redist.x64.exe'}
+        throw ('Branespace needs the Microsoft Visual C++ v14 Redistributable for '+$ExpectedArchitecture+'. ' +
+            'Windows is missing MSVCP140.dll. Download '+$redistributable+' ' +
             'from Microsoft, run it, and choose Install or Repair. Then rerun this Branespace installation. ' +
             'For an offline PC, transfer the Microsoft installer from another computer.')
     }

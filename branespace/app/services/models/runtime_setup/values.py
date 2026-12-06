@@ -43,9 +43,14 @@ class RuntimeSetupUnavailable(ValueError):
 
 
 def model_id(value):
+    if type(value) is not str:
+        raise RuntimeSetupUnavailable()
+    if ":" not in value:
+        value = f"{value}:latest"
     if (
-        type(value) is not str
-        or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}:[a-z0-9][a-z0-9._-]{0,63}", value)
+        ".." in value
+        or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9._-]{0,63}", value)
+        or value.split(":")[0].endswith(".")
         or "cloud" in value.split(":")[1]
     ):
         raise RuntimeSetupUnavailable()

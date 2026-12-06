@@ -4,6 +4,9 @@
     "storage_review_required": "Choose Review storage to check the existing database before opening this workspace.",
     "foreground_runtime_active": "After your work finishes, choose Stop for the open workspace and try again.",
     "browser_pairing_required": "Finish pairing in the browser first. If the link expired, choose Pair this browser.",
+    "pairing_unavailable": "Branespace could not open a browser pairing link. Make sure your workspace can open, then try Pair this browser again.",
+    "service_needs_attention": "Background startup is registered, but the service did not finish starting. Choose Open Branespace to retry, Review storage if the database needs attention, or Disable background startup.",
+    "startup_failed": "Background startup is registered, but the service failed to start. Choose Open Branespace to retry, Review storage if the database needs attention, or Disable background startup.",
     "registration_changed": "This app does not match the registered instance. Open the matching installed app before changing its service.",
     "installation_changed": "The selected instance changed. Reopen its matching installed app. Your data has been retained.",
     "service_registration_required": "Open Branespace and enable background startup to finish setting up this instance.",
@@ -44,6 +47,17 @@
   "update_handoff": {
     "unconfirmed": ["Windows installer opened", "Branespace could not confirm the handoff. The installer window will show the result."],
     "failed": ["Update could not be started", "Branespace could not start the update. If an installer window is open, it will show the result."]
+  },
+  "dialogs": {
+    "disable": ["Disable background startup?", "Branespace will stop this workspace and stop starting at sign-in. Your instance data and browser pairing are kept. You can open Branespace manually and enable background startup again."],
+    "pair": ["Pair this browser?", "This grants the default browser profile access to the selected local instance."],
+    "pair_for_enable": ["Pair this browser?", "Finish pairing in your browser first. Branespace will open a pairing link and finish enabling background startup automatically once paired."],
+    "storage": ["Review this instance’s storage?", "Branespace will stop this instance and open its saved database for review. Database updates require separate confirmation in the browser. Return here to resume background startup."],
+    "update_review": ["Review this app update?", "Branespace will stop this instance and register this app for it. Its saved database will open for review; updates require separate confirmation. Background startup remains paused until you resume it."],
+    "package_repair": ["Finish this interrupted update?", "The package files and database update are complete. Finish updating this account’s instances and resume only those that were running before the update."],
+    "stop": ["Stop Branespace?", "Your workspace will be unavailable until you open it again. Current work will settle before shutdown."],
+    "close_setup": ["Stop setup and close?", "Background startup has not taken over this window’s workspace. Closing stops that setup or storage review. Your data is retained."],
+    "save_failed": ["Instance choice was not saved", "Choose a writable folder and check your desktop preference file. The previous selection was retained."]
   },
   "update_checks": {
     "available": "Branespace {available_version} (build {available_revision}) is available. Installed: {installed_version} (build {installed_revision}).",

@@ -27,11 +27,9 @@ from branespace.app.runtime.web_shell.installed_core import (
     release_observed_host,
     require_desktop_observed_support,
     require_desktop_runtime_binding,
+    revalidate_windows_materialization,
     validate_desktop_release_inputs,
     windows_release_directory,
-)
-from branespace.app.runtime.web_shell.installed_core import (
-    _capture_regular_file as _capture_materialized_file,
 )
 from branespace.app.runtime.web_shell.installed_core import (
     canonical_json_bytes as _canonical_json_bytes,
@@ -510,7 +508,8 @@ def _validate_runtime_envelope(*, record: Mapping[str, object], lock: Mapping[st
         platform.mac_ver()[0] if current_platform == "darwin" else platform.release()
     )
     if (
-        runtime.get("implementation") != "cpython"
+        not current_architecture
+        or runtime.get("implementation") != "cpython"
         or runtime.get("version") != current_python
         or runtime.get("platform") != current_platform
         or str(runtime.get("architecture", "")).lower() != current_architecture
@@ -895,15 +894,13 @@ def _revalidate_materialization(root: Path, payloads: Mapping[str, bytes]) -> No
     observed = {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
     if observed != expected:
         raise WebShellReleaseError("Web Shell materialization inventory differs.")
+    if os.name == "nt":
+        revalidate_windows_materialization(
+            root, payloads, expected=expected, archive_root=WEB_SHELL_ARCHIVE_ROOT
+        )
+        return
     for relative in sorted(expected):
         path = root / relative
-        if os.name == "nt":
-            captured = _capture_materialized_file(
-                path, role="Web Shell materialization", allow_empty=True
-            )
-            if captured.contents != payloads[f"{WEB_SHELL_ARCHIVE_ROOT}/{relative}"]:
-                raise WebShellReleaseError("Web Shell materialization payload differs.")
-            continue
         named = path.lstat()
         if not stat.S_ISREG(named.st_mode) or named.st_nlink != 1:
             raise WebShellReleaseError("Web Shell materialization contains an unsafe file.")

@@ -1,0 +1,120 @@
+--- a/installation/candidate.c
++++ b/installation/candidate.c
+@@ -29,7 +29,7 @@
+
+ /* Reading PE headers is inert. Native chain verification separately admits
+  * Branespace's publisher; the authenticated archive covers third-party Python. */
+-static int x64_image(HANDLE file) {
++static int arm64_image(HANDLE file) {
+     IMAGE_DOS_HEADER dos;
+     IMAGE_NT_HEADERS64 pe;
+     LARGE_INTEGER at = {0}, size;
+@@ -41,7 +41,7 @@
+     at.QuadPart = dos.e_lfanew;
+     return SetFilePointerEx(file, at, NULL, FILE_BEGIN) &&
+         ReadFile(file, &pe, sizeof(pe), &received, NULL) && received == sizeof(pe) &&
+-        pe.Signature == IMAGE_NT_SIGNATURE && pe.FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
++        pe.Signature == IMAGE_NT_SIGNATURE && pe.FileHeader.Machine == IMAGE_FILE_MACHINE_ARM64 &&
+         (pe.FileHeader.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) &&
+         !(pe.FileHeader.Characteristics & IMAGE_FILE_DLL) &&
+         pe.FileHeader.SizeOfOptionalHeader == sizeof(IMAGE_OPTIONAL_HEADER64) &&
+@@ -103,7 +103,7 @@
+             (candidate->files[i] = bw_open_path(path, 0)) != INVALID_HANDLE_VALUE &&
+             bw_access_profile(candidate->files[i], &candidate->principals, 2, 0) == 2 &&
+             GetFileInformationByHandle(candidate->files[i], &candidate->facts[i]));
+-        if (i < 3) REQUIRE(x64_image(candidate->files[i]));
++        if (i < 3) REQUIRE(arm64_image(candidate->files[i]));
+         if (i < 2) REQUIRE(bw_payload_entry(payload, candidate->files[i], path));
+     }
+     REQUIRE(bw_payload_compatibility(payload, candidate->files[3]) && bw_candidate_current(candidate));
+--- a/installation/payload.c
++++ b/installation/payload.c
+@@ -85,7 +85,13 @@
+ }
+
+ static int selection_ok(const struct bw_payload_selection *s) {
+-    if (!s || !version(s->version) || !s->architecture || strcmp(s->architecture, "x86_64") ||
++#if !defined(_M_ARM64)
++#error This installer must be compiled for native Windows ARM64.
++#endif
++    USHORT process_machine = 0, native_machine = 0;
++    if (!IsWow64Process2(GetCurrentProcess(), &process_machine, &native_machine) ||
++        process_machine != IMAGE_FILE_MACHINE_UNKNOWN || native_machine != IMAGE_FILE_MACHINE_ARM64 ||
++        !s || !version(s->version) || !s->architecture || strcmp(s->architecture, "arm64") ||
+         !hex(s->compatibility_sha256) || !hex(s->archive_sha256) ||
+         !s->archive_bytes || s->archive_bytes > 0x7fffffffffffffffULL ||
+         !s->signer_sha256 || !s->signer_count || s->signer_count > 8) return 0;
+--- a/launchers/Branespace.manifest
++++ b/launchers/Branespace.manifest
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+ <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+-  <assemblyIdentity version="0.0.0.1" processorArchitecture="amd64" name="Branespace.Desktop.RnD" type="win32"/>
++  <assemblyIdentity version="0.0.0.1" processorArchitecture="arm64" name="Branespace.Desktop.RnD" type="win32"/>
+   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+     <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security>
+   </trustInfo>
+--- a/launchers/BranespaceInstaller.manifest
++++ b/launchers/BranespaceInstaller.manifest
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+ <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+-  <assemblyIdentity version="0.0.0.1" processorArchitecture="amd64" name="Branespace.Installer.RnD" type="win32"/>
++  <assemblyIdentity version="0.0.0.1" processorArchitecture="arm64" name="Branespace.Installer.RnD" type="win32"/>
+   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+     <security><requestedPrivileges><requestedExecutionLevel level="requireAdministrator" uiAccess="false"/></requestedPrivileges></security>
+   </trustInfo>
+--- a/launchers/BranespaceService.manifest
++++ b/launchers/BranespaceService.manifest
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+ <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+-  <assemblyIdentity version="0.0.0.1" processorArchitecture="amd64" name="Branespace.PersonalService.RnD" type="win32"/>
++  <assemblyIdentity version="0.0.0.1" processorArchitecture="arm64" name="Branespace.PersonalService.RnD" type="win32"/>
+   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+     <security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security>
+   </trustInfo>
+--- a/preparation/installer.ps1
++++ b/preparation/installer.ps1
+@@ -1,5 +1,5 @@
+ #Requires -Version 5.1
+-<# Build one unsigned x64 native entrypoint with the installed Visual C toolchain.
++<# Build one unsigned ARM64 native entrypoint with the installed Visual C toolchain.
+ No network, signing, installation or release qualification is performed. #>
+ [CmdletBinding()]
+ param([Parameter(Mandatory=$true)][string]$OutputDirectory,
+@@ -17,8 +17,8 @@
+     if ($path -match '[%&!^"<>|\r\n]') {throw 'The build path contains unsupported command characters.'}
+ }
+ $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+-$vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+-if ($LASTEXITCODE -ne 0 -or -not $vs -or @($vs).Count -ne 1 -or $vs -match '[%&!^"<>|\r\n]') {throw 'The installed x64 C compiler could not be located.'}
++$vs=& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
++if ($LASTEXITCODE -ne 0 -or -not $vs -or @($vs).Count -ne 1 -or $vs -match '[%&!^"<>|\r\n]') {throw 'The installed ARM64 C compiler could not be located.'}
+ $developer=Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+ $sources=@('launchers/BranespaceInstaller.c',
+     'installation/owner_launch.c','installation/owner_inspection.c','installation/owner_preparation.c','installation/owner_group.c',
+@@ -55,7 +55,7 @@
+ $sourceArgs=($sources | ForEach-Object {'"'+(Join-Path $root $_)+'"'}) -join ' '
+ $build=Join-Path $directory 'build.cmd'
+ $commands=@('@echo off',
+-    ('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),'if errorlevel 1 exit /b %errorlevel%',
++    ('call "{0}" -no_logo -arch=arm64 -host_arch=arm64' -f $developer),'if errorlevel 1 exit /b %errorlevel%',
+     ('rc /nologo /I"{0}" /fo"{1}\entry.res" "{0}\{2}.rc"' -f $launchers,$directory,$stem),'if errorlevel 1 exit /b %errorlevel%')
+ $resources='"'+$directory+'\entry.res"'
+ $defines='/wd4996';$libraries='advapi32.lib shell32.lib user32.lib bcrypt.lib'
+@@ -81,11 +81,11 @@
+ if ($image.Length -lt 256 -or $image.Length -gt 67108864 -or [BitConverter]::ToUInt16($image,0) -ne 0x5a4d) {throw 'Invalid installer image.'}
+ $pe=[BitConverter]::ToInt32($image,60)
+ if ($pe -lt 64 -or $pe -gt ($image.Length-264) -or [BitConverter]::ToUInt32($image,$pe) -ne 0x4550 -or
+-    [BitConverter]::ToUInt16($image,$pe+4) -ne 0x8664 -or [BitConverter]::ToUInt16($image,$pe+24) -ne 0x20b -or
++    [BitConverter]::ToUInt16($image,$pe+4) -ne 0xaa64 -or [BitConverter]::ToUInt16($image,$pe+24) -ne 0x20b -or
+     [BitConverter]::ToUInt16($image,$pe+92) -ne $(if($EntryPoint -eq 'installer'){3}else{2}) -or ([BitConverter]::ToUInt16($image,$pe+94) -band 0x4160) -ne 0x4160) {
+-    throw 'The native entry lacks its expected x64 image protections.'
++    throw 'The native entry lacks its expected ARM64 image protections.'
+ }
+-$report=[ordered]@{qualified=$false;architecture='x86_64';entrypoint=$EntryPoint;signing_performed=$false;installation_performed=$false
++$report=[ordered]@{qualified=$false;architecture='arm64';entrypoint=$EntryPoint;signing_performed=$false;installation_performed=$false
+     executable=$executable;sha256=(Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant();sources=$hashes}
+ [IO.File]::WriteAllText((Join-Path $directory 'build.json'),($report|ConvertTo-Json -Depth 4)+"`n",[Text.UTF8Encoding]::new($false))
+ [pscustomobject]$report

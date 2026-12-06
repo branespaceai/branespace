@@ -212,7 +212,13 @@ export function OllamaSetupPanel(props: {
     try {
       await props.prepare();
       if (!currentRequest(generation)) return;
-      accept(await props.operations.review({ inferenceModel: inferenceModel(), embeddingModel: embeddingModel(), signal: controller.signal }), generation);
+      const normalize = (value: string) => {
+        const trimmed = value.trim();
+        return trimmed && !trimmed.includes(":") ? `${trimmed}:latest` : trimmed;
+      };
+      const inference = normalize(inferenceModel()), embedding = normalize(embeddingModel());
+      setInferenceModel(inference); setEmbeddingModel(embedding);
+      accept(await props.operations.review({ inferenceModel: inference, embeddingModel: embedding, signal: controller.signal }), generation);
     } catch { if (currentRequest(generation)) setError("Ollama could not be checked. Check your connection and the Ollama provider in System → Modules, then refresh."); }
     finally { if (currentRequest(generation)) setBusy(false); }
   }

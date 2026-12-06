@@ -279,7 +279,14 @@
           "const": "win32"
         },
         "architecture": {
-          "const": "x86_64"
+          "oneOf": [
+            {
+              "const": "arm64"
+            },
+            {
+              "const": "x86_64"
+            }
+          ]
         },
         "edge_binary_sha256": {
           "$ref": "#/$defs/digest"

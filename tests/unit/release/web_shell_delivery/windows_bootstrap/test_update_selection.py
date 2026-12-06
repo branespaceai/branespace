@@ -59,13 +59,58 @@ class WindowsUpdateSelectionTests(unittest.TestCase):
     def test_chocolatey_passes_exact_recipe_coordinates_without_commands_or_paths(self):
         self.assertEqual(self.selection(), ["c" * 64, "0.1.0rc2", 2, "a" * 64, "b" * 64, 40000])
         self.select.assert_called_once_with(self.application, expected_proposal="d" * 64)
+        self.distribution.architecture = "arm64"
+        self.candidate["delivery"]["path"] = self.candidate["delivery"]["path"].replace(
+            "/x86_64/", "/arm64/"
+        )
+        with patch.object(windows, "_elevate_application_update") as broker:
+            result = windows.launch_application_update(self.application, expected_proposal="d" * 64)
+            self.assertEqual(result["status"], "failed")
+            broker.assert_not_called()
 
     def test_direct_continues_to_select_the_bounded_payload_manifest(self):
         self.distribution.installation_owner = "direct"
-        self.candidate["delivery"].update(
-            path="/downloads/windows/staging/0.1.0rc2/x86_64/2/payload.json", bytes=420
+        self.candidate["package_version"] = None
+        self.candidate["delivery"]["bytes"] = 420
+        for arch in ("x86_64", "arm64"):
+            self.distribution.architecture = arch
+            prefix = f"/downloads/windows/staging/0.1.0rc2/{arch}/2/"
+            self.candidate["delivery"]["path"] = prefix + "payload.json"
+            with (
+                self.subTest(architecture=arch),
+                patch.object(
+                    windows, "_elevate_application_update", return_value="cancelled"
+                ) as broker,
+            ):
+                result = windows.launch_application_update(
+                    self.application, expected_proposal="d" * 64
+                )
+                self.assertEqual(result["status"], "cancelled")
+                broker.assert_called_once()
+                application, coordinates = broker.call_args.args
+                self.assertEqual(application, self.application)
+                self.assertEqual(
+                    json.loads(base64.b64decode(coordinates)),
+                    ["c" * 64, "0.1.0rc2", 2, "a" * 64, "b" * 64, 420],
+                )
+            other = "arm64" if arch == "x86_64" else "x86_64"
+            for changed in (
+                prefix.replace(f"/{arch}/", f"/{other}/") + "payload.json",
+                prefix.replace("/2/", "/1/") + "payload.json",
+                prefix + "chocolatey/branespace.0.1.0-rc0002r0002.nupkg",
+            ):
+                self.candidate["delivery"]["path"] = changed
+                with (
+                    self.subTest(architecture=arch, path=changed),
+                    self.assertRaises(DesktopServiceError),
+                ):
+                    self.selection()
+        self.distribution.architecture = "ia64"
+        self.candidate["delivery"]["path"] = (
+            "/downloads/windows/staging/0.1.0rc2/ia64/2/payload.json"
         )
-        self.assertEqual(self.selection()[-1], 420)
+        with self.assertRaises(DesktopServiceError):
+            self.selection()
 
     def test_changed_recipe_identity_location_or_size_is_refused(self):
         original = copy.deepcopy(self.candidate)

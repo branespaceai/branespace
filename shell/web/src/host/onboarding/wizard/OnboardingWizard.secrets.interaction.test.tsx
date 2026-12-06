@@ -834,6 +834,28 @@ describe("Ollama setup review and recovery", () => {
       expect(document.body.textContent).toContain("does not undo an installation");
     } finally { dispose(); }
   });
+
+  test("normalizes bare Ollama library model names to :latest before requesting review", async () => {
+    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
+    const operations = {
+      inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn().mockResolvedValue(runtimeStatus("review")),
+      approve: vi.fn(),
+      cancel: vi.fn(),
+    };
+    const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
+      inferenceModel=" gemma4:e2b " embeddingModel=" embeddinggemma " prepare={vi.fn().mockResolvedValue(undefined)} useModels={vi.fn()} />, document.body);
+    try {
+      await waitFor(() => operations.inspect.mock.calls.length === 1);
+      textButton(document, "Check and review setup").click();
+      await waitFor(() => operations.review.mock.calls.length === 1);
+      expect(operations.review).toHaveBeenCalledWith({
+        inferenceModel: "gemma4:e2b",
+        embeddingModel: "embeddinggemma:latest",
+        signal: expect.any(AbortSignal),
+      });
+    } finally { dispose(); }
+  });
 });
 
 function runtimeDeferred<T>() {

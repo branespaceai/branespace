@@ -3,6 +3,7 @@
 #include "owner_preparation.h"
 #include "application_guard.h"
 #include "extract.h"
+#include "../removal/start_menu.h"
 #include <string.h>
 
 #ifndef BRANESPACE_WINDOWS_INSTALLER
@@ -61,6 +62,7 @@ static BwOwnerGroup *open_group(BwConsumerSnapshot *snapshot,
         own = order ? 1 : own + 1;
         if (own > 64) return NULL;
     }
+    if (!bw_start_menu_preflight(bw_consumers_application(snapshot))) return NULL;
     BwOwnerGroup *g = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*g));
     if (!g) return NULL;
     g->inventory = snapshot; g->candidate = candidate; g->thread = GetCurrentThreadId();
@@ -241,6 +243,7 @@ int bw_owner_group_complete(BwOwnerGroup *g) {
     for (size_t i = 0; i < g->count; ++i)
         if (!bw_owner_preparation_complete(g->owners[i], remaining(until))) return 0;
     if (!bw_consumers_thawed(g->inventory) || !bw_candidate_current(g->candidate)) return 0;
+    if (!bw_start_menu_publish(bw_consumers_application(g->inventory))) return 0;
     g->phase = COMPLETED;
     return 1;
 }

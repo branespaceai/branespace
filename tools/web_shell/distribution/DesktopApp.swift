@@ -58,6 +58,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var openButton: NSButton!
     private let openProgress = NSProgressIndicator()
     private var opening = false
+    private var enabling = false
+    private var awaitingPairing = false
+    private var pollingPairing = false
     private var openGeneration = 0
     private var enableButton: NSButton!
     private var disableButton: NSButton!
@@ -267,23 +270,25 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         installButton.title = FileManager.default.fileExists(atPath: destination.path)
             ? "Update installed Branespace…" : "Install in Applications"
         openButton.isHidden = !installed
-        enableButton.isHidden = !installed || !["foreground", "prepared"].contains(state)
-        enableButton.title = startAtLogin ? "Resume background startup" : "Enable background startup"
-        openButton.isEnabled = !opening && !busy && !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state)
-        enableButton.isEnabled = !busy
+        enableButton.isHidden = !installed || !(["foreground", "prepared"].contains(state) || enabling)
+        enableButton.title = enabling ? "Enabling background startup…" : (startAtLogin ? "Resume background startup" : "Enable background startup")
+        openButton.isEnabled = !opening && !enabling && !busy && !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state)
+        enableButton.isEnabled = !busy && !enabling
         disableButton.isHidden = !installed || !backgroundRegistered || state == "app_update_required"
-        disableButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
-        pairButton.isEnabled = installed && !busy && ["running", "foreground"].contains(state)
+        disableButton.isEnabled = !busy && !enabling && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
+        pairButton.isEnabled = installed && !busy && (["running", "foreground", "prepared"].contains(state) || (awaitingPairing && foreground?.isRunning == true && state != "starting"))
         stopButton.isEnabled = installed && !busy && (["running", "foreground", "starting"].contains(state) || foreground?.isRunning == true)
-        backupButton.isEnabled = installed && !busy && backgroundRegistered && ["running", "stopped"].contains(state)
-        chooseButton.isEnabled = !busy && foreground?.isRunning != true
+        backupButton.isEnabled = installed && !busy && !enabling && backgroundRegistered && ["running", "stopped"].contains(state)
+        chooseButton.isEnabled = !busy && !enabling && foreground?.isRunning != true
         storageButton.isHidden = !installed || state == "app_update_required"
-        storageButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
+        storageButton.isEnabled = !busy && !enabling && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
         updateButton.isHidden = !installed || state != "app_update_required"
-        updateButton.isEnabled = !busy && expectedUpdate != nil
+        updateButton.isEnabled = !busy && !enabling && expectedUpdate != nil
         openButton.title = opening ? "Opening…" : (state == "setup_required" ? "Set up Branespace" : "Open Branespace")
-        openProgress.isHidden = !opening
-        if opening { openProgress.startAnimation(nil) } else { openProgress.stopAnimation(nil) }
+        let activeProgress = opening || enabling
+        openProgress.setAccessibilityLabel(enabling ? "Enabling background startup" : "Opening Branespace")
+        openProgress.isHidden = !activeProgress
+        if activeProgress { openProgress.startAnimation(nil) } else { openProgress.stopAnimation(nil) }
         if !installed {
             heading.stringValue = busy ? "Preparing Branespace" : "Install Branespace"
             detail.stringValue = busy
@@ -295,6 +300,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else if opening {
             heading.stringValue = "Opening Branespace…"
             detail.stringValue = "Your workspace will open in your browser."
+        } else if enabling {
+            heading.stringValue = "Enabling background startup…"
+            detail.stringValue = awaitingPairing
+                ? "Finish pairing in your browser. Branespace will finish enabling background startup automatically."
+                : "Registering and starting your background service. Please keep this window open."
         } else if busy {
             heading.stringValue = "Getting Branespace ready"
             detail.stringValue = "Please wait. Complete database setup in your browser if it opens."
@@ -333,7 +343,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 heading.stringValue = "Checking Branespace"
                 detail.stringValue = "Checking the selected instance and its background service."
             default:
-                heading.stringValue = "Branespace needs attention"
+                let serviceFailed = backgroundRegistered && ["startup_failed", "service_needs_attention", "interrupted_start", "recovery_limit", "runtime_recovery_failed"].contains(reason)
+                heading.stringValue = serviceFailed ? "Background startup needs attention" : "Branespace needs attention"
                 detail.stringValue = message(reason)
             }
         }
@@ -341,6 +352,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func message(_ reason: String) -> String {
         switch reason {
+        case "startup_failed":
+            return "Background startup is registered, but the service failed to start. Choose Open Branespace to retry, Review storage if the database needs attention, or Disable background startup."
+        case "service_needs_attention":
+            return "Background startup is registered, but the service did not finish starting. Choose Open Branespace to retry, Review storage if the database needs attention, or Disable background startup."
+        case "pairing_unavailable":
+            return "Branespace could not open a browser pairing link. Make sure your workspace can open, then try Pair this browser again."
         case "recovery_limit", "runtime_recovery_failed":
             return "Automatic recovery has stopped. Choose Open Branespace to try starting this instance again. Your instance data has been retained."
         case "interrupted_start":
@@ -555,6 +572,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func refresh() {
+        checkPairingProgress()
         guard installed, !polling, !busy, !quitting else { return }
         polling = true
         let requestedHome = home
@@ -584,8 +602,32 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func checkPairingProgress() {
+        guard installed, awaitingPairing, !pollingPairing, !busy, !quitting else { return }
+        pollingPairing = true
+        let requestedHome = home
+        let generation = openGeneration
+        request("pairing-status") { reply in
+            self.pollingPairing = false
+            guard self.home == requestedHome, self.openGeneration == generation,
+                  self.awaitingPairing, !self.busy, !self.quitting else { return }
+            let status = reply["state"] as? String
+            if status == "paired" {
+                self.awaitingPairing = false
+                self.enabling = true
+                self.perform(self.startAtLogin ? "resume" : "enable")
+            } else if status == "needs_attention" {
+                self.enabling = false
+                self.awaitingPairing = false
+                self.render()
+                self.showError("Branespace needs attention", self.message(reply["reason"] as? String ?? ""))
+                self.refresh()
+            }
+        }
+    }
+
     @objc private func openBranespace() {
-        guard !opening, !busy, !quitting, !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state) else { return }
+        guard !opening, !enabling, !busy, !quitting, !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state) else { return }
         openGeneration += 1
         opening = true
         render()
@@ -605,6 +647,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.foreground = nil
                 self.reviewingStorage = false
                 self.opening = false
+                if self.awaitingPairing || (finished.terminationStatus != 0 && !self.busy) {
+                    self.enabling = false
+                    self.awaitingPairing = false
+                }
                 self.render()
                 if self.stoppingForeground {
                     self.stoppingForeground = false
@@ -625,6 +671,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             openButton.isEnabled = false
         } catch {
             opening = false
+            enabling = false
+            awaitingPairing = false
             render()
             showError("Branespace could not open", message("app_runtime_unavailable"))
         }
@@ -637,6 +685,19 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         request(action) { reply in
             self.busy = false
             if action == "open" { self.opening = false; self.render() }
+            if ["enable", "resume"].contains(action) && self.enabling {
+                if reply["state"] as? String == "needs_attention" && reply["reason"] as? String == "browser_pairing_required" {
+                    self.continueEnableAfterPairing()
+                    return
+                }
+                self.enabling = false
+                self.awaitingPairing = false
+                self.render()
+            } else if action == "pair" && reply["state"] as? String == "needs_attention" {
+                self.enabling = false
+                self.awaitingPairing = false
+                self.render()
+            }
             if reply["state"] as? String == "needs_attention" {
                 self.showError("Branespace needs attention", self.message(reply["reason"] as? String ?? ""))
             } else if action == "disable" && self.foreground?.isRunning == true {
@@ -649,7 +710,31 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    @objc private func enableBackground() { perform(startAtLogin ? "resume" : "enable") }
+    @objc private func enableBackground() {
+        guard installed, !enabling, !busy, !quitting, ["foreground", "prepared"].contains(state) else { return }
+        openGeneration += 1
+        enabling = true
+        render()
+        window.displayIfNeeded()
+        perform(startAtLogin ? "resume" : "enable")
+    }
+
+    private func continueEnableAfterPairing() {
+        guard confirm("Pair this browser?", "Finish pairing in your browser first. Branespace will open a pairing link and finish enabling background startup automatically once paired.", "Pair browser") else {
+            enabling = false
+            awaitingPairing = false
+            render()
+            refresh()
+            return
+        }
+        awaitingPairing = true
+        render()
+        if ["running", "foreground"].contains(state) || foreground?.isRunning == true {
+            perform("pair")
+        } else {
+            launchForeground("pair")
+        }
+    }
 
     @objc private func backUp() {
         guard !busy, backgroundRegistered, ["running", "stopped"].contains(state) else { return }
@@ -711,12 +796,17 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func pairBrowser() {
-        if confirm("Pair this browser?", "This grants this browser profile access to the selected local instance.", "Pair browser") { perform("pair") }
+        if confirm("Pair this browser?", "This grants this browser profile access to the selected local instance.", "Pair browser") {
+            if state == "prepared" && foreground?.isRunning != true { launchForeground("pair") }
+            else { perform("pair") }
+        }
     }
 
     @objc private func stopBranespace() {
         guard !busy else { return }
         guard confirm("Stop Branespace?", "The workspace will be unavailable until you open it again. Current work will be settled before shutdown.", "Stop Branespace") else { return }
+        enabling = false
+        awaitingPairing = false
         if foreground?.isRunning == true && ["starting", "setting_up", "reviewing_storage"].contains(state) {
             stoppingForeground = true
             busy = true
@@ -852,6 +942,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ? "Closing this app stops the storage review and its workspace. Your data and any pending maintenance are retained. Open Branespace again to continue; background startup has not resumed."
             : "Background startup is not enabled yet. Closing this app will stop this first-run workspace; its data will be kept."
         guard confirm(reviewingStorage ? "Stop storage review?" : "Stop first-time setup?", closeMessage, "Stop and close") else { return .terminateCancel }
+        enabling = false
+        awaitingPairing = false
         quitting = true
         task.terminate()
         DispatchQueue.global().async {

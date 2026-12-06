@@ -160,6 +160,19 @@ class InstalledWebShellRuntimeSetupTests(unittest.TestCase):
         self.assertNotIn(private, str(process.call_args.args[0]))
         self.assertEqual(json.loads(process.call_args.kwargs["input_bytes"]), list(arguments))
 
+    def test_runtime_setup_model_id_accepts_dotted_families_and_bare_tags_safely(self) -> None:
+        from branespace.app.services.models.runtime_setup.values import (
+            RuntimeSetupUnavailable,
+            model_id,
+        )
+
+        self.assertEqual(model_id("llama3.2:3b"), "llama3.2:3b")
+        self.assertEqual(model_id("gemma4:e2b"), "gemma4:e2b")
+        self.assertEqual(model_id("embeddinggemma"), "embeddinggemma:latest")
+        for invalid in ("", "llama3..2:3b", "llama3.2.:3b", "model:cloud", "../escape:latest"):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeSetupUnavailable):
+                model_id(invalid)
+
 
 def _lock() -> dict[str, object]:
     digest = "sha256:" + "a" * 64

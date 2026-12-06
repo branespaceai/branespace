@@ -313,6 +313,46 @@ class DesktopProtocolTests(unittest.TestCase):
                     },
                 )
 
+    def test_enable_shows_immediate_progress_uses_extended_budget_and_renders_service_attention(
+        self,
+    ):
+        commands = ui.NativeCommands(Path("/unused"), Path("/unused"))
+        observed_deadlines = []
+
+        def fake_read(process, deadline):
+            observed_deadlines.append(deadline - now)
+            return b'{"state":"running"}'
+
+        now = 1000.0
+        for action, expected_budget in (("status", 120), ("enable", 180), ("resume", 180)):
+            proc = Mock()
+            proc.returncode = 0
+            proc.stdout = Mock()
+            with (
+                patch.object(commands, "spawn", return_value=proc),
+                patch.object(ui.time, "monotonic", return_value=now),
+                patch.object(ui, "read_response", side_effect=fake_read),
+            ):
+                self.assertEqual(commands.request(action, Path("/unused"))["state"], "running")
+            self.assertEqual(observed_deadlines[-1], expected_budget)
+
+        window = self.recovery_window("incomplete")
+        window.state, window.reason = "prepared", ""
+        window.enabling = window.awaiting_pairing = window.polling_pairing = False
+        window.enable()
+        self.assertTrue(window.enabling)
+        window.view.show_open_progress.assert_called_with(True)
+        window.heading.configure.assert_called_with(text="Enabling background startup…")
+        window.perform.assert_called_once_with("enable")
+        window.enable()
+        window.perform.assert_called_once()
+
+        window.enabling = False
+        window.state, window.reason = "needs_attention", "startup_failed"
+        window.background_registered = True
+        window.render()
+        window.heading.configure.assert_called_with(text="Background startup needs attention")
+
 
 class DesktopPreferencesTests(unittest.TestCase):
     def setUp(self):

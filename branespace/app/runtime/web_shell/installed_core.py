@@ -179,6 +179,138 @@ def _capture_windows_file(path: Path, *, role: str, allow_empty: bool) -> Captur
         raise WebShellReleaseError(f"{role} is not one bounded regular file.") from exc
 
 
+def revalidate_windows_materialization(
+    root: Path,
+    payloads: Mapping[str, bytes],
+    *,
+    expected: set[str],
+    archive_root: str,
+) -> None:
+    """Verify every materialized Web Shell file while pinning NTFS directories once."""
+    from branespace.bootstrap.windows.custody import _component
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    if not root.is_absolute() or root != Path(os.path.normpath(root)):
+        raise WebShellReleaseError("Web Shell materialization path must be absolute and canonical.")
+    try:
+        resolved = root.resolve(strict=True)
+    except OSError as exc:
+        raise WebShellReleaseError("Web Shell materialization is unavailable.") from exc
+    if resolved != root:
+        raise WebShellReleaseError(
+            "Web Shell materialization path must be exact and fully resolved."
+        )
+    try:
+        with windows_release_directory(root) as (api, root_handle), ExitStack() as stack:
+            directories: dict[tuple[str, ...], Any] = {(): root_handle}
+            for relative in sorted(expected):
+                parts = PurePosixPath(relative).parts
+                rel_dirs, filename = parts[:-1], parts[-1]
+                _component(filename)
+                for depth in range(1, len(rel_dirs) + 1):
+                    key = rel_dirs[:depth]
+                    if key not in directories:
+                        _component(rel_dirs[depth - 1])
+                        child = stack.enter_context(
+                            api.opened(
+                                directories[rel_dirs[: depth - 1]],
+                                rel_dirs[depth - 1],
+                                directory=True,
+                            )
+                        )
+                        api.no_named_streams(child, api.facts(child))
+                        directories[key] = child
+                parent = directories[rel_dirs]
+                with api.opened(parent, filename, directory=False) as handle:
+                    before = api.facts(handle)
+                    api.no_named_streams(handle, before)
+                    if before.size > MAX_RELEASE_INPUT_BYTES:
+                        raise WebShellReleaseError(
+                            "Web Shell materialization is not one bounded regular file."
+                        )
+                    raw = api.read(handle, MAX_RELEASE_INPUT_BYTES)
+                    api.no_named_streams(handle, before)
+                    with api.opened(parent, filename, directory=False) as named:
+                        if api.facts(named) != before or api.facts(handle) != before:
+                            raise WebShellReleaseError(
+                                "Web Shell materialization changed during capture."
+                            )
+                if len(raw) != before.size:
+                    raise WebShellReleaseError("Web Shell materialization changed during capture.")
+                if raw != payloads[f"{archive_root}/{relative}"]:
+                    raise WebShellReleaseError("Web Shell materialization payload differs.")
+    except (OSError, CoreStorageUnavailable) as exc:
+        raise WebShellReleaseError(
+            "Web Shell materialization is not one bounded regular file."
+        ) from exc
+
+
+def _verify_windows_installed_package_rows(
+    *,
+    archive: zipfile.ZipFile,
+    package_root: Path,
+    package_rows: Mapping[str, tuple[str, int]],
+) -> None:
+    """Pin the NTFS package directory tree once rather than re-walking ancestors per file."""
+    from branespace.bootstrap.windows.custody import _component
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    if not package_root.is_absolute() or package_root != Path(os.path.normpath(package_root)):
+        raise WebShellReleaseError("installed Core package path must be absolute and canonical.")
+    try:
+        resolved_root = package_root.resolve(strict=True)
+    except OSError as exc:
+        raise WebShellReleaseError("installed Core package is unavailable.") from exc
+    if resolved_root != package_root:
+        raise WebShellReleaseError("installed Core package path must be exact and fully resolved.")
+    try:
+        with windows_release_directory(package_root) as (api, root_handle), ExitStack() as stack:
+            directories: dict[tuple[str, ...], Any] = {(): root_handle}
+            for path, (expected_hash, expected_size) in package_rows.items():
+                payload = archive.read(path)
+                if len(payload) != expected_size or _wheel_payload_hash(payload) != expected_hash:
+                    raise WebShellReleaseError("Core wheel RECORD does not match its payload.")
+                parts = PurePosixPath(path).parts
+                if not parts or parts[0] != "branespace" or len(parts) < 2:
+                    raise WebShellReleaseError("installed Core file path is invalid.")
+                rel_dirs = parts[1:-1]
+                filename = parts[-1]
+                _component(filename)
+                for depth in range(1, len(rel_dirs) + 1):
+                    key = rel_dirs[:depth]
+                    if key not in directories:
+                        segment = rel_dirs[depth - 1]
+                        _component(segment)
+                        child = stack.enter_context(
+                            api.opened(directories[rel_dirs[: depth - 1]], segment, directory=True)
+                        )
+                        api.no_named_streams(child, api.facts(child))
+                        directories[key] = child
+                parent_handle = directories[rel_dirs]
+                with api.opened(parent_handle, filename, directory=False) as handle:
+                    before = api.facts(handle)
+                    api.no_named_streams(handle, before)
+                    if before.size > MAX_RELEASE_INPUT_BYTES:
+                        raise WebShellReleaseError(
+                            "installed Core file is not one bounded regular file."
+                        )
+                    raw = api.read(handle, MAX_RELEASE_INPUT_BYTES)
+                    api.no_named_streams(handle, before)
+                    with api.opened(parent_handle, filename, directory=False) as named:
+                        if api.facts(named) != before or api.facts(handle) != before:
+                            raise WebShellReleaseError(
+                                "installed Core file changed during capture."
+                            )
+                    if len(raw) != before.size:
+                        raise WebShellReleaseError("installed Core file changed during capture.")
+                if len(raw) != expected_size or _wheel_payload_hash(raw) != expected_hash:
+                    raise WebShellReleaseError("installed Core differs from its exact wheel.")
+    except WebShellReleaseError:
+        raise
+    except (OSError, CoreStorageUnavailable) as exc:
+        raise WebShellReleaseError("installed Core file is not one bounded regular file.") from exc
+
+
 def require_distinct_roles(captured: Mapping[str, CapturedReleaseFile]) -> None:
     identities = {(value.device, value.inode) for value in captured.values()}
     if len(identities) != len(captured):
@@ -276,22 +408,29 @@ def require_installed_core_matches_wheel(
             raise WebShellReleaseError("installed Core RECORD is unavailable.")
         if _installed_package_record_rows(installed_record) != package_rows:
             raise WebShellReleaseError("installed Core RECORD differs from its exact wheel.")
-        for path, (expected_hash, expected_size) in package_rows.items():
-            payload = archive.read(path)
-            if len(payload) != expected_size or _wheel_payload_hash(payload) != expected_hash:
-                raise WebShellReleaseError("Core wheel RECORD does not match its payload.")
-            installed = Path(distribution.locate_file(path))
-            captured = _capture_regular_file(
-                installed.absolute(),
-                role="installed Core file",
-                allow_empty=True,
-            )
-            if (
-                captured.size != expected_size
-                or _wheel_payload_hash(captured.contents) != expected_hash
-            ):
-                raise WebShellReleaseError("installed Core differs from its exact wheel.")
         package_root = Path(distribution.locate_file("branespace")).absolute()
+        if os.name == "nt":
+            _verify_windows_installed_package_rows(
+                archive=archive,
+                package_root=package_root,
+                package_rows=package_rows,
+            )
+        else:
+            for path, (expected_hash, expected_size) in package_rows.items():
+                payload = archive.read(path)
+                if len(payload) != expected_size or _wheel_payload_hash(payload) != expected_hash:
+                    raise WebShellReleaseError("Core wheel RECORD does not match its payload.")
+                installed = Path(distribution.locate_file(path))
+                captured = _capture_regular_file(
+                    installed.absolute(),
+                    role="installed Core file",
+                    allow_empty=True,
+                )
+                if (
+                    captured.size != expected_size
+                    or _wheel_payload_hash(captured.contents) != expected_hash
+                ):
+                    raise WebShellReleaseError("installed Core differs from its exact wheel.")
         try:
             package_status = package_root.lstat()
         except OSError as exc:

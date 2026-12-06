@@ -135,6 +135,37 @@ class DesktopApplicationTests(unittest.TestCase):
                 stop.assert_not_called()
                 install.assert_not_called()
 
+    def test_has_active_browser_binding_checks_exact_origin_without_stopping_or_mutating(self):
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        paths, selected = self.unregistered()
+        for bindings, expected in (
+            ((), False),
+            ((self.binding(paths, selected, lifecycle_state="revoked"),), False),
+            ((self.binding(paths, selected, shell_origin="http://127.0.0.1:49200"),), False),
+            ((self.binding(paths, selected),), True),
+        ):
+            store = Mock()
+            store.list_for_installation.return_value = bindings
+            with (
+                self.subTest(expected=expected, count=len(bindings)),
+                patch.object(application, "select_core_storage") as storage,
+                patch.object(application, "stop_foreground") as stop,
+                patch.object(application.management, "install") as install,
+            ):
+                storage.return_value.__enter__.return_value.browser_binding_storage.return_value = (
+                    store
+                )
+                self.assertIs(
+                    application.has_active_browser_binding(paths, selected.spec), expected
+                )
+                stop.assert_not_called()
+                install.assert_not_called()
+        with patch.object(
+            application, "select_core_storage", side_effect=CoreStorageUnavailable("closed")
+        ):
+            self.assertFalse(application.has_active_browser_binding(paths, selected.spec))
+
     def test_finish_verifies_then_settles_then_registers_the_same_selection(self):
         paths, selected = self.unregistered()
         phases = []

@@ -41,7 +41,7 @@ On Apple silicon, download the disk image and open it in Finder. For other insta
 | Ubuntu | APT | `sudo apt install branespace` |
 | Red Hat Enterprise Linux or CentOS Stream | DNF | `sudo dnf install branespace` |
 
-On Windows, save the package in an empty folder and run the Chocolatey command there as administrator. Then paste `%ProgramFiles%\Branespace\bin\Branespace.exe` into File Explorer’s address bar to open the app as your usual user. Windows on Arm and PCs without Chocolatey can use the signed installer. [Windows installation options](https://branespace.ai/get-started?platform=windows)
+On Windows, save the package in an empty folder and run the Chocolatey command there as administrator. Press Start, type **Branespace**, open it, then click **Open Branespace** (or paste `%ProgramFiles%\Branespace\bin\Branespace.exe` into File Explorer’s address bar on older installs). Windows on Arm and PCs without Chocolatey can use the signed installer. [Windows installation options](https://branespace.ai/get-started?platform=windows)
 
 For a direct installation, download the script to a file so you can inspect it before running it. On macOS, use your ordinary account.
 

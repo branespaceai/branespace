@@ -125,8 +125,8 @@ if ($result.RunningInstallers) {
         if ($fields -ccontains 'schema' -and $fields -ccontains 'platform' -and $fields -ccontains 'architecture' -and
             $fields -ccontains 'installation_owner' -and $fields -ccontains 'version' -and $fields -ccontains 'revision' -and
             $w.schema -ceq 'branespace.application_distribution.v1' -and
-            $w.platform -ceq 'windows' -and $w.architecture -ceq 'x86_64' -and
-            $w.installation_owner -cin @('direct','chocolatey') -and
+            $w.platform -ceq 'windows' -and $w.architecture -cin @('x86_64','arm64') -and
+            ($w.installation_owner -ceq 'direct' -or ($w.architecture -ceq 'x86_64' -and $w.installation_owner -ceq 'chocolatey')) -and
             $w.version -is [string] -and $w.version -cmatch '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$' -and
             ($w.revision -is [int] -or $w.revision -is [long]) -and $w.revision -ge 1 -and $w.revision -le 9999) {
             $result.Owner = $w.installation_owner
@@ -142,7 +142,7 @@ if ($result.RunningInstallers) {
                 $w.compatibility_sha256 -cmatch '^sha256:[0-9a-f]{64}$' -and
                 (Test-Path -LiteralPath $stageMarker -PathType Leaf) -and (Read-PackageText $stageMarker 192) -ceq $markerText -and
                 (Test-WorkerCompatibility $worker.FullName $w.compatibility_sha256)) {
-                $result.RecoveryInstaller = 'https://branespace.ai/downloads/windows/production/' + $w.version + '/x86_64/' + $w.revision + '/install.ps1'
+                $result.RecoveryInstaller = 'https://branespace.ai/downloads/windows/production/' + $w.version + '/' + $w.architecture + '/' + $w.revision + '/install.ps1'
                 $result.RecoveryCompatibilitySha256 = $w.compatibility_sha256.Substring(7)
                 $result.RecoveryDistributionSha256 = Get-PackageDigest $bytes
                 $result.RepairArguments = '-Action Repair -RepairRequestId ' + $id

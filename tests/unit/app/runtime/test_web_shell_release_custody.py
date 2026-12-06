@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import copy
 import csv
-import ctypes
 import dataclasses
 import hashlib
 import io
@@ -15,7 +14,7 @@ import types
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from branespace.app.runtime.web_shell.release_custody import (
     WEB_SHELL_ARCHIVE_ROOT,
@@ -37,6 +36,7 @@ from branespace.app.runtime.web_shell.runtime_support import (
     validate_observations,
     validate_profile,
 )
+from tests.support.computer.supervision.windows_machine import windows_machine_api
 from tests.support.release.compatibility_lock_fixtures import _lock_fixture as lock_fixture
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
@@ -386,23 +386,14 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
         self.assertEqual(host.systemd_version, 0)
         self.assertEqual(host.os_version, "7.0.14-linuxkit")
 
-    def windows_machine_api(self, *, process=0, native=0x8664, success=True):
-        def observe(_handle, process_result, native_result):
-            ctypes.cast(process_result, ctypes.POINTER(ctypes.c_ushort))[0] = process
-            ctypes.cast(native_result, ctypes.POINTER(ctypes.c_ushort))[0] = native
-            return int(success)
-
-        return types.SimpleNamespace(
-            GetCurrentProcess=Mock(return_value=-1), IsWow64Process2=Mock(side_effect=observe)
-        )
-
     def test_windows_host_ignores_missing_or_misleading_environment_architecture(self):
         for ambient in ("", "ARM64", "unsupported"):
             with (
                 self.subTest(ambient=ambient),
                 patch("sys.platform", "win32"),
                 patch("platform.machine", return_value=ambient),
-                patch("ctypes.WinDLL", return_value=self.windows_machine_api(), create=True),
+                patch("sysconfig.get_platform", return_value="win-amd64"),
+                patch("ctypes.WinDLL", return_value=windows_machine_api(), create=True),
             ):
                 self.assertEqual(host_architecture(), "AMD64")
                 self.assertEqual(current_host().architecture, "AMD64")
@@ -421,7 +412,7 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                 patch("platform.machine", return_value="AMD64"),
                 patch(
                     "ctypes.WinDLL",
-                    return_value=self.windows_machine_api(**observation),
+                    return_value=windows_machine_api(**observation),
                     create=True,
                 ),
             ):
@@ -536,6 +527,21 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                 with (
                     patch("platform.release", return_value=changed),
                     patch("platform.mac_ver", return_value=(changed, ("", "", ""), architecture)),
+                    self.assertRaisesRegex(WebShellReleaseError, "host differs"),
+                ):
+                    _validate_runtime_envelope(record=record, lock=lock)
+                for item in (
+                    runtime,
+                    operating_system,
+                    lock["qualified_host"],
+                    record["envelope"]["build"]["node"],
+                ):
+                    item["architecture"] = ""
+                with (
+                    patch(
+                        "branespace.app.runtime.web_shell.release_custody.host_architecture",
+                        return_value="",
+                    ),
                     self.assertRaisesRegex(WebShellReleaseError, "host differs"),
                 ):
                     _validate_runtime_envelope(record=record, lock=lock)

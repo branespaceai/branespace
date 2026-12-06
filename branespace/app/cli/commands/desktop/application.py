@@ -12,11 +12,13 @@ from pathlib import Path
 
 from branespace.app.cli import add_home_argument
 from branespace.app.runtime.custody import direct_repair, direct_update, personal_backup
+from branespace.app.runtime.custody.registration_update import require_no_registration_update
 from branespace.app.runtime.desktop import application, management, replacement, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.selection import paths_for
 from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
 from branespace.app.runtime.web_shell.supervisor import launch_web_shell
+from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 from branespace.bootstrap.home.paths import resolve_home
 
 _REASONS = frozenset(
@@ -28,6 +30,8 @@ _REASONS = frozenset(
         "registration_changed",
         "installation_changed",
         "browser_pairing_required",
+        "pairing_unavailable",
+        "startup_failed",
         "service_needs_attention",
         "service_busy",
         "service_start_unverified",
@@ -83,6 +87,7 @@ def register_app_parser(commands, *, add_home_argument) -> None:
             "disable",
             "stop",
             "pair",
+            "pairing-status",
             "storage-review",
             "update-review",
             "resume",
@@ -209,12 +214,62 @@ def run_app_command(args) -> int:
         elif args.action == "resume":
             application.resume_background(paths, spec)
             result = application.observation(paths, spec)
+        elif args.action == "pairing-status":
+            result = {
+                "state": "paired"
+                if application.has_active_browser_binding(paths, spec)
+                else "pairing_pending"
+            }
         elif args.action == "pair":
-            from branespace.app.cli.commands.common.web_shell import run_web_shell_pair
+            from branespace.app.cli.commands.common.web_shell import (
+                _open_browser_url,
+                _open_trusted_launch,
+                run_web_shell_pair,
+            )
 
             args.browser = "default"
-            if run_web_shell_pair(args):
-                raise DesktopServiceError("pairing_unavailable")
+            if application.running_origin(paths) is not None:
+                if run_web_shell_pair(args):
+                    raise DesktopServiceError("pairing_unavailable")
+            else:
+                require_no_registration_update(paths)
+                registered = application.require_same_selection(paths, spec)
+                if (
+                    not registered
+                    and runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING
+                ):
+                    raise DesktopServiceError("storage_review_required")
+                if registered:
+                    management.start(paths)
+                    if run_web_shell_pair(args):
+                        raise DesktopServiceError("pairing_unavailable")
+                else:
+                    open_browser = partial(_open_browser_url, browser="default")
+                    config = paths.home / "config"
+                    metadata = (
+                        load_installed_runtime_metadata(paths.home)
+                        if config.exists() or config.is_symlink()
+                        else None
+                    )
+                    needs_pair_request = metadata is not None and metadata.initial_pairing_issued
+
+                    def _pair_on_ready() -> None:
+                        management.remember(paths, replace(spec, storage_setup=False))
+                        if needs_pair_request and run_web_shell_pair(args):
+                            raise DesktopServiceError("pairing_unavailable")
+
+                    code = launch_web_shell(
+                        spec,
+                        trusted_launch_sink=lambda launch: _open_trusted_launch(
+                            launch, browser="default"
+                        ),
+                        setup_launch_sink=open_browser,
+                        recovery_launch_sink=open_browser,
+                        paired_origin_sink=None,
+                        on_ready=_pair_on_ready,
+                    )
+                    if code:
+                        raise DesktopServiceError("startup_failed")
             result = {"state": "pairing_opened"}
         elif args.action == "backup":
             if args.destination is None:

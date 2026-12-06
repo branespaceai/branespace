@@ -361,6 +361,7 @@
 "tests.unit.release.web_shell_delivery.windows_bootstrap.test_chocolatey" = "unit"
 "tests.unit.release.web_shell_delivery.windows_bootstrap.test_render" = "unit"
 "tests.unit.release.web_shell_delivery.windows_bootstrap.test_update_selection" = "unit"
+"tests.unit.release.web_shell_delivery.windows_build.test_arm64_sources" = "unit"
 "tests.unit.release.web_shell_delivery.windows_build.test_assemble" = "unit"
 "tests.unit.release.web_shell_delivery.windows_build.test_graphical_setup" = "unit"
 "tests.unit.release.web_shell_delivery.windows_build.test_inputs" = "unit"

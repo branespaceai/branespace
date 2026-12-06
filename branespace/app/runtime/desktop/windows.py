@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sysconfig
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
@@ -608,6 +609,12 @@ class WindowsUserTask:
         if not self._request("inspect", selection)["registered"]:
             raise DesktopServiceError("registration_changed")
 
+    def inspect_registration(self, selection) -> tuple[bool, bool]:
+        result = self._request("inspect", selection)
+        if not result["registered"]:
+            raise DesktopServiceError("registration_changed")
+        return result["registered"], result["enabled"]
+
     def require_absent(self, selection) -> None:
         if self._request("inspect", selection)["registered"]:
             raise DesktopServiceError("registration_changed")
@@ -715,7 +722,8 @@ def desktop_context() -> tuple[Path, Path, Path]:
 def desktop_environment(context: tuple[Path, Path, Path]) -> dict[str, str]:
     """No inherited credentials, Python/Tk hooks, module paths or CLR profilers."""
     user, local, system = context
-    return {
+    arch = {"win-amd64": "AMD64", "win-arm64": "ARM64"}.get(sysconfig.get_platform(), "AMD64")
+    env = {
         "USERPROFILE": str(user),
         "LOCALAPPDATA": str(local),
         "SYSTEMROOT": str(system.parent),
@@ -723,7 +731,11 @@ def desktop_environment(context: tuple[Path, Path, Path]) -> dict[str, str]:
         "TEMP": str(local / "Temp"),
         "TMP": str(local / "Temp"),
         "OS": "Windows_NT",
+        "PROCESSOR_ARCHITECTURE": arch,
     }
+    if system.drive:
+        env["SYSTEMDRIVE"] = system.drive
+    return env
 
 
 # Resolve the existing Explorer desktop's automation object. A newly created
@@ -819,8 +831,8 @@ def _application_update_selection(resources: Path, expected_proposal: str | None
         observation.get("status") != "selected"
         or distribution is None
         or distribution.platform != "windows"
-        or distribution.architecture != "x86_64"
-        or distribution.installation_owner not in {"direct", "chocolatey"}
+        or (distribution.architecture, distribution.installation_owner)
+        not in {("x86_64", "direct"), ("x86_64", "chocolatey"), ("arm64", "direct")}
         or observation["configuration_sha256"] != distribution.configuration_sha256
     ):
         raise DesktopServiceError("update_selection_changed")
@@ -836,8 +848,8 @@ def _application_update_selection(resources: Path, expected_proposal: str | None
         suffix = f"chocolatey/branespace.{version}.nupkg"
         maximum = 16 * 1024 * 1024
     expected = (
-        f"/downloads/windows/{distribution.channel}/{candidate['version']}/x86_64/"
-        f"{candidate['revision']}/{suffix}"
+        f"/downloads/windows/{distribution.channel}/{candidate['version']}/"
+        f"{distribution.architecture}/{candidate['revision']}/{suffix}"
     )
     delivery = candidate["delivery"]
     if delivery["path"] != expected or not 0 < delivery["bytes"] <= maximum:

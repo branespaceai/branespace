@@ -15,11 +15,6 @@ public sealed class BootstrapStagingV2 : IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct Security {
         public uint Length; public IntPtr Descriptor; public int Inherit;
     }
-    [StructLayout(LayoutKind.Sequential)] struct SystemInfo {
-        public ushort Architecture, Reserved; public uint PageSize;
-        public IntPtr Minimum, Maximum; public UIntPtr Active;
-        public uint Count, Type, Granularity; public ushort Level, Revision;
-    }
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern SafeFileHandle CreateFileW(string path, uint access, uint share,
         IntPtr security, uint creation, uint flags, IntPtr template);
@@ -31,15 +26,20 @@ public sealed class BootstrapStagingV2 : IDisposable {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetFileInformationByHandle(SafeFileHandle handle, out Info info);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr memory);
-    [DllImport("kernel32.dll")] static extern void GetNativeSystemInfo(out SystemInfo info);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool IsWow64Process2(IntPtr process,out ushort processMachine,out ushort nativeMachine);
     [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string text, uint revision,
         out IntPtr descriptor, IntPtr size);
     readonly List<SafeFileHandle> held = new List<SafeFileHandle>();
     public string Root { get; private set; }
-    public static bool SupportedHost() {
-        SystemInfo info; GetNativeSystemInfo(out info);
-        return Environment.Is64BitProcess && info.Architecture == 9;
+    public static bool SupportedHost(string architecture) {
+        ushort process, native;
+        if (!Environment.Is64BitProcess ||
+            !IsWow64Process2(GetCurrentProcess(),out process,out native) || process != 0) return false;
+        return (architecture == "x86_64" && native == 0x8664) ||
+               (architecture == "arm64" && native == 0xaa64);
     }
     static Security SecurityDescriptor() {
         IntPtr descriptor;

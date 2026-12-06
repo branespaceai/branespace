@@ -234,3 +234,37 @@ class DesktopManagementTests(unittest.TestCase):
             result = management.status(paths)
         self.assertEqual(result["state"], "needs_attention")
         self.assertEqual(result["reason"], "interrupted_start")
+
+    def test_windows_status_uses_single_inspect_registration_and_environment_exposes_architecture(
+        self,
+    ):
+        from pathlib import Path
+
+        from branespace.app.runtime.desktop import windows
+
+        paths, selected = prepared(self)
+        task = Mock(spec=windows.WindowsUserTask)
+        task.inspect_registration.return_value = (True, True)
+        with (
+            patch.object(management, "manager", return_value=task),
+            patch.object(management, "_runner_active", return_value=True),
+            patch.object(management, "_origin", return_value="http://127.0.0.1:49152"),
+        ):
+            observed = management.status(paths)
+        self.assertEqual(observed["state"], "running")
+        task.inspect_registration.assert_called_once_with(selected)
+        task.require_definition.assert_not_called()
+        task.registered.assert_not_called()
+        task.enabled.assert_not_called()
+
+        for platform_tag, expected_arch in (("win-amd64", "AMD64"), ("win-arm64", "ARM64")):
+            with patch.object(windows.sysconfig, "get_platform", return_value=platform_tag):
+                env = windows.desktop_environment(
+                    (
+                        Path(r"C:\Users\Person"),
+                        Path(r"C:\Users\Person\AppData\Local"),
+                        Path(r"C:\Windows\System32"),
+                    )
+                )
+            self.assertEqual(env["PROCESSOR_ARCHITECTURE"], expected_arch)
+            self.assertEqual(env["OS"], "Windows_NT")

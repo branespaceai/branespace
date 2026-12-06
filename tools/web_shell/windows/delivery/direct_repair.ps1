@@ -4,7 +4,7 @@ function Get-BranespaceDirectRepair($Pending) {
     $root = 'https://branespace.ai/downloads/windows/production'
     $versionPattern = '[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}'
     $target = [regex]::Match($BaseUrl, ('\A' + [regex]::Escape($root) +
-        '/(?<version>' + $versionPattern + ')/x86_64/(?<revision>[1-9][0-9]{0,3})\z'))
+        '/(?<version>' + $versionPattern + ')/' + [regex]::Escape($ExpectedArchitecture) + '/(?<revision>[1-9][0-9]{0,3})\z'))
     if ($Channel -cne 'production' -or !$target.Success -or $target.Groups['version'].Value -cne $ExpectedVersion -or
         $Pending.Record -cne 'branespace.windows_package_reservation.v1' -or
         $Pending.RunningInstallers -ne 0 -or $Pending.Owner -cne 'direct' -or
@@ -15,7 +15,7 @@ function Get-BranespaceDirectRepair($Pending) {
     $revision = $Pending.Revision
     if ($version -isnot [string] -or $version -cnotmatch ('\A' + $versionPattern + '\z') -or
         ($revision -isnot [int] -and $revision -isnot [long]) -or $revision -lt 1 -or $revision -gt 9999) {return}
-    $original = "$root/$version/x86_64/$revision"
+    $original = "$root/$version/$ExpectedArchitecture/$revision"
     if ($Pending.RecoveryInstaller -cne ($original + '/install.ps1') -or
         $Pending.RecoveryCompatibilitySha256 -cnotmatch '\A[0-9a-f]{64}\z') {return}
     if ($original -ceq $BaseUrl) {
@@ -32,7 +32,7 @@ function Read-BranespaceOriginalPins([string]$Text,[string]$VerifiedSigner) {
     # Match the generated literal header. No part of the old script is evaluated.
     $header = @(
         ('$Channel=''production'''), ('$BaseUrl=''' + $BaseUrl + ''''),
-        ('$ExpectedVersion=''' + $ExpectedVersion + ''''), ('$ExpectedArchitecture=''x86_64'''),
+        ('$ExpectedVersion=''' + $ExpectedVersion + ''''), ('$ExpectedArchitecture=''' + $ExpectedArchitecture + ''''),
         ('$ExpectedCompatibilitySha256=''' + $ExpectedCompatibilitySha256 + '''')
     ) -join [char]10
     $pattern = '(?m)^' + [regex]::Escape($header) + '\n' +

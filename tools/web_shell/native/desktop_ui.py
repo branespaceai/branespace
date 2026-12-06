@@ -28,142 +28,22 @@ from branespace.app.runtime.desktop.windows import desktop_environment
 from branespace.app.runtime.inspection.application_updates import (
     clean_check_observation as clean_update_reply,
 )
-
-STATES = frozenset(
-    {
-        "setup_required",
-        "foreground",
-        "prepared",
-        "running",
-        "starting",
-        "stopped",
-        "needs_attention",
-        "app_update_required",
-        "update_review_required",
-        "opened",
-        "pairing_opened",
-        "verified",
-        "package_update_repair_ready",
-        "updated",
-    }
+from branespace.surfaces.desktop.protocol import (
+    ACTIONS,
+    SESSION_ENV,
+    clean_desktop_reply,
+    linux_browser_data_dirs,
+    read_response,
+    unique_object,
 )
+
 _TEXT = read_application_json(Path(__file__).with_name("desktop_text.json"))
 MESSAGES = _TEXT["messages"]
 GENERIC_ERROR = _TEXT["generic_error"]
-SESSION_ENV = frozenset(
-    {
-        "DISPLAY",
-        "WAYLAND_DISPLAY",
-        "XAUTHORITY",
-        "XDG_RUNTIME_DIR",
-        "DBUS_SESSION_BUS_ADDRESS",
-        "XDG_CURRENT_DESKTOP",
-        "XDG_SESSION_TYPE",
-        "DESKTOP_SESSION",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "LANG",
-        "LANGUAGE",
-        "LC_ALL",
-        "LC_CTYPE",
-    }
-)
-ACTIONS = frozenset(
-    {
-        "status",
-        "check-updates",
-        "open",
-        "enable",
-        "disable",
-        "resume",
-        "stop",
-        "pair",
-        "storage-review",
-        "update-review",
-        "package-repair-plan",
-        "package-repair",
-    }
-)
-
-
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Ambiguous desktop document")
-        result[key] = value
-    return result
 
 
 def clean_reply(raw: bytes) -> dict:
-    """Only the closed native UI protocol crosses into presentation."""
-    failure = {"state": "needs_attention", "reason": "operation_unverified"}
-    if len(raw) > 8192:
-        return failure
-    try:
-        value = json.loads(raw, object_pairs_hook=unique_object)
-    except ValueError, UnicodeError:
-        return failure
-    if type(value) is dict and value.get("state") == "update_check":
-        return clean_update_reply(value)
-    if (
-        not isinstance(value, dict)
-        or type(value.get("state")) is not str
-        or value["state"] not in STATES
-    ):
-        return failure
-    result = {"state": value["state"], "reason": "operation_failed"}
-    reason = value.get("reason", "")
-    if reason == "" or (isinstance(reason, str) and reason in MESSAGES):
-        result["reason"] = reason
-    for field in ("start_at_login", "background_registered"):
-        if type(value.get(field)) is bool:
-            result[field] = value[field]
-    digest = value.get("expected_update")
-    if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
-        result["expected_update"] = digest
-    return result
-
-
-def read_response(process, deadline):
-    """A bounded nonblocking pipe works on Windows and POSIX (Python 3.14)."""
-    raw = bytearray()
-    descriptor = process.stdout.fileno()
-    os.set_blocking(descriptor, False)
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError
-        try:
-            block = os.read(descriptor, 8193 - len(raw))
-        except BlockingIOError:
-            time.sleep(min(0.02, remaining))
-            continue
-        if not block:
-            return bytes(raw)
-        raw.extend(block)
-        if len(raw) > 8192:
-            raise ValueError("Oversized native response")
-
-
-def linux_browser_data_dirs(configured: str) -> str:
-    """Preserve the login's system desktop registries for the default browser handoff."""
-    selected = []
-    for value in configured.split(":"):
-        root = Path(value)
-        if root.anchor != "/" or root == root.parent or ".." in root.parts:
-            continue
-        registry = root / "applications"
-        try:
-            for path in (*reversed(registry.parents), registry):
-                info = path.lstat()
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-                    break
-            else:
-                selected.append(str(root))
-        except OSError:
-            continue
-    return ":".join(dict.fromkeys(selected))
+    return clean_desktop_reply(raw, messages=MESSAGES, clean_update_reply=clean_update_reply)
 
 
 class NativeCommands:
@@ -228,8 +108,12 @@ class NativeCommands:
             **options,
         )
 
-    def request(self, action: str, home: Path, *, timeout=120, expected_update=None) -> dict:
+    def request(
+        self, action: str, home: Path, *, timeout: float | None = None, expected_update=None
+    ) -> dict:
         """Bound output and waiting; an uncertain operation is never retried."""
+        if timeout is None:
+            timeout = 180 if action in {"enable", "resume"} else 120
         process = None
         try:
             if action == "apply-update":
@@ -357,6 +241,8 @@ class Preferences:
 
 
 class DesktopWindow:
+    enabling = awaiting_pairing = polling_pairing = False
+
     def __init__(
         self, root, commands: NativeCommands, home: Path, preferences: Preferences, icon=None
     ):
@@ -368,7 +254,7 @@ class DesktopWindow:
         self.dialogs, self.files = messagebox, filedialog
         self.results = queue.Queue()
         self.busy = self.polling = self.closing = self.checking_updates = False
-        self.opening = False
+        self.opening = self.enabling = self.awaiting_pairing = self.polling_pairing = False
         self.first_observation = True
         self.foreground = None
         self.stopping_foreground = False
@@ -419,23 +305,32 @@ class DesktopWindow:
         }
         allowed = {
             "open": not self.opening
+            and not self.enabling
             and not initializing
             and not interrupted
             and self.state not in {"app_update_required", "update_review_required"}
             and self.reason
             not in {"package_registration_incomplete", "package_registration_retiring"},
-            "enable": ready,
+            "enable": ready and not self.enabling,
             "disable": self.background_registered
+            and not self.enabling
             and not initializing
             and not interrupted
             and self.state != "app_update_required",
-            "pair": self.state in {"running", "foreground"},
+            "pair": self.state in {"running", "foreground", "prepared"}
+            or (self.awaiting_pairing and self.foreground is not None and self.state != "starting"),
             "stop": self.state in {"running", "foreground", "starting"}
             or self.foreground is not None,
-            "choose": self.foreground is None,
-            "storage": not initializing and not interrupted and self.state != "app_update_required",
-            "update": self.package_repair_available()
-            or (self.state == "app_update_required" and self.expected_update is not None),
+            "choose": self.foreground is None and not self.enabling,
+            "storage": not self.enabling
+            and not initializing
+            and not interrupted
+            and self.state != "app_update_required",
+            "update": not self.enabling
+            and (
+                self.package_repair_available()
+                or (self.state == "app_update_required" and self.expected_update is not None)
+            ),
             "refresh": True,
             "check": not self.checking_updates,
         }
@@ -451,9 +346,11 @@ class DesktopWindow:
             if self.state == "setup_required"
             else "Open Branespace"
         )
-        self.view.show_open_progress(self.opening)
+        self.view.show_open_progress(self.opening or self.enabling)
         self.buttons["enable"].configure(
-            text="Finish enabling background startup"
+            text="Enabling background startup…"
+            if self.enabling
+            else "Finish enabling background startup"
             if self.reason == "package_registration_incomplete"
             else "Resume background startup"
             if self.start_at_login
@@ -470,7 +367,7 @@ class DesktopWindow:
             else "Review app update…"
         )
         for key, visible in (
-            ("enable", ready),
+            ("enable", ready or self.enabling),
             ("disable", self.background_registered and self.state != "app_update_required"),
             ("update", self.state == "app_update_required" or self.package_repair_available()),
             ("storage", self.state != "app_update_required"),
@@ -479,10 +376,30 @@ class DesktopWindow:
         heading, detail = _TEXT["states"].get(
             self.state, ("Branespace needs attention", MESSAGES.get(self.reason, GENERIC_ERROR))
         )
-        if self.reason == "package_registration_incomplete":
+        if (
+            self.state == "needs_attention"
+            and self.background_registered
+            and self.reason
+            in {
+                "startup_failed",
+                "service_needs_attention",
+                "interrupted_start",
+                "recovery_limit",
+                "runtime_recovery_failed",
+            }
+        ):
+            heading, detail = "Background startup needs attention", MESSAGES[self.reason]
+        elif self.reason == "package_registration_incomplete":
             heading, detail = "Finish enabling background startup", MESSAGES[self.reason]
         if self.opening:
             heading, detail = "Opening Branespace…", "Your workspace will open in your browser."
+        elif self.enabling:
+            heading = "Enabling background startup…"
+            detail = (
+                "Finish pairing in your browser. Branespace will finish enabling background startup automatically."
+                if self.awaiting_pairing
+                else "Registering and starting your background service. Please keep this window open."
+            )
         elif pending:
             heading, detail = (
                 "Getting Branespace ready",
@@ -568,7 +485,37 @@ class DesktopWindow:
                     proposal, self.pending_update = self.pending_update, None
                     self._request("apply-update", "apply-update", expected_update=proposal)
                     continue
+            if kind == "pairing-status":
+                self.polling_pairing = False
             if epoch != self.epoch:
+                continue
+            if kind == "pairing-status":
+                if self.awaiting_pairing and not self.busy and not self.closing:
+                    if reply["state"] == "paired":
+                        self.awaiting_pairing = False
+                        self.enabling = True
+                        self.perform("resume" if self.start_at_login else "enable")
+                    elif reply["state"] == "needs_attention":
+                        self.enabling = self.awaiting_pairing = False
+                        self.render()
+                        self.dialogs.showerror(
+                            "Branespace needs attention",
+                            MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
+                            parent=self.root,
+                        )
+                        self.refresh()
+                continue
+            if kind == "pair":
+                self.busy = False
+                if reply["state"] == "needs_attention":
+                    self.enabling = self.awaiting_pairing = False
+                    self.render()
+                    self.dialogs.showerror(
+                        "Branespace needs attention",
+                        MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
+                        parent=self.root,
+                    )
+                self.refresh()
                 continue
             if kind == "apply-update":
                 self.busy = False
@@ -601,6 +548,15 @@ class DesktopWindow:
                 self.busy = False
                 if kind == "open":
                     self.opening = False
+                    self.render()
+                elif kind == "action" and self.enabling:
+                    if (
+                        reply["state"] == "needs_attention"
+                        and reply.get("reason") == "browser_pairing_required"
+                    ):
+                        self._continue_enable_after_pairing()
+                        continue
+                    self.enabling = self.awaiting_pairing = False
                     self.render()
                 if kind == "foreground-stop" and reply["state"] != "stopped":
                     reply = {"state": "needs_attention", "reason": "operation_unverified"}
@@ -660,13 +616,16 @@ class DesktopWindow:
             self.foreground = None
             self.reviewing = False
             self.opening = False
+            if self.awaiting_pairing or (failed and not self.busy):
+                self.enabling = self.awaiting_pairing = False
+                self.render()
             if self.stopping_foreground:
                 self.stopping_foreground = self.busy = False
             elif failed and not self.closing:
                 self.dialogs.showerror("Branespace could not open", GENERIC_ERROR, parent=self.root)
             self._continue_review()
             self.refresh()
-        idle = not (self.polling or self.busy or self.checking_updates)
+        idle = not (self.polling or self.polling_pairing or self.busy or self.checking_updates)
         if self.closing and self.foreground is None and idle:
             self.destroy()
             return
@@ -675,6 +634,14 @@ class DesktopWindow:
         if not hasattr(self, "next_refresh") or time.monotonic() >= self.next_refresh:
             self.next_refresh = time.monotonic() + 2
             self.refresh()
+            if (
+                self.awaiting_pairing
+                and not self.polling_pairing
+                and not self.busy
+                and not self.closing
+            ):
+                self.polling_pairing = True
+                self._request("pairing-status", "pairing-status")
 
     def perform(self, action):
         if self.busy or self.closing:
@@ -682,7 +649,7 @@ class DesktopWindow:
         self.epoch += 1
         self.busy = True
         self.render()
-        kind = action if action in {"open", "disable", "package-repair-plan"} else "action"
+        kind = action if action in {"open", "disable", "pair", "package-repair-plan"} else "action"
         if action == "stop" and sys.platform == "win32" and self.foreground is not None:
             kind = "foreground-stop"
         self._request(action, kind)
@@ -703,7 +670,7 @@ class DesktopWindow:
             self.state = "starting"
             self.render()
         except OSError, ValueError:
-            self.opening = False
+            self.opening = self.enabling = self.awaiting_pairing = False
             self.state, self.reason = "needs_attention", "app_runtime_unavailable"
             self.render()
 
@@ -732,60 +699,66 @@ class DesktopWindow:
             self.launch("open")
 
     def enable(self):
+        if (
+            self.enabling
+            or self.busy
+            or self.closing
+            or self.state not in {"foreground", "prepared"}
+        ):
+            return
+        self.enabling = True
+        self.render()
+        if hasattr(self, "root"):
+            self.root.update_idletasks()
         self.perform("resume" if self.start_at_login else "enable")
+
+    def _continue_enable_after_pairing(self):
+        if not self.confirm(*_TEXT["dialogs"]["pair_for_enable"]):
+            self.enabling = self.awaiting_pairing = False
+            self.render()
+            self.refresh()
+            return
+        self.awaiting_pairing = True
+        self.render()
+        if self.state in {"running", "foreground"} or (
+            self.foreground is not None and self.foreground.poll() is None
+        ):
+            self.perform("pair")
+        else:
+            self.launch("pair")
 
     def disable(self):
         if (
             self.busy
+            or self.enabling
             or self.closing
             or not self.background_registered
             or self.state
             in {"loading", "starting", "setting_up", "reviewing_storage", "app_update_required"}
         ):
             return
-        if self.confirm(
-            "Disable background startup?",
-            (
-                "Branespace will stop this workspace and stop starting at sign-in. Your instance "
-                "data and browser pairing are kept. You can open Branespace manually and enable "
-                "background startup again."
-            ),
-        ):
+        if self.confirm(*_TEXT["dialogs"]["disable"]):
             self.perform("disable")
 
     def confirm(self, title, text):
         return self.dialogs.askokcancel(title, text, parent=self.root)
 
     def pair(self):
-        if self.confirm(
-            "Pair this browser?",
-            "This grants the default browser profile access to the selected local instance.",
-        ):
-            self.perform("pair")
+        if self.confirm(*_TEXT["dialogs"]["pair"]):
+            if self.state == "prepared" and self.foreground is None:
+                self.launch("pair")
+            else:
+                self.perform("pair")
 
     def storage(self):
-        if self.confirm(
-            "Review this instance’s storage?",
-            (
-                "Branespace will stop this instance and open its saved database for review. "
-                "Database updates require separate confirmation in the browser. Return here to "
-                "resume background startup."
-            ),
-        ):
+        if self.confirm(*_TEXT["dialogs"]["storage"]):
             self.review("storage-review")
 
     def update(self):
         if self.package_repair_available():
             self.perform("package-repair-plan")
             return
-        if self.expected_update and self.confirm(
-            "Review this app update?",
-            (
-                "Branespace will stop this instance and register this app for it. Its saved "
-                "database will open for review; updates require separate confirmation. "
-                "Background startup remains paused until you resume it."
-            ),
-        ):
+        if self.expected_update and self.confirm(*_TEXT["dialogs"]["update_review"]):
             self.review("update-review", self.expected_update)
 
     def package_repair_available(self):
@@ -798,11 +771,7 @@ class DesktopWindow:
     def finish_package_review(self, reply):
         digest = reply.get("expected_update")
         if reply["state"] == "package_update_repair_ready" and digest:
-            if self.confirm(
-                "Finish this interrupted update?",
-                "The package files and database update are complete. Finish updating this account’s "
-                "instances and resume only those that were running before the update.",
-            ):
+            if self.confirm(*_TEXT["dialogs"]["package_repair"]):
                 self.epoch += 1
                 self.busy = True
                 self._request("package-repair", "action", expected_update=digest)
@@ -832,14 +801,9 @@ class DesktopWindow:
             self.launch(action, digest)
 
     def stop(self):
-        if not self.confirm(
-            "Stop Branespace?",
-            (
-                "Your workspace will be unavailable until you open it again. Current work will "
-                "settle before shutdown."
-            ),
-        ):
+        if not self.confirm(*_TEXT["dialogs"]["stop"]):
             return
+        self.enabling = self.awaiting_pairing = False
         if (
             sys.platform != "win32"
             and self.foreground is not None
@@ -858,7 +822,7 @@ class DesktopWindow:
             self.perform("stop")
 
     def choose(self):
-        if self.busy or self.foreground is not None:
+        if self.busy or self.enabling or self.foreground is not None:
             return
         chosen = self.files.askdirectory(
             title="Choose a Branespace instance folder", mustexist=False, parent=self.root
@@ -869,14 +833,7 @@ class DesktopWindow:
             home = instance_path(chosen)
             self.preferences.save(home)
         except OSError, ValueError:
-            self.dialogs.showerror(
-                "Instance choice was not saved",
-                (
-                    "Choose a writable folder and check your desktop preference file. The previous "
-                    "selection was retained."
-                ),
-                parent=self.root,
-            )
+            self.dialogs.showerror(*_TEXT["dialogs"]["save_failed"], parent=self.root)
             return
         self.home, self.state = home, "loading"
         self.epoch += 1
@@ -888,14 +845,9 @@ class DesktopWindow:
         if self.busy or self.closing:
             return
         if self.foreground is not None and self.foreground.poll() is None:
-            if not self.confirm(
-                "Stop setup and close?",
-                (
-                    "Background startup has not taken over this window’s workspace. Closing stops "
-                    "that setup or storage review. Your data is retained."
-                ),
-            ):
+            if not self.confirm(*_TEXT["dialogs"]["close_setup"]):
                 return
+            self.enabling = self.awaiting_pairing = False
             self.closing = True
             self.epoch += 1
             if sys.platform == "win32":
@@ -906,10 +858,12 @@ class DesktopWindow:
             else:
                 self.foreground.terminate()
             self.render()
-        elif self.polling or self.checking_updates:
+        elif self.polling or self.polling_pairing or self.checking_updates:
+            self.enabling = self.awaiting_pairing = False
             self.closing = True  # Reap the in-flight read before closing the window.
             self.render()
         else:
+            self.enabling = self.awaiting_pairing = False
             self.destroy()  # A registered background service remains running.
 
     def destroy(self):

@@ -23,7 +23,7 @@ $developer=Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
 $sources=@('launchers/BranespaceInstaller.c',
     'installation/owner_launch.c','installation/owner_inspection.c','installation/owner_preparation.c','installation/owner_group.c',
     'installation/candidate.c','installation/payload.c','installation/extract.c',
-    'removal/files.c','removal/recovery.c','removal/tree.c',
+    'removal/files.c','removal/recovery.c','removal/start_menu.c','removal/tree.c',
     'custody/owner_channel.c','custody/application_files.c','custody/application_lease.c','custody/application_recovery.c',
     'custody/consumer_registry.c','custody/consumer_record.c')
 $inputs=$sources+@('launchers/BranespaceInstaller.rc','launchers/BranespaceInstaller.manifest','launchers/arguments.h',
@@ -31,7 +31,7 @@ $inputs=$sources+@('launchers/BranespaceInstaller.rc','launchers/BranespaceInsta
     'installation/payload.h','installation/owner_launch.h','installation/owner_inspection.h','installation/owner_preparation.h',
     'custody/owner_channel.h','custody/owner_command.h','custody/application_files.h','custody/application_lease.h',
     'custody/application_guard.h','custody/consumer_registry.h','preparation/installer.ps1',
-    'removal/files.h','removal/recovery.h','removal/tree.h')
+    'removal/files.h','removal/recovery.h','removal/start_menu.h','removal/tree.h')
 $stem='BranespaceInstaller';$subsystem='CONSOLE'
 if($EntryPoint -ne 'installer') {
     $stem=if($EntryPoint -eq 'desktop'){'Branespace'}else{'BranespaceService'}
@@ -63,7 +63,7 @@ if($EntryPoint -eq 'installer') {
     $commands+=@(('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$directory),'if errorlevel 1 exit /b %errorlevel%')
     $resources+=' "'+$directory+'\extract.res"'
     $defines='/DBRANESPACE_WINDOWS_INSTALLER'
-    $libraries='advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib taskschd.lib uuid.lib'
+    $libraries='advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib shell32.lib taskschd.lib uuid.lib'
 }
 $commands+=@(
     ('cl /nologo /std:c11 /W4 /WX /O2 /MT /GS /guard:cf /Brepro /DUNICODE /D_UNICODE {6} /I"{0}" /I"{1}" /I"{2}" {3} {7} /Fe:"{5}" /Fo:"{4}\\" /link /INCREMENTAL:NO /MANIFEST:NO /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT /GUARD:CF /SUBSYSTEM:{8} {9}' -f $custody,$installation,$launchers,$sourceArgs,$directory,$executable,$defines,$resources,$subsystem,$libraries),

@@ -326,3 +326,67 @@ class DesktopCliTests(unittest.TestCase):
         ):
             self.assertEqual(main(["shell", "service", "status"]), 1)
         self.assertNotIn("canary", error.getvalue())
+
+    def test_pairing_status_and_cold_pair_use_closed_protocol_and_supervise_when_stopped(self):
+        paths, selected = prepared(self)
+        paths.selection.unlink()
+        for active, expected in ((False, "pairing_pending"), (True, "paired")):
+            output = io.StringIO()
+            with (
+                self.subTest(expected=expected),
+                patch.object(command, "paths_for", return_value=paths),
+                patch.object(application, "app_spec", return_value=selected.spec),
+                patch.object(application, "has_active_browser_binding", return_value=active),
+                contextlib.redirect_stdout(output),
+            ):
+                code = main(
+                    [
+                        "shell",
+                        "desktop",
+                        "pairing-status",
+                        "--resources",
+                        str(paths.home.parent),
+                        "--home",
+                        str(paths.home),
+                    ]
+                )
+            self.assertEqual((code, json.loads(output.getvalue())), (0, {"state": expected}))
+
+        events = []
+
+        def fake_launch(spec, **kwargs):
+            events.append("launch")
+            kwargs["on_ready"]()
+            return 0
+
+        output = io.StringIO()
+        with (
+            patch.object(command, "paths_for", return_value=paths),
+            patch.object(application, "app_spec", return_value=selected.spec),
+            patch.object(application, "running_origin", return_value=None),
+            patch.object(
+                command.management,
+                "remember",
+                side_effect=lambda *a, **kw: events.append("remember"),
+            ),
+            patch.object(command, "launch_web_shell", side_effect=fake_launch),
+            patch(
+                "branespace.app.cli.commands.common.web_shell.run_web_shell_pair",
+                side_effect=lambda _args: (events.append("pair"), 0)[1],
+            ),
+            contextlib.redirect_stdout(output),
+        ):
+            code = main(
+                [
+                    "shell",
+                    "desktop",
+                    "pair",
+                    "--resources",
+                    str(paths.home.parent),
+                    "--home",
+                    str(paths.home),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.getvalue()), {"state": "pairing_opened"})
+        self.assertEqual(events, ["launch", "remember", "pair"])

@@ -18,6 +18,8 @@ from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.delivery import payload
 from tools.web_shell.windows.preparation import tree
 
+from .test_python_input import image as pe_image
+
 
 class ApplicationPayloadTests(unittest.TestCase):
     def test_archive_preserves_empty_directories_zero_length_files_and_nested_bytes(self):
@@ -99,7 +101,7 @@ class ApplicationPayloadTests(unittest.TestCase):
             root = Path(temporary).resolve()
             application = root / "application"
             tree.write_tree(application, contents)
-            image = b"MZ" + b"native installer input" * 16384
+            image = pe_image() + b"native installer input" * 16384
             installer = root / "installer.exe"
             installer.write_bytes(image)
             with patch.object(payload.application_bundle, "verify_application") as verify:

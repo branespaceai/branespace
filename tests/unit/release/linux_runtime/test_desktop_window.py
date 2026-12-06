@@ -463,3 +463,36 @@ class DesktopWindowTests(unittest.TestCase):
         self.commands.spawn.assert_called_once_with(
             "update-review", self.home, foreground=True, expected_update="a" * 64
         )
+
+    def test_cold_enable_suppresses_duplicate_clicks_and_continues_after_guided_pairing(self):
+        self.deliver("prepared", start_at_login=False, background_registered=False)
+        self.window.buttons["enable"].invoke()
+        self.assertTrue(self.window.enabling)
+        self.assertTrue(self.window.view.opening)
+        self.assertEqual(self.window.heading.cget("text"), "Enabling background startup…")
+        self.assertEqual(self.window.buttons["enable"].cget("text"), "Enabling background startup…")
+        self.window.enable()
+        self.window.open()
+        self.assertEqual([r[0] for r in self.requests].count("enable"), 1)
+        self.commands.spawn.assert_not_called()
+
+        self.deliver("needs_attention", kind="action", reason="browser_pairing_required")
+        self.window.dialogs.askokcancel.assert_called_once()
+        self.assertTrue(self.window.enabling)
+        self.assertTrue(self.window.awaiting_pairing)
+        self.commands.spawn.assert_called_once_with(
+            "pair", self.home, foreground=True, expected_update=None
+        )
+        self.window.next_refresh = 0
+        self.tick()
+        self.assertIn("pairing-status", [r[0] for r in self.requests])
+        self.deliver("pairing_pending", kind="pairing-status")
+        self.assertTrue(self.window.awaiting_pairing)
+        self.deliver("paired", kind="pairing-status")
+        self.assertFalse(self.window.awaiting_pairing)
+        self.assertTrue(self.window.enabling)
+        self.assertEqual([r[0] for r in self.requests].count("enable"), 2)
+        self.window.foreground.returncode = 0
+        self.deliver("running", kind="action", start_at_login=True, background_registered=True)
+        self.assertFalse(self.window.enabling)
+        self.assertFalse(self.window.view.opening)

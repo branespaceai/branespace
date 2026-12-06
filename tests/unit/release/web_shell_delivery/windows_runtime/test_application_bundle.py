@@ -18,13 +18,17 @@ from tools.web_shell.artifact.desktop_release_inputs import create_desktop_relea
 from tools.web_shell.windows.preparation import application_bundle as assembly
 from tools.web_shell.windows.preparation import starter, tree
 
+from .test_python_input import image
 
-def prepared_fixture():
+
+def prepared_fixture(architecture="x86_64"):
+    native = image(0xAA64 if architecture == "arm64" else 0x8664)
     contents = {
-        "runtime/python.exe": b"MZ selected Python",
+        "runtime/python.exe": native + b" selected Python",
+        "runtime/pythonw.exe": native + b" windowed Python",
         "runtime/branespace-ca.d": None,
-        "bin/Branespace.exe": b"MZ desktop",
-        "bin/BranespaceService.exe": b"MZ service",
+        "bin/Branespace.exe": native + b" desktop",
+        "bin/BranespaceService.exe": native + b" service",
         "desktop/desktop_ui.py": b"fixed desktop entry",
         "desktop/desktop_text.json": b"{}",
         "desktop/branespace.png": b"fixture artwork",
@@ -51,7 +55,7 @@ def prepared_fixture():
         "schema": "branespace.desktop_runtime_preparation.v1",
         "release_qualified": False,
         "publication_eligible": False,
-        "architecture": "x86_64",
+        "architecture": architecture,
         "dependency_lock_sha256": hashlib.sha256(lock).hexdigest(),
         "starter_inventory_sha256": hashlib.sha256(contents[starter.INVENTORY]).hexdigest(),
         "packages": {
@@ -88,7 +92,7 @@ def prepared_fixture():
         preparation=contents["runtime/desktop-runtime.json"],
         starter_inventory=contents[starter.INVENTORY],
         observed_host=RuntimeHost(
-            "windows", "10.0.26100", "x86_64", "CPython", "3.14.8", windows_kind="server"
+            "windows", "10.0.26100", architecture, "CPython", "3.14.8", windows_kind="server"
         ),
     )
     shell, contract = b"selected Shell", b"integration contract"
@@ -110,6 +114,15 @@ def prepared_fixture():
 
 
 class ApplicationAssemblyTests(unittest.TestCase):
+    def test_arm_release_reopens_its_native_python_launchers_and_lock(self):
+        contents, release = prepared_fixture("arm64")
+        assembly.validate_prepared_release(contents, release, architecture="arm64")
+        with self.assertRaises(ReleaseValidationError):
+            assembly.validate_prepared_release(contents, release, architecture="x86_64")
+        _x64, wrong_release = prepared_fixture("x86_64")
+        with self.assertRaises(ReleaseValidationError):
+            assembly.validate_prepared_release(contents, wrong_release, architecture="arm64")
+
     def test_exact_preparation_and_release_are_accepted_without_mutation(self):
         contents, release = prepared_fixture()
         original = copy.deepcopy((contents, release))
@@ -139,7 +152,7 @@ class ApplicationAssemblyTests(unittest.TestCase):
     def test_self_consistent_substituted_runtime_cannot_rewrite_selected_release(self):
         contents, release = prepared_fixture()
         changed = dict(contents)
-        changed["runtime/python.exe"] = b"MZ substituted interpreter"
+        changed["runtime/python.exe"] += b"substituted interpreter"
         preparation = json.loads(changed["runtime/desktop-runtime.json"])
         preparation["files"]["python.exe"] = tree.inventory(
             {"python.exe": changed["runtime/python.exe"]}

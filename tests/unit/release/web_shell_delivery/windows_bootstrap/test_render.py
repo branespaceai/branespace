@@ -319,6 +319,19 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
         self.assertEqual(offline["message"], "")
         self.assertEqual([c["Action"] for c in offline["calls"]], ["Repair"])
 
+    def test_arm64_installer_requires_the_immutable_architecture_and_version_path(self):
+        prefix = "https://downloads.example.test/downloads/windows/staging/0.1.0rc1"
+        selected = self.selection | {"architecture": "arm64", "base_url": prefix + "/arm64/1"}
+        script = render_installer(**selected)
+        self.assertIn("$ExpectedArchitecture='arm64'", script)
+        self.assertIn("::SupportedHost($ExpectedArchitecture)", script)
+        self.assertIn("::IsExecutableFor($installerStream,$ExpectedArchitecture)", script)
+        for path in ("/x86_64/1", "/arm64/0", "/arm64/2/chocolatey", "/arm64/latest"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "immutable"):
+                render_installer(**(selected | {"base_url": prefix + path}))
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            render_installer(**(selected | {"channel": "production"}))
+
     def test_first_install_guides_missing_cpp_runtime_before_creating_a_workspace(self):
         script = render_installer(**self.selection)
         start = script.index("if ($Action -eq 'Install' -and")
@@ -345,7 +358,7 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
         probe = root / "prerequisite.ps1"
         probe.write_text(
             "Set-StrictMode -Version Latest\n$ErrorActionPreference='Stop'\n"
-            "$systemDirectory=Join-Path $PSScriptRoot 'system'\n"
+            "$systemDirectory=Join-Path $PSScriptRoot 'system';$ExpectedArchitecture='x86_64'\n"
             "function Check([string]$Action,[string]$ApplicationDirectory) {\n"
             + check.replace(system_directory, "$systemDirectory")
             + """}

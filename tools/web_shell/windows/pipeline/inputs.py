@@ -17,15 +17,20 @@ HERE = Path(__file__).resolve().parent
 NUGET_INPUT = "nuget.commandline.nupkg"
 
 
-def build_selection(installation_owner: str, revision: int) -> dict:
+def build_selection(installation_owner: str, revision: int, architecture: str = "x86_64") -> dict:
     if (
         type(installation_owner) is not str
         or installation_owner not in {"direct", "chocolatey"}
+        or architecture not in {"x86_64", "arm64"}
+        or (architecture == "arm64" and installation_owner != "direct")
         or type(revision) is not int
         or not 1 <= revision <= 9999
     ):
         raise ReleaseValidationError("An explicit Windows owner and package revision are required")
-    return {"installation_owner": installation_owner, "revision": revision}
+    selected = {"installation_owner": installation_owner, "revision": revision}
+    if architecture == "arm64":
+        selected["architecture"] = architecture
+    return selected
 
 
 def digest(path: Path) -> str:
@@ -72,8 +77,23 @@ def download(url: str, expected: str, destination: Path) -> None:
     destination.chmod(0o600)
 
 
-def native_selection(repository: Path) -> dict:
-    selection = json.loads((HERE / "native-inputs.json").read_bytes())
+def native_selection(repository: Path, architecture: str = "x86_64") -> dict:
+    build_selection("direct", 1, architecture)
+    name = "native-inputs-arm64.json" if architecture == "arm64" else "native-inputs.json"
+    path = HERE / name
+    if not path.is_file():
+        raise ReleaseValidationError(
+            "No signed native input has been selected for this architecture"
+        )
+    selection = json.loads(path.read_bytes())
+    if architecture == "arm64" and (
+        selection.get("architecture") != "arm64"
+        or not {"arm64/native_sources.py", "arm64/native.patch"}
+        <= selection["sources_lf_sha256"].keys()
+    ):
+        raise ReleaseValidationError(
+            "The signed ARM64 input does not bind its native compiler sources"
+        )
     for name, expected in selection["sources_lf_sha256"].items():
         tree.tree_paths({name: b""})
         raw = (repository / "tools/web_shell/windows" / name).read_bytes()
@@ -84,8 +104,10 @@ def native_selection(repository: Path) -> dict:
     return selection
 
 
-def native_images(repository: Path, artifact: Path) -> dict[str, bytes]:
-    selection = native_selection(repository)
+def native_images(
+    repository: Path, artifact: Path, architecture: str = "x86_64"
+) -> dict[str, bytes]:
+    selection = native_selection(repository, architecture)
     root = artifact / "branespace-application-signing/signed-native"
     observed = json.loads((root / "native-inputs.json").read_bytes())
     if set(observed) != {
@@ -95,7 +117,9 @@ def native_images(repository: Path, artifact: Path) -> dict[str, bytes]:
         "source_revision",
         "signer_sha256",
         "entries",
-    } or any(observed[k] != selection[k] for k in observed):
+    } | ({"architecture"} if architecture == "arm64" else set()) or any(
+        observed[k] != selection[k] for k in observed
+    ):
         raise ReleaseValidationError("Signed native artifact differs from its selected record")
     result = {}
     for name, claim in selection["entries"].items():

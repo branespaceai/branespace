@@ -12,6 +12,11 @@ from unittest.mock import Mock, patch
 
 from branespace.app.runtime.computer import host
 from branespace.app.runtime.computer import windows_host as windows
+from branespace.app.runtime.web_shell.runtime_support import host_architecture
+from tests.support.computer.supervision.windows_machine import (
+    executable_header,
+    windows_machine_api,
+)
 
 
 def _sid_bytes(*subauthorities: int, authority: int = 5) -> bytes:
@@ -125,24 +130,108 @@ class WindowsComputerHostFactsTests(unittest.TestCase):
             target._obj.platform, target._obj.product_type = 2, facts["product"]
             return 0
 
-        def machine(process, process_machine, native_machine):
-            process_machine._obj.value = facts["emulated"]
-            native_machine._obj.value = facts["machine"]
-            return True
+        api.nt = SimpleNamespace(RtlGetVersion=Mock(side_effect=version))
+        api.kernel = windows_machine_api()
+        with patch("sysconfig.get_platform", return_value="win-amd64"):
+            self.assertEqual(api.platform(), ("10.0.26100", "nt.26100.product.3", "x86_64"))
+        facts["machine"] = 0xAA64
+        api.kernel = windows_machine_api(native=0xAA64)
+        with patch("sysconfig.get_platform", return_value="win-arm64"):
+            self.assertEqual(api.platform()[-1], "arm64")
+            for field, value in (("machine", 0), ("emulated", 0x8664), ("product", 2)):
+                previous = facts[field]
+                facts[field] = value
+                api.kernel = windows_machine_api(native=facts["machine"], process=facts["emulated"])
+                with (
+                    self.subTest(field=field),
+                    self.assertRaises(host.ComputerHostFactsUnavailable),
+                ):
+                    api.platform()
+                facts[field] = previous
+
+    def test_shell_and_computer_require_native_executable_and_interpreter(self):
+        api = windows._WindowsHostApi.__new__(windows._WindowsHostApi)
+
+        def version(result):
+            value = result._obj
+            value.platform, value.product_type, value.major, value.build = 2, 1, 10, 26300
+            return 0
 
         api.nt = SimpleNamespace(RtlGetVersion=Mock(side_effect=version))
-        api.kernel = SimpleNamespace(
-            GetCurrentProcess=Mock(return_value=-1), IsWow64Process2=Mock(side_effect=machine)
-        )
-        self.assertEqual(api.platform(), ("10.0.26100", "nt.26100.product.3", "x86_64"))
-        facts["machine"] = 0xAA64
-        self.assertEqual(api.platform()[-1], "arm64")
-        for field, value in (("machine", 0), ("emulated", 0x8664), ("product", 2)):
-            previous = facts[field]
-            facts[field] = value
-            with self.subTest(field=field), self.assertRaises(host.ComputerHostFactsUnavailable):
-                api.platform()
-            facts[field] = previous
+        arm, x64 = 0xAA64, 0x8664
+        for native, image, abi, shell, computer in (
+            (arm, arm, "win-arm64", "ARM64", "arm64"),
+            (x64, x64, "win-amd64", "AMD64", "x86_64"),
+            (arm, x64, "win-amd64", "", None),  # Observed zero WOW machine under x64 emulation.
+            (arm, x64, "win-arm64", "", None),
+            (arm, arm, "win-amd64", "", None),
+            (x64, arm, "win-amd64", "", None),
+            (x64, x64, "win32", "", None),
+            (arm, 0xA641, "win-arm64", "", None),  # ARM64EC hybrid.
+        ):
+            api.kernel = windows_machine_api(native=native, image=executable_header(image))
+            with (
+                self.subTest(native=native, image=image, abi=abi),
+                patch("sys.platform", "win32"),
+                patch("ctypes.WinDLL", return_value=api.kernel, create=True),
+                patch("sysconfig.get_platform", return_value=abi),
+            ):
+                self.assertEqual(host_architecture(), shell)
+                if computer:
+                    self.assertEqual(api.platform()[2], computer)
+                else:
+                    with self.assertRaises(host.ComputerHostFactsUnavailable):
+                        api.platform()
+                filtered, _, _ = self._filtered_api()
+                del filtered.platform  # Exercise the real check after inspecting the limited token.
+                filtered.kernel, filtered.nt = api.kernel, api.nt
+                self.assertIs(self._observe_filtered(filtered), bool(computer))
+
+    def test_native_architecture_requires_complete_mapped_executable_headers(self):
+        image = executable_header(0xAA64)
+        invalid = [image[:63], image[:154]]
+        for offset, replacement in (
+            (0, b"XX"),
+            (60, b"\xff" * 4),
+            (60, bytes(4)),
+            (128, b"COFF"),
+            (134, bytes(2)),
+            (148, b"\xe0\0"),
+            (150, bytes(2)),
+            (150, b"\x02\x20"),
+            (152, b"\x0b\x01"),
+        ):
+            damaged = image.copy()
+            damaged[offset : offset + len(replacement)] = replacement
+            invalid.append(damaged)
+        for index, damaged in enumerate(invalid):
+            with (
+                self.subTest(case=index),
+                patch("sys.platform", "win32"),
+                patch("sysconfig.get_platform", return_value="win-arm64"),
+                patch(
+                    "ctypes.WinDLL",
+                    return_value=windows_machine_api(native=0xAA64, image=damaged),
+                    create=True,
+                ),
+            ):
+                self.assertEqual(host_architecture(), "")
+        for operation in (
+            "GetCurrentProcess",
+            "GetModuleHandleW",
+            "K32GetModuleInformation",
+            "ReadProcessMemory",
+        ):
+            api = windows_machine_api(native=0xAA64)
+            getattr(api, operation).side_effect = None
+            getattr(api, operation).return_value = 0
+            with (
+                self.subTest(operation=operation),
+                patch("sys.platform", "win32"),
+                patch("sysconfig.get_platform", return_value="win-arm64"),
+                patch("ctypes.WinDLL", return_value=api, create=True),
+            ):
+                self.assertEqual(host_architecture(), "")
 
     def _principal_api(self):
         api = windows._WindowsHostApi.__new__(windows._WindowsHostApi)

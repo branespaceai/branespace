@@ -1,6 +1,7 @@
 #define _WIN32_WINNT 0x0A00
 #include "files.h"
 #include "recovery.h"
+#include "start_menu.h"
 #include "tree.h"
 #include <stdio.h>
 #include <strsafe.h>
@@ -51,6 +52,7 @@ static int remove_files(BranespaceWindowsUpdateGuard *guard, BwConsumerSnapshot 
     if (bw_consumers_remove_empty(guard, &record->inventory) != BW_CONSUMERS_OK ||
         !bw_consumers_absent(record->facts.application)) goto done;
     stage = 6;
+    if (!bw_start_menu_remove(record->facts.application)) goto done;
     if (branespace_windows_removal_complete(guard) != BRANESPACE_GUARD_OK ||
         !bw_consumers_absent(record->facts.application)) goto done;
     result = 0;

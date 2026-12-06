@@ -249,7 +249,7 @@ def _start(
     return result
 
 
-def _wait_ready(paths: ServicePaths, *, timeout: float = 65) -> str:
+def _wait_ready(paths: ServicePaths, *, timeout: float = 95) -> str:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         origin = _origin(paths)
@@ -290,8 +290,12 @@ def status(paths: ServicePaths) -> dict[str, object]:
             "origin": None,
             "reason": "update_incomplete" if pending else "",
         }
-    agent.require_definition(selection)
-    registered = agent.registered()
+    if isinstance(agent, WindowsUserTask):
+        registered, start_at_login = agent.inspect_registration(selection)
+    else:
+        agent.require_definition(selection)
+        registered = agent.registered()
+        start_at_login = agent.enabled()
     active = _runner_active(paths)
     origin = _origin(paths) if active else None
     observation = read_state(paths)
@@ -306,7 +310,7 @@ def status(paths: ServicePaths) -> dict[str, object]:
     return {
         "state": state,
         "registered": registered,
-        "start_at_login": agent.enabled(),
+        "start_at_login": start_at_login,
         "origin": origin,
         "reason": reason,
     }

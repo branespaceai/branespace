@@ -16,6 +16,8 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from branespace.app.runtime.inspection.windows_architecture import native_windows_architecture
+
 FEATURES = ["eventsource", "indexeddb", "same-origin-fetch", "webcrypto-ecdsa-p256"]
 PLATFORMS = {"macos": "darwin", "linux": "linux", "windows": "win32"}
 _VERSION = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){1,3}")
@@ -178,23 +180,7 @@ def host_architecture() -> str:
         return platform.machine()
     try:
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.GetCurrentProcess.argtypes = []
-        kernel.GetCurrentProcess.restype = ctypes.c_void_p
-        kernel.IsWow64Process2.argtypes = [
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_ushort),
-            ctypes.POINTER(ctypes.c_ushort),
-        ]
-        kernel.IsWow64Process2.restype = ctypes.c_int
-        process, native = ctypes.c_ushort(), ctypes.c_ushort()
-        if (
-            not kernel.IsWow64Process2(
-                kernel.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native)
-            )
-            or process.value
-        ):
-            return ""  # Unknown or emulated is not a supported native host.
-        return {0x8664: "AMD64", 0xAA64: "ARM64"}.get(native.value, "")
+        return {"x86_64": "AMD64", "arm64": "ARM64"}.get(native_windows_architecture(kernel), "")
     except AttributeError, OSError:
         return ""
 

@@ -328,6 +328,34 @@ def app_update_review_spec(
     return replace(spec, storage_setup=True)
 
 
+def has_active_browser_binding(paths: ServicePaths, spec: WebShellLaunchSpec) -> bool:
+    """Read-only check whether the selected workspace has a committed browser binding."""
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    require_no_registration_update(paths)
+    if spec.app_home != paths.home:
+        raise DesktopServiceError("installation_changed")
+    config = paths.home / "config"
+    if not config.exists() and not config.is_symlink():
+        return False
+    metadata = load_installed_runtime_metadata(paths.home)
+    if metadata is None:
+        return False
+    try:
+        with select_core_storage(paths.home) as storage:
+            bindings = storage.browser_binding_storage().list_for_installation(
+                metadata.installation_id
+            )
+    except CoreStorageUnavailable:
+        return False
+    return any(
+        binding.installation_id == metadata.installation_id
+        and binding.shell_origin == metadata.shell_origin
+        and binding.lifecycle_state == "active"
+        for binding in bindings
+    )
+
+
 def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     """An explicit native Finish action settles first launch, then registers it.
 

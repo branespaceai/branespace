@@ -132,6 +132,8 @@ int bw_candidate_selection_digests(BwVerifiedCandidate *c, char archive[65], cha
     return bw_candidate_current(c) && bw_payload_selection_digests(c->payload, archive, compatibility);
 }
 
+#include "../removal/start_menu.h"
+
 /* First installation needs no ordinary-account participant. Materialize inert
  * files under a durable startup hold, with the empty shared inventory frozen.
  * Candidate entrypoints are authenticated but never executed by this operation. */
@@ -147,6 +149,7 @@ int bw_initial_install(BwVerifiedPayload *payload, const wchar_t *application,
     }
     if (FAILED(StringCchPrintfA(intent, sizeof(intent), "branespace.windows_initial_install.v1\n%s\n%s\n",
         request_id, archive))) return BRANESPACE_GUARD_INVALID;
+    if (!bw_start_menu_preflight(application)) return BRANESPACE_GUARD_REVIEW;
     BranespaceWindowsUpdateGuard *guard = NULL;
     BwConsumerSnapshot *inventory = NULL;
     BwVerifiedCandidate *candidate = NULL;
@@ -172,6 +175,7 @@ done:
     if (branespace_windows_update_guard_close(guard) != BRANESPACE_GUARD_OK) result = BRANESPACE_GUARD_REVIEW;
     if (result == BRANESPACE_GUARD_OK && bw_consumers_thaw(inventory) != BW_CONSUMERS_OK) result = BRANESPACE_GUARD_REVIEW;
     bw_consumers_release(inventory);
+    if (result == BRANESPACE_GUARD_OK && !bw_start_menu_publish(application)) result = BRANESPACE_GUARD_REVIEW;
     return result;
 }
 

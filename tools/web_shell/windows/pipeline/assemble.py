@@ -82,12 +82,25 @@ def prepare(
     output: Path,
     installation_owner: str = "direct",
     revision: int = 1,
+    architecture: str = "x86_64",
     production_target_path: Path | None = None,
     production_target_sha256: str | None = None,
+    staging_target_path: Path | None = None,
+    staging_target_sha256: str | None = None,
 ) -> dict:
-    production = production_target.load(
-        production_target_path, production_target_sha256, core_commit, revision
+    selected_target = production_target.select(
+        production_target_path,
+        production_target_sha256,
+        core_commit,
+        revision,
+        staging_path=staging_target_path,
+        staging_sha=staging_target_sha256,
     )
+    selected = build_selection(installation_owner, revision, architecture)
+    if selected_target is not None and selected_target["profile"]["architecture"] != architecture:
+        raise ReleaseValidationError("Selected Windows build and release architectures differ")
+    if architecture == "arm64" and selected_target is None:
+        raise ReleaseValidationError("Native ARM64 assembly requires its own observed target")
     prepared = capture_archive(prepared_archive, prepared_sha256)
     release = capture_archive(release_archive, release_sha256)
     if set(release) != set(RELEASE_FILES.values()) or any(v is None for v in release.values()):
@@ -97,26 +110,27 @@ def prepare(
         != compatibility_sha256
     ):
         raise ReleaseValidationError("Assembly release differs from its selected compatibility")
-    application_bundle.validate_prepared_release(prepared, release)
+    application_bundle.validate_prepared_release(prepared, release, architecture=architecture)
     sources, source_record = capture_inputs(
         source_archive,
         source_sha256,
         core_commit,
         installation_owner=installation_owner,
         revision=revision,
+        architecture=architecture,
     )
-    selection = native_selection(repository)
-    if production is not None:
+    selection = native_selection(repository, architecture)
+    if selected_target is not None:
         from tools.web_shell.windows.preparation.starter import INVENTORY, read_starter_bytes
 
         starter, _ = read_starter_bytes(
             sources["windows-starter.zip"], source_record["starter_sha256"]
         )
         lock = json.loads(release["compatibility-lock.json"])
-        production_target.verify_binding(production, source_record, lock, starter[INVENTORY])
+        production_target.verify_binding(selected_target, source_record, lock, starter[INVENTORY])
         envelope = json.loads(release["shell-compatibility.json"])["envelope"]
         production_target.verify_assembly(
-            production, envelope, selection["signer_sha256"], current_host()
+            selected_target, envelope, selection["signer_sha256"], current_host()
         )
         if prepared[INVENTORY] != starter[INVENTORY]:
             raise ReleaseValidationError(
@@ -134,17 +148,17 @@ def prepare(
             and prepared["bin/" + name] != sources["native/" + name]
         ):
             raise ReleaseValidationError("Assembly launcher differs from its selected signed input")
-    target = production or json.loads((HERE / "rnd-target.json").read_bytes())
+    target = selected_target or json.loads((HERE / "rnd-target.json").read_bytes())
     if target["qualified"] is not False or (
-        production is None and target["distribution"]["channel"] != "staging"
+        selected_target is None and target["distribution"]["channel"] != "staging"
     ):
         raise ReleaseValidationError(
             "Production assembly requires its own explicitly selected target"
         )
-    selected = build_selection(installation_owner, revision)
     distribution = {
         **target["distribution"],
-        **selected,
+        "installation_owner": installation_owner,
+        "revision": revision,
         "signer_sha256": [selection["signer_sha256"]],
     }
     tree.write_tree(output, {})
@@ -165,6 +179,7 @@ def prepare(
         output=output / "application",
         distribution=distribution,
         nuget_package=nuget_package,
+        architecture=architecture,
     )
     print("ASSEMBLED_APPLICATION_AND_RELOCATION_VERIFIED", flush=True)
     payload = prepare_payload(
@@ -174,6 +189,7 @@ def prepare(
         expected_digest=compatibility_sha256,
         workspace=output / "payload-check",
         output=output / "payload",
+        architecture=architecture,
     )
     result = {
         "qualified": False,
@@ -187,8 +203,8 @@ def prepare(
         "assembly": assembly,
         "payload": payload,
     }
-    if production is not None:
-        result["target_sha256"] = production_target_sha256
+    if selected_target is not None:
+        result["target_sha256"] = production_target_sha256 or staging_target_sha256
     (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
@@ -212,8 +228,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
     parser.add_argument("--revision", type=int, required=True)
+    parser.add_argument("--architecture", choices=("x86_64", "arm64"), default="x86_64")
     parser.add_argument("--production-target-path", type=Path)
     parser.add_argument("--production-target-sha256")
+    parser.add_argument("--staging-target-path", type=Path)
+    parser.add_argument("--staging-target-sha256")
     for name in ("repository", "source-archive", "prepared-archive", "release-archive", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in (

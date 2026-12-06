@@ -35,8 +35,9 @@ def capture_inputs(
     *,
     installation_owner: str = "direct",
     revision: int = 1,
+    architecture: str = "x86_64",
 ) -> tuple[dict, dict]:
-    selected = build_selection(installation_owner, revision)
+    selected = build_selection(installation_owner, revision, architecture)
     if digest(archive) != expected_sha256:
         raise ReleaseValidationError("Hosted inputs differ from the source job output")
     with zipfile.ZipFile(archive) as bundle:
@@ -136,6 +137,7 @@ def prepare(
     output: Path,
     installation_owner: str = "direct",
     revision: int = 1,
+    architecture: str = "x86_64",
 ) -> dict:
     files, record = capture_inputs(
         archive,
@@ -143,8 +145,9 @@ def prepare(
         core_commit,
         installation_owner=installation_owner,
         revision=revision,
+        architecture=architecture,
     )
-    selection = native_selection(repository)
+    selection = native_selection(repository, architecture)
     for name, claim in selection["entries"].items():
         if hashlib.sha256(files["native/" + name]).hexdigest() != claim["sha256"]:
             raise ReleaseValidationError("Hosted launcher differs from its selected signed input")
@@ -179,6 +182,7 @@ def prepare(
         },
         workspace=output / "runtime-build",
         output=prepared,
+        architecture=architecture,
     )
     print("NATIVE_RUNTIME_AND_RELOCATION_VERIFIED", flush=True)
     records = output / "records"
@@ -205,11 +209,11 @@ def prepare(
         timeout=30,
     )
     contents = tree.read_tree(prepared)
-    application_bundle.validate_prepared_contents(contents)
+    application_bundle.validate_prepared_contents(contents, architecture=architecture)
     packaged = write_archive(contents, output / "prepared-runtime.zip")
     report = {
         "qualified": False,
-        **build_selection(installation_owner, revision),
+        **build_selection(installation_owner, revision, architecture),
         "passed": True,
         "instance_created": False,
         "core_commit": core_commit,
@@ -228,6 +232,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
     parser.add_argument("--revision", type=int, required=True)
+    parser.add_argument("--architecture", choices=("x86_64", "arm64"), default="x86_64")
     for name in ("repository", "archive", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("expected-sha256", "core-commit"):

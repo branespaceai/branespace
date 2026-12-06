@@ -328,3 +328,54 @@ class BuilderSystemToolTests(unittest.TestCase):
                     self.assertRaises(ReleaseValidationError),
                 ):
                     native._powershell()
+
+    def test_shared_start_menu_sources_and_arm64_patch_stay_wired_into_installer_build(self):
+        import subprocess
+
+        from tools.web_shell.windows.preparation import tree
+
+        windows_root = inputs.HERE.parent
+        for rel in ("removal/start_menu.h", "removal/start_menu.c"):
+            self.assertTrue((windows_root / rel).is_file(), rel)
+        installer_ps1 = (windows_root / "preparation/installer.ps1").read_text(encoding="utf-8")
+        self.assertIn("'removal/start_menu.c'", installer_ps1)
+        self.assertIn("'removal/start_menu.h'", installer_ps1)
+        self.assertIn("ole32.lib", installer_ps1)
+        for rel, symbols in (
+            ("installation/candidate.c", ("bw_start_menu_preflight", "bw_start_menu_publish")),
+            ("installation/owner_group.c", ("bw_start_menu_preflight", "bw_start_menu_publish")),
+            ("removal/files.c", ("bw_start_menu_remove",)),
+        ):
+            source = (windows_root / rel).read_text(encoding="utf-8")
+            for symbol in symbols:
+                self.assertIn(symbol, source)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            stage = Path(temporary) / "stage"
+            stage.mkdir()
+            for folder in ("custody", "installation", "launchers", "removal"):
+                for path in (windows_root / folder).rglob("*"):
+                    if path.is_file() and path.name != "README.md":
+                        relative = path.relative_to(windows_root).as_posix()
+                        destination = stage / relative
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        destination.write_bytes(
+                            tree.native_source_bytes(relative, path.read_bytes())
+                        )
+            script = stage / "preparation/installer.ps1"
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_bytes(
+                tree.native_source_bytes(
+                    "preparation/installer.ps1",
+                    (windows_root / "preparation/installer.ps1").read_bytes(),
+                )
+            )
+            patch_bytes = (windows_root / "arm64/native.patch").read_bytes()
+            applied = subprocess.run(
+                ["git", "apply", "--no-index", "--whitespace=error", "-"],
+                input=patch_bytes,
+                cwd=stage,
+                capture_output=True,
+                timeout=15,
+            )
+            self.assertEqual(applied.returncode, 0, applied.stderr.decode("utf-8", "replace"))

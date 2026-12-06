@@ -18,6 +18,7 @@ from tools.release_foundation.python_wheel import _locked_coordinates
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_support.identity import SOURCE_DATE_EPOCH
 from tools.web_shell.distribution.starter_plugins import PluginSource
+from tools.web_shell.windows.arm64 import wheelhouse as arm_wheels
 from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.pipeline.inputs import (
     HERE,
@@ -74,13 +75,38 @@ def prepare(
     output: Path,
     installation_owner: str = "direct",
     revision: int = 1,
+    architecture: str = "x86_64",
+    arm_dependency_lock: Path | None = None,
+    arm_dependency_lock_sha256: str | None = None,
+    arm_wheelhouse: Path | None = None,
     starter_sources: tuple[PluginSource, ...] | None = None,
     core_release_tag: str | None = None,
 ) -> dict:
-    selected = build_selection(installation_owner, revision)
+    selected = build_selection(installation_owner, revision, architecture)
+    python = python_input.python_target(architecture)
+    lock_raw = (HERE / "dependencies.toml").read_bytes()
+    if architecture == "arm64":
+        if (
+            arm_dependency_lock is None
+            or arm_dependency_lock_sha256 is None
+            or arm_wheelhouse is None
+        ):
+            raise ReleaseValidationError(
+                "Select all original ARM64 wheels and their complete pinned lock"
+            )
+        lock_raw = arm_wheels.selected_lock(
+            arm_dependency_lock, arm_dependency_lock_sha256, lock_raw
+        )
+    elif any(
+        value is not None
+        for value in (arm_dependency_lock, arm_dependency_lock_sha256, arm_wheelhouse)
+    ):
+        raise ReleaseValidationError(
+            "Alternate Windows inputs apply only to the native ARM64 target"
+        )
     verify_exact_pinned_worktree(repository, core_commit, "Core build source")
     verify_exact_pinned_worktree(plugins, plugins_commit, "starter build source")
-    images = native_images(repository, native_artifact)
+    images = native_images(repository, native_artifact, architecture)
     output.mkdir(mode=0o700)
     payload = output / "inputs"
     payload.mkdir(mode=0o700)
@@ -133,7 +159,7 @@ def prepare(
         (output / "starter/windows-starter.zip").read_bytes()
     )
     print("EXACT_STARTER_SOURCES_CAPTURED", flush=True)
-    lock = (HERE / "dependencies.toml").read_text()
+    lock = lock_raw.decode("utf-8")
     lock += (
         '\n[[packages]]\nname = "branespace"\nversion = '
         + json.dumps(version)
@@ -148,14 +174,19 @@ def prepare(
     (payload / "pylock.toml").write_text(lock)
     coordinates = _locked_coordinates(lock.encode(), include_bundled_pip=False)
     pip = json.loads((HERE / "pip.json").read_bytes())["wheels"][0]
-    downloads = [
-        (url, sha, wheelhouse / filename)
-        for name, (_, filename, sha, url) in coordinates.items()
-        if name != "branespace"
-    ]
+    downloads = []
+    for name, (_, filename, sha, url) in coordinates.items():
+        if name == "branespace":
+            continue
+        if arm_wheelhouse is None:
+            downloads.append((url, sha, wheelhouse / filename))
+        else:
+            (wheelhouse / filename).write_bytes(
+                arm_wheels.capture_native_wheel(arm_wheelhouse / filename, sha)
+            )
     downloads += [
         (pip["url"], pip["hashes"]["sha256"], wheelhouse / pip["name"]),
-        (python_input.SOURCE_URL, python_input.SOURCE_SHA256, payload / "python.zip"),
+        (python.url, python.sha256, payload / "python.zip"),
     ]
     if installation_owner == "chocolatey":
         downloads.append((verifier.PACKAGE_URL, verifier.PACKAGE_SHA256, payload / NUGET_INPUT))
@@ -207,6 +238,10 @@ def main() -> None:
     parser.add_argument("--installation-owner", choices=("direct", "chocolatey"), required=True)
     parser.add_argument("--revision", type=int, required=True)
     parser.add_argument("--core-release-tag")
+    parser.add_argument("--architecture", choices=("x86_64", "arm64"), default="x86_64")
+    parser.add_argument("--arm-dependency-lock", type=Path)
+    parser.add_argument("--arm-dependency-lock-sha256")
+    parser.add_argument("--arm-wheelhouse", type=Path)
     parser.add_argument(
         "--plugin-source", nargs=3, action="append", metavar=("ROOT", "COMMIT", "CATALOG")
     )
