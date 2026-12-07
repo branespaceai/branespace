@@ -1,5 +1,6 @@
 """Full foundation configuration through an explicitly selected R&D store."""
 
+import asyncio
 import os
 import shutil
 import unittest
@@ -292,6 +293,100 @@ class SelectedFoundationContract:
             self.assertEqual(self.snapshot()[1], connections)
             with self.reopen().session(readonly=True) as session, session.read_snapshot():
                 self.assertIsNotNone(session.agent_profile_presets.get_default())
+
+    def test_reapply_switches_between_models_and_back_to_existing_managed_profile(self):
+        self.arrange()
+        asyncio.run(self.mounted.stop())
+        openai_root = self.home / "openai-catalog"
+        fixture.stage_manifest_plugin(
+            fixture.EXTERNAL_PLUGIN_SOURCE_ROOT / "provider.openai",
+            openai_root / "provider.openai",
+        )
+        self.roots = (*self.roots, openai_root)
+        self.mounted = preparation.load_and_mount_plugin_runtime(
+            home=self.home, plugin_source_roots=self.roots, storage_provider=self.provider
+        )
+        vault = preparation.RecordingReadWriteVault()
+        with (
+            patch(
+                "branespace.app.services.governance.connections.lifecycle.onboarding.default_secret_vault_registry",
+                return_value=vault,
+            ),
+            patch(
+                "branespace.app.services.governance.connections.execution.credentials.default_secret_vault_registry",
+                return_value=vault,
+            ),
+            self.client() as client,
+        ):
+            first = client.post(
+                "/api/v1/onboarding/apply",
+                headers=fixture.AUTHORIZATION,
+                json={
+                    "inference": {
+                        "provider_key": "openai",
+                        "model_id": "gpt-6.2-astra",
+                        "settings": {"web_search_action_budget": 8, "reasoning_effort": "default"},
+                        "secret_values": {"api_key": "sk-test-roundtrip"},
+                    },
+                    "embedding": {
+                        "provider_key": "openai",
+                        "model_id": "text-embedding-3-small",
+                        "settings": {},
+                        "secret_values": {},
+                    },
+                },
+            )
+            self.assertEqual(first.status_code, 200, first.text)
+            second = client.post(
+                "/api/v1/onboarding/apply",
+                headers=fixture.AUTHORIZATION,
+                json={
+                    "inference": {
+                        "provider_key": "openai",
+                        "model_id": "gpt-5.6-sol",
+                        "settings": {},
+                        "secret_values": {},
+                    },
+                    "embedding": {
+                        "provider_key": "openai",
+                        "model_id": "text-embedding-3-small",
+                        "settings": {},
+                        "secret_values": {},
+                    },
+                },
+            )
+            self.assertEqual(second.status_code, 200, second.text)
+            third = client.post(
+                "/api/v1/onboarding/apply",
+                headers=fixture.AUTHORIZATION,
+                json={
+                    "inference": {
+                        "provider_key": "openai",
+                        "model_id": "gpt-6.2-astra",
+                        "settings": {},
+                        "secret_values": {},
+                    },
+                    "embedding": {
+                        "provider_key": "openai",
+                        "model_id": "text-embedding-3-small",
+                        "settings": {},
+                        "secret_values": {},
+                    },
+                },
+            )
+            self.assertEqual(third.status_code, 200, third.text)
+            status = client.get("/api/v1/onboarding", headers=fixture.AUTHORIZATION).json()
+            self.assertEqual(status["readiness_state"], "ready")
+            self.assertEqual(status["default_inference"]["model_id"], "gpt-6.2-astra")
+            listing = list_sequential_agent_run_composition_presets(
+                home=self.home, storage_provider=self.provider, limit=10
+            )
+            default_seq = get_sequential_agent_run_composition_preset(
+                home=self.home,
+                storage_provider=self.provider,
+                preset_id=listing.default.preset_id,
+            )
+            self.assertEqual(default_seq.model_id, "gpt-6.2-astra")
 
 
 class SQLiteFoundationTests(SelectedFoundationContract, unittest.TestCase):

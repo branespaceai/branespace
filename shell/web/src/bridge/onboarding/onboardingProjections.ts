@@ -207,6 +207,18 @@ export function onboardingFailureMessage(failureCode: string, fallback?: string)
   if (failureCode === "runtime_composition_unavailable") {
     return "Core could not assemble the default Agent profile from the currently active plugins and providers. Review setup readiness, then activate or repair the missing runtime before trying again.";
   }
+  if (failureCode === "managed_sequential_preset_unavailable") {
+    return "The default Agent profile was customized or could not be updated automatically. Review or update it in Settings → Profiles.";
+  }
+  if (failureCode === "plugin_activation_failed") {
+    return "A required plugin could not be activated. Review the affected plugin in Settings → Plugins before continuing setup.";
+  }
+  if (failureCode === "host_platform_unsupported") {
+    return "Local computer execution is not supported on this host platform.";
+  }
+  if (failureCode === "onboarding_storage_unavailable") {
+    return "Onboarding configuration storage is unavailable. Check Core storage status before trying again.";
+  }
   return fallback ?? "Core rejected onboarding. Review the current plugin source, lifecycle, and provider configuration before trying again.";
 }
 

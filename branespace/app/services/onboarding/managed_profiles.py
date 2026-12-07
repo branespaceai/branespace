@@ -173,7 +173,11 @@ def _ensure_embedding_preset(
             command_origin=command_origin,
             actor_id=actor_id,
         ).preset
-    if listing.default is None or listing.default.preset_id != preset.preset_id:
+    if (
+        listing.default is None
+        or listing.default.preset_id != preset.preset_id
+        or listing.default.preset_revision != preset.revision
+    ):
         set_default_model_embedding_target_preset(
             home=home,
             storage_provider=storage_provider,
@@ -385,15 +389,11 @@ def _ensure_standard_sequential_preset(
                 failure_code="managed_sequential_preset_unavailable",
             )
         desired["display_name"] = preset.display_name
-        if (
-            listing.default is None
-            or listing.default.preset_id != preset.preset_id
-            or listing.default.preset_revision != preset.revision
-        ):
-            raise OnboardingCommandError(
-                "the managed sequential preset is not the current default.",
-                failure_code="managed_sequential_preset_unavailable",
-            )
+        was_current_default = (
+            listing.default is not None
+            and listing.default.preset_id == preset.preset_id
+            and listing.default.preset_revision == preset.revision
+        )
         if preset.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
             legacy_resource_reference = preset.computer_resource_reference
             if legacy_resource_reference == computer.resource_reference:
@@ -455,7 +455,7 @@ def _ensure_standard_sequential_preset(
                 command_origin=command_origin,
                 actor_id=actor_id,
             ).preset
-    if created:
+    if created or not was_current_default:
         set_default_sequential_agent_run_composition_preset(
             home=home,
             storage_provider=storage_provider,

@@ -13,8 +13,10 @@ export interface ProviderModelOption extends ModelOption {
 export interface ProviderDraft {
   settings: Record<string, JsonValue>;
   savedSettings: Readonly<Record<string, JsonValue>>;
+  settingsEdited: boolean;
   secrets: Record<string, string>;
   modelId: string;
+  modelEdited: boolean;
   manualModel: boolean;
   options: readonly ProviderModelOption[];
   expanded: boolean;
@@ -22,7 +24,7 @@ export interface ProviderDraft {
 }
 
 const emptyDraft = (): ProviderDraft => ({
-  settings: {}, savedSettings: {}, secrets: {}, modelId: "", manualModel: false, options: [],
+  settings: {}, savedSettings: {}, settingsEdited: false, secrets: {}, modelId: "", modelEdited: false, manualModel: false, options: [],
   expanded: true, checkedFields: [],
 });
 
@@ -40,7 +42,15 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
   const provider = (key: string) => snapshot()?.providers.find((item) => item.providerKey === key);
   const draft = (key: string): ProviderDraft => drafts()[key] ?? emptyDraft();
   const patch = (key: string, update: Partial<ProviderDraft>) =>
-    setDrafts((current) => ({ ...current, [key]: { ...draft(key), ...update } }));
+    setDrafts((current) => {
+      const previous = current[key] ?? emptyDraft();
+      const settingsEdited = "settingsEdited" in update
+        ? Boolean(update.settingsEdited)
+        : update.settings !== undefined
+          ? true
+          : previous.settingsEdited;
+      return { ...current, [key]: { ...previous, ...update, settingsEdited } };
+    });
   const selected = (key: string) => selectedKeys().includes(key);
   const sharesConnection = (key: string) => sharedConnections?.selected(key) === true;
   const providerId = (item: OnboardingSnapshot["providers"][number]) =>
@@ -55,6 +65,21 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
   const requiresConnection = (key: string) => !provider(key)?.defaultConnectionAvailable ||
     Object.keys(secretValues(key)).length > 0 || Object.keys(pendingSettings(key)).length > 0;
 
+  function reconcileConnections(next: OnboardingSnapshot) {
+    for (const item of next.providers) {
+      const key = item.providerKey;
+      const row = draft(key);
+      if (
+        item.defaultConnectionAvailable &&
+        !row.settingsEdited &&
+        !Object.keys(row.savedSettings).length &&
+        Object.keys(row.settings).length > 0
+      ) {
+        patch(key, { settings: {}, settingsEdited: false });
+      }
+    }
+  }
+
   function hydrate(next: OnboardingSnapshot) {
     const saved = role === "inference" ? next.defaultInference : next.defaultEmbedding;
     const savedProvider = next.providers.find((item) => item.supportState === "supported" && providerId(item) !== null && item.providerKey === saved?.providerKey &&
@@ -65,17 +90,24 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     }
     for (const item of next.providers) {
       const key = item.providerKey;
+      const row = draft(key);
+      const resetUntouchedDefaults =
+        item.defaultConnectionAvailable && !row.settingsEdited && !Object.keys(row.savedSettings).length;
       patch(key, {
         modelId: savedProvider?.providerKey === key ? saved!.modelId :
-          draft(key).modelId || suggestions(item)[0] || "",
-        settings: Object.keys(draft(key).settings).length ? draft(key).settings :
+          row.modelId || suggestions(item)[0] || "",
+        settings: !resetUntouchedDefaults && Object.keys(row.settings).length ? row.settings :
           item.defaultConnectionAvailable ? {} : schemaDefaults(item.connectionSettingsSchema),
+        settingsEdited: row.settingsEdited,
       });
     }
-    // The initial selection follows the durable default, not the built-in suggestion.
+    // The initial selection follows the durable default, not an unavailable local suggestion.
     if (!hydrated) {
       const available = next.providers.filter((item) => item.supportState === "supported" && providerId(item) !== null);
-      const initial = savedProvider ?? available.find((item) => item.providerKey === preferred) ?? available[0];
+      const localReady = role === "embedding" && (next.ollamaCliAvailable || available.some((item) =>
+        item.providerKey === "ollama" && (item.defaultConnectionAvailable || item.suggestedEmbeddingModelIds.length > 0)));
+      const initialKey = role === "embedding" && !localReady ? "openai" : preferred;
+      const initial = savedProvider ?? available.find((item) => item.providerKey === initialKey) ?? available[0];
       setSelectedKeys(initial ? [initial.providerKey] : []);
       setDefaultKey(initial?.providerKey ?? "");
     }
@@ -164,13 +196,20 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
   }
 
   function applyOptions(key: string, options: readonly ProviderModelOption[]) {
-    const current = draft(key).modelId.trim();
-    const next = current && !options.some((option) => option.modelId === current)
+    const row = draft(key);
+    const current = row.modelId.trim();
+    const saved = role === "inference" ? snapshot()?.defaultInference : snapshot()?.defaultEmbedding;
+    const isSaved = saved?.providerKey === key && saved.modelId === current;
+    const matched = Boolean(current) && options.some((option) => option.modelId === current);
+    const keepUnlisted = Boolean(current) && !matched &&
+      (isSaved || row.manualModel || row.modelEdited || options.length === 0);
+    const next = keepUnlisted
       ? [{ modelId: current, availability: "saved_unavailable" }, ...options] : [...options];
     // A general account catalog can also list adapter-supported native tools.
     // Only a recommendation or a role-specific option can pick an initial model.
-    patch(key, { options: next, modelId: current || next.find((option) =>
-      ["available", "recommended", "adapter_supported_unconfirmed"].includes(option.availability))?.modelId || "" });
+    const initialChoice = next.find((option) =>
+      ["available", "recommended", "adapter_supported_unconfirmed"].includes(option.availability))?.modelId || "";
+    patch(key, { options: next, modelId: matched || keepUnlisted ? current : initialChoice });
   }
 
   function clearSecret(key: string) {
@@ -180,19 +219,25 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
 
   return {
     role, label, providerId, suggestions, sharesConnection, requiresConnection,
-    selectedKeys, defaultKey, providers, provider, selected, draft, settings, pendingSettings, secretValues, hydrate, toggle, chooseOne, patch,
+    selectedKeys, defaultKey, providers, provider, selected, draft, settings, pendingSettings, secretValues, hydrate, reconcileConnections, toggle, chooseOne, patch,
     setDefault: (key: string) => { if (selected(key)) setDefaultKey(key); },
     setField: (key: string, field: ProviderField, value: string) => field.startsWith("secret:")
       ? patch(key, { secrets: { ...draft(key).secrets, [field.slice(7)]: value } })
-      : patch(key, { modelId: value }),
+      : patch(key, { modelId: value, modelEdited: true }),
     touch: (key: string, field: ProviderField) => patch(key, { checkedFields: [...draft(key).checkedFields, field] }),
     error: (key: string, field: ProviderField) => draft(key).checkedFields.includes(field) ? fieldIssue(key, field) : undefined,
     validate, issue, applyOptions,
     clearSecret,
     clearSecrets: () => { for (const key of Object.keys(drafts())) clearSecret(key); },
     acknowledgeSettings: (key: string, submitted: Readonly<Record<string, JsonValue>>) => {
-      // Acknowledge only the submitted snapshot; keep any newer edits pending.
-      patch(key, { savedSettings: submitted });
+      // Acknowledge the submitted snapshot; keep independent user edits pending on the other role.
+      const row = draft(key);
+      patch(
+        key,
+        row.settingsEdited
+          ? { savedSettings: submitted }
+          : { savedSettings: submitted, settings: { ...submitted }, settingsEdited: false },
+      );
     },
   };
 }

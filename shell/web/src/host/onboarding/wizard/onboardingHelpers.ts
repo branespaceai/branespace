@@ -2,6 +2,7 @@ import { basicProfileAuthoritySelection, completeBasicAuthority } from "../../..
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput } from "../../../contracts/agents/agentic";
 import type { OnboardingDefaultSelection, OnboardingProviderStatus } from "../../../contracts/onboarding/onboarding";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
 import { onboardingFailureMessage } from "../../../bridge/onboarding/onboardingProjections";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../../modules/agentic/profiles/catalog";
@@ -57,13 +58,31 @@ export function messageWithoutSecrets(
     // also carry a native diagnostic, even if the form has cleared its secrets.
     return onboardingFailureMessage(caught.failureCode, fallback);
   }
-  if (secrets.some((secret) => secret.length > 0)) {
-    if (message(caught) === "Onboarding outcome is unknown.") {
-      return "Onboarding outcome is unknown.";
+  if (caught instanceof ApiClientError) {
+    if (caught.status === 401) {
+      return "Browser command authority expired or was replaced. Reload or reopen Branespace in this tab, then review setup before continuing.";
     }
+    if (caught.status === 503) {
+      return "Onboarding outcome is unknown. Check the saved setup before submitting another change.";
+    }
+    if (caught.status === 502 || caught.kind === "network") {
+      return "Branespace Core could not be reached. Check that Branespace is running, then review the saved setup before trying again.";
+    }
+    if (caught.status === 422) {
+      return "The onboarding request was rejected by Core. Check the selected provider settings and model IDs before trying again.";
+    }
+  }
+  const text = message(caught);
+  if (text === "Onboarding outcome is unknown.") {
+    return "Onboarding outcome is unknown.";
+  }
+  if (text === "Command authority unavailable.") {
+    return "Browser command authority is unavailable in this tab. Reload or reopen Branespace, then review setup before continuing.";
+  }
+  if (secrets.some((secret) => secret.length > 0)) {
     return fallback;
   }
-  return message(caught);
+  return text;
 }
 
 /** Read the same default profile and exact grants that the conversation composer uses. */

@@ -10,6 +10,7 @@ export function ProviderSetupTable(props: {
   selection: ProviderSelection;
   snapshot: OnboardingSnapshot;
   busy: boolean;
+  selectionLocked?: boolean;
   single?: boolean;
   runtimeSetup?: RuntimeSetupOperations;
   prepareOllamaSetup?: () => Promise<void>;
@@ -19,6 +20,7 @@ export function ProviderSetupTable(props: {
   discover: (key: string) => void;
 }) {
   const selection = props.selection;
+  const selectionLocked = () => props.selectionLocked ?? props.busy;
   return (
     <div class="onboarding__provider-table-wrap">
       <table class="onboarding__provider-table">
@@ -41,7 +43,7 @@ export function ProviderSetupTable(props: {
                 <tr>
                   <th scope="row">
                     <Show when={props.single} fallback={<Checkbox class="br-checkbox" name={`${selection.role}-providers`} value={key}
-                      checked={checked()} disabled={props.busy || !supported()}
+                      checked={checked()} disabled={selectionLocked() || !supported()}
                       onChange={(value) => selection.toggle(key, value)}>
                       <Checkbox.Input aria-label={`Use ${provider.label} for ${selection.role === "embedding" ? "embeddings" : "inference"}`} />
                       <Checkbox.Control class="br-checkbox__control">
@@ -50,7 +52,7 @@ export function ProviderSetupTable(props: {
                       <Checkbox.Label>{provider.label}</Checkbox.Label>
                     </Checkbox>}>
                       <label><input type="radio" class="br-native-choice" name="chat-provider" checked={checked()}
-                        disabled={props.busy || !supported()} onChange={() => selection.chooseOne(key)} /> {provider.label}</label>
+                        disabled={selectionLocked() || !supported()} onChange={() => selection.chooseOne(key)} /> {provider.label}</label>
                     </Show>
                   </th>
                   <td><span class="onboarding__provider-kind">{provider.kind === "local" ? "Local runtime" : "Cloud API"}</span>
@@ -58,11 +60,11 @@ export function ProviderSetupTable(props: {
                   </td>
                   <Show when={!props.single}><td><input type="radio" class="br-native-choice" name={`${selection.role}-default`} value={key}
                     aria-label={`Use ${provider.label} as the initial ${selection.role === "embedding" ? "embedding " : ""}default`}
-                    checked={selection.defaultKey() === key} disabled={props.busy || !checked()}
+                    checked={selection.defaultKey() === key} disabled={selectionLocked() || !checked()}
                     onChange={() => selection.setDefault(key)} /></td></Show>
                   <td><Button variant="quiet" size="small" type="button"
                     aria-label={`${expanded() ? "Collapse" : "Expand"} ${provider.label}${selection.role === "embedding" ? " embedding" : ""} options`}
-                    aria-expanded={expanded()} aria-controls={id} disabled={props.busy || !checked()}
+                    aria-expanded={expanded()} aria-controls={id} disabled={selectionLocked() || !checked()}
                     onClick={() => selection.patch(key, { expanded: !expanded() })}>
                     <span class="onboarding__row-chevron" classList={{ "is-expanded": expanded() }}><Icon name="chevron" /></span>
                   </Button></td>
@@ -137,6 +139,9 @@ function ProviderField(props: {
         aria-describedby={error() ? `${id}-error` : undefined}
         onBlur={() => props.selection.touch(key, props.field)}
         onInput={(event) => props.selection.setField(key, props.field, event.currentTarget.value)} />
+      <Show when={props.provider.defaultConnectionAvailable && !props.selection.requiresConnection(key) && !(props.selection.draft(key).secrets[props.field.slice(7)] ?? "") && !error()}>
+        <span class="onboarding__provider-help">Saved credential reference retained — leave blank unless replacing it.</span>
+      </Show>
       <Show when={error()}>{(issue) => <span id={`${id}-error`} class="br-error" role="alert">{issue()}</span>}</Show>
     </div>
   );

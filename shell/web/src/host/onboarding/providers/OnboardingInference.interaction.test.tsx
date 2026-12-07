@@ -2,6 +2,8 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { OnboardingOperations, OnboardingSnapshot, CompositionPreset } from "../../../contracts/onboarding/onboarding";
 import type { AgenticHostOperations, AgenticViewOperations } from "../../../contracts/agents/agentic";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
+import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
 import { OnboardingWizard } from "../wizard/OnboardingWizard";
 import {
   advanceWizard, buttonByLabel, labeledControl, onboardingOperations, onboardingSnapshot,
@@ -744,5 +746,156 @@ describe("embedding model discovery", () => {
     expect(document.body.querySelector('[aria-labelledby="onboarding-step-embedding"]')?.hasAttribute("hidden")).toBe(false);
     expect(embeddingRow(host, "Ollama").textContent).toContain("confirmed compatible with this provider");
     expect(labeledControl(embeddingRow(host, "Ollama"), "Embedding model ID").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  test("completes OpenAI inference and embedding onboarding with real schema defaults without demanding the API key twice", async () => {
+    let openAiSaved = false;
+    const openAiSchema = {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        organization_id: { type: "string", title: "Organization ID" },
+        web_search_action_budget: { type: "integer", minimum: 1, maximum: 32, default: 8, title: "Web search action budget" },
+        reasoning_effort: { type: "string", title: "Reasoning effort", enum: ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"], default: "default" },
+      },
+      required: [],
+    };
+    const currentSnapshot = (): OnboardingSnapshot => {
+      const base = onboardingSnapshot({ openAiDefaultConnectionAvailable: openAiSaved, ollamaDefaultConnectionAvailable: false });
+      return {
+        ...base,
+        ollamaCliAvailable: false,
+        providers: base.providers.map((item) => item.providerKey === "openai"
+          ? { ...item, connectionSettingsSchema: openAiSchema, runtimeLoaded: openAiSaved, suggestedModelIds: ["gpt-5.6", "gpt-5.5"], suggestedEmbeddingModelIds: ["text-embedding-3-small"] }
+          : { ...item, runtimeLoaded: false, suggestedModelIds: [], suggestedEmbeddingModelIds: [] }),
+      };
+    };
+    const prepareProvider = vi.fn<OnboardingOperations["prepareProvider"]>(async (input) => {
+      expect(input.secretValues).toEqual({ api_key: "sk-live-secret-canary" });
+      expect(input.settings).toEqual({ web_search_action_budget: 8, reasoning_effort: "default" });
+      openAiSaved = true;
+      return { state: "prepared", providerKey: input.providerKey, completedSteps: ["connection:conn_openai"], restartRequired: false };
+    });
+    const applyOnboarding = vi.fn<OnboardingOperations["applyOnboarding"]>(async (input) => {
+      expect(input).toMatchObject({
+        inference: { providerKey: "openai", modelId: "gpt-6.2-astra", settings: {}, secretValues: {} },
+        embedding: { providerKey: "openai", modelId: "text-embedding-3-small", settings: {}, secretValues: {} },
+      });
+      return result;
+    });
+    const accountModels = vi.fn<AgenticViewOperations["listProviderAccountModels"]>(async (providerId) => ({
+      state: "ready", reason: null, requestedProviderId: providerId, providerId,
+      providerPluginId: "ai.branespace.provider.openai", capabilityName: "model.infer",
+      providerClass: "cloud_api", dataEgressClass: "external_provider",
+      connectionTypeId: "ai.branespace.provider.openai.connection.account", providerArtifactDigest: `sha256:${"b".repeat(64)}`,
+      models: [{ modelId: "gpt-6.2-astra", classification: "recommended", ownedBy: "openai", createdAt: 1 }],
+    }));
+    const listEmbeddingModelOptions = vi.fn<AgenticViewOperations["listEmbeddingModelOptions"]>(async () =>
+      embeddingCatalog("openai", "text-embedding-3-small"));
+    const { host, configured } = await mount(currentSnapshot(), {
+      inspectOnboarding: vi.fn(async () => currentSnapshot()),
+      prepareProvider,
+      applyOnboarding,
+    }, agenticHost({ listProviderAccountModels: accountModels, listEmbeddingModelOptions }));
+
+    setLabeledInput(row(host, "OpenAI"), "Inference API key", "sk-live-secret-canary");
+    buttonByLabel(host, "Fetch inference models from OpenAI").click();
+    await waitFor(() => accountModels.mock.calls.length === 1 && !buttonByLabel(host, "Fetch inference models from OpenAI").disabled);
+    expect(labeledControl(row(host, "OpenAI"), "Inference model ID").value).toBe("gpt-6.2-astra");
+    expect(row(host, "OpenAI").textContent).toContain("Saved credential reference retained");
+    expect(row(host, "OpenAI").textContent).not.toContain("API key is required");
+
+    buttonByLabel(host, "Next: Embeddings").click();
+    await waitFor(() => listEmbeddingModelOptions.mock.calls.length === 1);
+    expect(embeddingChoice(host, "openai").checked).toBe(true);
+    expect(embeddingChoice(host, "ollama").checked).toBe(false);
+    expect(embeddingRow(host, "OpenAI").textContent).toContain("Connection from inference");
+    expect(host.textContent).not.toContain("API key is required");
+
+    await waitFor(() => !buttonByLabel(host, "Next: Review").disabled);
+    buttonByLabel(host, "Next: Review").click();
+    expect(host.textContent).toContain("gpt-6.2-astra");
+    expect(host.textContent).toContain("text-embedding-3-small");
+    buttonByLabel(host, "Save and review permissions").click();
+    await waitFor(() => configured.mock.calls.length === 1);
+    expect(host.textContent).not.toContain("sk-live-secret-canary");
+  });
+
+  test("acknowledges committed connections on partial apply failure and surfaces closed rejection and HTTP status reasons", async () => {
+    let openAiSaved = false;
+    const openAiSchema = {
+      type: "object",
+      properties: {
+        organization_id: { type: "string", title: "Organization ID" },
+        web_search_action_budget: { type: "integer", default: 8, title: "Web search action budget" },
+        reasoning_effort: { type: "string", enum: ["default", "low", "high"], default: "default", title: "Reasoning effort" },
+      },
+    };
+    const currentSnapshot = (): OnboardingSnapshot => {
+      const base = onboardingSnapshot({ openAiDefaultConnectionAvailable: openAiSaved, ollamaDefaultConnectionAvailable: false });
+      return {
+        ...base,
+        ollamaCliAvailable: false,
+        providers: base.providers.map((item) => item.providerKey === "openai"
+          ? { ...item, connectionSettingsSchema: openAiSchema }
+          : { ...item, suggestedModelIds: [], suggestedEmbeddingModelIds: [] }),
+      };
+    };
+    const applyOnboarding = vi.fn<OnboardingOperations["applyOnboarding"]>()
+      .mockImplementationOnce(async () => {
+        openAiSaved = true;
+        throw new OnboardingCommandRejectedError("managed_sequential_preset_unavailable", ["connection:conn_openai"], []);
+      })
+      .mockRejectedValueOnce(new ApiClientError("The local branespace node returned HTTP 503.", "http", 503))
+      .mockRejectedValueOnce(new ApiClientError("The local branespace node returned HTTP 401.", "http", 401))
+      .mockResolvedValueOnce(result);
+    const { host, configured } = await mount(currentSnapshot(), {
+      inspectOnboarding: vi.fn(async () => currentSnapshot()),
+      applyOnboarding,
+    });
+    setLabeledInput(row(host, "OpenAI"), "Inference API key", "sk-partial-apply-canary");
+    buttonByLabel(host, "Next: Embeddings").click();
+    buttonByLabel(host, "Next: Review").click();
+
+    const save = () => buttonByLabel(host, "Save and review permissions");
+    save().click();
+    await waitFor(() => host.textContent?.includes("The default Agent profile was customized or could not be updated automatically."));
+    expect(host.textContent).not.toContain("sk-partial-apply-canary");
+    expect(save().disabled).toBe(false);
+
+    save().click();
+    await waitFor(() => host.textContent?.includes("Onboarding outcome is unknown. Check the saved setup before submitting another change."));
+    expect(save().disabled).toBe(false);
+
+    save().click();
+    await waitFor(() => host.textContent?.includes("Browser command authority expired or was replaced."));
+    expect(save().disabled).toBe(false);
+
+    save().click();
+    await waitFor(() => configured.mock.calls.length === 1);
+    expect(applyOnboarding.mock.calls[1]?.[0].inference).toMatchObject({ settings: {}, secretValues: {} });
+  });
+
+  test("adopts an embedding draft secret into the shared connection when the same provider is later checked on inference", async () => {
+    const applyOnboarding = vi.fn<OnboardingOperations["applyOnboarding"]>().mockResolvedValue(result);
+    const { host, configured } = await mount(state({ openAiDefaultConnectionAvailable: false }), { applyOnboarding });
+    choice(host, "ollama").click();
+    choice(host, "openai").click();
+    buttonByLabel(host, "Next: Embeddings").click();
+    selectEmbeddingOnly(host, "openai");
+    setLabeledInput(embeddingRow(host, "OpenAI"), "Embedding API key", "sk-adopted-secret");
+
+    buttonByLabel(host, "Back").click();
+    choice(host, "openai").click();
+    choice(host, "ollama").click();
+    expect(labeledControl(row(host, "OpenAI"), "Inference API key").value).toBe("sk-adopted-secret");
+    buttonByLabel(host, "Next: Embeddings").click();
+    expect(embeddingRow(host, "OpenAI").textContent).toContain("Connection from inference");
+    buttonByLabel(host, "Next: Review").click();
+    buttonByLabel(host, "Save and review permissions").click();
+    await waitFor(() => configured.mock.calls.length === 1);
+    expect(applyOnboarding).toHaveBeenCalledWith(expect.objectContaining({
+      inference: expect.objectContaining({ providerKey: "openai", secretValues: { api_key: "sk-adopted-secret" } }),
+    }));
   });
 });

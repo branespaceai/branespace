@@ -57,6 +57,21 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [snapshot, setSnapshot] = createSignal<OnboardingSnapshot>();
   const inference = createProviderSelection(snapshot, "inference");
   const embedding = createProviderSelection(snapshot, "embedding", inference);
+  createEffect(() => {
+    for (const key of inference.selectedKeys()) {
+      if (!embedding.selected(key)) continue;
+      const orphanSecrets = embedding.secretValues(key);
+      if (Object.keys(orphanSecrets).length > 0 && !Object.keys(inference.secretValues(key)).length) {
+        inference.patch(key, {
+          secrets: { ...orphanSecrets },
+          ...(!inference.draft(key).settingsEdited && embedding.draft(key).settingsEdited
+            ? { settings: { ...embedding.settings(key) }, settingsEdited: true }
+            : {}),
+        });
+        embedding.clearSecret(key);
+      }
+    }
+  });
   const [setupChoice, setSetupChoice] = createSignal<"standard" | "chat">();
   const [unconfirmedChat, setUnconfirmedChat] = createSignal(false);
   const savedChat = () => snapshot()?.chatOnlyState === "profile_configured";
@@ -232,6 +247,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
             setUnconfirmedChat(false);
             if (next.chatOnlyState !== "profile_configured") { setSetupChoice(undefined); setActiveStep(0); }
           }
+        } else {
+          inference.reconcileConnections(next);
+          embedding.reconcileConnections(next);
         }
         setSnapshot(next);
         setRepairPluginIds([]);
@@ -681,6 +699,21 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       if (!result.restartRequired) setActiveStep(4);
       props.onConfigured?.(result);
     } catch (caught) {
+      if (!chatOnly() && caught instanceof OnboardingCommandRejectedError) {
+        const committedConnections = caught.completedSteps.filter((step) => step.startsWith("connection:")).length;
+        const primaryKeys = [...new Set([inference.defaultKey(), embedding.defaultKey()])];
+        for (const key of primaryKeys.slice(0, committedConnections)) {
+          const submitted = inferenceInputs.find((row) => row.providerKey === key)
+            ?? embeddingInputs.find((row) => row.providerKey === key);
+          if (submitted) {
+            acknowledgeConnection(
+              key,
+              submitted.settings,
+              Object.keys(submitted.settings).length > 0 || Object.keys(submitted.secretValues).length > 0,
+            );
+          }
+        }
+      }
       const failure = caught instanceof ProviderPreparationNeedsRestart ? caught.message : messageWithoutSecrets(caught, [
         ...[...inferenceInputs, ...embeddingInputs].flatMap((row) => Object.values(row.secretValues)),
       ], "apply");

@@ -10,6 +10,7 @@ import json
 import queue
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 import unittest
@@ -65,6 +66,7 @@ class WindowsDesktopTests(unittest.TestCase):
         self.local = self.root / "local"
         self.system = self.root / "Windows/System32"
         self.app = self.root / "application with spaces"
+        sysconfig.get_platform()
         self.enterContext(patch.object(ui.sys, "platform", "win32"))
 
     def commands(self):
@@ -107,6 +109,7 @@ class WindowsDesktopTests(unittest.TestCase):
                 "TEMP": str(self.local / "Temp"),
                 "TMP": str(self.local / "Temp"),
                 "OS": "Windows_NT",
+                "PROCESSOR_ARCHITECTURE": "AMD64",
             },
         )
         self.assertEqual(options["stdin"], subprocess.DEVNULL)

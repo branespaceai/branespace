@@ -325,6 +325,7 @@ function InferenceStep(props: {
       />
       <p class="onboarding__provider-help">These providers are available during setup. Don’t see yours? Start with Ollama for local AI, or another provider below. After setup, browse the Plugin Registry for additional providers.</p>
       <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
+        selectionLocked={model.busy() && model.activity()?.kind !== "discovering_models"}
         single={model.chatOnly()} runtimeSetup={model.runtimeSetup} prepareOllamaSetup={model.prepareOllamaSetup} useOllamaModels={model.useOllamaModels}
         discoveringProviderKey={model.activity()?.role === "inference" ? model.activity()?.providerKey : undefined}
         discoveryDisabled={(provider) => model.discoveryButtonDisabled("inference", provider)}
@@ -353,6 +354,7 @@ function EmbeddingStep(props: {
         description="Select the providers and exact models for semantic search, and choose an initial default. Reuse your inference connections or keep embeddings local. You can add or switch embedding profiles later in Branespace Settings."
       />
       <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
+        selectionLocked={model.busy() && model.activity()?.kind !== "discovering_models"}
         discoveringProviderKey={model.activity()?.role === "embedding" ? model.activity()?.providerKey : undefined}
         discoveryDisabled={(provider) => model.discoveryButtonDisabled("embedding", provider)}
         discover={(key) => void model.configureAndDiscover("embedding", key)} />
