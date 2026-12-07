@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import os
 import signal
 import time
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 
 from branespace.app.runtime.web_shell.supervisor import start_web_shell
 
@@ -75,6 +77,39 @@ def _deny_launch(_launch: object) -> None:
     raise DesktopServiceError("interactive_setup_required")
 
 
+@contextmanager
+def _service_environment(paths: ServicePaths) -> Iterator[None]:
+    """Restore bounded user-session environment stripped by native update handoff."""
+    updates: dict[str, str] = {}
+    if paths.platform in {"darwin", "linux"}:
+        if not os.environ.get("HOME"):
+            updates["HOME"] = str(paths.user_home)
+        if not os.environ.get("PATH"):
+            updates["PATH"] = (
+                "/usr/local/bin:/usr/bin:/bin"
+                if paths.platform == "linux"
+                else "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+            )
+    if paths.platform == "linux" and (
+        not os.environ.get("XDG_RUNTIME_DIR") or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    ):
+        from .systemd import linux_session_bus_environment
+
+        for name, value in linux_session_bus_environment().items():
+            if not os.environ.get(name):
+                updates[name] = value
+    previous = {name: os.environ.get(name) for name in updates}
+    os.environ.update(updates)
+    try:
+        yield
+    finally:
+        for name, old in previous.items():
+            if old is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = old
+
+
 def _terminate(_signal: int, _frame: object) -> None:
     # Also unwinds startup's own cleanup if the OS stops the job before it is
     # ready. The supervisor remains the sole child-settlement owner.
@@ -139,17 +174,18 @@ def _run_owned(
         # start_web_shell verifies the exact selected release again. The marker
         # check above prohibits initial pairing and pre-Core setup on login.
         options = {} if native_custody is None else {"native_custody": native_custody}
-        session = start_web_shell(selection.spec, trusted_launch_sink=_deny_launch, **options)
-        if session is None:
-            raise DesktopServiceError("interactive_setup_required")
-        with session:
-            record(paths, "running", attempts=attempts)
-            if on_running is not None:
-                on_running()
-            try:
-                result = session.wait()
-            except KeyboardInterrupt:
-                result = 0
+        with _service_environment(paths):
+            session = start_web_shell(selection.spec, trusted_launch_sink=_deny_launch, **options)
+            if session is None:
+                raise DesktopServiceError("interactive_setup_required")
+            with session:
+                record(paths, "running", attempts=attempts)
+                if on_running is not None:
+                    on_running()
+                try:
+                    result = session.wait()
+                except KeyboardInterrupt:
+                    result = 0
         # Count unexpected process loss, not a completed stop or logout. Clear
         # the outer attempt budget only after the session has settled children;
         # failed startup/cleanup and exhausted child recovery retain their latch.

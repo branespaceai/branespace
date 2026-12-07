@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -28,6 +29,35 @@ def _quote(value: str) -> str:
     if any(ord(char) < 32 or ord(char) == 127 for char in value):
         raise DesktopServiceError("invalid_selection")
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
+def linux_session_bus_environment(runtime_root: Path | None = None) -> dict[str, str]:
+    """Resolve the current unprivileged user's private local systemd session bus."""
+    if os.name != "posix" or not hasattr(os, "getuid"):
+        return {}
+    uid = os.getuid()
+    if uid == 0 or uid != os.geteuid() or os.getgid() != os.getegid():
+        return {}
+    runtime = (Path("/run/user") if runtime_root is None else runtime_root) / str(uid)
+    try:
+        runtime_stat = runtime.lstat()
+    except OSError:
+        return {}
+    if (
+        not stat.S_ISDIR(runtime_stat.st_mode)
+        or runtime_stat.st_uid != uid
+        or stat.S_IMODE(runtime_stat.st_mode) != 0o700
+    ):
+        return {}
+    result = {"XDG_RUNTIME_DIR": str(runtime)}
+    bus = runtime / "bus"
+    try:
+        bus_stat = bus.lstat()
+    except OSError:
+        return result
+    if stat.S_ISSOCK(bus_stat.st_mode) and bus_stat.st_uid == uid:
+        result["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+    return result
 
 
 def _native_launcher(selection: DesktopSelection) -> Path | None:

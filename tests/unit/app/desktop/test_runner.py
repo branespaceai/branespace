@@ -1,3 +1,4 @@
+import os
 import signal
 import time
 import unittest
@@ -190,3 +191,64 @@ class DesktopRunnerTests(unittest.TestCase):
         with patch.object(runner, "start_web_shell") as start:
             self.assertEqual(runner.run(paths), 0)
             start.assert_not_called()
+
+    def test_linux_resume_restores_stripped_session_bus_and_cleans_up_environment(self):
+        from branespace.app.runtime.custody.registrations import SharedPackageRegistration
+        from branespace.app.runtime.desktop import systemd
+
+        paths, selected = prepared(self, platform="linux")
+        observed: list[dict[str, str]] = []
+        session = MagicMock()
+
+        def capture_wait():
+            observed.append(dict(os.environ))
+            return 0
+
+        session.wait.side_effect = capture_wait
+        bus_env = {
+            "XDG_RUNTIME_DIR": "/run/user/1000",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+        }
+        with (
+            patch.dict(os.environ, {"LANG": "C", "LC_ALL": "C"}, clear=True),
+            patch.object(SharedPackageRegistration, "for_selection", return_value=None),
+            patch.object(systemd.SystemdUserService, "require_login_profile"),
+            patch.object(systemd, "linux_session_bus_environment", return_value=bus_env),
+            patch.object(runner, "start_web_shell", return_value=session),
+        ):
+            self.assertEqual(
+                runner._run_owned(paths, native_custody=object(), expected_selection=selected),
+                0,
+            )
+            self.assertEqual(dict(os.environ), {"LANG": "C", "LC_ALL": "C"})
+        self.assertEqual(
+            observed,
+            [
+                {
+                    "LANG": "C",
+                    "LC_ALL": "C",
+                    "HOME": str(paths.user_home),
+                    "PATH": "/usr/local/bin:/usr/bin:/bin",
+                    "XDG_RUNTIME_DIR": "/run/user/1000",
+                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+                }
+            ],
+        )
+
+        observed.clear()
+        explicit = {
+            "HOME": "/custom/home",
+            "PATH": "/custom/bin",
+            "XDG_RUNTIME_DIR": "/custom/runtime",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/custom/bus",
+        }
+        with (
+            patch.dict(os.environ, explicit, clear=True),
+            patch.object(SharedPackageRegistration, "for_selection", return_value=None),
+            patch.object(systemd.SystemdUserService, "require_login_profile"),
+            patch.object(systemd, "linux_session_bus_environment", return_value=bus_env),
+            patch.object(runner, "start_web_shell", return_value=session),
+        ):
+            self.assertEqual(runner._run_owned(paths, expected_selection=selected), 0)
+            self.assertEqual(dict(os.environ), explicit)
+        self.assertEqual(observed, [explicit])

@@ -1,7 +1,9 @@
 import os
 import shlex
+import socket
 import subprocess
 import sys
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -657,3 +659,51 @@ class SystemdUserServiceTests(unittest.TestCase):
             management.remove(paths)
         self.assertTrue(paths.unit.exists())
         self.assertEqual(load(paths), selected)
+
+    def test_linux_session_bus_environment_validates_private_owned_socket(self):
+        uid = os.getuid()
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="bs-") as temp:
+            root = Path(temp).resolve()
+            runtime = root / str(uid)
+            self.assertEqual(systemd.linux_session_bus_environment(root), {})
+            runtime.mkdir(mode=0o700)
+            self.assertEqual(
+                systemd.linux_session_bus_environment(root),
+                {"XDG_RUNTIME_DIR": str(runtime)},
+            )
+            bus = runtime / "bus"
+            write_bytes(bus, b"not-a-socket")
+            self.assertEqual(
+                systemd.linux_session_bus_environment(root),
+                {"XDG_RUNTIME_DIR": str(runtime)},
+            )
+            bus.unlink()
+            real_socket = root / "real.sock"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(real_socket))
+                bus.symlink_to(real_socket)
+                self.assertEqual(
+                    systemd.linux_session_bus_environment(root),
+                    {"XDG_RUNTIME_DIR": str(runtime)},
+                )
+                bus.unlink()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(bus))
+                expected = {
+                    "XDG_RUNTIME_DIR": str(runtime),
+                    "DBUS_SESSION_BUS_ADDRESS": f"unix:path={bus}",
+                }
+                self.assertEqual(systemd.linux_session_bus_environment(root), expected)
+                runtime.chmod(0o755)
+                self.assertEqual(systemd.linux_session_bus_environment(root), {})
+                runtime.chmod(0o700)
+                with patch("branespace.app.runtime.desktop.systemd.os.getuid", return_value=0):
+                    self.assertEqual(systemd.linux_session_bus_environment(root), {})
+                with patch(
+                    "branespace.app.runtime.desktop.systemd.os.geteuid", return_value=uid + 1
+                ):
+                    self.assertEqual(systemd.linux_session_bus_environment(root), {})
+                alias_root = root / "alias"
+                alias_root.mkdir(mode=0o700)
+                (alias_root / str(uid)).symlink_to(runtime)
+                self.assertEqual(systemd.linux_session_bus_environment(alias_root), {})

@@ -178,7 +178,7 @@ export function onboardingFailureMessage(failureCode: string, fallback?: string)
     return "Onboarding outcome is unknown. Check the saved setup before submitting another change.";
   }
   if (failureCode === "secret_backend_precondition_unavailable") {
-    return "OS credential storage is unavailable. Check the native credential service on the computer running Branespace.";
+    return "OS credential storage is unavailable. Ensure the native credential service or OS keyring is running and unlocked on the computer running Branespace.";
   }
   if (failureCode === "activation_manifest_invalid") {
     return "A required plugin has an invalid manifest and could not be activated. Update or repair the affected plugin before continuing setup.";

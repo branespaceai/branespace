@@ -91,7 +91,7 @@ describe("OnboardingWizard transient secret custody", () => {
 
   test.each([
     ["untrusted error", () => new Error(`Provider reflected ${SECRET}.`), "Branespace could not confirm the provider connection."],
-    ["definite vault precondition", () => Object.assign(new OnboardingCommandRejectedError("secret_backend_precondition_unavailable", []), { message: `Native diagnostic reflected ${SECRET}.` }), "OS credential storage is unavailable. Check the native credential service on the computer running Branespace."],
+    ["definite vault precondition", () => Object.assign(new OnboardingCommandRejectedError("secret_backend_precondition_unavailable", []), { message: `Native diagnostic reflected ${SECRET}.` }), "OS credential storage is unavailable. Ensure the native credential service or OS keyring is running and unlocked on the computer running Branespace."],
     ["missing required credentials", () => new OnboardingCommandRejectedError("provider_credentials_required", []), "Enter the required credentials for this provider."],
     ["plugin replacement", () => Object.assign(new OnboardingCommandRejectedError("plugin_release_review_required", []), { message: SECRET }), "Review and apply the replacement in Plugins"],
     ["generic failure", () => new OnboardingCommandRejectedError("onboarding_rejected", []), "Branespace could not confirm the provider connection."],
