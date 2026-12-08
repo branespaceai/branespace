@@ -14,7 +14,7 @@ import sysconfig
 import tempfile
 import time
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.desktop import files, inputs_windows, windows
@@ -64,7 +64,7 @@ class WindowsDesktopTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.root / "user"
         self.local = self.root / "local"
-        self.system = self.root / "Windows/System32"
+        self.system = PureWindowsPath("D:/Windows/System32")
         self.app = self.root / "application with spaces"
         sysconfig.get_platform()
         self.enterContext(patch.object(ui.sys, "platform", "win32"))
@@ -77,8 +77,11 @@ class WindowsDesktopTests(unittest.TestCase):
         commands = self.commands()
         with (
             patch.dict(
-                ui.os.environ, {"PYTHONPATH": "injected", "OPENAI_API_KEY": "test-only"}, clear=True
+                ui.os.environ,
+                {"PYTHONPATH": "injected", "OPENAI_API_KEY": "test-only", "SYSTEMDRIVE": "Z:"},
+                clear=True,
             ),
+            patch.object(sysconfig, "get_platform", return_value="win-amd64"),
             patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True),
             patch.object(subprocess, "Popen") as spawn,
         ):
@@ -105,6 +108,7 @@ class WindowsDesktopTests(unittest.TestCase):
                 "USERPROFILE": str(self.home),
                 "LOCALAPPDATA": str(self.local),
                 "SYSTEMROOT": str(self.system.parent),
+                "SYSTEMDRIVE": "D:",
                 "PATH": str(self.system),
                 "TEMP": str(self.local / "Temp"),
                 "TMP": str(self.local / "Temp"),

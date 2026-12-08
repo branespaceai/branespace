@@ -117,7 +117,9 @@ class GraphicalSetupTests(unittest.TestCase):
             owners, [[owner, f"0.1.0.{r}"] for owner in ("direct", "chocolatey") for r in (8, 9)]
         )
         self.assertEqual((output / "install.ps1").read_bytes(), self.script)
-        self.assertIn('BootstrapStagingV2.SupportedHost("x86_64")', (output / "Program.cs").read_text())
+        self.assertIn(
+            'BootstrapStagingV2.SupportedHost("x86_64")', (output / "Program.cs").read_text()
+        )
         self.assertIn(hashlib.sha256(self.recipe).hexdigest(), (output / "Program.cs").read_text())
         recovery = (output / "Recovery.cs").read_text()
         for name in ("application.zip", "BranespaceInstaller.exe", "payload.json", "payload.cat"):

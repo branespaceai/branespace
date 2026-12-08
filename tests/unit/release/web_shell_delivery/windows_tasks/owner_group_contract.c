@@ -15,12 +15,11 @@ struct bw_consumer_snapshot { struct bw_consumer records[65]; size_t count; };
 struct bw_verified_candidate { int unused; };
 struct bw_candidate_publication { int unused; };
 struct bw_owner_preparation { int number, state; };
-struct branespace_windows_update_guard { int unused; };
 static struct bw_consumer_snapshot snapshot;
 static struct bw_verified_candidate candidate;
 static struct bw_candidate_publication publication;
 static struct bw_owner_preparation owners[2];
-static struct branespace_windows_update_guard guard;
+static BranespaceWindowsUpdateGuard guard;
 static const wchar_t app[] = L"C:\\Program Files\\BranespaceFixture";
 static const char id[] = "b9e6149a-8324-4fab-aa59-037e3fe1a955";
 static const char body[] = "branespace.windows_package_reservation.v1\nb9e6149a-8324-4fab-aa59-037e3fe1a955\n0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
@@ -34,6 +33,8 @@ static int bad_completion, thawed, bad_thaw, bad_record;
 static unsigned thaws, record_publications, private_completions;
 static int bad_private_completion, bad_allow_runtime;
 static unsigned runtime_allowed;
+static unsigned menu_preflights, menu_publications;
+static int bad_menu_preflight, bad_menu_publish;
 static DWORD stage_delay, prepare_delay, stop_delay, backup_delay, budgets[2];
 static unsigned backups, holds;
 static int bad_backup, bad_hold, recovering, bad_checkpoint;
@@ -53,6 +54,8 @@ static void reset(const char *name) {
     bad_admit = bad_select = bad_completion = thawed = bad_thaw = bad_record = 0;
     thaws = record_publications = private_completions = 0;
     bad_private_completion = bad_allow_runtime = 0; runtime_allowed = 0;
+    menu_preflights = menu_publications = 0;
+    bad_menu_preflight = bad_menu_publish = 0;
     snapshot.count = 3;
     for (unsigned i = 0; i < 3; ++i) {
         struct bw_consumer *r = &snapshot.records[i];
@@ -67,7 +70,18 @@ const struct bw_consumer *bw_consumers_records(const BwConsumerSnapshot *s, size
     check(s == &snapshot, "foreign inventory"); *count = s->count; return s->records;
 }
 const wchar_t *bw_consumers_application(const BwConsumerSnapshot *s) {
-    check(s == &snapshot, "foreign application"); return app;
+    check(s == &snapshot, "foreign application"); return thawed ? NULL : app;
+}
+int bw_start_menu_preflight(const wchar_t *application) {
+    check(application && !wcscmp(application, app) && !opens && !stages && !menu_preflights,
+        "Start menu preflight used the wrong path or ran after preparation");
+    ++menu_preflights; return !bad_menu_preflight;
+}
+int bw_start_menu_publish(const wchar_t *application) {
+    check(application && !wcscmp(application, app) && menu_preflights == 1 && !menu_publications &&
+        thawed && !guarded && runtime_allowed == 1 && private_completions == opens && !bad_private_completion,
+        "Start menu publication lost the application path, ran early or repeated");
+    ++menu_publications; return !bad_menu_publish;
 }
 int bw_consumers_current(const BwConsumerSnapshot *s) {
     check(s == &snapshot, "foreign inventory currentness"); return !stale && !thawed;
@@ -270,6 +284,9 @@ static void retained(BwOwnerGroup *g) {
     check(marker && releases == 2 && closes == (bad_reserve ? 0U : 1U), "failure lost hold or participant");
 }
 int main(void) {
+    reset("start-menu-preflight-failed"); bad_menu_preflight = 1;
+    check(!bw_owner_group_open(&snapshot, &candidate, id) && menu_preflights == 1 &&
+        !opens && !stages && !reservations, "failed Start menu preflight started the update");
     reset("timeout-after-reservation"); stage_delay = 110000; stop_delay = 15000;
     BwOwnerGroup *g = prepared();
     int stopped = bw_owner_group_stop(g);
@@ -388,16 +405,19 @@ int main(void) {
         bw_owner_group_release(g); check(releases == 2 && !marker, "unknown phase release");
     }
     puts("public-records-follow-file-completion-and-release-frozen-inventory-once");
-    for (int failure = 0; failure <= 2; ++failure) {
-        reset("private-completion"); g = prepared();
+    for (int failure = 0; failure <= 3; ++failure) {
+        reset("private-completion-and-start-menu"); g = prepared();
         check(!bw_owner_group_complete(g) && bw_owner_group_stop(g) && bw_owner_group_publish(g) &&
             bw_owner_group_admit(g) && bw_owner_group_select(g) && bw_owner_group_complete_files(g) &&
             !bw_owner_group_complete(g) && bw_owner_group_publish_registrations(g), "completion order");
-        bad_private_completion = failure;
+        bad_private_completion = failure <= 2 ? failure : 0;
+        bad_menu_publish = failure == 3;
         check(bw_owner_group_complete(g) == !failure &&
-            private_completions == (unsigned)(failure ? failure : 2), "completion result or skipped owner");
+            private_completions == (bad_private_completion ? (unsigned)bad_private_completion : opens),
+            "completion result or skipped owner");
         check(!bw_owner_group_complete(g) && !bw_owner_group_cancel(g) &&
-            !bw_owner_group_publish_registrations(g), "completed/uncertain phase replayed");
+            !bw_owner_group_publish_registrations(g) && menu_publications == (bad_private_completion ? 0U : 1U),
+            "completed or uncertain publication replayed, or Start menu was skipped");
         bw_owner_group_release(g); check(releases == 2 && !marker, "completion release");
     }
     reset("runtime-image-release-uncertain"); g = prepared();
