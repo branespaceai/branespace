@@ -1,4 +1,5 @@
 import { profileButton, profileStep } from "./profileTestControls";
+import { waitForDialogCleanup } from "../../../../../test-support/dialogCleanup";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
@@ -6,8 +7,9 @@ import { ProfileWizard, ProfileFieldLabel } from "./ProfileWizard";
 import { ProfileDialog } from "../catalog/SystemProfilePresentation";
 
 let dispose: (() => void) | undefined;
-afterEach(() => {
+afterEach(async () => {
   dispose?.();
+  await waitForDialogCleanup();
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });

@@ -1,4 +1,5 @@
 import { chooseConnectionOption, openConnectionDisclosure } from "../../../../test-support/connectionControls";
+import { waitForDialogCleanup } from "../../../../test-support/dialogCleanup";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -23,8 +24,7 @@ const DIGEST = `sha256:${"a".repeat(64)}`;
 const disposers: Array<() => void> = [];
 afterEach(async () => {
   disposers.splice(0).forEach((dispose) => dispose());
-  // Dialog teardown restores focus on a timer and accessibility on the next frame.
-  await new Promise<void>(resolve => window.setTimeout(() => requestAnimationFrame(() => resolve()), 0));
+  await waitForDialogCleanup();
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });

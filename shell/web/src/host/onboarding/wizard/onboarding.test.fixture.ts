@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, vi } from "vitest";
+import { waitForDialogCleanup } from "../../../../test-support/dialogCleanup";
 
 import type { AgenticHostOperations, AgenticViewOperations } from "../../../contracts/agents/agentic";
 import type {
@@ -437,9 +438,10 @@ export function useOnboardingWizardTestSetup() {
     );
   });
 
-  afterEach(() => {
-    for (const dispose of activeDisposers.splice(0)) dispose();
+  afterEach(async () => {
     vi.useRealTimers();
+    for (const dispose of activeDisposers.splice(0)) dispose();
+    await waitForDialogCleanup();
     vi.unstubAllGlobals();
     document.body.replaceChildren();
   });
