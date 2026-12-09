@@ -1,7 +1,12 @@
 {
   "schema_version": 1,
-  "max_entries": 15,
-  "max_source_lines": 1000,
+  "max_entries": 20,
+  "max_source_lines": 1300,
+  "limit_approval": {
+    "reason": "Owner-approved repository structural ceilings of 20 immediate entries per directory and 1,300 physical lines per source file across Branespace Core (matching pyproject.toml and architecture_guard.py); structure-policy.json scopes check_repository_structure.py for package subtrees, while tools/repository/architecture_guard.py --check is Core's authoritative Git-aware repo-wide guard.",
+    "approved_by": "Ivan Sivak (explicit owner approval in post-0.1.0 Gate 1 refactoring, 2026-12-08)",
+    "review_on": "2027-05-15"
+  },
   "source_suffixes": [
     ".py",
     ".pyi",
@@ -109,31 +114,19 @@
     {
       "name": "__init__.py",
       "reason": "Python package marker; exempt from mixed-content only, still counted and line-checked"
+    },
+    {
+      "name": "__main__.py",
+      "reason": "Python package module entrypoint matching architecture_guard.py STRUCTURAL_PYTHON_MODULES; exempt from mixed-content only, still counted and line-checked"
     }
   ],
   "excluded_paths": [],
   "exceptions": [
     {
-      "path": "branespace/kernel/domain",
-      "rule": "max-entries",
-      "limit": 18,
-      "reason": "Owner-approved bounded compaction addition: 17 existing entries plus model_context; no unrelated reorganization or other exception. Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.",
-      "approved_by": "Ivan Sivak (explicit approval in compaction implementation conversation, 2026-10-25)",
-      "review_on": "2026-12-15"
-    },
-    {
       "path": "branespace/app/runtime/custody",
-      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded 15 to 16 entries and mixed-layout exception, without unrelated reorganization. Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.",
+      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded mixed-layout exception without unrelated reorganization. Renewed by Ivan Sivak on 8 December 2026: bounded debt retained through Gate 3 custody reorganization.",
       "approved_by": "Ivan Sivak (explicit Homebrew exception approval, 2026-10-26)",
-      "review_on": "2026-12-15",
-      "rule": "max-entries",
-      "limit": 16
-    },
-    {
-      "path": "branespace/app/runtime/custody",
-      "reason": "Owner-approved Homebrew handoff subpackage beside the existing lifecycle owners; bounded 15 to 16 entries and mixed-layout exception, without unrelated reorganization. Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.",
-      "approved_by": "Ivan Sivak (explicit Homebrew exception approval, 2026-10-26)",
-      "review_on": "2026-12-15",
+      "review_on": "2027-05-15",
       "rule": "mixed-content",
       "allowed_files": [
         "adoption.py",
@@ -151,6 +144,14 @@
         "storage.py",
         "updates.py"
       ]
+    },
+    {
+      "path": "tests/fixtures/plugin_catalog/spatial.local_lexical/local_lexical_provider.py",
+      "rule": "max-source-lines",
+      "limit": 1385,
+      "reason": "Retain the exact provenance-bound message and domain-record v1/v2 interoperability snapshot at the immutable external provider boundary; splitting this Core copy would make it cease to mirror the independently released provider artifact. Renewed by Ivan Sivak on 8 December 2026 under the 1,300-line / 20-entry structural policy.",
+      "approved_by": "Ivan Sivak (explicit approval with ADR-140/ADR-151/ADR-155; renewed 2026-12-08)",
+      "review_on": "2027-05-15"
     }
   ]
 }

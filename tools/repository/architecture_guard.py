@@ -21,7 +21,7 @@ else:
     from .layout_conventions import reviewed_convention_files, reviewed_mixed_layout
     from .repository_paths import OwnedDirectory, inspect_owned_directories
 
-OWNED_DIRECTORY_ENTRY_LIMIT: Final = 15
+OWNED_DIRECTORY_ENTRY_LIMIT: Final = 20
 SOURCE_SUFFIXES: Final = frozenset(
     {
         ".cjs",

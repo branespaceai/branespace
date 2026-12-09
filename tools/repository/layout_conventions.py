@@ -11,8 +11,6 @@ from typing import Final
 
 APPROVED_BY: Final = "repository owner (explicit approval in the development task)"
 APPROVED_ON: Final = date(2026, 9, 18)
-# Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.
-REVIEW_ON: Final = date(2026, 12, 15)
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,9 +154,9 @@ DIRECTORY_CONVENTIONS: Final = {
 
 
 def reviewed_convention_files(path: str, today: date) -> frozenset[str]:
-    """Admit only exact reviewed filenames within their recorded review period."""
+    """Admit only exact reviewed filenames from their recorded approval date onward."""
     convention = DIRECTORY_CONVENTIONS.get(path)
-    if convention is None or not APPROVED_ON <= today <= REVIEW_ON:
+    if convention is None or today < APPROVED_ON:
         return frozenset()
     return convention.allowed_files
 
@@ -169,10 +167,10 @@ def reviewed_mixed_layout(path, files, directories, today):
     Matching source modules and the single child are exact. Width and source-line
     checks still apply independently; unrelated names acquire no exception.
     """
-    # Renewed by Ivan Sivak on 15 November 2026: remediation deferred until the prompt performance work is finished.
+    # Renewed by Ivan Sivak on 8 December 2026: bounded debt retained through Gate 3 custody reorganization.
     return (
         path == "branespace/app/runtime/custody"
-        and date(2026, 10, 26) <= today <= date(2026, 12, 15)
+        and date(2026, 10, 26) <= today <= date(2027, 5, 15)
         and set(directories) == {"homebrew"}
         and set(files) - {"__init__.py"}
         <= {

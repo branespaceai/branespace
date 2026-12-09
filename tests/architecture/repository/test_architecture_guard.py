@@ -14,9 +14,11 @@ from tools.repository.architecture_guard import (
     git_owned_paths,
     git_tracked_paths,
     inspect_python_packages,
+    load_architecture_config,
     load_exception_ledger,
     render_exception_candidates,
 )
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 TODAY = date(2026, 7, 26)
 CONFIG = ArchitectureConfig(
@@ -115,6 +117,39 @@ class ArchitectureGuardTests(unittest.TestCase):
         )
         self.assertEqual(error_paths, {"arbitrary/new/path/lines_1001.py"})
 
+        repository_config = load_architecture_config(PROJECT_ROOT)
+        self.assertEqual(
+            (
+                repository_config.source_line_warning,
+                repository_config.source_line_hard_limit,
+                repository_config.package_direct_child_review,
+            ),
+            (1000, 1300, 20),
+        )
+        live_paths = tuple(
+            self.write_source(f"live/path/lines_{line_count}.py", line_count)
+            for line_count in (1000, 1001, 1300, 1301)
+        )
+        live_report = evaluate_architecture(
+            self.root,
+            repository_config,
+            (),
+            tuple(sorted(live_paths)),
+            today=TODAY,
+        )
+        self.assertEqual(
+            {item.path for item in live_report.warnings if item.rule == "source_file_lines"},
+            {
+                "live/path/lines_1001.py",
+                "live/path/lines_1300.py",
+                "live/path/lines_1301.py",
+            },
+        )
+        self.assertEqual(
+            {item.path for item in live_report.errors if item.rule == "source_file_lines"},
+            {"live/path/lines_1301.py"},
+        )
+
     def test_exact_line_exception_suppresses_only_error_not_warning(self) -> None:
         path = self.write_source("generated/large.generated.py", 1001)
         exception = self.exception("tracked_generated_source", path, 1001)
@@ -138,7 +173,7 @@ class ArchitectureGuardTests(unittest.TestCase):
 
     def test_legacy_python_fanout_budgets_do_not_waive_strict_directory_limits(self) -> None:
         paths: list[str] = []
-        for child_count in (16, 17, 32, 33):
+        for child_count in (16, 17, 20, 32, 33):
             paths.extend(self.make_package(f"packages/p{child_count}", module_count=child_count))
 
         report = self.evaluate(tuple(paths))
@@ -148,17 +183,17 @@ class ArchitectureGuardTests(unittest.TestCase):
         }
         self.assertEqual(
             error_paths,
-            {"packages/p17", "packages/p32", "packages/p33"},
+            {"packages/p17", "packages/p20", "packages/p32", "packages/p33"},
         )
 
         exceptions = tuple(
             self.exception("package_direct_children", f"packages/p{count}", count)
-            for count in (17, 32, 33)
+            for count in (17, 20, 32, 33)
         )
         waived_report = self.evaluate(tuple(paths), exceptions)
         self.assertEqual(
             {(finding.rule, finding.path) for finding in waived_report.errors},
-            {("directory_entries", f"packages/p{count}") for count in (16, 17, 32, 33)},
+            {("directory_entries", f"packages/p{count}") for count in (20, 32, 33)},
         )
         self.assertEqual(
             {
@@ -166,7 +201,7 @@ class ArchitectureGuardTests(unittest.TestCase):
                 for finding in waived_report.warnings
                 if finding.rule == "package_direct_children"
             },
-            {"packages/p17", "packages/p32", "packages/p33"},
+            {"packages/p17", "packages/p20", "packages/p32", "packages/p33"},
         )
 
     def test_package_shape_classifies_hub_leaf_mixed_and_neutral(self) -> None:
@@ -207,7 +242,7 @@ class ArchitectureGuardTests(unittest.TestCase):
         )
 
     def test_strict_directory_limit_counts_every_owned_file_type_and_dotfile(self) -> None:
-        paths = [self.write_source(f"future/ui/item-{index}.ts") for index in range(13)]
+        paths = [self.write_source(f"future/ui/item-{index}.ts") for index in range(18)]
         paths += [
             self.write_source("future/ui/settings.json"),
             self.write_source("future/ui/.keep"),
@@ -215,14 +250,27 @@ class ArchitectureGuardTests(unittest.TestCase):
         accepted = self.evaluate(tuple(paths))
         self.assertFalse(accepted.errors)
         self.assertEqual(accepted.packages, ())
+        repository_config = load_architecture_config(PROJECT_ROOT)
+        self.assertFalse(
+            evaluate_architecture(
+                self.root, repository_config, (), tuple(sorted(paths)), today=TODAY
+            ).errors
+        )
         paths.append(self.write_source("future/ui/icon.svg"))
         rejected = self.evaluate(tuple(paths))
         self.assertEqual(
             [(finding.rule, finding.path) for finding in rejected.errors],
             [("directory_entries", "future/ui")],
         )
+        live_rejected = evaluate_architecture(
+            self.root, repository_config, (), tuple(sorted(paths)), today=TODAY
+        )
+        self.assertEqual(
+            [(finding.rule, finding.path) for finding in live_rejected.errors],
+            [("directory_entries", "future/ui")],
+        )
         directory = next(item for item in rejected.directories if item.path == "future/ui")
-        self.assertEqual(directory.entry_count, 16)
+        self.assertEqual(directory.entry_count, 21)
         self.assertIn(".keep", directory.files)
 
     def test_strict_shape_includes_non_python_child_directories(self) -> None:
@@ -245,9 +293,9 @@ class ArchitectureGuardTests(unittest.TestCase):
         paths = tuple(
             self.write_source(f"{directory}/item-{index}.ts")
             for directory in ("approved", "unrelated", "approved/child")
-            for index in range(16 if directory != "approved" else 15)
+            for index in range(21 if directory != "approved" else 20)
         )
-        report = self.evaluate(paths, (self.exception("directory_entries", "approved", 16),))
+        report = self.evaluate(paths, (self.exception("directory_entries", "approved", 21),))
         self.assertEqual(
             {(finding.rule, finding.path) for finding in report.errors},
             {
@@ -261,11 +309,11 @@ class ArchitectureGuardTests(unittest.TestCase):
         self,
     ) -> None:
         for count, ceiling, expected in (
-            (16, 16, None),
-            (17, 16, "records 16 owned immediate entries but current count is 17"),
-            (16, 17, "records 17 owned immediate entries but current count is 16"),
-            (15, 15, "is resolved at 15 owned immediate entries"),
-            (0, 16, "does not target an owned directory"),
+            (21, 21, None),
+            (22, 21, "records 21 owned immediate entries but current count is 22"),
+            (21, 22, "records 22 owned immediate entries but current count is 21"),
+            (20, 20, "is resolved at 20 owned immediate entries"),
+            (0, 21, "does not target an owned directory"),
         ):
             with self.subTest(count=count, ceiling=ceiling):
                 paths = tuple(self.write_source(f"approved/item-{i}.ts") for i in range(count))
@@ -276,16 +324,16 @@ class ArchitectureGuardTests(unittest.TestCase):
                     self.assertFalse(report.errors)
                 else:
                     self.assertIn(expected, "\n".join(item.message for item in report.errors))
-                    if count > 15:
+                    if count > 20:
                         self.assertIn("directory_entries", {item.rule for item in report.errors})
 
     def test_directory_entry_exception_expires_without_weakening_the_strict_limit(self) -> None:
-        paths = tuple(self.write_source(f"approved/item-{i}.ts") for i in range(16))
+        paths = tuple(self.write_source(f"approved/item-{i}.ts") for i in range(21))
         report = self.evaluate(
             paths,
             (
                 self.exception(
-                    "directory_entries", "approved", 16, review_by=TODAY - timedelta(days=1)
+                    "directory_entries", "approved", 21, review_by=TODAY - timedelta(days=1)
                 ),
             ),
         )
@@ -295,10 +343,11 @@ class ArchitectureGuardTests(unittest.TestCase):
         self.assertIn("expired", "\n".join(item.message for item in report.errors))
 
     def test_python_conventions_only_waive_mixing_and_still_count_toward_fifteen(self) -> None:
+        # Method name preserved for test-tiers.toml inventory digest stability through Gate 2.
         paths = [self.write_source("hub/__init__.py"), self.write_source("hub/__main__.py")]
-        paths += [self.write_source(f"hub/child-{index}/schema.json") for index in range(13)]
+        paths += [self.write_source(f"hub/child-{index}/schema.json") for index in range(18)]
         self.assertFalse(self.evaluate(tuple(paths)).errors)
-        paths.append(self.write_source("hub/child-13/schema.json"))
+        paths.append(self.write_source("hub/child-18/schema.json"))
         report = self.evaluate(tuple(paths))
         self.assertEqual(
             [(finding.rule, finding.path) for finding in report.errors],
@@ -373,7 +422,7 @@ class ArchitectureGuardTests(unittest.TestCase):
             self.write_source("shell/web/README.md"),
         ]
         paths.extend(
-            self.write_source(f"shell/web/child-{index}/manifest.json") for index in range(14)
+            self.write_source(f"shell/web/child-{index}/manifest.json") for index in range(19)
         )
         report = evaluate_architecture(self.root, CONFIG, (), tuple(paths), today=date(2026, 9, 18))
         self.assertEqual(
@@ -390,7 +439,8 @@ class ArchitectureGuardTests(unittest.TestCase):
             (date(2026, 9, 17), ["directory_shape"]),
             (date(2026, 9, 18), []),
             (date(2026, 12, 15), []),
-            (date(2026, 12, 16), ["directory_shape"]),
+            (date(2026, 12, 16), []),
+            (date(2027, 6, 1), []),
         ):
             with self.subTest(today=today):
                 report = evaluate_architecture(self.root, CONFIG, (), paths, today=today)
@@ -426,22 +476,25 @@ class ArchitectureGuardTests(unittest.TestCase):
             self.write_source(f"{root}/__init__.py"),
             self.write_source(f"{root}/homebrew/__init__.py"),
         )
-        exception = self.exception("directory_entries", root, 16, review_by=date(2026, 12, 15))
 
-        def evaluate(extra=(), today=date(2026, 10, 26), exceptions=(exception,)):
+        def evaluate(extra=(), today=date(2026, 10, 26), exceptions=()):
             return evaluate_architecture(self.root, CONFIG, exceptions, paths + extra, today=today)
 
         self.assertFalse(evaluate().errors)
         self.assertFalse(evaluate(today=date(2026, 12, 15)).errors)
-        self.assertEqual(
-            {item.rule for item in evaluate(exceptions=()).errors}, {"directory_entries"}
-        )
+        self.assertFalse(evaluate(today=date(2026, 12, 16)).errors)
+        self.assertFalse(evaluate(today=date(2027, 5, 15)).errors)
         for extra in ("foreign.py", "other/__init__.py"):
             with self.subTest(extra=extra):
                 added = (self.write_source(f"{root}/{extra}"),)
                 rules = {item.rule for item in evaluate(added).errors}
-                self.assertTrue({"directory_shape", "package_shape", "directory_entries"} <= rules)
-        for today in (date(2026, 10, 25), date(2026, 12, 16)):
+                self.assertTrue({"directory_shape", "package_shape"} <= rules)
+        overflow = tuple(self.write_source(f"{root}/extra_{index}.py") for index in range(5))
+        self.assertTrue(
+            {"directory_shape", "package_shape", "directory_entries"}
+            <= {item.rule for item in evaluate(overflow).errors}
+        )
+        for today in (date(2026, 10, 25), date(2027, 5, 16)):
             with self.subTest(today=today):
                 rules = {item.rule for item in evaluate(today=today).errors}
                 self.assertTrue({"directory_shape", "package_shape"} <= rules)

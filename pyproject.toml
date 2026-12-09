@@ -134,9 +134,9 @@ line-ending = "auto"
 docstring-code-format = true
 
 [tool.branespace.architecture]
-source_line_warning = 800
-source_line_hard_limit = 1000
-package_direct_child_review = 16
+source_line_warning = 1000
+source_line_hard_limit = 1300
+package_direct_child_review = 20
 package_direct_child_hard_limit = 32
 exception_ledger = "tools/repository/architecture-exceptions.toml"
 exception_max_days = 180
