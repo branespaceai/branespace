@@ -1,3 +1,4 @@
+// @vitest-environment node
 import * as THREE from "three";
 import { describe, expect, test, vi } from "vitest";
 import { SemanticRelationEndpoints } from "./semanticRelationEndpoints";

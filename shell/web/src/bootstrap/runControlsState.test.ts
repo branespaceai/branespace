@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { RunControlsMutationError, type ComputerDelegationPolicySnapshot, type ResponseConstructionSelectionSnapshot, type RunControlsOperations } from "../contracts/agents/runRequestControls";
 import { createRunControlsState } from "./runControlsState";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test, vi } from "vitest";
 import type { ModelOptionCatalog, ModelProviderAccountCatalog } from "../../contracts/agents/agentic";
 import { discoverInferenceModels } from "./discovery";

@@ -512,44 +512,36 @@ def _branespace_import_references(tree: ast.AST) -> tuple[tuple[str, int], ...]:
 def inspect_python_packages(
     owned_paths: tuple[str, ...],
 ) -> tuple[PythonPackage, ...]:
-    owned_path_set = set(owned_paths)
-    package_directories = {
-        str(PurePosixPath(path).parent)
-        for path in owned_paths
-        if PurePosixPath(path).name == "__init__.py"
-    }
-    packages: list[PythonPackage] = []
-    for package_path in sorted(package_directories):
-        package = PurePosixPath(package_path)
-        direct_modules = []
-        for path in owned_path_set:
-            candidate = PurePosixPath(path)
-            if candidate.parent != package:
-                continue
-            if candidate.suffix not in {".py", ".pyi"}:
-                continue
-            if candidate.name in STRUCTURAL_PYTHON_MODULES:
-                continue
-            direct_modules.append(candidate.name)
-        child_packages = set()
-        for path in owned_path_set:
-            candidate = PurePosixPath(path)
-            if candidate.suffix not in {".py", ".pyi"}:
-                continue
-            try:
-                relative_candidate = candidate.relative_to(package)
-            except ValueError:
-                continue
-            if len(relative_candidate.parts) >= 2:
-                child_packages.add(relative_candidate.parts[0])
-        packages.append(
-            PythonPackage(
-                path=package_path,
-                direct_modules=tuple(sorted(direct_modules)),
-                child_packages=tuple(sorted(child_packages)),
-            )
+    package_directories: set[str] = set()
+    direct_modules_by_dir: dict[str, list[str]] = {}
+    child_packages_by_dir: dict[str, set[str]] = {}
+    propagated_dirs: set[PurePosixPath] = set()
+
+    for path in set(owned_paths):
+        candidate = PurePosixPath(path)
+        parent = candidate.parent
+        parent_path = str(parent)
+        if candidate.name == "__init__.py":
+            package_directories.add(parent_path)
+        if candidate.suffix not in {".py", ".pyi"}:
+            continue
+        if candidate.name not in STRUCTURAL_PYTHON_MODULES:
+            direct_modules_by_dir.setdefault(parent_path, []).append(candidate.name)
+        child_dir = parent
+        while child_dir != child_dir.parent and child_dir not in propagated_dirs:
+            propagated_dirs.add(child_dir)
+            ancestor = child_dir.parent
+            child_packages_by_dir.setdefault(str(ancestor), set()).add(child_dir.name)
+            child_dir = ancestor
+
+    return tuple(
+        PythonPackage(
+            path=package_path,
+            direct_modules=tuple(sorted(direct_modules_by_dir.get(package_path, ()))),
+            child_packages=tuple(sorted(child_packages_by_dir.get(package_path, ()))),
         )
-    return tuple(packages)
+        for package_path in sorted(package_directories)
+    )
 
 
 def evaluate_architecture(

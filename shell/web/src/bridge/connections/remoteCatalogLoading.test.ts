@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createRemoteCatalogLoading } from "./remoteCatalogLoading";
 import { RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogOperation } from "../../contracts/connections/remoteTools";

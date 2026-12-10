@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import { ApiClientError, fetchJson } from "../../transport/apiClient";
 import { isProfileToolsChangedHttp, PROFILE_TOOLS_CHANGED_HTTP } from "./functionToolProfileErrors";

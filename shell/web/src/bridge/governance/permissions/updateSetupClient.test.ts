@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import type { WebShellPresenterSessionMetadata } from "../../../contracts/governance/authority/shellAuthority";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";

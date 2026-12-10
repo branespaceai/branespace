@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import { createNativeStatsOperations, parseTokenUsage } from "./tokenUsageClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";

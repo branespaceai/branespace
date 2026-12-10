@@ -1,5 +1,6 @@
 """Inert coordinates and OS-command fixtures; never used by a real installer."""
 
+import atexit
 import hashlib
 import json
 import os
@@ -269,23 +270,32 @@ def native_resume_fixture(root_path, real_python):
         raise SystemExit(native_resume.main())
 
 
-class NativeApplicationGuardFixture:
-    """Disposable compiled native helper and application bytes, without test cases."""
+_CACHED_GUARD_BUILD_DIR: tempfile.TemporaryDirectory[str] | None = None
+_CACHED_GUARD_BINARY: Path | None = None
+_CACHED_GUARD_C_OBJECTS: tuple[Path, ...] = ()
+_CACHED_GUARD_ALL_OBJECTS: tuple[Path, ...] = ()
 
-    @classmethod
-    def setUpClass(cls):
-        cls.build = tempfile.TemporaryDirectory(prefix="brane-guard-build-")
-        cls.addClassCleanup(cls.build.cleanup)
-        root = Path(cls.build.name)
-        if sys.platform == "linux":
-            from tools.web_shell.linux.launcher import install_launcher
 
-            install_launcher(root, workspace=root)
-            cls.binary = root / "bin/branespace"
-            return
+def _cleanup_cached_guard_build() -> None:
+    global _CACHED_GUARD_BUILD_DIR
+    if _CACHED_GUARD_BUILD_DIR is not None:
+        _CACHED_GUARD_BUILD_DIR.cleanup()
+        _CACHED_GUARD_BUILD_DIR = None
+
+
+def _ensure_cached_macos_guard_build() -> tuple[Path, tuple[Path, ...], tuple[Path, ...]]:
+    global _CACHED_GUARD_ALL_OBJECTS
+    global _CACHED_GUARD_BINARY
+    global _CACHED_GUARD_BUILD_DIR
+    global _CACHED_GUARD_C_OBJECTS
+    if _CACHED_GUARD_BINARY is not None and _CACHED_GUARD_BINARY.is_file():
+        return (_CACHED_GUARD_BINARY, _CACHED_GUARD_C_OBJECTS, _CACHED_GUARD_ALL_OBJECTS)
+    build_dir = tempfile.TemporaryDirectory(prefix="brane-guard-cache-")
+    try:
+        cache_root = Path(build_dir.name)
         native = Path(desktop_app.__file__).resolve().parent.parent / "native"
-        objects = []
-        cls.c_objects = []
+        objects: list[Path] = []
+        c_objects: list[Path] = []
         for implementation in (
             native / "application_lease.c",
             native / "update_custody.c",
@@ -308,7 +318,7 @@ class NativeApplicationGuardFixture:
             native.parent / "homebrew/native/handoff_ticket.cpp",
             native.parent / "homebrew/native/handoff.cpp",
         ):
-            output = root / (implementation.stem + ".o")
+            output = cache_root / (implementation.stem + ".o")
             subprocess.run(
                 [
                     "/usr/bin/xcrun",
@@ -327,10 +337,10 @@ class NativeApplicationGuardFixture:
                 check=True,
                 timeout=30,
             )
-            objects.append(str(output))
+            objects.append(output)
             if implementation.suffix == ".c":
-                cls.c_objects.append(str(output))
-        cls.binary = root / "native-cli"
+                c_objects.append(output)
+        binary = cache_root / "native-cli"
         subprocess.run(
             [
                 "/usr/bin/xcrun",
@@ -339,18 +349,53 @@ class NativeApplicationGuardFixture:
                 "5",
                 "-lc++",
                 "-module-cache-path",
-                str(root / "module-cache"),
+                str(cache_root / "module-cache"),
                 "-import-objc-header",
                 str(native / "application_lease.h"),
-                *objects,
+                *(str(obj) for obj in objects),
                 str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
                 "-o",
-                str(cls.binary),
+                str(binary),
             ],
             capture_output=True,
             check=True,
             timeout=60,
         )
+    except BaseException:
+        build_dir.cleanup()
+        raise
+    _CACHED_GUARD_BUILD_DIR = build_dir
+    _CACHED_GUARD_BINARY = binary
+    _CACHED_GUARD_C_OBJECTS = tuple(c_objects)
+    _CACHED_GUARD_ALL_OBJECTS = tuple(objects)
+    atexit.register(_cleanup_cached_guard_build)
+    return (_CACHED_GUARD_BINARY, _CACHED_GUARD_C_OBJECTS, _CACHED_GUARD_ALL_OBJECTS)
+
+
+class NativeApplicationGuardFixture:
+    """Disposable compiled native helper and application bytes, without test cases."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory(prefix="brane-guard-build-")
+        cls.addClassCleanup(cls.build.cleanup)
+        root = Path(cls.build.name)
+        if sys.platform == "linux":
+            from tools.web_shell.linux.launcher import install_launcher
+
+            install_launcher(root, workspace=root)
+            cls.binary = root / "bin/branespace"
+            return
+        cached_binary, cached_c_objects, cached_all_objects = _ensure_cached_macos_guard_build()
+        c_names = {obj.name for obj in cached_c_objects}
+        cls.c_objects = []
+        for src_obj in cached_all_objects:
+            dst_obj = root / src_obj.name
+            shutil.copyfile(src_obj, dst_obj)
+            if src_obj.name in c_names:
+                cls.c_objects.append(str(dst_obj))
+        cls.binary = root / "native-cli"
+        shutil.copy2(cached_binary, cls.binary)
 
     def setUp(self):
         self.root = Path(

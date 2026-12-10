@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { createCoreStorageOperations, parseCoreStorageInfo } from "./storageSetupClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { describe, expect, test, vi } from "vitest";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import * as THREE from "three";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildSpatialClusterLayout } from "../../geometry/spatialClusterLayout";

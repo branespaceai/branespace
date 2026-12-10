@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import { PRESET_ID, UUID } from "../../../../test-support/functionTools";
 import { createRememberedToolConsentOperations } from "./rememberedToolConsentClient";

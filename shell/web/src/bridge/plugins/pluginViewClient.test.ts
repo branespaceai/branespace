@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { createHash } from "node:crypto";
 import { Blob as NodeBlob } from "node:buffer";
 import { describe, expect, test, vi } from "vitest";

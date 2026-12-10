@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import type { ManagedContextConfiguration } from "../../contracts/onboarding/managedContexts";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";

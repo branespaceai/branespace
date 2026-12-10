@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test, vi } from "vitest";
 import { createMemoryRebuildOperations } from "./memoryRebuildClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";

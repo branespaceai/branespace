@@ -1,3 +1,4 @@
+// @vitest-environment node
 import * as THREE from "three";
 import { describe, expect, test } from "vitest";
 import { DARK_SPATIAL_PALETTE } from "../../geometry/spatialPalette";

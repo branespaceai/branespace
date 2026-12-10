@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test } from "vitest";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../test-support/functionToolGrants";
 import type { FunctionToolGrantRequirement } from "../contracts/functionTools/functionToolGrants";

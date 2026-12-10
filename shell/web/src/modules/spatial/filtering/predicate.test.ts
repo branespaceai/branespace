@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test } from "vitest";
 import type { SpatialRelevanceScore } from "../../../contracts/relevance/spatial";
 import { bestCosineScore, floorCosineHundredths, hasCompleteCosineScores, meetsCosineThreshold, strongestCosineScores }

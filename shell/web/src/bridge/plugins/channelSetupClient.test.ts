@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import { createChannelSetupOperations, parseChannelSetupCatalog, parseChannelSetupResult } from "./channelSetupClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";

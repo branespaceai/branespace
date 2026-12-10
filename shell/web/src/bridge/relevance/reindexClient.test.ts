@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test, vi } from "vitest";
 import { createRelevanceIndexOperations, parseIndex } from "./reindexClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";

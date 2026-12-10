@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { RoutingProfileMutationError, RoutingProfileReviewError } from "../../contracts/routing/routingProfiles";
 import { ApiClientError } from "../transport/apiClient";

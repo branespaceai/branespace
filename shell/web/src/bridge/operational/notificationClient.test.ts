@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test, vi } from "vitest";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createNotificationOperations, parseBackgroundWorkPage, parseNotificationPage } from "./notificationClient";

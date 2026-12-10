@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, test, vi } from "vitest";
 import { functionToolOperations } from "../../../../test-support/functionToolConversation";
 import { createAgenticHostOperations } from "../../agents/agenticClient";
