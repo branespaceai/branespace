@@ -115,6 +115,117 @@ class NonLiveWorkerTests(unittest.TestCase):
                     if os.name == "posix":
                         self.assertEqual(path.stat().st_mode & 0o777, 0o700)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX SQLite schema-template publication")
+    def test_concurrent_shared_home_publication_preserves_settled_sqlite_events(self):
+        if os.name != "posix":
+            self.skipTest("POSIX SQLite schema-template publication")
+        import time
+        from concurrent.futures import ThreadPoolExecutor, wait
+        from threading import Event
+
+        from branespace.app.runtime.storage import selection as storage_selection
+        from tests.support.substrate import home as home_fixture
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            try:
+                home_fixture.ensure_home(root / "preflight" / ".branespace")
+            except PermissionError as exc:
+                raise unittest.SkipTest(
+                    f"private home custody unavailable in sandbox: {exc}"
+                ) from exc
+
+            def verify_overlap(label: str, builder, publish_owner, extra_patch=None):
+                shared_root = root / label
+                published, resume = Event(), Event()
+                real_publish = publish_owner.publish_binding
+
+                def pause_once(*args, **kwargs):
+                    binding = real_publish(*args, **kwargs)
+                    if not kwargs.get("current", False) and not published.is_set():
+                        published.set()
+                        if not resume.wait(10):
+                            raise TimeoutError("timed out releasing paused publisher")
+                    return binding
+
+                patch_ctx = contextlib.nullcontext() if extra_patch is None else extra_patch
+                with (
+                    self.subTest(mode=label),
+                    patch_ctx,
+                    patch.object(publish_owner, "publish_binding", pause_once),
+                    ThreadPoolExecutor(2) as pool,
+                ):
+                    first = pool.submit(builder, shared_root)
+                    before_events: tuple[str, ...] = ()
+                    try:
+                        deadline = time.monotonic() + 10.0
+                        while not published.wait(0.05):
+                            if first.done():
+                                first.result()
+                                break
+                            if time.monotonic() >= deadline:
+                                self.fail(f"{label}: timed out waiting for first initializer")
+                        second = pool.submit(builder, shared_root)
+                        self.assertTrue(bool(wait([second], timeout=10).done))
+                        settled_home = second.result(timeout=10)
+                        before_events = tuple(
+                            e.id for e in home_fixture.durable_snapshot(settled_home)[0]
+                        )
+                        self.assertGreaterEqual(len(before_events), 6)
+                    finally:
+                        resume.set()
+                    resumed_home = first.result(timeout=10)
+                    if extra_patch is not None:
+                        candidate = shared_root / "unpublished.sqlite3"
+                        destination = shared_root / "absent.sqlite3"
+                        candidate.touch()
+                        self.assertFalse(home_fixture._rename_noreplace(candidate, destination))
+                        self.assertTrue(candidate.is_file())
+                        self.assertFalse(destination.exists())
+                after_events = tuple(e.id for e in home_fixture.durable_snapshot(resumed_home)[0])
+                self.assertTrue(set(before_events) <= set(after_events))
+                reopened = home_fixture.ensure_home(shared_root / ".branespace")
+                home_fixture.initialize_selected_core(reopened)
+
+            def genuine_home(target: Path) -> Path:
+                app_home = home_fixture.ensure_home(target / ".branespace")
+                home_fixture.initialize_selected_core(app_home)
+                return app_home
+
+            verify_overlap("genuine-control", genuine_home, storage_selection)
+            verify_overlap("native-accelerated", home_fixture.initialized_home, home_fixture)
+            verify_overlap(
+                "forwarding-replace-wrapper",
+                home_fixture.initialized_home,
+                home_fixture,
+                patch.object(home_fixture.os, "replace", wraps=os.replace),
+            )
+            verify_overlap(
+                "missing-libc-symbol",
+                home_fixture.initialized_home,
+                home_fixture,
+                patch.object(home_fixture, "_process_libc", return_value=object()),
+            )
+            interrupted_root = root / "interrupted-publication"
+            if home_fixture._can_use_schema_template(
+                interrupted_root, interrupted_root / ".branespace"
+            ):
+                with (
+                    patch.object(
+                        home_fixture,
+                        "_rename_noreplace",
+                        side_effect=OSError("injected publication interruption"),
+                    ),
+                    self.assertRaisesRegex(OSError, "injected publication interruption"),
+                ):
+                    home_fixture.initialized_home(interrupted_root)
+                self.assertEqual(
+                    tuple((interrupted_root / ".branespace" / "data").glob(".staged-*")),
+                    (),
+                )
+                recovered = home_fixture.initialized_home(interrupted_root)
+                self.assertGreaterEqual(len(home_fixture.durable_snapshot(recovered)[0]), 6)
+
     def test_missing_duplicate_unexpected_and_cross_shard_selection_refuse(self):
         module = _case_module()
         suites = _suite(module)
@@ -175,6 +286,76 @@ class NonLiveWorkerTests(unittest.TestCase):
                         (skipped["count"], skipped["ran"], skipped["skips"], skipped["passed"]),
                         (3, 0, 1, True),
                     )
+
+            def fixture_error():
+                raise RuntimeError("fixture setup boom")
+
+            for owner, name in ((module.Fixture, "setUpClass"), (module, "setUpModule")):
+                with (
+                    self.subTest(error_fixture=name),
+                    patch.object(owner, name, staticmethod(fixture_error), create=True),
+                ):
+                    errored = workers.run_checked(_suite(module), ids, 1)
+                    self.assertEqual(
+                        (errored["count"], errored["ran"], errored["skips"], errored["passed"]),
+                        (3, 0, 0, False),
+                    )
+
+            for scope_owner, scope_name in (
+                (module.Fixture, "setUpClass"),
+                (module, "setUpModule"),
+            ):
+                for setup_exc in (RuntimeError, unittest.SkipTest):
+                    for cleanup_exc in (RuntimeError, unittest.SkipTest):
+
+                        def make_hook(
+                            is_class: bool,
+                            first_exc: type[Exception] = setup_exc,
+                            second_exc: type[Exception] = cleanup_exc,
+                        ):
+                            def cleanup_cb():
+                                raise second_exc("registered cleanup outcome")
+
+                            if is_class:
+
+                                @classmethod
+                                def cls_hook(cls):
+                                    cls.addClassCleanup(cleanup_cb)
+                                    raise first_exc("setup outcome")
+
+                                return cls_hook
+
+                            def mod_hook():
+                                unittest.addModuleCleanup(cleanup_cb)
+                                raise first_exc("setup outcome")
+
+                            return staticmethod(mod_hook)
+
+                        hook = make_hook(scope_name == "setUpClass")
+                        expected_skips = int(setup_exc is unittest.SkipTest) + int(
+                            cleanup_exc is unittest.SkipTest
+                        )
+                        expected_passed = (
+                            setup_exc is unittest.SkipTest and cleanup_exc is unittest.SkipTest
+                        )
+                        with (
+                            self.subTest(
+                                fixture=scope_name,
+                                setup=setup_exc.__name__,
+                                cleanup=cleanup_exc.__name__,
+                            ),
+                            patch.object(scope_owner, scope_name, hook, create=True),
+                        ):
+                            observed = workers.run_checked(_suite(module), ids, 1)
+                            self.assertEqual(
+                                (
+                                    observed["count"],
+                                    observed["ran"],
+                                    observed["skips"],
+                                    observed["passed"],
+                                ),
+                                (3, 0, expected_skips, expected_passed),
+                            )
 
             def fails(_test):
                 raise AssertionError("normal test failure")

@@ -5,9 +5,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from tests.support.architecture.paths import (
-    PROJECT_ROOT,
-)
+from tests.support.architecture.paths import PROJECT_ROOT
 
 SHELL_WEB_ROOT = PROJECT_ROOT / "shell" / "web"
 

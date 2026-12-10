@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from tools.release_gate_runner.nonlive_tests import isolated_modules
 from tools.repository.architecture_guard import (
     check_repository,
     format_findings,
@@ -18,10 +19,10 @@ from tools.repository.test_tiers import (
     TestTierManifest,
     TestTierManifestError,
     TestTierStructure,
-    load_test_inventory,
     load_test_tier_manifest,
     test_id_digest,
     validate_manifest_structure,
+    validate_static_test_inventory,
     validate_test_id_inventory,
 )
 
@@ -49,19 +50,34 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
 
     def test_test_tier_manifest_covers_current_inventory(self) -> None:
         manifest = load_test_tier_manifest()
+        self.assertEqual(manifest.schema_version, 5)
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-        inventory = load_test_inventory(structure.assignments)
-        lanes = validate_test_id_inventory(
-            manifest,
-            structure,
-            inventory.test_ids,
+        validate_static_test_inventory(manifest, structure)
+        eligible = isolated_modules(structure.assignments)
+        self.assertTrue(eligible)
+        self.assertLessEqual(eligible, set(structure.assignments))
+        self.assertNotIn(
+            "tests.architecture.repository.test_import_and_core_boundaries",
+            eligible,
         )
-        focused = set(lanes["first-stable-focused"])
-        remaining = set(lanes["first-stable-remaining"])
-        self.assertTrue(focused.isdisjoint(remaining))
-        self.assertEqual(focused | remaining, set(lanes["extended"]))
-        self.assertTrue(focused <= set(lanes["integration"]))
-        self.assertTrue(set(lanes["system"]) <= remaining)
+        self.assertNotIn(
+            "tests.unit.app.services.relevance.test_maintenance_worker",
+            eligible,
+        )
+        self.assertNotIn(
+            "tests.unit.synthetic.test_unreviewed_future_module",
+            isolated_modules(
+                {
+                    **structure.assignments,
+                    "tests.unit.synthetic.test_unreviewed_future_module": "unit",
+                }
+            ),
+        )
+        focused = set(manifest.first_stable_modules)
+        self.assertTrue(focused)
+        self.assertTrue(
+            all(structure.assignments.get(module) == "integration" for module in focused)
+        )
         self.assertEqual(
             structure.fast_support,
             {
@@ -114,7 +130,7 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             manifest,
             fast_support=(("tests.support.missing_test_tier_support", "contract"),),
         )
-        with_reordered_lanes = replace(manifest, lanes=tuple(reversed(manifest.lanes)))
+        with_retired_hash_lock = replace(manifest, test_count=1)
         for invalid_manifest in (
             without_first,
             with_stale,
@@ -123,10 +139,77 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             with_unsorted_assignments,
             with_nonintegration_live_base,
             with_missing_support,
-            with_reordered_lanes,
+            with_retired_hash_lock,
         ):
             with self.assertRaises(TestTierManifestError):
                 validate_manifest_structure(PROJECT_ROOT, invalid_manifest)
+
+        with self.assertRaisesRegex(TestTierManifestError, "live_test_id"):
+            validate_static_test_inventory(
+                replace(manifest, live_test_id=f"{live_module}.MissingClass.test_missing"),
+                structure,
+            )
+        live_remainder = manifest.live_test_id.removeprefix(f"{live_module}.")
+        with self.assertRaisesRegex(TestTierManifestError, "live_test_id"):
+            validate_static_test_inventory(
+                replace(manifest, live_test_id=f"{live_module}.NonexistentOuter.{live_remainder}"),
+                structure,
+            )
+        with TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            empty_path = tmp_root / "empty_test.py"
+            empty_path.write_text("from __future__ import annotations\n", encoding="utf-8")
+            empty_structure = replace(
+                structure,
+                module_paths={**structure.module_paths, first_assignment[0]: empty_path},
+            )
+            with self.assertRaisesRegex(TestTierManifestError, "defines no test cases"):
+                validate_static_test_inventory(manifest, empty_structure)
+
+            spoofed_live_path = tmp_root / "spoofed_live.py"
+            spoofed_live_path.write_text(
+                "\n".join(
+                    (
+                        "import unittest",
+                        "class OllamaEmbeddingLiveSmokeTests(unittest.TestCase):",
+                        "    def test_qwen3_embedding_0_6b_renamed(self) -> None:",
+                        "        def test_qwen3_embedding_0_6b() -> None:",
+                        "            pass",
+                    )
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            spoofed_structure = replace(
+                structure,
+                module_paths={**structure.module_paths, live_module: spoofed_live_path},
+            )
+            with self.assertRaisesRegex(TestTierManifestError, "live_test_id"):
+                validate_static_test_inventory(manifest, spoofed_structure)
+
+        from tests.support.architecture.http_routes import nonstandard_route_receiver_lines
+        from tests.support.architecture.paths import cached_ast_walk, cached_python_ast
+        from tools.repository.test_tiers import TestInventory, _selected_lane_ids
+
+        vector = "@unknown.get(PATH)\ndef handler():\n    pass\n# eviction check\n"
+        cached_ast_walk(vector)
+        for index in range(40):
+            cached_python_ast(f"evict_slot = {index}\n")
+        self.assertIs(cached_python_ast(vector), cached_ast_walk(vector)[0])
+        self.assertEqual(nonstandard_route_receiver_lines(vector), (1,))
+
+        stale_inventory = TestInventory(
+            test_ids=(f"{live_module}.OllamaEmbeddingLiveSmokeTests.test_renamed",),
+            module_suites={live_module: unittest.TestSuite()},
+        )
+        for nonlive_lane in ("integration", "extended"):
+            with self.assertRaisesRegex(TestTierManifestError, "live_test_id"):
+                _selected_lane_ids(
+                    lane=nonlive_lane,
+                    manifest=manifest,
+                    inventory=stale_inventory,
+                    structure=structure,
+                )
 
     def test_test_tier_partition_rejects_inventory_drift(self) -> None:
         synthetic_ids = (

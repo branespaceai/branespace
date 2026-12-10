@@ -1,7 +1,7 @@
 # Explicit module opt-ins for the closed non-live environment. New modules run serially.
-# Architecture modules inspect source; the listed unit and contract modules exercise pure values.
-# The listed integration fixtures own their temporary SQLite homes, catalogs and local workers.
-# Optional vendor database credentials never enter the canonical test process.
+# Architecture modules inspect source; the listed unit and contract modules exercise pure values
+# or isolated temporary directories. The listed integration fixtures own their temporary SQLite
+# homes, catalogs and local workers. Timing-deadline and heavy full-repo scan suites stay serial.
 [modules]
 "tests.architecture.application" = [
   "test_app_service_package_layout",
@@ -73,7 +73,6 @@
   "test_accepted_plugin_domain_record_adrs",
   "test_accepted_runtime_contract_adrs",
   "test_architecture_guard",
-  "test_import_and_core_boundaries",
   "test_project_metadata",
   "test_python_syntax",
   "test_reference_guard_patterns",
@@ -87,37 +86,168 @@
   "test_runtime_restart_boundary",
 ]
 "tests.contract.agents.memory_aware" = [
+  "test_memory_aware_agent_run_binding_contract",
+  "test_memory_aware_agent_run_durable_contracts",
   "test_memory_aware_agent_run_requirement_contract",
 ]
+"tests.contract.agents.routing" = [
+  "test_generic_exclusion",
+  "test_profile_routing_v1",
+]
 "tests.contract.agents.runs" = [
+  "test_agent_run_contract_validation",
+  "test_agent_run_contract_values",
+  "test_agent_run_contracts",
+  "test_agent_run_generic_exclusions",
+  "test_managed_origin",
+  "test_public_text_link_filter_provider_contract",
+  "test_sequential_agent_capability_contract_package",
   "test_sequential_agent_runtime_requirement",
+  "test_sequential_http_contract_schemas",
+  "test_sequential_response_construction_http_ceremony_schemas",
+  "test_sequential_response_construction_http_result_schemas",
+  "test_sequential_response_transform_generic_exclusions",
+]
+"tests.contract.authorization.ceremonies" = [
+  "test_ceremony_records",
+  "test_ceremony_scope_history",
+  "test_direct_resource_invocations",
+  "test_issuer_candidates",
+  "test_metadata_effect_records",
+  "test_refresh_commands",
+]
+"tests.contract.authorization.protocol" = [
+  "test_constructor_snapshots",
+  "test_oauth_contracts",
+  "test_oauth_metadata",
+  "test_value_limits",
+]
+"tests.contract.authorization.registrations" = [
+  "test_client_registrations",
+  "test_registration_events",
+  "test_registration_selections",
+  "test_resource_bindings",
+]
+"tests.contract.authorization.runtime" = [
+  "test_metadata_adapters",
+  "test_profile_publication",
+]
+"tests.contract.capabilities.bindings" = [
+  "test_capability_binding_policy",
+]
+"tests.contract.capabilities.contracts" = [
+  "test_capability_catalog",
+  "test_capability_contract_limits",
+  "test_capability_contracts",
+]
+"tests.contract.capabilities.routing" = [
+  "test_capability_route_policy",
+  "test_construction_transform_generic_exclusions",
 ]
 "tests.contract.computer" = [
+  "test_computer_resource_capability_contract_package",
   "test_computer_resource_contract",
+  "test_computer_resource_contract_digest_independence",
+]
+"tests.contract.construction_flows" = [
+  "test_plugin_authored_construction_contracts",
+]
+"tests.contract.domain_records" = [
+  "test_external_authority_capability_contract",
+  "test_external_authority_generic_exclusions",
+  "test_plugin_local_authority_contract",
+]
+"tests.contract.extensions.catalogs.discovery" = [
+  "test_grouped_plugin_sources",
+  "test_plugin_connection_type_catalog",
+  "test_plugin_contract_catalog",
+  "test_plugin_metadata_facet_schema_catalog",
+  "test_plugin_source_catalog",
 ]
 "tests.contract.extensions.catalogs.manifests" = [
   "test_construction_operator_manifest",
   "test_plugin_connection_types_manifest",
+  "test_plugin_domain_record_authority_manifest",
+  "test_plugin_domain_record_presentations_manifest",
+  "test_plugin_domain_record_types_manifest",
+  "test_plugin_manifest_failure_memo",
+  "test_plugin_manifests",
+  "test_plugin_relevance_manifest",
+  "test_plugin_view_types_manifest",
   "test_tool_result_views",
 ]
+"tests.contract.extensions.catalogs.skills" = [
+  "test_plugin_skills",
+  "test_skill_invocation",
+]
+"tests.contract.extensions.contracts" = [
+  "test_activated_plugin_contracts",
+  "test_provider_contract_sidecars",
+]
+"tests.contract.extensions.settings" = [
+  "test_plugin_settings_action_catalog",
+  "test_plugin_settings_actions_manifest",
+  "test_plugin_settings_schema_catalog",
+]
+"tests.contract.governance" = [
+  "test_command_policy",
+]
+"tests.contract.memory.contracts" = [
+  "test_memory_generic_exclusions",
+]
 "tests.contract.memory.operations" = [
+  "test_memory_management_contracts",
   "test_memory_operation_contracts",
 ]
 "tests.contract.models.embedding" = [
   "test_model_embedding_contract",
+  "test_model_embedding_generic_exclusions",
   "test_model_embedding_vector_space",
+  "test_model_multimodal_embedding_contract",
 ]
 "tests.contract.models.inference" = [
+  "test_model_inference_capability_contract_package",
   "test_model_inference_contract",
+  "test_model_inference_request_contract",
+  "test_model_inference_structured_contract",
+  "test_unified_tools_contract",
+]
+"tests.contract.relevance" = [
+  "test_relevance_query_generic_exclusions",
+  "test_relevance_query_v1",
+  "test_score_metric",
+]
+"tests.contract.spatial" = [
+  "test_spatial_semantic_neighborhood_contract",
+  "test_spatial_semantic_rank_v2_contract_packages",
+  "test_spatial_semantic_record_neighborhood_contract",
 ]
 "tests.contract.tools.agent" = [
+  "test_arguments",
+  "test_binding_authority",
+  "test_definition_validation_work",
+  "test_generic_exclusions",
+  "test_invocation_records",
+  "test_memory_disclosure",
+  "test_model_exchange",
+  "test_native_tool_capability_contract_packages",
   "test_policy_and_projections",
+  "test_read_authority",
+  "test_remembered_approvals",
+  "test_run_approvals",
+  "test_worker_session_v2",
 ]
 "tests.contract.tools.remote" = [
+  "test_catalog_operations",
+  "test_client_selections",
   "test_credential_response_policy",
+  "test_custom_sources",
   "test_mcp_contracts",
   "test_recipient_acceptance",
   "test_remote_facets",
+]
+"tests.integration.agents.function_tool_preparation.submissions" = [
+  "test_submission_currentness",
 ]
 "tests.integration.agents.function_tools.native_storage" = [
   "test_acquisition",
@@ -158,17 +288,51 @@
   "test_memory_aware_agent_selection_writer",
   "test_memory_aware_agent_terminalization",
 ]
-"tests.integration.agents.runs.sequential.admission" = ["test_cli_approval"]
-"tests.integration.agents.runs.sequential.execution" = ["test_currentness"]
-"tests.integration.agents.runs.sequential.storage" = ["test_challenges"]
+"tests.integration.agents.runs.composition" = [
+  "test_chat_only",
+]
+"tests.integration.agents.runs.invocation" = [
+  "test_conversation_history_egress_authority",
+]
+"tests.integration.agents.runs.sequential.admission" = [
+  "test_cli_approval",
+  "test_selected_preparation",
+]
+"tests.integration.agents.runs.sequential.computer" = [
+  "test_operation_approval_ceremony",
+  "test_reviewed_shell_selection",
+  "test_web_operation_approval",
+]
+"tests.integration.agents.runs.sequential.execution" = [
+  "test_cancellation_race_classification",
+  "test_currentness",
+]
+"tests.integration.agents.runs.sequential.http" = [
+  "test_commands",
+]
+"tests.integration.agents.runs.sequential.storage" = [
+  "test_challenges",
+  "test_sqlite_cancellation_receipt",
+]
+"tests.integration.agents.session_workers" = [
+  "test_basic_history_admission",
+  "test_content_publication",
+]
+"tests.integration.agents.sessions" = [
+  "test_http_sequential_presenter_preflight",
+]
 "tests.integration.computer.persistence" = [
   "test_sqlite_projections",
   "test_sqlite_quarantine",
 ]
-"tests.integration.extensions.authorization.catalog" = ["test_oauth_mcp"]
+"tests.integration.extensions.authorization.catalog" = [
+  "test_oauth_mcp",
+]
+"tests.integration.extensions.authorization.lifecycle" = [
+  "test_direct_invocation_journal",
+]
 "tests.integration.extensions.authorization.registration_storage" = [
   "test_activation",
-  "test_callback_recovery",
   "test_ceremony_store",
   "test_disconnect",
   "test_discovery_sources",
@@ -179,39 +343,368 @@
   "test_store",
   "test_typed_selections",
 ]
+"tests.integration.extensions.mcp_gateway.transport" = [
+  "test_bearer_custody",
+]
+"tests.integration.extensions.registry_sources" = [
+  "test_registry_acquisition",
+]
+"tests.integration.extensions.runtime_agents" = [
+  "test_sequential_agent_worker_windows",
+]
+"tests.integration.governance.authority" = [
+  "test_local_shell_browser_binding_coordinator",
+  "test_selected_local_shell",
+]
 "tests.integration.governance.permissions" = [
   "test_http_permission_decisions",
   "test_http_permission_grants",
 ]
-"tests.integration.relevance.federation" = ["test_stale_query_admission"]
+"tests.integration.governance.secrets" = [
+  "test_sqlserver_setup_diagnostics",
+]
+"tests.integration.memory.recall" = [
+  "test_memory_recall_revalidation",
+]
+"tests.integration.models.providers" = [
+  "test_first_party_provider_snapshot_interoperability",
+]
+"tests.integration.onboarding" = [
+  "test_first_run_runtime_expansion",
+]
+"tests.integration.relevance.context" = [
+  "test_embedding_claim_owner",
+  "test_message_workflow",
+]
+"tests.integration.relevance.federation" = [
+  "test_stale_query_admission",
+]
+"tests.integration.relevance.maintenance" = [
+  "test_reindex",
+]
+"tests.integration.relevance.query_currentness" = [
+  "test_page_snapshot",
+]
+"tests.integration.substrate.restore.sqlite" = [
+  "test_personal_browser_recovery",
+  "test_steering_backup",
+]
 "tests.system.agents.runs.dynamic_callbacks" = [
   "test_durability",
   "test_lifecycle",
 ]
+"tests.unit.agents.function_tools" = [
+  "test_run_storage",
+  "test_saved_tool_projection",
+  "test_sequential_currentness_storage",
+  "test_sequential_model_storage",
+  "test_terminal_storage",
+  "test_tool_uncertainty",
+]
+"tests.unit.agents.memory_aware" = [
+  "test_memory_aware_agent_context",
+  "test_memory_aware_agent_model_context",
+  "test_memory_aware_agent_run_foreground",
+]
 "tests.unit.agents.run_contracts" = [
+  "test_function_tool_implicit_initial",
+  "test_function_tool_initial_challenges",
+  "test_sequential_command_results",
   "test_sequential_computer_executions",
   "test_sequential_computer_operation_approvals",
+  "test_sequential_contracts",
   "test_sequential_http_idempotency",
+  "test_sequential_response_construction",
+  "test_sequential_response_construction_challenge_plans",
+  "test_sequential_response_construction_challenge_states",
+  "test_sequential_response_construction_command_results",
+  "test_sequential_run_challenges",
+  "test_sequential_run_verified_web_transition",
 ]
 "tests.unit.agents.runs" = [
   "test_agent_run_artifacts",
+  "test_agent_run_child_fact_request_schemas",
   "test_context_selection_event_schema",
   "test_conversation_history_authority",
+  "test_sequential_agent_worker_host_execution",
+  "test_sequential_agent_worker_host_session",
+  "test_sequential_agent_worker_semantic_protocol",
+  "test_sequential_generated_artifact_handoff",
+  "test_sequential_job_metadata_single_binding_validation",
+  "test_sequential_request_profile_routing",
+  "test_sequential_response_construction_foreground_prelaunch",
+  "test_sequential_response_construction_local_cli_runtime_fence",
+  "test_sequential_response_construction_preproduction_abandonment",
+]
+"tests.unit.agents.scheduling" = [
+  "test_claims",
+  "test_collections",
+]
+"tests.unit.agents.sessions" = [
+  "test_history_content",
+  "test_operation_workspace",
+  "test_ordinary_content",
+  "test_pending_snapshot",
+  "test_response_construction",
+  "test_routing_content",
+  "test_session_turns",
+  "test_steering_content",
+  "test_tool_content",
+  "test_windows_operation_workspace",
+]
+"tests.unit.app.channels" = [
+  "test_approvals",
+  "test_contracts",
+  "test_host_cli",
+  "test_host_lifecycle",
+  "test_initial_consent",
+  "test_review_texts",
+  "test_run_origin",
+  "test_supervisor",
+]
+"tests.unit.app.cli" = [
+  "test_sequential_response_construction_initial_challenge_presenter",
+  "test_sequential_response_construction_output",
+  "test_sequential_response_construction_runtime",
+  "test_storage_lifetime",
+  "test_web_shell_cli",
+]
+"tests.unit.app.desktop" = [
+  "test_app_update",
+  "test_application",
+  "test_bundles",
+  "test_cli",
+  "test_inputs",
+  "test_management",
+  "test_replacement",
+  "test_runner",
+  "test_storage_review",
+  "test_systemd",
+  "test_tls",
+]
+"tests.unit.app.development" = [
+  "test_development_shell_binding",
+  "test_development_supervisor",
+  "test_development_supervisor_process",
+  "test_linux_native_rehearsal",
+  "test_linux_package_rehearsal",
+  "test_operator_restart_process",
+  "test_prompt_diagnostic_counts",
+  "test_prompt_stage_timer",
+  "test_record_preparation",
+  "test_record_preparation_native",
+  "test_stop_dev_services",
+  "test_storage_runtime_admission",
+]
+"tests.unit.app.inspection" = [
+  "test_legacy_workspace",
+]
+"tests.unit.app.runtime" = [
+  "test_agent_run_worker_context",
+  "test_declared_contract_catalog",
+  "test_plugin_registry_http",
+  "test_plugin_runtime_code_cache",
+  "test_plugin_runtime_concurrency",
+  "test_plugin_runtime_snapshot_imports",
+  "test_plugin_runtime_stop_evidence",
+  "test_skill_worker_context",
+  "test_web_shell_release_custody",
+  "test_web_shell_supervisor_restart_safety",
+]
+"tests.unit.app.server" = [
+  "test_domain_record_endpoint_external_recovery",
+  "test_http_bounded_buffer_cleanup",
+  "test_native_update_control",
+  "test_personal_storage_ownership",
+  "test_relevance_federation_composition",
+  "test_retained_listener",
+  "test_storage_lifecycle",
+  "test_supervisor_settlement",
+  "test_update_preparation",
+  "test_web_shell_core_child",
+  "test_worker_polling",
+]
+"tests.unit.app.services.agent_debugging" = [
+  "test_capture",
+]
+"tests.unit.app.services.agent_run_composition_presets" = [
+  "test_legacy_computer_selection",
+  "test_sequential_agent_run_composition_preset_availability",
+  "test_storage_lifetime",
+]
+"tests.unit.app.services.agent_runs" = [
+  "test_agent_run_bindings",
+  "test_agent_run_provider_context",
+  "test_debug_projection",
+]
+"tests.unit.app.services.agent_sessions" = [
+  "test_agent_session_activity",
+  "test_agent_session_provider_failures",
+  "test_function_tool_start_diagnostics",
+  "test_retained_sequential_dispatch",
+  "test_sequential_completion",
+  "test_sequential_presenter_binding",
+  "test_sequential_start_diagnostics",
+  "test_work_observation",
+]
+"tests.unit.app.services.agent_tools" = [
+  "test_authority_selection",
+  "test_bound_invocations",
+  "test_computer_artifact_worker",
+  "test_concurrent_profile_observations",
+  "test_execution_context",
+  "test_function_tool_custody",
+  "test_function_tool_profile_snapshot",
+  "test_function_tool_worker_context",
+  "test_instruction_worker",
+  "test_native_tool_callback",
+  "test_operation_approval_deadline",
+  "test_profile_preparation_index",
+  "test_provider_options",
+  "test_service_preparation",
+  "test_unified_worker",
+]
+"tests.unit.app.services.domain_records" = [
+  "test_domain_record_authority_selection",
+  "test_mixed_semantic_snapshot",
+  "test_semantic_authority_composition",
+  "test_storage_lifetime",
+]
+"tests.unit.app.services.memory" = [
+  "test_memory_manager_service",
+]
+"tests.unit.app.services.onboarding" = [
+  "test_agent_tool_selection",
+  "test_commands",
+  "test_computer_selection_migration",
+  "test_host_platform",
+  "test_managed_defaults",
+  "test_runtime_reconciliation",
+  "test_sequential_preset_http_projection",
+]
+"tests.unit.app.services.plugin_registry" = [
+  "test_client",
+]
+"tests.unit.app.services.plugin_runtime" = [
+  "test_construction_operator_registration",
+  "test_domain_record_external_authority_facets",
+  "test_onboarding_expansion",
+  "test_publication_metadata",
+  "test_relevance_authority_local_readiness_facets",
+  "test_relevance_projection_planner_facets",
+  "test_relevance_projection_worker_facets",
+  "test_relevance_provider_facets",
+]
+"tests.unit.app.services.registry_acquisition" = [
+  "test_verification",
+]
+"tests.unit.app.services.relevance" = [
+  "test_authority_local_readiness",
+  "test_federation",
+  "test_host_projection_planner_protocol",
+  "test_invocations",
+  "test_materialization",
+  "test_preparation",
+  "test_production",
+  "test_provider_context",
+  "test_routes",
+  "test_source_coordinates",
+]
+"tests.unit.app.services.secrets" = [
+  "test_mcp_bearer_response",
+]
+"tests.unit.capabilities" = [
+  "test_capability_registry",
+  "test_invocation_diagnostics",
+  "test_native_stats_lifecycle",
+  "test_pre_handler_revalidation",
+  "test_provider_activity_secret_membrane",
+  "test_provider_failures",
+]
+"tests.unit.computer.executions" = [
+  "test_computer_execution_challenge_packets",
+  "test_computer_execution_challenge_preparation_dtos",
+  "test_computer_execution_facts",
+  "test_computer_execution_provider_context",
+  "test_computer_execution_resource_preparations",
+  "test_computer_execution_supervision_challenge_states",
+  "test_computer_execution_supervision_durable_records",
+  "test_computer_execution_supervision_inspection_results",
+  "test_computer_execution_supervision_tokens",
+  "test_computer_execution_supervision_transient_contracts",
 ]
 "tests.unit.computer.resources" = [
+  "test_artifact_acquisition",
+  "test_computer_resource_bindings",
+  "test_computer_resource_declarations",
   "test_computer_resource_selections",
 ]
 "tests.unit.connections" = [
+  "test_bound_provider_connection_context",
+  "test_connection_binding_digest",
   "test_connections_domain",
+  "test_direct_oauth_admission",
+  "test_oauth_client_setup",
+  "test_oauth_discovery",
+  "test_oauth_metadata_http",
+  "test_oauth_resource_http",
+  "test_oauth_standards",
+  "test_oauth_token_custody",
+  "test_oauth_token_diagnostics",
+  "test_oauth_writer_owner",
+  "test_remote_network_policy",
+  "test_typed_oauth_context",
+]
+"tests.unit.construction_flows" = [
+  "test_app_construction_flow_adversarial",
+  "test_app_construction_flow_coordinator",
+  "test_app_zero_stage_runtime_fence",
+  "test_evaluation",
+  "test_exact_subject_cli_command",
+  "test_exact_subject_codec",
+  "test_exact_subjects",
+  "test_json_custody",
+  "test_planning",
 ]
 "tests.unit.extensions" = [
+  "test_domain_record_authority_transition",
+  "test_domain_records",
+  "test_external_authority_provider_context",
+  "test_historical_record_references",
+  "test_native_record_fields",
+  "test_oracle_record_recovery",
+  "test_plugin_registry_recommendations",
   "test_plugin_settings_domain",
+  "test_plugin_view_resources",
+  "test_plugin_views",
+  "test_record_page_evidence",
+  "test_sqlserver_record_fields",
+  "test_sqlserver_record_preparation",
+  "test_sqlserver_record_recovery",
+]
+"tests.unit.governance.authority" = [
+  "test_browser_binding_observation",
+  "test_local_shell_browser_binding_crypto",
+  "test_review_wait",
+  "test_shell_authority_handoff",
+  "test_trusted_shell_launch_issuer",
+  "test_web_shell_presenter",
+]
+"tests.unit.governance.permissions" = [
+  "test_native_tool_checks",
+  "test_permission_broker",
 ]
 "tests.unit.governance.registrations" = [
   "test_registration_slots",
 ]
+"tests.unit.governance.secrets" = [
+  "test_secrets",
+]
 "tests.unit.memory.active_generation" = [
   "test_memory_active_generation_pin_domain",
+]
+"tests.unit.memory.observation" = [
+  "test_memory_observations",
 ]
 "tests.unit.memory.operation_authority" = [
   "test_memory_operation_authority",
@@ -219,9 +712,19 @@
 "tests.unit.memory.revectorization_lifecycle" = [
   "test_memory_revectorization_active_generation_pin_domain",
   "test_memory_revectorization_domain",
+  "test_memory_revectorization_provider_context",
+  "test_native_preparation_context",
 ]
 "tests.unit.models.context" = [
+  "test_callback_authority",
+  "test_compaction_custody",
   "test_image_fallback",
+  "test_preparation",
+  "test_progress",
+  "test_provider_preparation",
+  "test_record_deltas",
+  "test_summary_lifetime",
+  "test_tool_retention",
 ]
 "tests.unit.models.embedding" = [
   "test_model_embedding_authority",
@@ -230,18 +733,315 @@
 "tests.unit.models.inference" = [
   "test_model_inference_authority",
   "test_model_inference_delegation",
+  "test_model_inference_downstream_binding",
+  "test_provider_account_catalog_secret_custody",
   "test_tool_argument_normalization",
 ]
+"tests.unit.release.compatibility" = [
+  "test_compatibility_bundle_inventory",
+  "test_compatibility_lock",
+  "test_lock_creation",
+  "test_monorepo_bundle",
+  "test_monorepo_capture",
+  "test_provider_snapshot_provenance",
+  "test_schema_alternatives",
+  "test_schema_documents",
+]
+"tests.unit.release.core" = [
+  "test_candidate_ci",
+  "test_ci_scope",
+  "test_core_dependency_metadata",
+  "test_non_live_workers",
+  "test_release_cli",
+  "test_release_gate_cli",
+  "test_release_interpreter",
+  "test_release_receipt",
+  "test_release_tool",
+  "test_release_zero_skip_unittest",
+]
+"tests.unit.release.foundation" = [
+  "test_python_environment",
+  "test_release_durable_record",
+  "test_release_publication",
+  "test_release_repository",
+]
+"tests.unit.release.four_role" = [
+  "test_four_role_evidence_publication",
+]
+"tests.unit.release.gates" = [
+  "test_direct_gate_runner",
+  "test_installed_core_gates",
+  "test_monorepo_gates",
+]
+"tests.unit.release.legal" = [
+  "test_cargo_corpus_generation",
+  "test_python_legal_files",
+  "test_python_wheel_tags",
+  "test_release_legal_agpl",
+  "test_release_legal_generator",
+  "test_web_shell_legal",
+  "test_web_shell_legal_canvas",
+  "test_web_shell_legal_portable",
+  "test_web_shell_legal_scope",
+  "test_web_shell_tree_custody",
+]
+"tests.unit.release.linux_runtime" = [
+  "test_application_guard",
+  "test_application_runtime",
+  "test_desktop_entry",
+  "test_desktop_protocol",
+  "test_desktop_window",
+  "test_launcher",
+  "test_native_guard_client",
+  "test_odbc_wheel",
+  "test_python_archive",
+  "test_python_input",
+  "test_python_notices",
+  "test_python_runtime",
+  "test_tk_runtime",
+  "test_update_custody",
+]
+"tests.unit.release.plugin_source" = [
+  "test_monorepo_source_release",
+  "test_plugin_source_release",
+]
+"tests.unit.release.web_shell_acceptance" = [
+  "test_accessibility_preparation",
+  "test_accessibility_probe_sources",
+  "test_accessibility_probe_spatial",
+  "test_accessibility_review",
+  "test_authority_rows",
+  "test_installed_binding_receipt",
+  "test_phase_helpers",
+]
+"tests.unit.release.web_shell_browser" = [
+  "test_firefox",
+  "test_web_shell_browser",
+  "test_web_shell_browser_primitives",
+  "test_web_shell_browser_process_custody",
+  "test_webdriver_script_arguments",
+]
+"tests.unit.release.web_shell_delivery.linux" = [
+  "test_archive",
+  "test_coordinates",
+  "test_dnf4_package",
+  "test_installer",
+  "test_package",
+  "test_repository",
+]
+"tests.unit.release.web_shell_delivery.posix" = [
+  "test_homebrew_handoff",
+  "test_macos_delivery",
+  "test_macos_package",
+  "test_macos_updates",
+]
+"tests.unit.release.web_shell_delivery.windows" = [
+  "test_windows_application_lease",
+  "test_windows_commands",
+  "test_windows_launcher_build",
+  "test_windows_quiet_launcher",
+]
+"tests.unit.release.web_shell_delivery.windows_bootstrap" = [
+  "test_chocolatey",
+  "test_render",
+  "test_update_selection",
+]
+"tests.unit.release.web_shell_delivery.windows_build" = [
+  "test_arm64_sources",
+  "test_assemble",
+  "test_graphical_setup",
+  "test_inputs",
+  "test_production_target",
+  "test_release_inputs",
+  "test_selection",
+  "test_shell",
+  "test_update_handoff",
+]
+"tests.unit.release.web_shell_delivery.windows_package" = [
+  "test_windows_owner_inspection",
+]
+"tests.unit.release.web_shell_delivery.windows_registration" = [
+  "test_completed_repair",
+  "test_pending_participant",
+  "test_pending_recovery",
+  "test_recovery_coordinates",
+  "test_resume_completion",
+  "test_running_repair",
+]
+"tests.unit.release.web_shell_delivery.windows_removal" = [
+  "test_native_running",
+  "test_owner_protocol",
+  "test_reserved_client",
+]
+"tests.unit.release.web_shell_delivery.windows_runtime" = [
+  "test_application",
+  "test_application_bundle",
+  "test_dependencies",
+  "test_payload",
+  "test_python_input",
+  "test_python_runtime",
+  "test_starter",
+  "test_wheels",
+]
+"tests.unit.release.web_shell_delivery.windows_signing" = [
+  "test_application",
+  "test_batch",
+  "test_bootstrap",
+  "test_credential_access",
+  "test_payload",
+  "test_probe",
+  "test_production_recipe",
+  "test_recipe",
+  "test_recipe_native",
+]
+"tests.unit.release.web_shell_delivery.windows_tasks" = [
+  "test_package_admission",
+  "test_package_preparation",
+  "test_service_resume",
+  "test_storage_transfer",
+  "test_update_retirement",
+]
+"tests.unit.release.web_shell_distribution" = [
+  "test_desktop_dependencies",
+  "test_desktop_runtime",
+  "test_macos_wheels",
+  "test_starter_plugins",
+  "test_web_shell_acceptance_artifact_workspace",
+  "test_web_shell_artifact",
+  "test_web_shell_build_receipt",
+  "test_web_shell_candidate_preparation",
+  "test_web_shell_compatibility",
+  "test_web_shell_input_tree",
+  "test_web_shell_offline_npm",
+  "test_web_shell_runtime",
+]
+"tests.unit.release.web_shell_runtime" = [
+  "test_installed_release_windows_custody",
+  "test_shell_asset_custody",
+  "test_web_shell_acceptance_installed_cli_processes",
+  "test_web_shell_acceptance_runtime",
+  "test_web_shell_acceptance_runtime_launcher",
+  "test_web_shell_acceptance_runtime_processes",
+  "test_web_shell_acceptance_runtime_setup",
+]
+"tests.unit.release.web_shell_scenarios" = [
+  "test_chrome_history",
+  "test_first_stable_review",
+  "test_web_shell_acceptance_contract",
+  "test_web_shell_agentic_ui",
+  "test_web_shell_live_activity_ollama",
+  "test_web_shell_live_activity_phase",
+  "test_web_shell_live_activity_ui",
+  "test_web_shell_privacy_phase",
+  "test_web_shell_session_scenarios",
+  "test_web_shell_spatial_semantics_phase",
+]
+"tests.unit.relevance" = [
+  "test_artifact_scope",
+  "test_domain_record_changes",
+  "test_host_projection_jobs",
+  "test_host_projection_maintenance_authority",
+  "test_native_empty_base",
+  "test_native_slot_reuse",
+  "test_native_text_tombstones",
+  "test_oracle_native_space",
+  "test_projection_inheritance",
+]
 "tests.unit.spatial" = [
+  "test_spatial_semantic_neighborhood_foreground",
   "test_spatial_semantic_neighborhood_rank_contract",
   "test_spatial_semantic_neighborhood_rank_v2_contract",
+  "test_spatial_semantic_page_cursor",
   "test_spatial_semantic_record_neighborhood_rank_v2_contract",
+]
+"tests.unit.substrate.branes" = [
+  "test_branes",
+  "test_oracle_relations",
 ]
 "tests.unit.substrate.idempotency" = [
   "test_command_idempotency_domain",
+  "test_scoped_writes",
 ]
 "tests.unit.substrate.primitives" = [
   "test_domain_validation",
   "test_json_normalization_snapshots",
   "test_message_content",
+]
+"tests.unit.substrate.storage.authorization" = [
+  "test_closed_reads",
+  "test_fold",
+  "test_graph_reads",
+  "test_history_reuse",
+  "test_identity_query_parts",
+  "test_mysql_closed_reads",
+  "test_phase",
+  "test_query_planning",
+  "test_read_parity",
+  "test_recipient_projection",
+  "test_refresh_receipts",
+  "test_resource_current",
+  "test_resource_observation",
+  "test_sqlserver_closed_reads",
+]
+"tests.unit.substrate.storage.diagnostics" = [
+  "test_acquisition_site",
+  "test_admission_timeout",
+]
+"tests.unit.substrate.storage.native" = [
+  "test_clock_parts",
+  "test_lock_cleanup",
+  "test_mysql_iteration",
+  "test_oracle_profile",
+  "test_oracle_read_reuse",
+  "test_oracle_rowsets",
+  "test_oracle_writer_admission",
+  "test_ordinary_admission",
+  "test_routing_current",
+  "test_routing_profiles",
+  "test_session_admission",
+  "test_sqlserver_catalog",
+  "test_sqlserver_statements",
+  "test_sqlserver_transactions",
+]
+"tests.unit.substrate.storage.observations" = [
+  "test_local_changes",
+  "test_message_observations",
+  "test_mysql",
+  "test_oracle",
+  "test_sqlserver",
+]
+"tests.unit.substrate.storage.recovery" = [
+  "test_binary_recovery_values",
+  "test_native_archive_files",
+  "test_oracle_archive_vectors",
+  "test_oracle_native_archive",
+  "test_recovery_admission",
+  "test_sqlserver_media",
+]
+"tests.unit.substrate.storage.resources" = [
+  "test_fact_retention",
+  "test_leased_handles",
+  "test_message_cardinality",
+  "test_mysql",
+  "test_postgresql_composition",
+  "test_postgresql_outcomes",
+  "test_postgresql_owner",
+  "test_preparation_reader",
+  "test_sqlserver_connections",
+  "test_sqlserver_outcomes",
+]
+"tests.unit.substrate.storage.schema" = [
+  "test_committed_clock",
+  "test_current_maintenance",
+  "test_identity_scope_index",
+  "test_migration_baselines",
+  "test_mysql_writer_profiles",
+  "test_oracle_setup_privileges",
+  "test_package_resources",
+  "test_postgresql_clock_profile",
+  "test_routing_current",
+  "test_schedule_current",
+  "test_schema_current",
+  "test_schema_evidence",
+  "test_structure_lifetimes",
 ]

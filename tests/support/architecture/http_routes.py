@@ -6,6 +6,12 @@ import ast
 from collections.abc import Mapping
 from pathlib import Path
 
+from tests.support.architecture.paths import (
+    cached_python_ast_and_walk,
+    cached_source_text,
+    digest_lru_cache,
+)
+
 MUTATING_HTTP_METHODS = ("post", "put", "patch", "delete")
 _ROUTE_METHOD_NAMES = {
     "get",
@@ -47,12 +53,12 @@ def _route_methods_are_literal(node: ast.AST) -> bool:
 
 
 def nonstandard_route_receiver_lines(source: str) -> tuple[int, ...]:
-    tree = ast.parse(source)
+    tree, nodes = cached_python_ast_and_walk(source)
     router_names = source_http_router_names(tree)
     decorators = _decorator_call_ids(tree)
     return tuple(
         node.lineno
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, ast.Call)
         if _route_call_uses_nonstandard_receiver(node, router_names=router_names)
         if not _ordinary_mapping_get(node, decorators)
@@ -60,11 +66,11 @@ def nonstandard_route_receiver_lines(source: str) -> tuple[int, ...]:
 
 
 def lower_level_router_route_lines(source: str) -> tuple[int, ...]:
-    tree = ast.parse(source)
+    tree, nodes = cached_python_ast_and_walk(source)
     router_names = source_http_router_names(tree)
     return tuple(
         node.lineno
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, ast.Call)
         if isinstance(node.func, ast.Attribute)
         if node.func.attr == "route"
@@ -274,17 +280,20 @@ def _ordinary_mapping_get(node: ast.Call, decorator_calls: set[int]) -> bool:
     )
 
 
-def registered_http_route_path_methods(path: Path) -> frozenset[tuple[str, str]]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+@digest_lru_cache(maxsize=2048)
+def _registered_http_routes_from_source(
+    source: str,
+) -> tuple[str | None, int | None, frozenset[tuple[str, str]]]:
+    tree, nodes = cached_python_ast_and_walk(source)
     binding_records = _router_binding_records(tree)
     router_bindings = _static_router_bindings(tree)
     if len(binding_records) != len(router_bindings):
-        raise ValueError(f"{path} has ambiguous or nonliteral APIRouter bindings")
+        return ("has ambiguous or nonliteral APIRouter bindings", None, frozenset())
     router_names = frozenset(router_bindings)
     route_methods: set[tuple[str, str]] = set()
     decorator_calls = _decorator_call_ids(tree)
 
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         method_name = node.func.attr.casefold()
@@ -295,22 +304,30 @@ def registered_http_route_path_methods(path: Path) -> frozenset[tuple[str, str]]
             if _ordinary_mapping_get(node, decorator_calls):
                 continue
             if receiver is not None and route_call_has_route_path_argument(node):
-                raise ValueError(f"{path}:{node.lineno} registers a route on an unbound receiver")
+                return ("registers a route on an unbound receiver", node.lineno, frozenset())
             continue
         if method_name == "route":
-            raise ValueError(f"{path}:{node.lineno} uses lower-level APIRouter.route registration")
+            return ("uses lower-level APIRouter.route registration", node.lineno, frozenset())
         route_path = route_call_path(node)
         if route_path is None:
-            raise ValueError(f"{path}:{node.lineno} uses a nonliteral route path")
+            return ("uses a nonliteral route path", node.lineno, frozenset())
         if route_call_has_nonliteral_methods(node):
-            raise ValueError(f"{path}:{node.lineno} uses nonliteral route methods")
+            return ("uses nonliteral route methods", node.lineno, frozenset())
         methods = router_call_methods(node, router_names=router_names)
         if not methods:
-            raise ValueError(f"{path}:{node.lineno} uses nonliteral route methods")
+            return ("uses nonliteral route methods", node.lineno, frozenset())
         full_route_path = f"{router_bindings[receiver]}{route_path}"
         route_methods.update((full_route_path, method) for method in methods)
 
-    return frozenset(route_methods)
+    return (None, None, frozenset(route_methods))
+
+
+def registered_http_route_path_methods(path: Path) -> frozenset[tuple[str, str]]:
+    error, lineno, route_methods = _registered_http_routes_from_source(cached_source_text(path))
+    if error is not None:
+        prefix = f"{path}" if lineno is None else f"{path}:{lineno}"
+        raise ValueError(f"{prefix} {error}")
+    return route_methods
 
 
 def registered_http_mutating_route_path_methods(path: Path) -> frozenset[tuple[str, str]]:

@@ -24,6 +24,7 @@ from branespace.surfaces.http.features.governance.connections.contracts import (
     ConnectionRecordProjection,
 )
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
+from tests.support.substrate.home import initialized_home as _pooled_initialized_home
 
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
@@ -31,7 +32,14 @@ RAW_SECRET = "local-http-generated-delete-secret"
 LOCAL_HTTP_EVENT_ORIGIN = {"surface": "local_http", "authority": "trusted_local_command"}
 
 
-def initialized_home(tmpdir: str) -> Path:
+def initialized_home(tmpdir: str | Path) -> Path:
+    from tests.support.substrate import home as substrate_home
+
+    if (
+        ensure_home is substrate_home._ORIGINAL_ENSURE_HOME
+        and initialize_selected_core is substrate_home._ORIGINAL_INITIALIZE_SELECTED_CORE
+    ):
+        return _pooled_initialized_home(Path(tmpdir))
     app_home = ensure_home(Path(tmpdir) / ".branespace")
     initialize_selected_core(app_home)
     return app_home

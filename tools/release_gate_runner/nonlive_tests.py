@@ -71,6 +71,19 @@ class CoverageResult(unittest.TextTestResult):
         self.fixture_ids = fixture_ids
         self.started = set()
         self.completed = set()
+        self.settled_fixtures = set()
+
+    def _account_fixture(self, identifier: str, label: str) -> None:
+        fixture = self.fixture_ids.get(identifier, ())
+        if not fixture:
+            return
+        if self.started.intersection(fixture):
+            raise ValueError(f"duplicate {label} non-live fixture {identifier}")
+        if identifier not in self.settled_fixtures:
+            if self.completed.intersection(fixture):
+                raise ValueError(f"duplicate {label} non-live fixture {identifier}")
+            self.settled_fixtures.add(identifier)
+            self.completed.update(fixture)
 
     def startTest(self, test):
         identifier = test.id()
@@ -90,12 +103,16 @@ class CoverageResult(unittest.TextTestResult):
         super().stopTest(test)
 
     def addSkip(self, test, reason):
-        # unittest reports setUpModule/setUpClass SkipTest once for the entire fixture.
-        fixture = self.fixture_ids.get(test.id(), ())
-        if self.completed.intersection(fixture) or self.started.intersection(fixture):
-            raise ValueError(f"duplicate skipped non-live fixture {test.id()}")
-        self.completed.update(fixture)
+        # unittest reports setUpModule/setUpClass SkipTest via _ErrorHolder,
+        # and may emit further skip/error outcomes on the same holder during cleanups.
+        self._account_fixture(test.id(), "skipped")
         super().addSkip(test, reason)
+
+    def addError(self, test, err):
+        # unittest reports setUpModule/setUpClass exceptions via _ErrorHolder,
+        # and may emit further error/skip outcomes on the same holder during cleanups.
+        self._account_fixture(test.id(), "failed")
+        super().addError(test, err)
 
 
 def run_checked(suites, by_module, verbosity, *, stream=None):
@@ -157,7 +174,12 @@ def run_worker(root: Path, verbosity: int) -> bool:
     if not modules or modules != sorted(set(modules)) or not set(modules) <= eligible:
         raise ValueError("worker received an unreviewed module")
     inventory = tiers.load_test_inventory(modules)
-    live = tiers.load_test_tier_manifest().live_test_id
+    manifest = tiers.load_test_tier_manifest()
+    live = manifest.live_test_id
+    tiers._require_live_test_discovered_when_module_loaded(
+        manifest=manifest,
+        inventory=inventory,
+    )
     ids = tuple(identifier for identifier in inventory.test_ids if identifier != live)
     if (len(ids), tiers.test_id_digest(ids)) != (plan["count"], plan["sha256"]):
         raise ValueError("worker discovery differs from the verified non-live inventory")

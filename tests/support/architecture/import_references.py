@@ -8,6 +8,10 @@ from pathlib import Path
 
 from tests.support.architecture.paths import (
     PACKAGE_ROOT,
+    cached_ast_walk,
+    cached_python_ast_and_walk,
+    cached_source_text,
+    digest_lru_cache,
 )
 
 SQLITE_DATABASE_METHODS = frozenset({"execute", "executemany", "executescript"})
@@ -41,8 +45,9 @@ def path_is_relative_to(path: Path, root: Path) -> bool:
     return True
 
 
+@digest_lru_cache(maxsize=8192)
 def sqlite_boundary_reasons(source: str) -> tuple[str, ...]:
-    tree = ast.parse(source)
+    tree, nodes = cached_python_ast_and_walk(source)
     reasons = []
     if any(
         isinstance(node, ast.Import)
@@ -52,16 +57,16 @@ def sqlite_boundary_reasons(source: str) -> tuple[str, ...]:
         or isinstance(node, ast.ImportFrom)
         and node.module is not None
         and (node.module == "sqlite3" or node.module.startswith("sqlite3."))
-        for node in ast.walk(tree)
+        for node in nodes
     ):
         reasons.append("sqlite3 import")
-    provenance = _WorkerReceiverProvenance(tree)
+    provenance = _WorkerReceiverProvenance(tree, nodes)
     if any(
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr in SQLITE_DATABASE_METHODS
         and not (node.func.attr == "execute" and provenance.proven(node.func.value))
-        for node in ast.walk(tree)
+        for node in nodes
     ):
         reasons.append("SQLite execution call")
     if sqlite_sql_literal_lines(source):
@@ -78,9 +83,9 @@ class _WorkerReceiverProvenance:
     bounded architecture heuristic, not a general Python type or flow checker.
     """
 
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(self, tree: ast.Module, nodes: tuple[ast.AST, ...] | None = None) -> None:
         self.tree = tree
-        self.nodes = tuple(ast.walk(tree))
+        self.nodes = nodes if nodes is not None else tuple(ast.walk(tree))
         self.parents = {child: node for node in self.nodes for child in ast.iter_child_nodes(node)}
         self.factories = {
             alias.asname or alias.name
@@ -198,9 +203,8 @@ class _WorkerReceiverProvenance:
 
 
 def sqlite_sql_literal_lines(source: str) -> tuple[int, ...]:
-    tree = ast.parse(source)
     lines = []
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(source):
         value = None
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             value = node.value
@@ -220,10 +224,10 @@ def normalized_dependency_name(dependency: str) -> str:
     return re.sub(r"[-_.]+", "-", normalized.strip().casefold())
 
 
-def import_references(path: Path) -> tuple[ImportReference, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+@digest_lru_cache(maxsize=8192)
+def _import_references_from_source(source: str) -> tuple[ImportReference, ...]:
     references = []
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(source):
         if isinstance(node, ast.Import):
             references.extend(
                 ImportReference(module_name=alias.name, lineno=node.lineno) for alias in node.names
@@ -242,16 +246,18 @@ def import_references(path: Path) -> tuple[ImportReference, ...]:
     return tuple(references)
 
 
-def import_references_with_package_context(
-    path: Path,
-    package_root: Path,
-    *,
-    allowed_from_imports: tuple[str, ...] = (),
+def import_references(path: Path) -> tuple[ImportReference, ...]:
+    return _import_references_from_source(cached_source_text(path))
+
+
+@digest_lru_cache(maxsize=8192)
+def _import_references_with_context_from_source(
+    source: str,
+    package_parts: tuple[str, ...],
+    allowed_from_imports: tuple[str, ...],
 ) -> tuple[ImportReference, ...]:
-    """A reviewed from-import is omitted only when every imported member is named."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
     references = []
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(source):
         if isinstance(node, ast.Import):
             references.extend(
                 ImportReference(module_name=alias.name, lineno=node.lineno) for alias in node.names
@@ -260,11 +266,17 @@ def import_references_with_package_context(
         if not isinstance(node, ast.ImportFrom):
             continue
 
-        module_name = import_from_module_name_with_package_context(
-            node,
-            path=path,
-            package_root=package_root,
-        )
+        if node.level == 0:
+            module_name = node.module
+        else:
+            keep_count = len(package_parts) - (node.level - 1)
+            if keep_count <= 0:
+                module_name = None
+            else:
+                module_parts = list(package_parts[:keep_count])
+                if node.module is not None:
+                    module_parts.extend(node.module.split("."))
+                module_name = ".".join(module_parts)
         if module_name is None:
             continue
         if allowed_from_imports and all(
@@ -281,6 +293,20 @@ def import_references_with_package_context(
             if alias.name != "*"
         )
     return tuple(references)
+
+
+def import_references_with_package_context(
+    path: Path,
+    package_root: Path,
+    *,
+    allowed_from_imports: tuple[str, ...] = (),
+) -> tuple[ImportReference, ...]:
+    """A reviewed from-import is omitted only when every imported member is named."""
+    return _import_references_with_context_from_source(
+        cached_source_text(path),
+        current_package_name_parts(path, package_root=package_root),
+        allowed_from_imports,
+    )
 
 
 def import_from_module_name_with_package_context(
@@ -309,9 +335,8 @@ def current_package_name_parts(path: Path, *, package_root: Path) -> tuple[str, 
 
 
 def data_layer_import_member_references(path: Path) -> tuple[ImportReference, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
     references = []
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(cached_source_text(path)):
         if not isinstance(node, ast.ImportFrom) or node.module is None:
             continue
         if not node.module.startswith("branespace.data_layer"):
@@ -327,9 +352,8 @@ def data_layer_import_member_references(path: Path) -> tuple[ImportReference, ..
 
 
 def broad_data_layer_import_references(path: Path) -> tuple[ImportReference, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
     references = []
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(cached_source_text(path)):
         if isinstance(node, ast.Import):
             references.extend(
                 ImportReference(module_name=alias.name, lineno=node.lineno)
@@ -347,9 +371,8 @@ def broad_data_layer_import_references(path: Path) -> tuple[ImportReference, ...
 
 
 def imported_symbol_names(path: Path) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
     names = []
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(cached_source_text(path)):
         if isinstance(node, ast.Import):
             names.extend(alias.asname or alias.name.partition(".")[0] for alias in node.names)
             continue

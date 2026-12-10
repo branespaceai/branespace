@@ -15,6 +15,9 @@ from tests.support.architecture.import_references import (
 )
 from tests.support.architecture.paths import (
     PACKAGE_ROOT,
+    cached_ast_walk,
+    cached_source_text,
+    digest_lru_cache,
     display_path,
     relative_display_path,
 )
@@ -62,13 +65,16 @@ ADR_075_CONCRETE_VAULT_FORBIDDEN_PREFIXES = (
 ADR_075_TOP_LEVEL_PLUGIN_FORBIDDEN_PREFIXES = ("plugins", "branespace.plugins")
 
 
-def permission_broker_decide_references(path: Path) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+@digest_lru_cache(maxsize=8192)
+def _permission_broker_decide_lines(source: str) -> tuple[int, ...]:
+    if "PermissionBroker" not in source and "broker" not in source:
+        return ()
+    nodes = cached_ast_walk(source)
     permission_broker_aliases: set[str] = set()
     permission_broker_module_aliases: set[str] = set()
     broker_variables: set[str] = set()
 
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             permission_broker_module_aliases.update(
                 alias.asname or "branespace"
@@ -103,7 +109,7 @@ def permission_broker_decide_references(path: Path) -> tuple[str, ...]:
             and attribute_root_name(node) in permission_broker_module_aliases
         )
 
-    for node in ast.walk(tree):
+    for node in nodes:
         value: ast.AST | None = None
         targets: tuple[ast.AST, ...] = ()
         if isinstance(node, ast.Assign):
@@ -116,8 +122,8 @@ def permission_broker_decide_references(path: Path) -> tuple[str, ...]:
             continue
         broker_variables.update(target.id for target in targets if isinstance(target, ast.Name))
 
-    offenders = []
-    for node in ast.walk(tree):
+    lines: set[int] = set()
+    for node in nodes:
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         if node.func.attr != "decide":
@@ -128,10 +134,16 @@ def permission_broker_decide_references(path: Path) -> tuple[str, ...]:
         )
         retained_broker = isinstance(receiver, ast.Name) and receiver.id in broker_variables
         if inline_constructor or retained_broker:
-            offenders.append(
-                f"{display_path(path)} calls PermissionBroker.decide on line {node.lineno}"
-            )
-    return tuple(sorted(set(offenders)))
+            lines.add(node.lineno)
+    return tuple(sorted(lines))
+
+
+def permission_broker_decide_references(path: Path) -> tuple[str, ...]:
+    display = display_path(path)
+    return tuple(
+        f"{display} calls PermissionBroker.decide on line {lineno}"
+        for lineno in _permission_broker_decide_lines(cached_source_text(path))
+    )
 
 
 def attribute_dotted_name(node: ast.Attribute) -> str:
@@ -270,8 +282,8 @@ def _storage_module_import(call: ast.Call, parents: dict[ast.AST, ast.AST]) -> b
 def runtime_loading_symbol_references(
     path: Path, *, allow_subprocess: bool = False, allow_storage_imports: bool = False
 ) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    nodes = cached_ast_walk(cached_source_text(path))
+    parents = {child: node for node in nodes for child in ast.iter_child_nodes(node)}
     importlib_module_aliases: set[str] = set()
     import_module_aliases: set[str] = set()
     runtime_process_aliases: dict[str, str] = {}
@@ -287,7 +299,7 @@ def runtime_loading_symbol_references(
             return f"{display_path(path)} references {module_name} on line {lineno}"
         return f"{display_path(path)} references {module_name} via {alias} on line {lineno}"
 
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imported_root = alias.name.partition(".")[0]
@@ -321,7 +333,7 @@ def runtime_loading_symbol_references(
                     (alias.asname or alias.name, imported_root) for alias in node.names
                 )
 
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.Call):
             continue
 
@@ -354,7 +366,7 @@ def runtime_loading_symbol_references(
             if root_name in runtime_process_aliases:
                 add_offender(runtime_process_reference_message(root_name, node.lineno))
 
-    for node in ast.walk(tree):
+    for node in nodes:
         if (
             isinstance(node, ast.Name)
             and isinstance(node.ctx, ast.Load)
@@ -577,7 +589,7 @@ def trace_storage_and_mutation_import_offenders(
         read_module = "branespace.kernel.ports.substrate.events"
         read_lines = {
             node.lineno
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            for node in cached_ast_walk(cached_source_text(path))
             if trace_path == Path("queries.py")
             and isinstance(node, ast.ImportFrom)
             and node.module == read_module
@@ -614,9 +626,8 @@ def forbidden_call_references(
     forbidden_calls: tuple[str, ...],
     forbidden_methods: tuple[str, ...],
 ) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
     offenders = []
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(cached_source_text(path)):
         if not isinstance(node, ast.Call):
             continue
         if isinstance(node.func, ast.Name) and node.func.id in forbidden_calls:
@@ -679,7 +690,7 @@ def invocation_storage_and_mutation_import_offenders(
         observation_module = "branespace.kernel.services.substrate.events.native_stats"
         observation_lines = {
             node.lineno
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            for node in cached_ast_walk(cached_source_text(path))
             if path == invocation_root / "native_stats.py"
             and isinstance(node, ast.ImportFrom)
             and node.module == observation_module

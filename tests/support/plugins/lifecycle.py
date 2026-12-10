@@ -29,6 +29,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.home import initialized_home as _pooled_initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
@@ -162,6 +163,13 @@ def write_manifest(
 
 
 def initialized_home(root: Path) -> Path:
+    from tests.support.substrate import home as substrate_home
+
+    if (
+        ensure_home is substrate_home._ORIGINAL_ENSURE_HOME
+        and initialize_selected_core is substrate_home._ORIGINAL_INITIALIZE_SELECTED_CORE
+    ):
+        return _pooled_initialized_home(root)
     app_home = ensure_home(root / ".branespace")
     initialize_selected_core(app_home)
     return app_home

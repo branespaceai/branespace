@@ -11,6 +11,8 @@ from tests.support.architecture.paths import (
     PACKAGE_ROOT,
     PROJECT_ROOT,
     app_service_package_paths,
+    cached_ast_walk,
+    cached_source_text,
     python_source_files,
 )
 from tests.support.architecture.source_references import (
@@ -245,8 +247,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if f"{preparation_module}.{symbol}" in imported_names:
                     importers[symbol].add(relative_path)
 
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
+            for node in cached_ast_walk(cached_source_text(path)):
                 if not isinstance(node, ast.Call):
                     continue
                 called_name = None
@@ -317,8 +318,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 for symbol in symbols:
                     if f"{module_name}.{symbol}" in imported_names:
                         importers[(module_name, symbol)].add(relative_path)
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
+            for node in cached_ast_walk(cached_source_text(path)):
                 if not isinstance(node, ast.Call):
                     continue
                 called_name = None

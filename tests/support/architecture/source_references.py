@@ -6,6 +6,9 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from tests.support.architecture.paths import (
+    cached_ast_walk,
+    cached_source_text,
+    digest_lru_cache,
     display_path,
     relative_display_path,
 )
@@ -58,7 +61,7 @@ def runtime_context_assembly_role_claim_offenders(
     for source_path in sorted(root.rglob("*.py")):
         if "__pycache__" in source_path.parts:
             continue
-        source = source_path.read_text(encoding="utf-8", errors="ignore")
+        source = cached_source_text(source_path, errors="ignore")
         for context_role_name in sorted(CONTEXT_ASSEMBLY_ROLE_CAPABILITY_NAMES):
             if context_role_name in source:
                 offenders.append(
@@ -97,9 +100,13 @@ def text_symbol_references(
     source: str | None = None,
 ) -> tuple[str, ...]:
     offenders = []
-    inspected_source = path.read_text(encoding="utf-8") if source is None else source
+    inspected_source = cached_source_text(path) if source is None else source
+    sorted_symbols = tuple(sorted(forbidden_symbols))
+    present_symbols = tuple(symbol for symbol in sorted_symbols if symbol in inspected_source)
+    if not present_symbols:
+        return ()
     for lineno, line in enumerate(inspected_source.splitlines(), start=1):
-        for forbidden_symbol in sorted(forbidden_symbols):
+        for forbidden_symbol in present_symbols:
             if forbidden_symbol in line:
                 offenders.append(
                     f"{display_path(path)} references {forbidden_symbol} on line {lineno}"
@@ -107,30 +114,27 @@ def text_symbol_references(
     return tuple(offenders)
 
 
+@digest_lru_cache(maxsize=4096)
+def _exact_symbol_lines_from_source(source: str) -> dict[str, tuple[int, ...]]:
+    by_symbol: dict[str, set[int]] = {}
+    for node in cached_ast_walk(source):
+        if isinstance(node, ast.Name):
+            by_symbol.setdefault(node.id, set()).add(node.lineno)
+        elif isinstance(node, ast.Attribute):
+            by_symbol.setdefault(node.attr, set()).add(node.lineno)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            by_symbol.setdefault(node.value, set()).add(node.lineno)
+        elif isinstance(node, ast.keyword) and node.arg is not None:
+            by_symbol.setdefault(node.arg, set()).add(node.lineno)
+    return {symbol: tuple(sorted(lines)) for symbol, lines in by_symbol.items()}
+
+
 def exact_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    forbidden_symbol_set = set(forbidden_symbols)
+    symbol_lines = _exact_symbol_lines_from_source(cached_source_text(path))
     offender_references: set[tuple[int, str]] = set()
-
-    def add_offender(symbol: str, lineno: int) -> None:
-        offender_references.add((lineno, symbol))
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id in forbidden_symbol_set:
-            add_offender(node.id, node.lineno)
-            continue
-        if isinstance(node, ast.Attribute) and node.attr in forbidden_symbol_set:
-            add_offender(node.attr, node.lineno)
-            continue
-        if (
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and node.value in forbidden_symbol_set
-        ):
-            add_offender(node.value, node.lineno)
-            continue
-        if isinstance(node, ast.keyword) and node.arg in forbidden_symbol_set:
-            add_offender(node.arg, node.lineno)
+    for symbol in set(forbidden_symbols):
+        for lineno in symbol_lines.get(symbol, ()):
+            offender_references.add((lineno, symbol))
 
     return tuple(
         f"{display_path(path)} references {symbol} on line {lineno}"
@@ -143,9 +147,8 @@ def disallowed_services_attribute_references(
     *,
     allowed_attributes: set[str],
 ) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
     offender_references: set[tuple[int, str]] = set()
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(cached_source_text(path)):
         if (
             isinstance(node, ast.Attribute)
             and isinstance(node.value, ast.Name)
@@ -166,11 +169,11 @@ def function_text_symbol_references(
     function_name: str,
     forbidden_symbols: Iterable[str],
 ) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
+    source = cached_source_text(path)
+    for node in cached_ast_walk(source):
         if not isinstance(node, ast.FunctionDef) or node.name != function_name:
             continue
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = source.splitlines()
         end_lineno = node.end_lineno or node.lineno
         offenders = []
         for lineno in range(node.lineno, end_lineno + 1):

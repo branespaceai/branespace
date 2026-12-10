@@ -9,6 +9,11 @@ from tests.support.architecture.http_routes import (
     router_call_methods,
     source_http_router_names,
 )
+from tests.support.architecture.paths import (
+    cached_ast_walk,
+    cached_python_ast,
+    cached_python_ast_and_walk,
+)
 
 
 def find_function_definition(
@@ -25,7 +30,7 @@ def source_without_function_symbols(
     function_name: str,
     symbols: Iterable[str],
 ) -> str:
-    function = find_function_definition(ast.parse(source), function_name)
+    function = find_function_definition(cached_python_ast(source), function_name)
     if function is None:
         return source
 
@@ -45,7 +50,7 @@ def source_without_functions_symbols(
     function_names: Iterable[str],
     symbols: Iterable[str],
 ) -> str:
-    tree = ast.parse(source)
+    tree = cached_python_ast(source)
     function_sources = []
     for function_name in function_names:
         function = find_function_definition(tree, function_name)
@@ -156,9 +161,9 @@ def decorated_route_function(
     method: str,
 ) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
     expected_method = method.casefold()
-    tree = ast.parse(source)
+    tree, nodes = cached_python_ast_and_walk(source)
     router_names = source_http_router_names(tree)
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
         for decorator in node.decorator_list:
@@ -309,9 +314,8 @@ def call_names(node: ast.AST) -> frozenset[str]:
 
 
 def response_class_blocks(source: str) -> tuple[tuple[str, str], ...]:
-    tree = ast.parse(source)
     blocks = []
-    for node in ast.walk(tree):
+    for node in cached_ast_walk(source):
         if not isinstance(node, ast.ClassDef) or not node.name.endswith("Response"):
             continue
         class_source = ast.get_source_segment(source, node)

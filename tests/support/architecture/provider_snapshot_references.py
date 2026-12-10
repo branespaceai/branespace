@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from tests.support.architecture.import_references import import_references
-from tests.support.architecture.paths import PROJECT_ROOT
+from tests.support.architecture.paths import PROJECT_ROOT, cached_python_ast, cached_source_text
 
 _SNAPSHOT_ROOTS = (
     PROJECT_ROOT / "tests/fixtures/plugin_catalog/provider.openai",
@@ -58,7 +58,7 @@ def _reviewed_layout_filename(path: Path, source: str, token: str) -> bool:
         or source.count(token) != 1
     ):
         return False
-    for node in ast.parse(source).body:
+    for node in cached_python_ast(source).body:
         match node:
             case ast.AnnAssign(
                 target=ast.Name(id="DIRECTORY_CONVENTIONS"),
@@ -95,7 +95,10 @@ def provider_private_reference_offenders(
         path = candidate.resolve()
         if paths is None and _is_exempt(path):
             continue
-        source = path.read_text(encoding="utf-8", errors="ignore")
+        try:
+            source = cached_source_text(path)
+        except UnicodeDecodeError:
+            source = path.read_text(encoding="utf-8", errors="ignore")
         display = _display_path(path)
         for reference in import_references(path):
             if any(

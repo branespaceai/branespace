@@ -23,6 +23,7 @@ from tests.support.architecture.paths import (
     HTTP_FEATURES_ROOT,
     HTTP_SURFACE_ROOT,
     PACKAGE_ROOT,
+    cached_source_text,
     display_path,
     http_contract_source_paths,
     http_route_source_paths,
@@ -399,38 +400,59 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = []
 
+        def compile_symbol_patterns(
+            forbidden_symbols: Iterable[str],
+        ) -> tuple[tuple[str, re.Pattern[str] | None], ...]:
+            compiled = []
+            for forbidden_symbol in sorted(forbidden_symbols):
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", forbidden_symbol):
+                    compiled.append(
+                        (
+                            forbidden_symbol,
+                            re.compile(
+                                rf"(?<![A-Za-z0-9_]){re.escape(forbidden_symbol)}(?![A-Za-z0-9_])"
+                            ),
+                        )
+                    )
+                else:
+                    compiled.append((forbidden_symbol, None))
+            return tuple(compiled)
+
+        compiled_everywhere = compile_symbol_patterns(forbidden_everywhere_symbols)
+        compiled_recovery = compile_symbol_patterns(recovery_boundary_symbols)
+
         def exact_line_symbol_references(
             path: Path,
-            forbidden_symbols: Iterable[str],
+            compiled_symbols: tuple[tuple[str, re.Pattern[str] | None], ...],
         ) -> tuple[str, ...]:
+            source = cached_source_text(path)
+            present = tuple(
+                (symbol, pattern) for symbol, pattern in compiled_symbols if symbol in source
+            )
+            if not present:
+                return ()
             path_offenders = []
-            for lineno, line in enumerate(
-                path.read_text(encoding="utf-8").splitlines(),
-                start=1,
-            ):
-                for forbidden_symbol in sorted(forbidden_symbols):
-                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", forbidden_symbol):
-                        symbol_pattern = re.compile(
-                            rf"(?<![A-Za-z0-9_]){re.escape(forbidden_symbol)}"
-                            rf"(?![A-Za-z0-9_])"
-                        )
+            for lineno, line in enumerate(source.splitlines(), start=1):
+                for forbidden_symbol, symbol_pattern in present:
+                    if forbidden_symbol not in line:
+                        continue
+                    if symbol_pattern is not None:
                         if symbol_pattern.search(line):
                             path_offenders.append(
                                 f"{display_path(path)} references {forbidden_symbol} "
                                 f"on line {lineno}"
                             )
                         continue
-                    if forbidden_symbol in line:
-                        path_offenders.append(
-                            f"{display_path(path)} references {forbidden_symbol} on line {lineno}"
-                        )
+                    path_offenders.append(
+                        f"{display_path(path)} references {forbidden_symbol} on line {lineno}"
+                    )
             return tuple(path_offenders)
 
         for path in source_paths:
-            offenders.extend(exact_line_symbol_references(path, forbidden_everywhere_symbols))
+            offenders.extend(exact_line_symbol_references(path, compiled_everywhere))
             if path not in allowed_promptability_paths:
                 offenders.extend(text_symbol_references(path, promptability_symbols))
             if path not in allowed_recovery_paths:
-                offenders.extend(exact_line_symbol_references(path, recovery_boundary_symbols))
+                offenders.extend(exact_line_symbol_references(path, compiled_recovery))
 
         self.assertEqual(offenders, [])

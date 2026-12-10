@@ -35,6 +35,7 @@ from branespace.kernel.services.extensions.plugins.activation import (
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )
+from tests.support.substrate.home import initialized_home as _pooled_initialized_home
 
 PLUGIN_ID = "ai.branespace.fixture.runtime_artifacts"
 MANIFEST_PATH = "/fixture/plugins/runtime-artifacts/plugin.json"
@@ -189,6 +190,13 @@ def activation_event(
 
 
 def initialized_home(root: Path) -> Path:
+    from tests.support.substrate import home as substrate_home
+
+    if (
+        ensure_home is substrate_home._ORIGINAL_ENSURE_HOME
+        and initialize_selected_core is substrate_home._ORIGINAL_INITIALIZE_SELECTED_CORE
+    ):
+        return _pooled_initialized_home(root)
     app_home = ensure_home(root / ".branespace")
     initialize_selected_core(app_home)
     return app_home

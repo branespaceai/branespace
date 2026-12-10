@@ -14,6 +14,7 @@ from tests.support.architecture.http_routes import (
     source_http_router_names,
 )
 from tests.support.architecture.paths import (
+    cached_python_ast_and_walk,
     display_path,
 )
 
@@ -89,11 +90,11 @@ def mutation_route_registration_count(source: str, *, route_path: str) -> int:
 
 
 def route_method_sets(source: str, *, route_path: str) -> tuple[frozenset[str], ...]:
-    tree = ast.parse(source)
+    tree, nodes = cached_python_ast_and_walk(source)
     router_names = source_http_router_names(tree)
     return tuple(
         methods
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, ast.Call)
         if route_call_path(node) == route_path
         if (methods := router_call_methods(node, router_names=router_names))
@@ -101,11 +102,11 @@ def route_method_sets(source: str, *, route_path: str) -> tuple[frozenset[str], 
 
 
 def registered_route_paths_containing(source: str, route_path_substring: str) -> tuple[str, ...]:
-    tree = ast.parse(source)
+    tree, nodes = cached_python_ast_and_walk(source)
     router_names = source_http_router_names(tree)
     return tuple(
         route_path
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, ast.Call)
         if router_call_methods(node, router_names=router_names)
         if (route_path := route_call_path(node)) is not None
@@ -172,11 +173,11 @@ def mutating_route_path_offenders(
 
 
 def nonliteral_registered_route_path_lines(source: str) -> tuple[int, ...]:
-    tree = ast.parse(source)
+    tree, nodes = cached_python_ast_and_walk(source)
     router_names = source_http_router_names(tree)
     return tuple(
         node.lineno
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, ast.Call)
         if router_call_methods(node, router_names=router_names)
         if route_call_path(node) is None
@@ -184,11 +185,11 @@ def nonliteral_registered_route_path_lines(source: str) -> tuple[int, ...]:
 
 
 def nonliteral_registered_route_method_lines(source: str) -> tuple[int, ...]:
-    tree = ast.parse(source)
+    tree, nodes = cached_python_ast_and_walk(source)
     router_names = source_http_router_names(tree)
     return tuple(
         node.lineno
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, ast.Call)
         if route_call_has_standard_receiver(node, router_names=router_names)
         if route_call_has_route_path_argument(node)

@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import ast
+import functools
+import hashlib
 import tempfile
+from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 
 from tools.repository.architecture_guard import git_owned_paths
@@ -111,6 +116,51 @@ def write_temporary_source(source: str) -> Path:
     path = Path(tempfile.gettempdir()) / "architecture_helper_fixture.py"
     path.write_text(source, encoding="utf-8")
     return path
+
+
+def cached_source_text(path: Path, *, errors: str = "strict") -> str:
+    return path.read_text(encoding="utf-8", errors=errors)
+
+
+def source_digest(source: str) -> bytes:
+    return hashlib.sha256(source.encode("utf-8")).digest()
+
+
+def digest_lru_cache[T](maxsize: int = 8192) -> Callable[[Callable[..., T]], Callable[..., T]]:
+    """Cache compact derived results by SHA-256 of the leading source argument."""
+
+    def decorator(func: Callable[..., T]) -> Callable[..., T]:
+        cache: OrderedDict[tuple[object, ...], T] = OrderedDict()
+
+        @functools.wraps(func)
+        def wrapper(source: str, *extra: object) -> T:
+            key = (source_digest(source), *extra)
+            if key in cache:
+                cache.move_to_end(key)
+                return cache[key]
+            result = func(source, *extra)
+            cache[key] = result
+            if len(cache) > maxsize:
+                cache.popitem(last=False)
+            return result
+
+        return wrapper
+
+    return decorator
+
+
+@functools.lru_cache(maxsize=32)
+def cached_python_ast_and_walk(source: str) -> tuple[ast.Module, tuple[ast.AST, ...]]:
+    tree = ast.parse(source)
+    return (tree, tuple(ast.walk(tree)))
+
+
+def cached_python_ast(source: str) -> ast.Module:
+    return cached_python_ast_and_walk(source)[0]
+
+
+def cached_ast_walk(source: str) -> tuple[ast.AST, ...]:
+    return cached_python_ast_and_walk(source)[1]
 
 
 def app_service_package_paths() -> tuple[Path, ...]:
