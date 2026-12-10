@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.support.architecture.adr_corpus import ADR_DIRECTORY
 from tests.support.architecture.boundary_references import (
     forbidden_call_references,
     runtime_loading_symbol_references,
@@ -49,28 +48,6 @@ def _worker_has_unadmitted_service_access(source: str, *, allow_context_builder:
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
-    def test_lifecycle_busy_admission_is_explicit_and_not_a_cross_process_claim(self):
-        surface_decisions = ADR_DIRECTORY / "decisions/surfaces"
-
-        def normalized(path: Path) -> str:
-            return " ".join(path.read_text(encoding="utf-8").split())
-
-        http = normalized(
-            surface_decisions
-            / "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
-        )
-        rollover = normalized(
-            surface_decisions / "ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md"
-        )
-        register = normalized(ADR_DIRECTORY / "README.md")
-        self.assertIn("2026-09-24", http)
-        self.assertIn("definite pre-effect 422", http)
-        self.assertIn("plugin.agent_activity", http)
-        self.assertIn("complete lifecycle command share one host-owned gate", http)
-        self.assertIn("CLI lifecycle administration", http)
-        self.assertIn("ADR-040's 2026-09-24", rollover)
-        self.assertIn("ADR-040's 2026-09-24", register)
-
     def test_sequential_agent_worker_bootstrap_is_private_and_profile_specific(self) -> None:
         runtime_root = PACKAGE_ROOT / "app" / "runtime"
         recipe_path = runtime_root / "agent_worker/recipe.py"
@@ -394,65 +371,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 self.assertRaises(AssertionError),
             ):
                 self.test_runtime_loading_imports_are_confined_to_admitted_composition_paths()
-
-    def test_windows_artifact_staging_preserves_closed_native_custody(self) -> None:
-        adr = (
-            ADR_DIRECTORY
-            / "decisions/extensions"
-            / "ADR-118-activated-runtime-artifact-revision-and-provider-contract-sidecar-boundary.md"
-        ).read_text(encoding="utf-8")
-        companion = (
-            ADR_DIRECTORY
-            / "companions/2026-07-11-runtime-artifact-revision-and-provider-contract-sidecar.md"
-        ).read_text(encoding="utf-8")
-        self.assertLessEqual(len(adr.splitlines()), 400)
-        self.assertIn("In-place amended on 2026-09-30 with owner approval", adr)
-        normalized = " ".join(companion.split())
-        for clause in (
-            "Windows does not reinterpret an existing POSIX revision",
-            "a drive letter is not sufficient evidence",
-            "do not case-fold, trim, or rewrite the artifact identity",
-            "named streams are not admitted",
-            "`NtCreateFile` relative to the retained parent directory handle",
-            "Reject every reparse attribute",
-            "Sharing is not proof against ACL mutation",
-            "case-insensitive `.exe`, `.com`, `.bat`, or `.cmd` suffix",
-            "non-impersonating process user SID as owner",
-            "an impersonating thread",
-            "exactly two non-inherited allow ACEs",
-            "Acquire required write/security/delete handles before sealing",
-            "close its child creation handles",
-            "must not trigger deletion through the former temporary handle",
-            "`FlushFileBuffers`",
-            "`FileRenameInfo`, replacement disabled",
-            "no missing stage is reconstructed from mutable source",
-            "does not claim directory-fsync or power-loss durability",
-            "mocks cannot establish these properties",
-        ):
-            self.assertIn(clause, normalized)
-        register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
-        self.assertIn("2026-09-30 Windows amendment", register)
-
-    def test_private_snapshot_imports_preserve_exact_authority_and_worker_provenance(self) -> None:
-        from tools.repository.repository_paths import REPOSITORY_ROOT
-
-        paths = (
-            "docs/adr/decisions/extensions/ADR-016-runtime-loading-produces-active-provider-descriptors.md",
-            "docs/adr/decisions/extensions/ADR-118-activated-runtime-artifact-revision-and-provider-contract-sidecar-boundary.md",
-        )
-        for relative in paths:
-            document = (REPOSITORY_ROOT / relative).read_text(encoding="utf-8")
-            self.assertIn("Accepted", document)
-            self.assertIn("Clarified on 2026-09-25", document)
-            self.assertIn("private", document)
-            self.assertIn("provenance", document)
-        companion = (
-            REPOSITORY_ROOT
-            / "docs/adr/companions/2026-07-11-runtime-artifact-revision-and-provider-contract-sidecar.md"
-        ).read_text(encoding="utf-8")
-        self.assertIn("clean-exec worker bootstrap retains its isolated", companion)
-        self.assertIn("exact compiled-code provenance", companion)
-        self.assertIn("permission, provider, or execution authority", companion)
 
     def test_subprocess_custody_admission_retains_dynamic_runtime_loading_guard(self) -> None:
         process_source = (

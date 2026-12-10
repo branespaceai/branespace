@@ -19,9 +19,8 @@ work being done:
    `docs/vision/VISION.md`. For Web Shell presentation work, also read
    `shell/web/src/brane_uikit/docs/web-shell-ux.md`.
 3. Before changing architecture, read `docs/adr/README.md`, then only the
-   governing Current Decision Spine anchors, their current amendments or
-   supersession metadata, and any exact normative companion required by the
-   affected boundary.
+   governing Current Decision Spine anchors (`ADR-001` through `ADR-020`)
+   required by the affected boundary.
 4. Read `README.md` only when changing public-facing, user-facing, onboarding,
    or developer-facing documentation and examples.
 5. Read `.github/SECURITY.md` when work touches trust boundaries, secrets,
@@ -54,7 +53,7 @@ work being done:
 - **Agentic state is explicit and durable.** Jobs, Runs, Moves, plugin lifecycle,
   and permissions use explicit state machines and remain inspectable across UI
   refreshes and process restarts where the governing profile requires it.
-- **Operational status is provider-independent.** Under [ADR-167](docs/adr/decisions/substrate/ADR-167-kernel-owned-operational-failures-and-capability-mediated-recovery.md),
+- **Operational status is provider-independent.** Under [ADR-003](docs/adr/decisions/substrate/ADR-003-operational-failures-statistics-and-notifications.md),
   plugins supply typed contract facts; contract owners validate scoped failure
   and recovery evidence; the kernel applies generic identity, revision, and
   lifecycle rules. The status backend and dialog only project that state and
@@ -111,7 +110,7 @@ shell/                 # human-facing shell source; not durable truth
 ```
 
 - Bundled SQL, driver imports, migrations, and database routines live under
-  `branespace/data_layer`. Under ADR-175, an explicitly admitted startup storage
+  `branespace/data_layer`. Under [ADR-001](docs/adr/decisions/substrate/ADR-001-storage-substrate-and-event-ledger.md), an explicitly admitted startup storage
   provider may own those routines inside its own implementation package. This
   exception does not permit ordinary feature plugins to mutate Core tables or
   move database code into kernel, bootstrap, application services or surfaces.
@@ -123,7 +122,7 @@ shell/                 # human-facing shell source; not durable truth
   only to start a blank local node before plugins are available.
 - Provider-specific storage, model, channel, device, robotics, cloud, or
   external-service integrations are plugins, not bootstrap adapters.
-- Startup storage providers use ADR-175's independent infrastructure admission;
+- Startup storage providers use ADR-001's independent infrastructure admission;
   database-backed feature activation cannot authorize the adapter needed to open
   that database. SQLite remains bundled/default. Failed selection or unavailable
   remote storage never silently falls back to a new SQLite home.
@@ -169,6 +168,8 @@ shell/                 # human-facing shell source; not durable truth
   changes durable ownership, authority, trust, canonical truth, persistence, a
   cross-boundary contract, public identity, package boundaries, or state-machine
   semantics, apply the ADR workflow first.
+- Any change to Core database DDL or schema design requires explicit review and
+  approval by the repository owner before implementation.
 - Keep public claims grounded. Do not add unsupported AGI or security claims.
 
 ## R&D and Release-Qualification Workflow
@@ -208,13 +209,29 @@ During R&D mode:
   formatting, links or instruction discovery as applicable; do not run product
   suites.
 
-### Entry gate for release qualification
+### Standard batched releases (default)
 
-Enter release-qualification mode only when:
+Ordinary bugfixes, refactors, and low-blast-radius improvements ship through
+batched releases rather than per-patch exhaustive re-qualification:
+
+- Group related fixes before signing and packaging instead of running separate
+  signing rounds per patch.
+- Verify through automated CI (`ruff`, `tools/repository/architecture_guard.py --check`,
+  typechecks, targeted domain/contract regressions, and affected packaging
+  checks) across pinned repository coordinates.
+- Escalate to targeted subsystem or full release qualification whenever a change
+  alters high-blast-radius installer or package custody, database migration,
+  recovery, or Core DDL paths, or security-boundary enforcement.
+
+### Entry gate for release or subsystem qualification
+
+Enter release-qualification mode only for major version milestones, major
+architectural cutovers, or high-blast-radius installer/custody, database
+migration/recovery/DDL, and security-boundary changes when:
 
 - the target behavior passes focused real-interface testing;
 - focused regression and architecture checks pass;
-- the complete disposable integrated workflow passes;
+- the complete disposable integrated workflow passes for the affected scope;
 - for a release task, audit, bundle, and receipt construction have been
   rehearsed with disposable outputs;
 - no further source changes are expected; and
@@ -224,7 +241,7 @@ Enter release-qualification mode only when:
 ### Release-qualification mode
 
 1. Freeze source coordinates once.
-2. Run each exhaustive verifier once.
+2. Run each authorized verifier once for the approved qualification scope.
 3. Repin dependent repositories once.
 4. Build final artifacts and the compatibility lock once.
 5. Run canonical evidence and closeout once.
@@ -237,29 +254,31 @@ integrated workflow passes again.
 ## Architecture Decision Workflow
 
 - `docs/adr/README.md` is the sole architecture-decision register and governance
-  policy. Confirm an ADR's status and follow current amendment or supersession
-  metadata before relying on it.
-- Only Accepted ADRs are architecture authority. Proposed ADRs are review
-  material and cannot authorize implementation or production eligibility.
-- Before creating a numbered ADR, apply every admission-gate question in the
-  register. Prefer clarification or a bounded amendment to a new number.
-- One ADR records one durable choice and its tradeoffs, not an implementation
-  sequence, endpoint, fixture, test matrix, rollout, audit, or release gate.
+  policy. Confirm an ADR's status before relying on it.
+- Only `Accepted` ADRs are architecture authority. `Proposed` ADRs are review
+  material and cannot authorize implementation or production eligibility. Never
+  embed `[Proposal]` sections inside an `Accepted` ADR.
+- Prefer updating one of the twenty domain anchors (`ADR-001` through `ADR-020`)
+  cleanly in place. Before creating a new numbered ADR (`ADR-021+`), apply every
+  admission-gate question in `docs/adr/README.md`.
+- One ADR owns one coherent architectural domain and its durable tradeoffs, not
+  per-helper query counts, implementation sequences, fixtures, test matrices,
+  rollouts, audits, or release gates.
 - Design and feasibility specs, implementation plans, audits, acceptance
   matrices, smoke paths, rollout records, and release evidence are
   non-authoritative.
-- Prefer no normative companion. Use at most one exact companion named by an
-  Accepted ADR when mechanical schemas, algorithms, limits, or vectors would
-  obscure the decision. It introduces no independent choice or companion chain.
-- When accepting, amending, superseding, or consolidating an ADR, update the
-  Current Decision Spine, reciprocal precedence metadata, any exact companion
-  declaration, `LEGACY-MAP.md` where identities retire, executable invariants,
-  and ADR structural checks in the same change.
-- Resolve removed identities through `docs/adr/LEGACY-MAP.md` and its named
-  baseline tag. Never reuse a reserved number, cite a removed ADR as current
-  authority, mass-rewrite historical records merely to replace an old path, or
-  create redirect stubs, duplicate archive ADRs, symlink forests, or a second
-  decision register.
+- Keep wire schemas in executable code or JSON Schema contracts and conformance
+  vectors under `tests/fixtures/`. Do not create markdown companion dumps
+  (`docs/adr/companions/`) or prose-grepping architecture tests that assert
+  English markdown phrasing in ADRs or `.github/SECURITY.md`.
+- When accepting, amending, or superseding an ADR, update the Current Decision
+  Spine in `docs/adr/README.md`, executable structural invariants, and active
+  documentation references in the same change.
+- Resolve pre-consolidation ADR numbers (including frozen `ADR-NNN` strings in
+  digest-pinned manifests or historical records) through the `Former IDs` column
+  in `docs/adr/README.md` and annotated Git tag `adr-baseline-2026-12-post-0.1.0`.
+  Do not reintroduce `LEGACY-MAP.md`, create redirect stubs, duplicate archive
+  ADRs, or mass-rewrite historical release records.
 
 ## Completion Standard
 

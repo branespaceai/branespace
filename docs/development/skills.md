@@ -1,6 +1,6 @@
 # Skills as plugins
 
-This guide describes the R&D implementation governed by Accepted ADR-165.
+This guide describes the R&D implementation governed by Accepted [ADR-006](../adr/decisions/extensions/ADR-006-plugin-supply-chain-staging-and-activation.md).
 It is not release qualification evidence. Use matching development Core and
 Agentic Engine sources; an installed release does not gain these changes merely
 because the source files changed.

@@ -47,20 +47,11 @@ DIRECTORY_CONVENTIONS: Final = {
     ),
     "docs/adr": DirectoryConvention(
         reason=(
-            "Pinned release-contract ADR links and exact register/legacy-map identities remain beside "
-            "grouped decisions and normative companions. New filenames are not automatically admitted."
+            "Authoritative architecture decision register beside domain-grouped decision directories. "
+            "New root filenames are not admitted."
         ),
         allowed_files=frozenset(
             {
-                "ADR-042-local-shell-authority-token-handoff.md",
-                "ADR-126-separately-pinned-web-shell-artifact-and-loopback-proxy-boundary.md",
-                "ADR-134-durable-agent-session-and-conversation-turn-boundary.md",
-                "ADR-136-contextual-artifact-agent-run-and-model-inference-boundary.md",
-                "ADR-137-core-owned-live-agent-activity-stream-boundary.md",
-                "ADR-138-plugin-owned-durable-session-context-composition-boundary.md",
-                "ADR-140-plugin-owned-cross-session-semantic-neighborhood-and-spatial-projection-boundary.md",
-                "ADR-141-plugin-authorable-construction-contract-and-local-envelope-boundary.md",
-                "LEGACY-MAP.md",
                 "README.md",
             }
         ),

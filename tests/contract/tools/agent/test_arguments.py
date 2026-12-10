@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import unittest
 from unittest.mock import patch
 
@@ -322,12 +321,12 @@ class AgentToolArgumentsTests(unittest.TestCase):
         )
 
     def test_accepted_companion_golden_vectors_match_runtime(self):
-        text = (
-            REPOSITORY_ROOT
-            / "docs/adr/companions/2026-09-06-profile-bound-agent-tools-v1-contract.md"
-        ).read_text()
-        section = text.split("## Frozen conformance vectors\n", 1)[1]
-        vectors = json.loads(re.search(r"```json\n(.*?)\n```", section, re.DOTALL).group(1))
+        vectors = json.loads(
+            (
+                REPOSITORY_ROOT
+                / "tests/fixtures/governance/agent_tool_arguments_conformance_vectors_v1.json"
+            ).read_text(encoding="utf-8")
+        )
         for case in vectors["accepted"]:
             parsed = parse_bounded_json(case["canonical_json"], require_canonical=True)
             self.assertEqual(

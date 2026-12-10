@@ -25,7 +25,7 @@ This is an R&D adapter for the admitted `managed-core.model-only.v1` service
 profile, not an eligible complete personal Core backend. SQLite remains bundled
 and selected by normal local startup. Administrators initialize the bounded
 managed service explicitly; teammates join that service without SQL credentials.
-Architecture authority is [ADR-175](../../../../docs/adr/decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md).
+Architecture authority is [ADR-001](../../../../docs/adr/decisions/substrate/ADR-001-storage-substrate-and-event-ledger.md).
 
 `initialize_conversation_proof()` currently initializes the explicit
 `direct-turn-runtime-rd-v5` profile. It supports the demonstrated

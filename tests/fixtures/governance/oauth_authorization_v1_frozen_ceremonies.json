@@ -1,0 +1,829 @@
+{
+  "Frozen registration records and slot revisions": [
+    "allowed_scopes",
+    "audience_mechanism",
+    "authorization_profile_digest",
+    "authorization_profile_id",
+    "callback_uri",
+    "client_class",
+    "client_id",
+    "client_secret_requirement",
+    "connection_type_declaration_digest",
+    "connection_type_id",
+    "default_scopes",
+    "endpoint_setting_field",
+    "issuer",
+    "issuer_response_validation",
+    "protected_resource",
+    "scope_derivation_policy",
+    "token_endpoint_auth_method"
+  ],
+  "Frozen registration selections": {
+    "record_fields": [
+      "schema_id",
+      "schema_version",
+      "selection_id",
+      "revision",
+      "slot_digest",
+      "consumer_class",
+      "consumer_binding",
+      "connection_id",
+      "connection_revision",
+      "connection_binding_digest",
+      "connection_type_id",
+      "connection_type_declaration_digest",
+      "authorization_profile_id",
+      "authorization_profile_digest",
+      "registration_id",
+      "registration_record_digest",
+      "presenter_origin",
+      "presenter_session_id",
+      "options_snapshot_id",
+      "options_snapshot_digest",
+      "option_id",
+      "option_expires_at_epoch_ms",
+      "nonce"
+    ],
+    "typed_parent_fields": [
+      "capability_name",
+      "provider_id",
+      "provider_plugin_id",
+      "activated_manifest_digest",
+      "runtime_artifact_revision",
+      "contract_steward_plugin_id",
+      "contract_id",
+      "contract_digest",
+      "typed_contract_policy_digest",
+      "protected_resource_compatibility_facet_digest"
+    ]
+  },
+  "Frozen resource and endpoint commitments": {
+    "binding": {
+      "digest": "sha256:ddaad51ec40249b84bdb3ca731ba5d91a8f48fe51cd9d1a384438b1d963e7ca0",
+      "record": {
+        "audience_mechanism": "rfc8707_single_resource",
+        "authorization_id": "00000000-0000-4000-8000-000000000078",
+        "authorization_profile_digest": "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
+        "authorization_profile_id": "connection.authorization.oauth.authorization_code_pkce.v1",
+        "canonical_origin_digest": "sha256:dce7327636022fa50563d2f2750a07c023aaef5b4cdb1c945ba9f0edddefce6b",
+        "connection_binding_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "endpoint_digest": "sha256:fb5992bf9b060fe18cff6a47135ac555185d1a68350d83bfecc87d5bfbd2f99c",
+        "endpoint_path_digest": "sha256:1a4f113f018f37b2fbbf293d154b67345ee864a88e45aa2c979ecd467d71dd7e",
+        "endpoint_projection_digest": "sha256:14b39249f60989f2125911f161bd3ed09dfc5733c290672dd940b28362f2959d",
+        "generation": 1,
+        "match_policy_id": "connection.authorization.oauth.same_origin_segment_path.v1",
+        "protected_resource_digest": "sha256:169cdc6e097f18ca4fdb641f24ee3e31bed17ee557e71e0c3726a1c7538585ee",
+        "registration_record_digest": "sha256:9ca115ccedd47ed8f4fa8a2354d93cfcb61af80906d22f0e89f569da206b566e",
+        "registration_selection_digest": "sha256:695c18692e8f667a5878f2eaa026294a09938e90b643a326c54e60a68205f1dd",
+        "resource_indicator_digest": "sha256:7ec99aeced75f8c875ac8dd078f29675c209e36476960b31910d985fe831872f",
+        "resource_path_digest": "sha256:a69cb017ea5cecd78f83c12b1433170c77465666be52e5dcc3c75bc1790332c0",
+        "schema_id": "connection.authorization.oauth.resource_endpoint_binding.v1",
+        "schema_version": 1
+      }
+    },
+    "endpoint_projection": {
+      "digest": "sha256:14b39249f60989f2125911f161bd3ed09dfc5733c290672dd940b28362f2959d",
+      "record": {
+        "connection_type_declaration_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "connection_type_id": "fixture.connection",
+        "endpoint": "https://resource.example/workspace/mcp",
+        "endpoint_digest": "sha256:fb5992bf9b060fe18cff6a47135ac555185d1a68350d83bfecc87d5bfbd2f99c",
+        "endpoint_field_projection_digest": "sha256:740370ecf58a04a7f6e4e55cf354c3b97364069be10e2dfd9d28ef6c8c63bf66",
+        "schema_id": "connection.authorization.oauth.endpoint_projection.v1",
+        "schema_version": 1
+      }
+    },
+    "indicator": {
+      "digest": "sha256:7ec99aeced75f8c875ac8dd078f29675c209e36476960b31910d985fe831872f",
+      "record": {
+        "audience_mechanism": "rfc8707_single_resource",
+        "authorization_profile_digest": "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
+        "authorization_profile_id": "connection.authorization.oauth.authorization_code_pkce.v1",
+        "protected_resource": "https://resource.example/workspace",
+        "protected_resource_digest": "sha256:169cdc6e097f18ca4fdb641f24ee3e31bed17ee557e71e0c3726a1c7538585ee",
+        "registration_record_digest": "sha256:9ca115ccedd47ed8f4fa8a2354d93cfcb61af80906d22f0e89f569da206b566e",
+        "registration_selection_digest": "sha256:695c18692e8f667a5878f2eaa026294a09938e90b643a326c54e60a68205f1dd",
+        "schema_id": "connection.authorization.oauth.resource_indicator.v1",
+        "schema_version": 1
+      }
+    },
+    "issuer_digest": "sha256:08ebe2cd372dcb18559e28ceef282690cf2e5faec2af2afc3602f15341c9301c"
+  },
+  "Frozen public metadata normalization": {
+    "connection.authorization.oauth.public_metadata.document.v1": [
+      "metadata_role",
+      "public_document",
+      "source_document_digest",
+      "source_uri"
+    ],
+    "connection.authorization.oauth.public_metadata.request.v1": [
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "connection_type_declaration_digest",
+      "connection_type_id",
+      "document",
+      "schema_id",
+      "schema_version"
+    ],
+    "connection.authorization.oauth.public_metadata.result.v1": [
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "connection_type_declaration_digest",
+      "connection_type_id",
+      "document",
+      "schema_id",
+      "schema_version"
+    ]
+  },
+  "Frozen public metadata adapter descriptors": {
+    "request_schema": {
+      "schema_id": "connection.authorization.oauth.public_metadata.request.v1",
+      "schema_version": 1,
+      "required_fields": [
+        "authorization_profile_digest",
+        "authorization_profile_id",
+        "connection_type_declaration_digest",
+        "connection_type_id",
+        "document",
+        "schema_id",
+        "schema_version"
+      ],
+      "constant_fields": {
+        "schema_id": "connection.authorization.oauth.public_metadata.request.v1",
+        "schema_version": 1,
+        "authorization_profile_id": "connection.authorization.oauth.authorization_code_pkce.v1"
+      },
+      "digest_fields": [
+        "authorization_profile_digest",
+        "connection_type_declaration_digest"
+      ],
+      "bounded_text_fields": {
+        "connection_type_id": 255
+      },
+      "document": {
+        "required_fields": [
+          "metadata_role",
+          "public_document",
+          "source_document_digest",
+          "source_uri"
+        ],
+        "role_fields": {
+          "protected_resource": {
+            "required": [
+              "authorization_servers",
+              "resource"
+            ],
+            "optional": [
+              "bearer_methods_supported",
+              "scopes_supported"
+            ]
+          },
+          "authorization_server": {
+            "required": [
+              "authorization_endpoint",
+              "issuer",
+              "response_types_supported",
+              "token_endpoint"
+            ],
+            "optional": [
+              "authorization_response_iss_parameter_supported",
+              "client_id_metadata_document_supported",
+              "code_challenge_methods_supported",
+              "grant_types_supported",
+              "registration_endpoint",
+              "scopes_supported",
+              "token_endpoint_auth_methods_supported"
+            ]
+          }
+        }
+      },
+      "maximum_bytes": 131072,
+      "maximum_depth": 16,
+      "maximum_nodes": 4096
+    },
+    "request_schema_digest": "sha256:cd0c28b71f73531948071451f7730d02d4d65afa3d897e0029b2220a9b00c064",
+    "result_schema": {
+      "schema_id": "connection.authorization.oauth.public_metadata.result.v1",
+      "schema_version": 1,
+      "required_fields": [
+        "authorization_profile_digest",
+        "authorization_profile_id",
+        "connection_type_declaration_digest",
+        "connection_type_id",
+        "document",
+        "schema_id",
+        "schema_version"
+      ],
+      "constant_fields": {
+        "schema_id": "connection.authorization.oauth.public_metadata.result.v1",
+        "schema_version": 1,
+        "authorization_profile_id": "connection.authorization.oauth.authorization_code_pkce.v1"
+      },
+      "digest_fields": [
+        "authorization_profile_digest",
+        "connection_type_declaration_digest"
+      ],
+      "bounded_text_fields": {
+        "connection_type_id": 255
+      },
+      "document": {
+        "required_fields": [
+          "metadata_role",
+          "public_document",
+          "source_document_digest",
+          "source_uri"
+        ],
+        "role_fields": {
+          "protected_resource": {
+            "required": [
+              "authorization_servers",
+              "resource"
+            ],
+            "optional": [
+              "bearer_methods_supported",
+              "scopes_supported"
+            ]
+          },
+          "authorization_server": {
+            "required": [
+              "authorization_endpoint",
+              "issuer",
+              "response_types_supported",
+              "token_endpoint"
+            ],
+            "optional": [
+              "authorization_response_iss_parameter_supported",
+              "client_id_metadata_document_supported",
+              "code_challenge_methods_supported",
+              "grant_types_supported",
+              "registration_endpoint",
+              "scopes_supported",
+              "token_endpoint_auth_methods_supported"
+            ]
+          }
+        }
+      },
+      "maximum_bytes": 131072,
+      "maximum_depth": 16,
+      "maximum_nodes": 4096
+    },
+    "result_schema_digest": "sha256:fa2d14bbfc95ff1d6b60f1798634a2e6f5b81cde6be54ab56296bc112f548312",
+    "membrane": {
+      "schema_id": "connection.authorization.oauth.public_metadata_membrane.v1",
+      "revision": 1,
+      "request_schema_digest": "sha256:cd0c28b71f73531948071451f7730d02d4d65afa3d897e0029b2220a9b00c064",
+      "result_schema_digest": "sha256:fa2d14bbfc95ff1d6b60f1798634a2e6f5b81cde6be54ab56296bc112f548312",
+      "authorization_profile_digest": "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
+      "document_validation": "standard_public_metadata_v1",
+      "result_validation": "complete_supplied_evidence_equal_v1"
+    },
+    "membrane_digest": "sha256:a5f557e3746e3d750ef918b18312b60c9490845a05449472799210449814a094",
+    "descriptor_fields": [
+      "adapter_id",
+      "adapter_plugin_id",
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "connection_type_declaration_digest",
+      "connection_type_id",
+      "connection_type_owner_plugin_id",
+      "membrane_id",
+      "membrane_revision",
+      "request_schema_digest",
+      "result_schema_digest",
+      "runtime_contribution_digest",
+      "runtime_contribution_id",
+      "schema_id",
+      "schema_version"
+    ],
+    "example_descriptor_digest": "sha256:e0883788e0e757fae49d0b6f611aeaf6dd390aab602b3fdc90d1649d5fcd399a",
+    "example_runtime_contribution_digest": "sha256:95cefadd90c913c78a432c013c2bc62664e56e8a787a6c00c8be5c3adccde6a4"
+  },
+  "Frozen discovery ceremony records": {
+    "operation_fields": [
+      "authorization_id",
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "connection_binding_digest",
+      "connection_id",
+      "deadline_epoch_ms",
+      "expected_authorization_revision",
+      "expected_connection_revision",
+      "lease_generation",
+      "operation_id",
+      "operation_kind",
+      "owner_digest",
+      "predecessor_state",
+      "request_commitment_digest",
+      "schema_id",
+      "schema_version"
+    ],
+    "approval_fields": [
+      "approval_id",
+      "authorization_id",
+      "challenge_id",
+      "deadline_epoch_ms",
+      "issued_at_epoch_ms",
+      "nonce",
+      "operation_id",
+      "options_snapshot_digest",
+      "options_snapshot_id",
+      "parents",
+      "phase",
+      "presenter_origin",
+      "presenter_proof_digest",
+      "presenter_session_id",
+      "revision",
+      "schema_id",
+      "schema_version",
+      "state",
+      "trusted_rendering_digest"
+    ],
+    "discovery_parent_fields": [
+      "adapter_choice",
+      "adapter_selection_digest",
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "authorization_server_candidate_digest",
+      "connection_binding_digest",
+      "connection_id",
+      "connection_revision",
+      "connection_type_declaration_digest",
+      "connection_type_id",
+      "discovery_rules_id",
+      "maximum_reads",
+      "network_policy_digest",
+      "network_policy_id",
+      "protected_resource_candidate_digest",
+      "protected_resource_digest",
+      "registration_id",
+      "registration_issuer_digest",
+      "registration_record_digest",
+      "registration_selection_digest",
+      "registration_selection_id",
+      "resource_endpoint_binding_digest",
+      "resource_indicator_digest"
+    ],
+    "adapter_choice_fields": [
+      "activated_manifest_digest",
+      "descriptor_digest",
+      "descriptor_record",
+      "option_id",
+      "runtime_artifact_revision"
+    ],
+    "approval_event_fields": [
+      "approval_id",
+      "approval_record",
+      "authorization_id",
+      "expected_revision",
+      "from_state",
+      "operation_id",
+      "phase",
+      "presenter_proof_digest",
+      "record_digest",
+      "revision",
+      "schema_version",
+      "subject_id",
+      "to_state"
+    ],
+    "operation_event_fields": {
+      "kernel.connection_authorization.oauth.operation.reserved": [
+        "authorization_id",
+        "connection_id",
+        "deadline_epoch_ms",
+        "expected_authorization_revision",
+        "expected_connection_revision",
+        "expected_revision",
+        "lease_generation",
+        "operation_id",
+        "operation_kind",
+        "operation_record",
+        "owner_digest",
+        "predecessor_state",
+        "record_digest",
+        "request_commitment_digest",
+        "revision",
+        "schema_version",
+        "subject_id"
+      ],
+      "kernel.connection_authorization.oauth.operation.staged": [
+        "authorization_id",
+        "expected_revision",
+        "from_stage",
+        "lease_generation",
+        "operation_id",
+        "revision",
+        "schema_version",
+        "stage_commitment_digest",
+        "subject_id",
+        "to_stage"
+      ],
+      "kernel.connection_authorization.oauth.operation.settled": [
+        "authorization_id",
+        "diagnostic_code",
+        "expected_revision",
+        "lease_generation",
+        "operation_id",
+        "outcome",
+        "revision",
+        "schema_version",
+        "settlement_evidence_digest",
+        "subject_id"
+      ]
+    },
+    "example_operation_digest": "sha256:ab8d033f3261a6843dd67dc2b7b333394997523df2959eb005eabb6505977172",
+    "example_prepared_approval_digest": "sha256:e2062714cce011de890d39c000a90bc7cba6bccc2d92a600c3b956d4b583e9be"
+  },
+  "Frozen terminal discovery review": {
+    "options_schema_id": "connection.authorization.oauth.metadata_adapter_options.v1",
+    "options_fields": [
+      "authorization_generation",
+      "authorization_id",
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "connection_binding_digest",
+      "connection_id",
+      "connection_revision",
+      "consumer_binding_digest",
+      "consumer_class",
+      "expected_authorization_revision",
+      "expires_at_epoch_ms",
+      "issued_at_epoch_ms",
+      "lease_generation",
+      "nonce",
+      "operation_kind",
+      "options",
+      "predecessor_state",
+      "presenter_origin",
+      "presenter_session_id",
+      "registration_record_digest",
+      "registration_selection_digest",
+      "schema_id",
+      "schema_version",
+      "snapshot_id"
+    ],
+    "rendering_schema_id": "connection.authorization.oauth.metadata_discovery_terminal.v1",
+    "rendering_fields": [
+      "connection_name",
+      "endpoint_projection",
+      "metadata_urls",
+      "operation_kind",
+      "predecessor_state",
+      "registration_record",
+      "resource_endpoint_binding",
+      "resource_indicator",
+      "review",
+      "schema_id",
+      "schema_version"
+    ],
+    "request_schema_id": "connection.authorization.oauth.connect_request.v1",
+    "request_fields": [
+      "authorization_id",
+      "expected_authorization_revision",
+      "lease_generation",
+      "operation_id",
+      "options_snapshot_digest",
+      "parents",
+      "presenter_origin",
+      "schema_version"
+    ],
+    "owner_schema_id": "connection.authorization.oauth.coordinator_owner.v1",
+    "owner_fields": [
+      "nonce",
+      "operation_id",
+      "owner_id",
+      "schema_version"
+    ]
+  },
+  "Frozen issuer candidate evidence": {
+    "candidate_fields": [
+      "adapter_currentness_digest",
+      "adapter_selection_digest",
+      "authorization_id",
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "authorization_servers",
+      "discovery_approval_digest",
+      "discovery_rules_id",
+      "lease_generation",
+      "metadata_effect_id",
+      "metadata_invocation_digest",
+      "metadata_request_digest",
+      "metadata_result_commitment_digest",
+      "metadata_trace_digest",
+      "network_policy_digest",
+      "network_policy_id",
+      "observation_revision",
+      "operation_id",
+      "protected_resource",
+      "protected_resource_digest",
+      "protected_resource_metadata_digest",
+      "protected_resource_metadata_record",
+      "registered_issuer",
+      "registration_issuer_digest",
+      "registration_record_digest",
+      "registration_selection_digest",
+      "resource_endpoint_binding_digest",
+      "resource_indicator_digest",
+      "schema_id",
+      "schema_version"
+    ],
+    "server_scope_fields": [
+      "approval_id",
+      "approval_record_digest",
+      "authorization_id",
+      "authorization_server_candidates_digest",
+      "discovery_rules_id",
+      "lease_generation",
+      "maximum_reads",
+      "metadata_role",
+      "network_policy_digest",
+      "network_policy_id",
+      "operation_id",
+      "protected_resource_metadata_digest",
+      "read_number",
+      "registration_issuer_digest",
+      "source_uri_digest"
+    ],
+    "server_reservation_fields": [
+      "authorization_id",
+      "authorization_server_candidates_digest",
+      "authorization_server_candidates_record",
+      "effect_id",
+      "expected_revision",
+      "invocation_digest",
+      "invocation_record",
+      "lease_generation",
+      "operation_id",
+      "revision",
+      "schema_version",
+      "subject_id"
+    ],
+    "candidate_maximum_bytes": 196608,
+    "example_candidate_digest": "sha256:345479c874df0b167c63e5f3f618556ea7b01a19c74b02b55bd473a76ce26447",
+    "example_server_invocation_digest": "sha256:6046acb4481f1d5bddc5de58af98c184bf7d1c960f14746761e40c81b251f38f",
+    "example_server_scope_digest": "sha256:bbab9e8e9b3ca8ea3693049b7b86d96e72b4d00d275670d90e5f9295fc10a39e",
+    "example_server_seal_digest": "sha256:d73a6b8ed4510358e977ff2106acceee5403ef2c0991e57adb2f021a205c1d8b"
+  },
+  "Frozen issuer selection proof": {
+    "proof_fields": [
+      "adapter_currentness_digest",
+      "adapter_selection_digest",
+      "audience_mechanism",
+      "authorization_id",
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "authorization_server_candidates_digest",
+      "authorization_server_metadata_digest",
+      "authorization_server_metadata_record",
+      "authorization_server_metadata_uri",
+      "discovery_rules_id",
+      "expires_at_epoch_ms",
+      "issued_at_epoch_ms",
+      "issuer",
+      "issuer_response_validation",
+      "lease_generation",
+      "metadata_effect_id",
+      "metadata_invocation_digest",
+      "metadata_request_digest",
+      "metadata_result_commitment_digest",
+      "metadata_trace_digest",
+      "network_policy_digest",
+      "network_policy_id",
+      "operation_id",
+      "proof_revision",
+      "protected_resource",
+      "protected_resource_digest",
+      "protected_resource_metadata_digest",
+      "registration_issuer_digest",
+      "registration_record_digest",
+      "registration_selection_digest",
+      "resource_endpoint_binding_digest",
+      "resource_indicator_digest",
+      "schema_id",
+      "schema_version"
+    ],
+    "proof_maximum_bytes": 163840,
+    "example_proof_digest": "sha256:012dcccad9c083e14b1a106f2ccda2ff913161e5126a10b0e93cc3f6e3837acd"
+  },
+  "Frozen public metadata network policy": {
+    "policy": {
+      "schema_version": 1,
+      "address_rules": {
+        "classifier": "python_ipaddress_global_nonreserved",
+        "reject_flags": [
+          "is_reserved",
+          "is_multicast",
+          "is_unspecified",
+          "is_loopback",
+          "is_link_local"
+        ],
+        "reject_scoped_ipv6": true,
+        "allowed_ipv6_network": "2000::/3",
+        "denied_networks": [
+          "0.0.0.0/8",
+          "10.0.0.0/8",
+          "100.64.0.0/10",
+          "127.0.0.0/8",
+          "169.254.0.0/16",
+          "172.16.0.0/12",
+          "192.0.0.0/24",
+          "192.0.2.0/24",
+          "192.88.99.0/24",
+          "192.168.0.0/16",
+          "198.18.0.0/15",
+          "198.51.100.0/24",
+          "203.0.113.0/24",
+          "224.0.0.0/4",
+          "240.0.0.0/4",
+          "168.63.129.16/32",
+          "2001::/23",
+          "2001:db8::/32",
+          "2002::/16",
+          "3fff::/20"
+        ]
+      },
+      "maximum_dns_answers": 32,
+      "maximum_outstanding_resolvers": 4,
+      "dns_deadline_ms": 5000,
+      "connect_tls_deadline_ms": 10000,
+      "io_deadline_ms": 10000,
+      "operation_deadline_ms": 60000,
+      "maximum_document_bytes": 131072,
+      "maximum_header_bytes": 16384,
+      "maximum_chunk_framing_bytes": 16384,
+      "maximum_chunk_size_line_bytes": 128,
+      "receive_chunk_bytes": 8192,
+      "dns_rechecks": [
+        "before_connect",
+        "before_result_release"
+      ],
+      "address_choice": "first_sorted_only",
+      "tls_minimum": "1.2",
+      "tls_identity": "native_ca_and_exact_hostname",
+      "tls_alpn": "http/1.1",
+      "allow_no_alpn": true,
+      "tls_key_logging": false,
+      "method": "GET",
+      "http_versions": [
+        "HTTP/1.0",
+        "HTTP/1.1"
+      ],
+      "request_headers": {
+        "Accept": "application/json",
+        "Accept-Encoding": "identity",
+        "Connection": "close",
+        "Host": "exact_canonical_authority"
+      },
+      "response_statuses": [
+        200,
+        404
+      ],
+      "success_content_type": "application/json",
+      "accepted_charset": "utf-8",
+      "response_framing": [
+        "content_length",
+        "chunked_without_extensions_or_trailers",
+        "connection_close"
+      ],
+      "header_rules": "ascii_no_folding_duplicates_only_for_www_authenticate",
+      "redirects": false,
+      "retries": false,
+      "ambient_proxy": false,
+      "ambient_credentials": false,
+      "cookie_jar": false,
+      "discovery": "mcp_2026_07_28_bounded_challenge_rfc8414_oidc"
+    },
+    "digest": "sha256:ffaf9d5ef9d74be28ad1592c90e5fb3137520387f3651d3a2796c0e85f2033cc"
+  },
+  "Frozen metadata effect journal": {
+    "invocation_fields": [
+      "activated_manifest_digest",
+      "authority_scope",
+      "authority_scope_digest",
+      "authority_scope_schema_id",
+      "authorization_id",
+      "capability_name",
+      "contract_digest",
+      "contract_id",
+      "contract_steward_plugin_id",
+      "deadline_epoch_ms",
+      "effect_id",
+      "initiator",
+      "lease_generation",
+      "nonce",
+      "operation_id",
+      "operation_revision",
+      "operation_seal_digest",
+      "operation_seal_schema_id",
+      "provider_id",
+      "provider_plugin_id",
+      "risk_class",
+      "runtime_artifact_revision",
+      "schema_id",
+      "schema_version"
+    ],
+    "scope_fields": [
+      "approval_id",
+      "approval_record_digest",
+      "authorization_id",
+      "discovery_rules_id",
+      "lease_generation",
+      "maximum_reads",
+      "metadata_role",
+      "network_policy_digest",
+      "network_policy_id",
+      "operation_id",
+      "read_number",
+      "source_uri_digest"
+    ],
+    "trace_fields": [
+      "activated_manifest_digest",
+      "authority_scope_digest",
+      "authority_scope_schema_id",
+      "authorization_id",
+      "capability_name",
+      "contract_digest",
+      "contract_id",
+      "contract_steward_plugin_id",
+      "diagnostic_code",
+      "dispatch_classification",
+      "effect_id",
+      "initiator",
+      "invocation_digest",
+      "lease_generation",
+      "operation_id",
+      "operation_seal_digest",
+      "operation_seal_schema_id",
+      "payload_persisted",
+      "private_result_commitment_digest",
+      "provider_id",
+      "provider_plugin_id",
+      "response_data_persisted",
+      "risk_class",
+      "runtime_artifact_revision",
+      "schema_id",
+      "schema_version",
+      "terminal_state"
+    ],
+    "event_fields": {
+      "kernel.connection_authorization.oauth.effect.reserved": [
+        "authorization_id",
+        "effect_id",
+        "expected_revision",
+        "invocation_digest",
+        "invocation_record",
+        "lease_generation",
+        "operation_id",
+        "revision",
+        "schema_version",
+        "subject_id"
+      ],
+      "kernel.connection_authorization.oauth.effect.dispatched": [
+        "authorization_id",
+        "effect_id",
+        "expected_revision",
+        "invocation_digest",
+        "lease_generation",
+        "operation_id",
+        "request_digest",
+        "revision",
+        "schema_version",
+        "subject_id"
+      ],
+      "kernel.connection_authorization.oauth.effect.traced": [
+        "authorization_id",
+        "effect_id",
+        "expected_revision",
+        "lease_generation",
+        "operation_id",
+        "revision",
+        "schema_version",
+        "subject_id",
+        "trace_record",
+        "trace_record_digest"
+      ]
+    },
+    "example_invocation_digest": "sha256:57c05c36f4579666ec04290ad2bf6b63ee2577a563327fd969619a638d5ffef2",
+    "example_seal_digest": "sha256:889dd6ad421d78cc229127c5ceb806d8081f18b46b6c34b587a6eac1de6215a1",
+    "example_scope_digest": "sha256:4e05731d4eebfaf2d72a5175bff21e2e8298c9820b1830f4a6342eb60018cad4"
+  },
+  "Frozen browser, callback, and credential publication records": [
+    "schema_id",
+    "schema_version",
+    "operation_id",
+    "authorization_id",
+    "lease_generation",
+    "generation",
+    "bundle_revision",
+    "approval_id",
+    "approval_record_digest",
+    "network_binding_digest",
+    "resource_indicator_digest",
+    "resource_endpoint_binding_digest",
+    "state_digest",
+    "pkce_challenge_digest",
+    "authorization_parameters_digest",
+    "issued_at_epoch_ms",
+    "deadline_epoch_ms"
+  ]
+}

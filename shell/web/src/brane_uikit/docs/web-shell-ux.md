@@ -413,8 +413,8 @@ Once the exact operation is verified, offer
 reviewed releases and their current states before sending the next command.
 Do not replay a mutation, roll back completed updates, or treat page
 reload as permission to continue. This composes the existing
-[lifecycle commands](../../../../../docs/adr/decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md)
-and [runtime reconciliation](../../../../../docs/adr/decisions/surfaces/ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md).
+[lifecycle commands](../../../../../docs/adr/decisions/surfaces/ADR-016-inbound-surfaces-http-managed-and-channels.md)
+and [runtime reconciliation](../../../../../docs/adr/decisions/surfaces/ADR-018-supervised-runtime-generations-onboarding-and-packaging.md).
 
 **Review update changes** opens directly on the affected profiles, connections,
 settings and permissions. Group rows by owner and show the model or recipient,

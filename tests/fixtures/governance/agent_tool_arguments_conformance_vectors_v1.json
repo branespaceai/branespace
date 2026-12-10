@@ -1,0 +1,82 @@
+{
+  "accepted": [
+    {
+      "value": {},
+      "canonical_json": "{}",
+      "arguments_digest": "sha256:07aa2b28f417aef7386f290ca3e281f2c40ab7b62456872684125ad124b5d962"
+    },
+    {
+      "value": {
+        "b": 1,
+        "a": "\n"
+      },
+      "canonical_json": "{\"a\":\"\\u000a\",\"b\":1}",
+      "arguments_digest": "sha256:7d2104e2664882d6d38357a2ebd0adb124834d5340723bb9e9f4dadc4a131884"
+    },
+    {
+      "value": {
+        "é": "🙂",
+        "a": -9223372036854775808,
+        "z": 9223372036854775807
+      },
+      "canonical_json": "{\"a\":-9223372036854775808,\"z\":9223372036854775807,\"é\":\"🙂\"}",
+      "arguments_digest": "sha256:ac95dd7eccecd3165b73699448a8d9d011010825b0fe8d5048db9fb2efbc5ecd"
+    },
+    {
+      "value": {
+        "array": [
+          null,
+          true,
+          false,
+          "/",
+          "\\",
+          "\""
+        ]
+      },
+      "canonical_json": "{\"array\":[null,true,false,\"/\",\"\\\\\",\"\\\"\"]}",
+      "arguments_digest": "sha256:e7f8c80f0960f4f4cea615d5a081e49bec8e7f6ae62cdf26360a7b4df0198fd2"
+    }
+  ],
+  "rejected_json": [
+    "{\"a\":1,\"a\":2}",
+    "{\"n\":1.0}",
+    "{\"n\":-0}",
+    "{\"n\":1e0}",
+    "{\"n\":9223372036854775808}",
+    "{\"s\":\"\\ud800\"}",
+    "{} trailing",
+    "﻿{}"
+  ],
+  "rejected_schema_keywords": [
+    "$ref",
+    "$schema",
+    "title",
+    "description",
+    "format",
+    "pattern",
+    "default",
+    "anyOf",
+    "oneOf",
+    "allOf",
+    "not",
+    "if",
+    "then",
+    "else",
+    "unevaluatedProperties"
+  ],
+  "unknown_effect_cases": [
+    "consumed_marker_with_proven_no_bytes_sent",
+    "remote_is_error",
+    "post_dispatch_timeout",
+    "post_dispatch_credential_reflection",
+    "post_dispatch_worker_loss",
+    "post_dispatch_malformed_response"
+  ],
+  "known_no_effect_cases": [
+    "invalid_arguments_before_move",
+    "approval_denied_before_move",
+    "stale_scope_before_move",
+    "marker_unconsumed_pre_dispatch_failure",
+    "oauth_reconciliation_required_before_tool_dispatch"
+  ]
+}

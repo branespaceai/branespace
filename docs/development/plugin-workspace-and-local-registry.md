@@ -1,7 +1,7 @@
 # Plugin workspace and local Registry development
 
 This is an R&D workflow, not a release-qualification or production publication
-procedure. The governing ownership and trust decisions are ADR-130 and ADR-129.
+procedure. The governing ownership and trust decision is [ADR-006](../adr/decisions/extensions/ADR-006-plugin-supply-chain-staging-and-activation.md).
 
 ## Stop the development services
 
@@ -139,7 +139,7 @@ from local sources only; Registry listings and packages carry no standalone
 preview.
 
 Descriptions and preview declarations are inert publisher information under
-ADR-007. They introduce no new executable identity or authority, grant no
+ADR-006. They introduce no new executable identity or authority, grant no
 permissions and establish no runtime compatibility, and prose does not belong in
 `runtime_artifacts`. Existing manifest, runtime-artifact and signed-package
 integrity rules still cover any included bytes: a `catalog.json` in a signed
@@ -277,7 +277,7 @@ rerun trusted bootstrap, and the page stays read-only. The root path is the
 product Shell. Core diagnostics are available separately at
 `http://127.0.0.1:5173/developer/` when Core is launched with that path.
 
-Vite uses ADR-162 durable browser bindings at this fixed origin, including the
+Vite uses [ADR-017](../adr/decisions/surfaces/ADR-017-web-shell-topology-proxy-and-browser-binding.md) durable browser bindings at this fixed origin, including the
 same initial pairing, renewal, revocation, and proxy Host checks. Core saves
 the home's installation identity and exact Shell port; a later different port
 fails closed instead of silently rebinding. A browser previously using v1
@@ -504,7 +504,7 @@ Use the exact registry id and identity digest returned by `probe` when running
 `add`. The Web Shell presents the same recommendation and calls the same
 application service through authenticated loopback HTTP.
 
-ADR-176 admits signed acquisition from an explicitly trusted HTTPS registry.
+ADR-006 admits signed acquisition from an explicitly trusted HTTPS registry.
 Local HTTP registries remain metadata-only in normal runtime composition. For
 source development, keep the explicit local catalogs below; for staging package
 installation, follow the signing-root confirmation and exact-version commands
@@ -602,7 +602,7 @@ compilation live only in that application service.
 
 ## Developing workspace apps with physical files
 
-An installed editor can use the opt-in [ADR-153 v5 workspace profile](../adr/decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md).
+An installed editor can use the opt-in [ADR-019 v5 workspace profile](../adr/decisions/surfaces/ADR-019-sandboxed-plugin-views-and-workspace-bridge.md).
 Open, Save, Save As and Export operate on the filesystem available to the person
 using the Shell. They do not upload the file to Core, create a domain record,
 or require Branespace artifact storage. A mounted/network volume is selectable
@@ -806,7 +806,7 @@ retires the attachment. Keep Apply, Discard and Save inside your app.
 
 ## Developing contextual plugin views
 
-The source development contract is [ADR-153 bridge v3](../adr/decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md).
+The source development contract is [ADR-019 bridge v3](../adr/decisions/surfaces/ADR-019-sandboxed-plugin-views-and-workspace-bridge.md).
 It lets a plugin package its own interactive presentation for a semantic record.
 The plugin owns its controls and draft state; Core does not need to know whether
 it renders a slider, table or multi-step editor. This section describes source
@@ -873,7 +873,7 @@ full replacement. Never send a target, authority, action ID or confirmation.
 
 The trusted host validates the schema, rereads its exact record/source and shows
 the proposed changes for review before using ordinary canonical CRUD. A separate
-ADR-152 update-presentation declaration is not required for this proposal path.
+[ADR-008](../adr/decisions/domain_records/ADR-008-domain-records-authority-modes-and-presentations.md) update-presentation declaration is not required for this proposal path.
 Existing v1/v2 application views and host CRUD forms retain their interfaces;
 their query/read/`present_*` methods cannot be called through v3. On completion,
 request fresh context. On conflict, retain the draft for explicit reconciliation;
@@ -962,7 +962,7 @@ ceremony:
    current. Yank, quarantine, rollback, and key rotation are explicit audited
    state changes.
 
-ADR-176 and its exact companion now govern the implemented first-party staging
+[ADR-006](../adr/decisions/extensions/ADR-006-plugin-supply-chain-staging-and-activation.md) now governs the implemented first-party staging
 publication and Core acquisition path. Production submission and open publisher
 enrollment remain closed. Manual
 D1 SQL may support disposable local R&D and, if absolutely necessary, a

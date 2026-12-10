@@ -59,25 +59,6 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
             ]
             self.assertFalse(any(name.startswith("branespace.data_layer") for name in imports))
 
-    def test_long_input_amendment_preserves_provider_and_authority_boundaries(self) -> None:
-        decision = (
-            PROJECT_ROOT
-            / "docs/adr/decisions/models/ADR-081-official-model-provider-runtime-boundary.md"
-        ).read_text(encoding="utf-8")
-        normalized = " ".join(decision.split())
-        for invariant in (
-            "selected model's advertised context metadata",
-            "No chunk text may be omitted",
-            "server-side truncation stays disabled",
-            "commit the chunk recipe and capacity to its preprocessing identity",
-            "Each native batch rechecks operation-scoped authority and connection identity",
-            "never retries a dispatched batch",
-            "one-vector-per-input cardinality are unchanged",
-        ):
-            self.assertIn(invariant, normalized)
-        register = (PROJECT_ROOT / "docs/adr/README.md").read_text(encoding="utf-8")
-        self.assertIn("model-metadata-sized chunk preprocessing in embedding providers", register)
-
     def test_bound_executor_is_private_model_native_and_memory_blind(self) -> None:
         source = BOUND_MODULE.read_text(encoding="utf-8")
         tree = ast.parse(source)

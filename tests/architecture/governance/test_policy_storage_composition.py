@@ -6,13 +6,6 @@ from pathlib import Path
 
 from branespace.app.server.features.governance.computer_delegation_policy import endpoint
 from branespace.app.services.governance.computer_delegation_policy import service
-from tests.support.architecture.adr_corpus import (
-    ADR_DIRECTORY,
-    adr_declared_amendment_targets,
-    adr_records,
-    adr_status,
-    markdown_section,
-)
 from tests.support.architecture.import_references import imported_module_names
 
 
@@ -430,40 +423,10 @@ class StartupStorageFactoryTests(unittest.TestCase):
                 context, history=replace(history, identity=replace(identity, store_id=str(uuid4())))
             )
 
-    def test_factory_clarification_keeps_host_custody_and_package_admission_distinct(self):
-        from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_records
-
-        storage = next(text for number, _, text in adr_records() if number == "175")
-        self.assertIn("Status\n\nAccepted", storage)
-        storage = " ".join(storage.split())
-        self.assertIn(
-            "Factories receive verified revision, destination and read-only credential resolution",
-            storage,
-        )
-        self.assertIn("not private bootstrap types or discovery powers", storage)
-        self.assertIn("exposing types grants none of those authorities", storage)
-        self.assertIn(
-            "Setup selects exact artifacts through bounded inert non-secret fields", storage
-        )
-        self.assertIn(
-            "Host-owned bootstrap custody retains provider/contract, destination, credential references",
-            storage,
-        )
-        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
-        self.assertIn("2026-10-10 factory clarification", register)
-        self.assertIn("does not itself admit an external package", register)
-
     def test_setup_uses_public_inert_fields_and_requires_the_adapter_credential_probe(self):
         from branespace.plugin_api.infrastructure.core_storage_v1 import CoreStorageServices
         from branespace.plugin_api.infrastructure.setup_fields_v1 import StorageSetupField
         from branespace.surfaces.http.features.governance.storage_setup import schemas
-
-        storage = Path(
-            "docs/adr/decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md"
-        ).read_text()
-        storage = " ".join(storage.split())
-        self.assertIn("transient exact-reference credentials", storage)
-        self.assertIn("a pass cannot authorize creation", storage)
 
         self.assertIs(
             signature(CoreStorageServices).parameters["probe_initialization"].default,
@@ -535,63 +498,6 @@ class ProviderFailureStorageCompositionTests(unittest.TestCase):
 
 
 class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
-    def test_logical_vector_inheritance_amendment_keeps_scope_custody_and_direct_v1(self):
-        relevance = " ".join(self.records["161"].split())
-        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
-        for number, reciprocal in (("161", "175"), ("175", "161")):
-            self.assertEqual(adr_status(self.records[number]), "Accepted")
-            status = " ".join(markdown_section(self.records[number], "Status").split())
-            self.assertIn("Owner-approved 2026-10-31", status)
-            self.assertIn("Owner-approved 2026-11-25 with ADR-" + reciprocal, status)
-            self.assertIn(
-                "coordinated with ADR-" + reciprocal
-                if number == "161"
-                else "Owner-approved 2026-10-31 with ADR-161",
-                status,
-            )
-            self.assertNotIn("Normative companion:", status)
-        for clause in (
-            "inherits exact immutable logical membership",
-            "does not require reading or copying the base payload corpus",
-            "unreleased v1 `inherit_base` operation replaces the physical-copy seed contract directly",
-            "no v2 protocol negotiation or legacy compatibility layer",
-            "Adapters using physical serving slots may retain at most two",
-            "Oracle conversation search shares one native table and index per configured semantic space",
-            "custody before its coherent snapshot",
-            "retains custody through native cleanup",
-            "A timeout is not proof that native work stopped",
-            "without blocking canonical source mutation",
-            "does not restrict their historical-query features",
-        ):
-            with self.subTest(clause=clause):
-                self.assertIn(clause, relevance)
-        for clause in (
-            "all adapters implement the same logical contract",
-            "Chat, projection catch-up, publication and search use DML and reads",
-            "An upgrade verifies retained vectors before retiring the old physical layouts",
-            "Publication uses bounded DML on private successors",
-            "DDL, initial construction, reorganization and retirement retain operator authority",
-            "Native VECTOR/ANN engines own internal algorithms",
-            "optional internal diagnostics are not an application-admission prerequisite",
-            "admits no native recipe, resource envelope, extension, preview, engine profile or release",
-        ):
-            with self.subTest(clause=clause):
-                self.assertIn(clause, self.storage)
-        self.assertIn("2026-10-31 vector-reuse amendment", register)
-        self.assertIn("no new ADR number, retired identity or normative companion", register)
-
-    def test_nonready_record_preparation_reads_are_maintenance_only(self):
-        for clause in (
-            "Under explicit maintenance custody, full canonical operator admission",
-            "typed record-preparation input facts while the ordinary profile is nonready",
-            "One coherent snapshot binds exact selected revision/history",
-            "one plugin's lifecycle and pending activity",
-            "No ordinary fallback, effects or generic callbacks are admitted",
-            "the result is not DDL authority",
-            "preparation rechecks its exact inputs under maintenance custody",
-        ):
-            self.assertIn(clause, self.storage)
-
     def test_selected_runtime_lifecycle_uses_explicit_exact_api_admission(self):
         from branespace.plugin_api.infrastructure.core_storage_v1 import (
             CORE_STORAGE_CONTRACT,
@@ -601,91 +507,9 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
             ManagedCoreStorageServices,
         )
 
-        storage = self.storage
-        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
-        self.assertIn("Owner-approved 2026-10-30", storage)
-        self.assertIn("Host-owned closure fences new work/leases", storage)
-        self.assertIn("No no-op closure", storage)
-        self.assertIn("stale packaged adapters fail before import", storage)
-        self.assertIn("Contract IDs participate in immutable initial-binding identity", storage)
-        self.assertIn("2026-10-30 lifecycle amendment", register)
         self.assertEqual(CORE_STORAGE_CONTRACT, "branespace.core-storage.v1")
         for contract in (CoreStorageServices, ManagedCoreStorageServices):
             self.assertIs(signature(contract).parameters["close"].default, Parameter.empty)
-
-    def setUp(self):
-        self.records = {number: text for number, _, text in adr_records()}
-        self.storage = " ".join(self.records["175"].split())
-
-    def test_online_vector_amendment_is_bounded_and_reciprocal(self):
-        self.assertEqual(adr_status(self.records["161"]), "Accepted")
-        self.assertIn("161", adr_declared_amendment_targets(self.records["175"]))
-        self.assertIn(
-            "Amended by ADR-175 on 2026-10-17",
-            markdown_section(self.records["161"], "Status"),
-        )
-        for clause in (
-            "Runtime has no DDL authority",
-            "Queries/discovery/activation cannot provision",
-            "canonical application tables cannot be altered",
-            "one maintenance owner per object set, separate from content publication",
-            "Uncertainty reconciles retained intent with exact catalogs",
-            "recovery includes dynamic objects and unresolved intent",
-            "Preparation preserves promoted availability",
-            "incompatible selection cannot authorize re-embedding old data",
-            "pure planner seals bounded host-validated index semantics without DB or maintenance authority",
-        ):
-            with self.subTest(clause=clause):
-                self.assertIn(clause, self.storage)
-        relevance = " ".join(self.records["161"].split())
-        self.assertIn("no database handle, DDL callback or credential", relevance)
-        self.assertIn("Query validation stays read-only", relevance)
-        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
-        self.assertIn("owner-approved 2026-10-17 amendment to ADR-175", register)
-        for number in ("161", "175"):
-            self.assertNotIn(
-                "Normative companion:", markdown_section(self.records[number], "Status")
-            )
-
-    def test_single_database_policy_is_accepted_and_reciprocal(self):
-        self.assertEqual(adr_status(self.records["175"]), "Accepted")
-        targets = adr_declared_amendment_targets(self.records["175"])
-        for number in ("013", "121", "150", "156", "158", "161"):
-            with self.subTest(adr=number):
-                self.assertIn(number, targets)
-                status = markdown_section(self.records[number], "Status")
-                self.assertIn("Amended by ADR-175 on 2026-10-16", status)
-                self.assertEqual(adr_status(self.records[number]), "Accepted")
-
-    def test_relational_placement_is_not_a_file_blob_or_shared_sql_requirement(self):
-        for clause in (
-            "One selected database, including SQLite, holds all instance-owned relational data",
-            "Plugin-private means logical ownership and scoped access, not another DB",
-            "message bodies, business documents",
-            "Memory revisions, vectors, index generations, tombstones, receipts",
-            "PDFs, images, videos, uploads and generated bytes stay in a dedicated file store",
-            "Co-location grants no raw Core SQL, cross-plugin read or shared writer",
-            "authorization, deletion and projection freshness remain mandatory",
-            "tombstones and uncertainty without replay/re-embedding",
-            "Unavailable storage/vector support permits no SQLite fallback",
-            "Relational models use at least third normal form (3NF)",
-            "candidate keys, typed relationships, FKs, uniqueness and domain constraints",
-            "Serialized documents or key/value substitutes cannot hide entities",
-            "Immutable event envelopes, exact encodings and opaque values retain their contracts, "
-            "not replace relational integrity",
-            "Events remain canonical; normalized projections remain rebuildable",
-            "without legacy import, shims or development-data preservation",
-        ):
-            with self.subTest(clause=clause):
-                self.assertIn(clause, self.storage)
-
-    def test_register_does_not_claim_existing_installations_conform(self):
-        register = (ADR_DIRECTORY / "README.md").read_text()
-        spine = " ".join(markdown_section(register, "Current Decision Spine").split())
-        self.assertIn("owner-directed 2026-10-16 amendment", spine)
-        self.assertIn("Existing implementations require explicit correction", spine)
-        self.assertIn("no new number or normative companion is introduced", spine)
-        self.assertNotIn("Normative companion:", markdown_section(self.records["175"], "Status"))
 
 
 class RecordVectorStorageCompositionTests(unittest.TestCase):

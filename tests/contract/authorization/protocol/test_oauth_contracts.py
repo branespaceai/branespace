@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import copy
 import json
-import re
 import unittest
 from uuid import uuid4
 
@@ -19,13 +19,22 @@ from branespace.plugin_api.contracts import connection_authorization_oauth_v1 as
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
+_FROZEN_OAUTH_SECTIONS: dict[str, object] = {}
+for _fixture_name in (
+    "oauth_authorization_v1_frozen_packages.json",
+    "oauth_authorization_v1_frozen_ceremonies.json",
+):
+    _FROZEN_OAUTH_SECTIONS.update(
+        json.loads(
+            (REPOSITORY_ROOT / "tests/fixtures/governance" / _fixture_name).read_text(
+                encoding="utf-8"
+            )
+        )
+    )
+
 
 def frozen(heading):
-    source = (
-        REPOSITORY_ROOT / "docs/adr/companions/2026-09-06-oauth-authorization-v1-contract.md"
-    ).read_text()
-    section = source.split("## " + heading + "\n", 1)[1].split("\n## ", 1)[0]
-    return json.loads(re.search(r"```json\n(.*?)\n```", section, re.DOTALL).group(1))
+    return copy.deepcopy(_FROZEN_OAUTH_SECTIONS[heading])
 
 
 def request(kind="metadata"):

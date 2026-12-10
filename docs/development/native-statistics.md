@@ -45,7 +45,7 @@ model response contracts and invocation summary fields are unchanged.
 
 ## Ownership and persistence
 
-[ADR-168](../adr/decisions/substrate/ADR-168-kernel-owned-native-statistics-and-optional-provider-reporting.md)
+[ADR-003](../adr/decisions/substrate/ADR-003-operational-failures-statistics-and-notifications.md)
 governs this boundary. Core owns metric meanings and validation. The host fixes
 invocation, caller and provider attribution; providers cannot choose it. One
 content-free `kernel.native_stats.recorded` event contains the admitted values.

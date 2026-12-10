@@ -557,28 +557,6 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_adr_115_delegated_relation_is_durable_and_inspectable(self) -> None:
-        source = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "decisions/models/ADR-115-composite-model-provider-safety-and-agent-runtime-separation-boundary.md"
-        ).read_text(encoding="utf-8")
-        normalized_source = re.sub(r"\s+", " ", source)
-        required_contract_terms = (
-            "core.model_invocation.delegated_model_inference",
-            "exact parent terminal model event",
-            "child capability trace event",
-            "delegation-intent event",
-            "terminal relation failure prevents parent success",
-            "inspectable",
-        )
-
-        self.assertIn("## Status\n\nAccepted", source)
-        for term in required_contract_terms:
-            with self.subTest(term=term):
-                self.assertIn(term, normalized_source)
-
     def test_adr_115_composite_binding_contract_does_not_depend_on_runtime_loader(
         self,
     ) -> None:

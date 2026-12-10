@@ -4,6 +4,6 @@ version = 1
 rule = "source_file_lines"
 path = "tests/fixtures/plugin_catalog/spatial.local_lexical/local_lexical_provider.py"
 ceiling = 1385
-owner = "ADR-140/ADR-151/ADR-155"
+owner = "ADR-008/ADR-012"
 reason = "Retain the exact provenance-bound message and domain-record v1/v2 interoperability snapshot, including bounded whole-conversation topic retention and ranked cursor-page production, at the immutable external provider boundary; splitting this Core copy would make it cease to mirror the independently released provider artifact. Renewed by Ivan Sivak on 8 December 2026 under the 1,300-line / 20-entry structural policy."
 review_by = 2027-05-15

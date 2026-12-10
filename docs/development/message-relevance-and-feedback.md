@@ -1,7 +1,7 @@
 # Message relevance and contextual feedback
 
-R&D implementation, 2026-09-10. Architecture authority is ADR-156, ADR-161 and
-ADR-166. This guide describes the current implementation and testing workflow;
+R&D implementation, 2026-09-10. Architecture authority is [ADR-012](../adr/decisions/relevance/ADR-012-federated-relevance-spatial-projections-and-indexing.md).
+This guide describes the current implementation and testing workflow;
 it is not release qualification.
 
 ## What the Shell shows

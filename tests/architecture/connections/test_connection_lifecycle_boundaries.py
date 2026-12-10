@@ -36,7 +36,6 @@ from tests.support.architecture.paths import (
     HTTP_FEATURES_ROOT,
     HTTP_SURFACE_ROOT,
     PACKAGE_ROOT,
-    PROJECT_ROOT,
     display_path,
     http_contract_source_paths,
     http_route_source_paths,
@@ -595,22 +594,6 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
 
 
 class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
-    def test_adr_074_governs_local_http_connection_onboarding(self) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "decisions/governance/ADR-074-connection-settings-and-secret-vault-boundary.md"
-        )
-        source = adr_path.read_text(encoding="utf-8")
-        normalized_source = re.sub(r"\s+", " ", source)
-
-        self.assertIn("## Status\n\nAccepted", source)
-        self.assertIn("combined onboarding operation", normalized_source)
-        self.assertIn("Local HTTP setup mutation", normalized_source)
-        self.assertIn("Secret values must not be stored in SQLite", normalized_source)
-        self.assertIn("no HTTP secret-read operation", normalized_source)
-
     def test_no_provider_sdks_or_generic_secret_read_api_were_added(self) -> None:
         offenders = []
 
@@ -735,24 +718,6 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
 
 
 class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
-    def test_adr_074_governs_operation_scoped_runtime_secret_resolution(self) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "decisions/governance/ADR-074-connection-settings-and-secret-vault-boundary.md"
-        )
-        source = adr_path.read_text(encoding="utf-8")
-        normalized_source = re.sub(r"\s+", " ", source)
-
-        self.assertIn("## Status\n\nAccepted", source)
-        self.assertIn("approved capability invocation", normalized_source)
-        self.assertIn("operation-scoped", normalized_source)
-        self.assertIn("ephemerally", normalized_source)
-        self.assertIn("does not receive a generic vault", normalized_source)
-        self.assertIn('require_secret("api_key")', normalized_source)
-        self.assertIn("invalidates the shared scope", normalized_source)
-
     def test_http_routes_do_not_expose_secret_read_routes(self) -> None:
         forbidden_route_paths = (
             "/api/v1/secrets/read",

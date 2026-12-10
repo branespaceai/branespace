@@ -129,6 +129,35 @@ class CompatibilityLockTests(unittest.TestCase):
         )
         repository = compatibility_tool.REPOSITORY_ROOT
         bundle_members = {destination for _role, destination in BUNDLE_DOCUMENTS.values()}
+        frozen_web_shell_contracts = frozenset(
+            {
+                "docs/release/0.1.0-web-shell-integration-v2.md",
+                "docs/release/0.1.0rc1-web-shell-integration-v1.md",
+                "docs/release/0.1.0rc1-web-shell-integration-v2.md",
+            }
+        )
+        frozen_rc1_web_shell_contracts = (
+            "docs/release/0.1.0rc1-web-shell-integration-v1.md",
+            "docs/release/0.1.0rc1-web-shell-integration-v2.md",
+        )
+        pre_cutover_adr_baseline = "d880a9dddc3efe3ed6d01c2a036ba4aafcf2361f"
+
+        def assert_pinned_pre_cutover_adr_blob(source_target: str) -> None:
+            git_object = subprocess.run(
+                (
+                    "git",
+                    "cat-file",
+                    "-t",
+                    f"{pre_cutover_adr_baseline}:{source_target}",
+                ),
+                cwd=repository,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(git_object.returncode, 0, source_target)
+            self.assertEqual(git_object.stdout.strip(), "blob", source_target)
+
         for source, (_role, destination) in BUNDLE_DOCUMENTS.items():
             with self.subTest(source=source):
                 self.assertTrue((repository / source).is_file())
@@ -144,12 +173,36 @@ class CompatibilityLockTests(unittest.TestCase):
                         source_target = posixpath.normpath(
                             posixpath.join(posixpath.dirname(source), relative)
                         )
-                        self.assertTrue((repository / source_target).is_file())
+                        if (
+                            source in frozen_web_shell_contracts
+                            and (label == "Source" or label.endswith("Source only"))
+                            and source_target.startswith("docs/adr/")
+                        ):
+                            assert_pinned_pre_cutover_adr_blob(source_target)
+                        else:
+                            self.assertTrue((repository / source_target).is_file())
                     if label != "Source" and not label.endswith("Source only"):
                         bundle_target = posixpath.normpath(
                             posixpath.join(posixpath.dirname(destination), relative)
                         )
                         self.assertIn(bundle_target, bundle_members)
+
+        for source in frozen_rc1_web_shell_contracts:
+            with self.subTest(source=source):
+                self.assertTrue((repository / source).is_file())
+            markdown = (repository / source).read_text(encoding="utf-8")
+            for label, target in re.findall(r"\[([^\]]+)\]\(([^)]+)\)", markdown):
+                if re.match(r"^[a-zA-Z][\w+.-]*:", target) or target.startswith("#"):
+                    continue
+                relative = target.split("#", 1)[0]
+                source_target = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(source), relative)
+                )
+                with self.subTest(source=source, label=label, target=target):
+                    if source_target.startswith("docs/adr/"):
+                        assert_pinned_pre_cutover_adr_blob(source_target)
+                    else:
+                        self.assertTrue((repository / source_target).is_file())
 
     def test_schema_is_closed_parseable_and_contains_no_fabricated_defaults(self) -> None:
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))

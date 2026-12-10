@@ -83,7 +83,7 @@ pending attachment chips after removal in a selected conversation.
 
 Production-path testing also exposed a pre-existing proxy omission. The Node
 server now authors `Branespace-Shell-Host` after exact single-Host validation,
-as required by ADR-162, replacing any caller-supplied claim. A real loopback
+as required by [ADR-017](../adr/decisions/surfaces/ADR-017-web-shell-topology-proxy-and-browser-binding.md), replacing any caller-supplied claim. A real loopback
 proxy test covers forwarding, spoof rejection and serving assets.
 
 The `shell/web` build root contains only reviewed build metadata and child

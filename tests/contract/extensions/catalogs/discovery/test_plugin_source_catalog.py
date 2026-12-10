@@ -646,30 +646,6 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 )
                 self.assertEqual(active_registry.providers_for(capability_name), ())
 
-        governing_text = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "decisions/conversations/ADR-095-conversation-stage-ownership-boundary.md"
-        ).read_text(encoding="utf-8")
-        normalized_governing_text = " ".join(governing_text.split())
-        required_contract_terms = (
-            "## Status Accepted",
-            "plugin-owned, explicit, policy-gated, and operation-bound",
-            "deterministic binding",
-            "ai.branespace.core.context_assembly",
-            "entrypoints = {}",
-            "capabilities.provides = []",
-            "capabilities.requires = []",
-            "No static context-role names are authoritative",
-        )
-        for term in required_contract_terms:
-            with self.subTest(governing_term=term):
-                self.assertIn(term, normalized_governing_text)
-        for capability_name in CORE_CONTEXT_ASSEMBLY_CAPABILITIES:
-            with self.subTest(governing_capability_name=capability_name):
-                self.assertNotIn(capability_name, governing_text)
-
     def test_repository_core_artifacts_declares_source_only_artifact_contracts(
         self,
     ) -> None:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import re
 import unittest
 
 from tests.support.architecture.http_policy import (
@@ -15,7 +14,6 @@ from tests.support.architecture.paths import (
     HTTP_APPLICATION_ROOT,
     HTTP_SURFACE_ROOT,
     PACKAGE_ROOT,
-    PROJECT_ROOT,
     http_route_source_paths,
 )
 from tests.support.architecture.python_ast import (
@@ -48,87 +46,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             offenders.extend(text_symbol_references(route_path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
-
-    def test_adr_010_governs_permission_promptability_and_trusted_recovery(
-        self,
-    ) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "decisions/governance/ADR-010-durable-permission-grant-registry.md"
-        )
-        source = adr_path.read_text(encoding="utf-8")
-        normalized_source = re.sub(r"\s+", " ", source)
-        required_contract_terms = (
-            "`not_promptable`",
-            "Promptability is a conservative read-only classification",
-            "never grants authority",
-            "Selected provider identity is explanatory context",
-            "Recovery first recomputes current promptability",
-            "successful recovery delegates to the existing grant lifecycle",
-            "generic grant and revoke commands remain CLI-only",
-            "Recovery does not approve, retry, or replay the denied request",
-            "invocation trace",
-            "idempotency reservation",
-            "provider call",
-            "prompt event",
-        )
-
-        self.assertIn("## Status\n\nAccepted", source)
-        for term in required_contract_terms:
-            with self.subTest(term=term):
-                self.assertIn(term, normalized_source)
-
-    def test_adr_034_governs_invocation_trace_eligibility(self) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "decisions/governance/ADR-034-first-local-capability-provider-invocation.md"
-        )
-        source = adr_path.read_text(encoding="utf-8")
-        normalized_source = re.sub(r"\s+", " ", source)
-
-        self.assertIn("## Status\n\nAccepted", source)
-        self.assertIn("`command_denied`", normalized_source)
-        self.assertIn("`payload_invalid`", normalized_source)
-        self.assertIn("are not trace-eligible", normalized_source)
-        self.assertIn("initialized writable event ledger already exists", normalized_source)
-        self.assertIn("Trace recording is reported separately", normalized_source)
-        self.assertIn("never reinvokes the provider", normalized_source)
-
-    def test_adr_040_governs_fixed_http_permission_recovery(
-        self,
-    ) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
-        )
-        source = adr_path.read_text(encoding="utf-8")
-        normalized_source = re.sub(r"\s+", " ", source)
-        required_contract_terms = (
-            "kernel.permission_recovery.recover_system_gate",
-            "ai.branespace.system.permission_gate_probe_caller",
-            "system.permission_gate_probe.observe",
-            "no caller-selected provider",
-            "local.http invocation preflight",
-            "immediately recomputed promptability result",
-            "existing durable permission-grant lifecycle",
-            "generic HTTP grant command",
-            "denied-request replay",
-            "capability trace",
-            "creates no command-idempotency row",
-            "accepts no idempotency key",
-            "trusted CLI operations under ADR-010",
-        )
-
-        self.assertIn("## Status\n\nAccepted", source)
-        for term in required_contract_terms:
-            with self.subTest(term=term):
-                self.assertIn(term, normalized_source)
 
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,

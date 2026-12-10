@@ -1,6 +1,6 @@
 # Plugin-authored construction operators
 
-This document describes the Accepted ADR-141 contract for plugin-authored
+This document describes the Accepted [ADR-004](../adr/decisions/governance/ADR-004-principals-policy-construction-and-scoped-authority.md) contract for plugin-authored
 construction history, also called the Linear Operators Stack (LOS), and its
 dedicated trusted local CLI. Architecture acceptance does not by itself qualify
 an individual operator plugin or a release bundle for production.
@@ -17,7 +17,7 @@ There is no root-level `uses_los` flag and no separate operator registry. A
 plugin opts into the role in two mutually reinforcing places:
 
 1. Its manifest provides the exact high-risk capability
-   `construction.transform` and references at least one exact ADR-117 contract
+   `construction.transform` and references at least one exact ADR-002 contract
    package.
 2. Its Python runtime registers each operator with the typed
    `context.provide_construction_operator(...)` method.
@@ -51,7 +51,7 @@ production-qualified operator plugins.
 ## Declare the exact subject contract
 
 An operator references one namespaced, versioned, schema-described, digest-bound
-ADR-117 package for `construction.transform`. The plugin may steward its own
+ADR-002 package for `construction.transform`. The plugin may steward its own
 package or reference a package stewarded by another plugin. V1 requires:
 
 - closed JSON-object request and response schema roots;
@@ -279,7 +279,7 @@ V1 does not:
 - provide automatic discovery, ranking, ordering, or ambient participation;
 - turn durable post-commit events into pre-disclosure transformations; or
 - replace the specialized, byte-compatible
-  `agent.run.sequential.response.transform` flow governed by ADR-125.
+  `agent.run.sequential.response.transform` flow governed by [ADR-020](../adr/decisions/agents/ADR-020-profile-routing-schedules-and-response-gates.md).
 
 Future subject producers must add an exact adapter that binds the source
 contract, supported construction port, subject mapping, disclosure phase, and
@@ -288,4 +288,4 @@ decisions. Durable post-commit event fan-out remains observation of canonical
 truth and stays separate from LOS transformation.
 
 The governing architecture decision is
-`docs/adr/ADR-141-plugin-authorable-construction-contract-and-local-envelope-boundary.md`.
+[ADR-004](../adr/decisions/governance/ADR-004-principals-policy-construction-and-scoped-authority.md).

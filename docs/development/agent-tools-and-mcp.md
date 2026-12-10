@@ -116,7 +116,7 @@ claim compatibility with every OAuth service. Pre-registered plugin and local
 operator clients remain supported. A registration whose response was lost is
 shown as uncertain and is never automatically repeated, including after restart.
 See [OAuth URL onboarding](oauth-url-onboarding-proposal.md) for implementation
-and verification notes under the accepted ADR-160 amendment.
+and verification notes under Accepted [ADR-005](../adr/decisions/governance/ADR-005-settings-connections-secrets-and-oauth.md).
 
 ### Sign-in recovery and development updates
 
@@ -464,6 +464,6 @@ runtime leaves. These are bounded values and host-supplied protocols, not a
 generic capability dispatcher. Do not import application services or private
 custody implementations.
 
-The exact contracts are in [ADR-159's companion](../adr/companions/2026-09-06-profile-bound-agent-tools-v1-contract.md)
-and [ADR-160's companion](../adr/companions/2026-09-06-oauth-authorization-v1-contract.md).
+The governing architecture decisions are [ADR-014](../adr/decisions/agents/ADR-014-agent-tool-broker-mcp-media-and-files.md)
+and [ADR-005](../adr/decisions/governance/ADR-005-settings-connections-secrets-and-oauth.md), with exact wire schemas in the `branespace.plugin_api` contract leaves above.
 The [security policy](../../.github/SECURITY.md) describes the current trust model.

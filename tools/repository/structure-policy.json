@@ -150,7 +150,7 @@
       "rule": "max-source-lines",
       "limit": 1385,
       "reason": "Retain the exact provenance-bound message and domain-record v1/v2 interoperability snapshot at the immutable external provider boundary; splitting this Core copy would make it cease to mirror the independently released provider artifact. Renewed by Ivan Sivak on 8 December 2026 under the 1,300-line / 20-entry structural policy.",
-      "approved_by": "Ivan Sivak (explicit approval with ADR-140/ADR-151/ADR-155; renewed 2026-12-08)",
+      "approved_by": "Ivan Sivak (explicit approval under ADR-008/ADR-012 [formerly ADR-140/151/155]; renewed 2026-12-08)",
       "review_on": "2027-05-15"
     }
   ]
