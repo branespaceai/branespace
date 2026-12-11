@@ -79,6 +79,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.service, preset_id, preset_revision = configured_service(Path(temporary.name))
+        self.addCleanup(self.service.close)
         sequential = create_sequential_agent_run_composition_preset_v5(
             home=self.service.app_home,
             display_name="Captured limits",
@@ -309,7 +310,12 @@ class CapturedRunLimitsTests(unittest.TestCase):
             computer_resources=SimpleNamespace(
                 resolve_current_resource_reference_for_selection=lambda **_: (
                     "40000000-0000-4000-8000-000000000002"
-                )
+                ),
+                inspect_ready_selection=lambda **_: (
+                    TEST_COMPUTER_SELECTION_ID,
+                    SimpleNamespace(platform_family="macos"),
+                    None,
+                ),
             ),
             challenge_custody=SimpleNamespace(prepare_conversation=preparation),
             command_coordinator=None,

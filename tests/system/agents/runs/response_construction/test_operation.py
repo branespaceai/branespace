@@ -19,6 +19,7 @@ from branespace.app.cli.sequential.sequential_response_construction_sink import 
     _execute_local_cli_sequential_response_construction,
 )
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
     _open_local_cli_sequential_response_construction_runtime_fence,
 )
@@ -608,34 +609,35 @@ class _PreflightRuntimeFixture:
         self.app_home = initialized_home(Path(self._temporary.name))
         self.source_roots = PLUGIN_SOURCE_ROOTS
         if with_provider:
-            install_plugin(
-                home=self.app_home,
-                storage_provider=sqlite_storage_provider(self.app_home),
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=self.source_roots,
-                command_origin="local.cli",
-                actor_id="test-user",
-            )
-            enable_plugin(
-                home=self.app_home,
-                storage_provider=sqlite_storage_provider(self.app_home),
-                plugin_id=PLUGIN_ID,
-                command_origin="local.cli",
-                actor_id="test-user",
-            )
-            activation = activate_plugin(
-                home=self.app_home,
-                storage_provider=sqlite_storage_provider(self.app_home),
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=self.source_roots,
-                command_origin="local.cli",
-                actor_id="test-user",
-            )
-            if not activation.activated:
-                raise AssertionError("response-construction provider activation failed")
+            with select_core_storage(self.app_home) as selected:
+                storage_provider = selected.conversation_storage()
+                install_plugin(
+                    home=self.app_home,
+                    storage_provider=storage_provider,
+                    plugin_id=PLUGIN_ID,
+                    plugin_source_roots=self.source_roots,
+                    command_origin="local.cli",
+                    actor_id="test-user",
+                )
+                enable_plugin(
+                    home=self.app_home,
+                    storage_provider=storage_provider,
+                    plugin_id=PLUGIN_ID,
+                    command_origin="local.cli",
+                    actor_id="test-user",
+                )
+                activation = activate_plugin(
+                    home=self.app_home,
+                    storage_provider=storage_provider,
+                    plugin_id=PLUGIN_ID,
+                    plugin_source_roots=self.source_roots,
+                    command_origin="local.cli",
+                    actor_id="test-user",
+                )
+                if not activation.activated:
+                    raise AssertionError("response-construction provider activation failed")
             self.runtime_snapshot = load_plugin_runtime_providers(
                 home=self.app_home,
-                storage_provider=sqlite_storage_provider(self.app_home),
                 plugin_source_roots=self.source_roots,
             )
         else:

@@ -158,6 +158,193 @@ class DesktopSelectionTests(unittest.TestCase):
             write_bytes(paths.state, b"x" * (64 * 1024 + 1))
         self.assertFalse(paths.state.exists())
 
+    @unittest.skipIf(os.name == "nt", "POSIX no-clobber publication")
+    def test_create_durably_publishes_one_link_before_directory_sync(self):
+        import stat
+
+        paths, _selected = prepared(self)
+        target = paths.directory / "new-registration"
+        directory_syncs = []
+        real_fsync = os.fsync
+
+        def observe_sync(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                directory_syncs.append((target.stat().st_nlink, target.read_bytes()))
+            return real_fsync(fd)
+
+        with patch.object(os, "fsync", side_effect=observe_sync):
+            write_bytes(target, b"registration")
+        self.assertEqual(directory_syncs, [(1, b"registration")])
+
+    @unittest.skipIf(os.name == "nt", "POSIX inode link-count replacement semantics")
+    def test_concurrent_atomic_replacement_rechecks_current_target_and_rejects_unsafe_files(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        from branespace.app.runtime.desktop import files as desktop_files
+
+        paths, _selected = prepared(self)
+        real_open = os.open
+        real_fstat = os.fstat
+
+        def run_with_post_open_mutation(mutate, *, fstat_override=None):
+            triggered = False
+
+            def hooked_open(target, *args, **kwargs):
+                nonlocal triggered
+                fd = real_open(target, *args, **kwargs)
+                if Path(target) == paths.state and not triggered:
+                    triggered = True
+                    mutate()
+                return fd
+
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(desktop_files.os, "open", side_effect=hooked_open))
+                if fstat_override is not None:
+                    stack.enter_context(
+                        patch.object(desktop_files.os, "fstat", side_effect=fstat_override)
+                    )
+                return read_bytes(paths.state)
+
+        from contextlib import ExitStack
+
+        def publish_private_replacement(payload: bytes, *, mode: int = 0o600) -> Path:
+            fd, temp_name = tempfile.mkstemp(prefix=".desktop-race-", dir=paths.directory)
+            try:
+                os.write(fd, payload)
+                os.fchmod(fd, mode)
+            finally:
+                os.close(fd)
+            os.replace(temp_name, paths.state)
+            return paths.state
+
+        # 1. Valid atomic os.replace between os.open and os.fstat returns fresh bytes.
+        write_bytes(paths.state, b'{"state":"stopped"}\n', replace=True)
+        observed = run_with_post_open_mutation(
+            lambda: publish_private_replacement(b'{"state":"starting"}\n')
+        )
+        self.assertEqual(observed, b'{"state":"starting"}\n')
+
+        # 2. Concurrent unlink between os.open and os.fstat surfaces FileNotFoundError.
+        write_bytes(paths.state, b'{"state":"starting"}\n', replace=True)
+        with self.assertRaises(FileNotFoundError):
+            run_with_post_open_mutation(lambda: paths.state.unlink())
+
+        # 3. Replacement with loose permissions (0o644) is re-verified and rejected.
+        write_bytes(paths.state, b'{"state":"starting"}\n', replace=True)
+        with self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"):
+            run_with_post_open_mutation(
+                lambda: publish_private_replacement(b'{"state":"running"}\n', mode=0o644)
+            )
+        paths.state.unlink()
+
+        # 4. Replacement with a hardlinked file (st_nlink == 2) is rejected on retry.
+        write_bytes(paths.state, b'{"state":"starting"}\n', replace=True)
+        hardlink_alias = paths.directory / "state-alias.json"
+
+        def replace_with_hardlink():
+            publish_private_replacement(b'{"state":"running"}\n')
+            os.link(paths.state, hardlink_alias)
+
+        try:
+            with self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"):
+                run_with_post_open_mutation(replace_with_hardlink)
+        finally:
+            hardlink_alias.unlink(missing_ok=True)
+            paths.state.unlink(missing_ok=True)
+
+        # 5. Replacement with a symlink, FIFO, oversized file, or wrong owner is rejected.
+        target = paths.directory / "symlink-target.json"
+        write_bytes(target, b'{"state":"running"}\n', replace=True)
+        write_bytes(paths.state, b'{"state":"starting"}\n', replace=True)
+
+        def replace_with_symlink():
+            symlink_tmp = paths.directory / ".desktop-symlink"
+            symlink_tmp.symlink_to(target)
+            os.replace(symlink_tmp, paths.state)
+
+        with self.assertRaises((OSError, DesktopServiceError)):
+            run_with_post_open_mutation(replace_with_symlink)
+        paths.state.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
+
+        write_bytes(paths.state, b'{"state":"starting"}\n', replace=True)
+
+        def replace_with_fifo():
+            fifo_tmp = paths.directory / ".desktop-fifo"
+            os.mkfifo(fifo_tmp, 0o600)
+            os.replace(fifo_tmp, paths.state)
+
+        with self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"):
+            run_with_post_open_mutation(replace_with_fifo)
+        paths.state.unlink(missing_ok=True)
+
+        write_bytes(paths.state, b'{"state":"starting"}\n', replace=True)
+        with self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"):
+            run_with_post_open_mutation(lambda: publish_private_replacement(b"x" * (64 * 1024 + 1)))
+        paths.state.unlink(missing_ok=True)
+
+        write_bytes(paths.state, b'{"state":"starting"}\n', replace=True)
+        attempt_calls = 0
+
+        def foreign_owner_on_retry(fd):
+            nonlocal attempt_calls
+            attempt_calls += 1
+            st = real_fstat(fd)
+            if attempt_calls == 2:
+                return SimpleNamespace(
+                    **{
+                        **{k: getattr(st, k) for k in dir(st) if k.startswith("st_")},
+                        "st_uid": os.getuid() + 1,
+                    }
+                )
+            return st
+
+        with self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"):
+            run_with_post_open_mutation(
+                lambda: publish_private_replacement(b'{"state":"running"}\n'),
+                fstat_override=foreign_owner_on_retry,
+            )
+
+        # 6. An already-unsafe file (0o644) unlinked before fstat fails immediately without retry.
+        paths.state.chmod(0o644)
+        open_count = 0
+
+        def count_and_unlink(target, *args, **kwargs):
+            nonlocal open_count
+            fd = real_open(target, *args, **kwargs)
+            if Path(target) == paths.state:
+                open_count += 1
+                paths.state.unlink(missing_ok=True)
+            return fd
+
+        with (
+            patch.object(desktop_files.os, "open", side_effect=count_and_unlink),
+            self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"),
+        ):
+            read_bytes(paths.state)
+        self.assertEqual(open_count, 1)
+
+        # 7. Persistent st_nlink == 0 churn across bounded attempts fails closed.
+        write_bytes(paths.state, b'{"state":"starting"}\n', replace=True)
+        churn_opens = 0
+
+        def continuous_replacement(target, *args, **kwargs):
+            nonlocal churn_opens
+            fd = real_open(target, *args, **kwargs)
+            if Path(target) == paths.state:
+                churn_opens += 1
+                publish_private_replacement(f'{{"attempt":{churn_opens}}}\n'.encode())
+            return fd
+
+        with (
+            patch.object(desktop_files.os, "open", side_effect=continuous_replacement),
+            self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"),
+        ):
+            read_bytes(paths.state)
+        self.assertEqual(churn_opens, desktop_files._REPLACEMENT_READ_ATTEMPTS)
+
     def test_launch_agent_owns_no_browser_or_system_authority(self):
         paths, selected = prepared(self)
         value = plistlib.loads(definition(paths, selected))

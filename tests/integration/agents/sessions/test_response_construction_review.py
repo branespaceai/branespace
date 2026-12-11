@@ -323,8 +323,8 @@ class ConversationConstructionReviewTests(unittest.TestCase):
         original = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def uncertain_transaction(manager):
-            with original(manager) as transaction:
+        def uncertain_transaction(manager, *args, **kwargs):
+            with original(manager, *args, **kwargs) as transaction:
                 yield transaction
             raise RuntimeError("injected lost commit acknowledgement")
 

@@ -42,30 +42,40 @@ def directory(path: Path, *, private: bool = False, create: bool = False) -> Non
         raise DesktopServiceError("unsafe_service_path")
 
 
+_REPLACEMENT_READ_ATTEMPTS = 4
+
+
 def read_bytes(path: Path) -> bytes:
     if sys.platform == "win32":
         from .windows import read_bytes as read_windows
 
         return read_windows(path)
-    directory(path.parent)
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
-    try:
-        info = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_uid != os.getuid()
-            or info.st_mode & 0o077
-            or info.st_nlink != 1
-            or info.st_size > 64 * 1024
-        ):
-            raise DesktopServiceError("unsafe_service_file")
-        with os.fdopen(os.dup(descriptor), "rb") as stream:
-            raw = stream.read(64 * 1024 + 1)
-        if len(raw) > 64 * 1024:
-            raise DesktopServiceError("unsafe_service_file")
-        return raw
-    finally:
-        os.close(descriptor)
+    for _ in range(_REPLACEMENT_READ_ATTEMPTS):
+        directory(path.parent)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        try:
+            info = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+                or info.st_size > 64 * 1024
+            ):
+                raise DesktopServiceError("unsafe_service_file")
+            if info.st_nlink == 0:
+                # Concurrent atomic os.replace/unlink dropped the opened inode's
+                # directory link before fstat; reopen and re-verify path target.
+                continue
+            if info.st_nlink != 1:
+                raise DesktopServiceError("unsafe_service_file")
+            with os.fdopen(os.dup(descriptor), "rb") as stream:
+                raw = stream.read(64 * 1024 + 1)
+            if len(raw) > 64 * 1024:
+                raise DesktopServiceError("unsafe_service_file")
+            return raw
+        finally:
+            os.close(descriptor)
+    raise DesktopServiceError("unsafe_service_file")
 
 
 def write_bytes(path: Path, raw: bytes, *, replace: bool = False) -> None:
@@ -97,6 +107,7 @@ def write_bytes(path: Path, raw: bytes, *, replace: bool = False) -> None:
             # No-clobber publication: an interrupted install can be resumed only
             # with the exact same bytes, not a newly selected executable.
             os.link(temporary, path, follow_symlinks=False)
+            Path(temporary).unlink(missing_ok=True)
         directory_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fsync(directory_fd)

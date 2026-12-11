@@ -20,12 +20,21 @@ from fastapi.testclient import TestClient
 
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.agents.composition_presets import create_agent_run_composition_preset
-from branespace.app.services.agents.runs.core import grant_agent_run_model_authority
+from branespace.app.services.agents.runs.core import (
+    grant_agent_run_model_authority,
+    inspect_agent_run_model_authority,
+)
 from branespace.app.services.agents.runs.core.profile_inspection import inspect_agent_run_by_profile
 from branespace.app.services.agents.sequential_presets import (
     create_sequential_agent_run_composition_preset_v5,
 )
+from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.artifacts import import_artifact
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterBootstrap,
 )
@@ -48,8 +57,7 @@ from tests.support.agents.sequential.runtime import (
     _copy_response_construction_provider,
     _write_computer_plugin,
 )
-from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.plugins.lifecycle import initialized_home
 
 _ORIGIN = "http://127.0.0.1:5173"
 _PATH = "/api/v1/agent-sessions"
@@ -67,14 +75,15 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
         self.calls = self.root / "model-calls.jsonl"
         self.filter_failure = self.root / "filter-failure"
         fixture._write_capturing_model_provider(self.sources, call_log=self.calls)
-        engine_source = fixture.EXTERNAL_PLUGIN_SOURCE_ROOT / "agentic_engine"
-        engine = self.sources / "agentic_engine"
-        engine.mkdir()
-        manifest = json.loads((engine_source / "plugin.json").read_text())
-        for relative in ["plugin.json", *manifest["runtime_artifacts"]]:
-            destination = engine / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(engine_source / relative, destination)
+        for directory_name in ("context.compaction", "agentic_engine"):
+            plugin_source = fixture.EXTERNAL_PLUGIN_SOURCE_ROOT / directory_name
+            staged_plugin = self.sources / directory_name
+            staged_plugin.mkdir()
+            manifest = json.loads((plugin_source / "plugin.json").read_text())
+            for relative in ["plugin.json", *manifest["runtime_artifacts"]]:
+                destination = staged_plugin / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(plugin_source / relative, destination)
         model_source = self.sources / "external_history_model" / "external_history_model_runtime.py"
         final = json.dumps(
             {
@@ -84,8 +93,18 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
                 "output": [{"type": "text", "text": _RAW}],
             }
         )
-        model_source.write_text(
+        model_text = (
             model_source.read_text()
+            .replace(
+                "def handle(request):",
+                "def handle(request, context):\n"
+                "    if context.model_request_prepared:\n"
+                "        context.consume_prepared_model_request(request.payload)",
+            )
+            .replace(
+                "        handler=handle,",
+                "        handler=handle,\n        model_request_preparer=prepare,",
+            )
             .replace("'captured history'", repr(final))
             .replace(
                 repr(MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID),
@@ -93,7 +112,22 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
                 "if any(block['type'] == 'artifact' for block in request.payload['input']) "
                 f"else {MODEL_INFER_REQUEST_SCHEMA_ID!r}",
             )
+            + "\nfrom branespace.plugin_api.model_context import (\n"
+            "    ModelContextFacts,\n"
+            "    native_request_bytes,\n"
+            "    prepared_native_model_request,\n"
+            ")\n\n"
+            "def prepare(request, context):\n"
+            "    return prepared_native_model_request(\n"
+            "        core_request=request.payload,\n"
+            "        native_request=request.payload,\n"
+            "        facts=ModelContextFacts('fixture', 131_072),\n"
+            "        input_tokens=len(native_request_bytes(request.payload)),\n"
+            "        kind='measured',\n"
+            "        method='fixture-native-request',\n"
+            "    )\n"
         )
+        model_source.write_text(model_text)
         _write_computer_plugin(
             self.sources,
             response_payload={"schema_version": 1, "outcome": "cancelled"},
@@ -115,16 +149,52 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
             )
         )
         self.home = initialized_home(self.root)
-        for plugin_id, source in (
-            ("ai.branespace.core.models", fixture.CORE_PLUGIN_SOURCE_ROOT),
-            ("ai.branespace.core.agent_runtime", fixture.CORE_PLUGIN_SOURCE_ROOT),
-            ("ai.branespace.core.computer_resources", fixture.CORE_PLUGIN_SOURCE_ROOT),
-            (fixture.MODEL_PLUGIN_ID, self.sources),
-            (COMPUTER_PLUGIN_ID, self.sources),
-            (RESPONSE_CONSTRUCTION_PLUGIN_ID, self.sources),
-            (fixture.EXTERNAL_AGENT_PLUGIN_ID, self.sources),
+        activation_roots = (fixture.CORE_PLUGIN_SOURCE_ROOT, self.sources)
+        for plugin_id in (
+            "ai.branespace.core.models",
+            "ai.branespace.core.context_assembly",
+            "ai.branespace.core.agent_runtime",
+            "ai.branespace.core.computer_resources",
         ):
-            install_enable_activate_plugin(self.home, plugin_id, source)
+            install_plugin(
+                home=self.home,
+                plugin_id=plugin_id,
+                plugin_source_roots=activation_roots,
+                command_origin="local.cli",
+            )
+            enable_plugin(
+                home=self.home,
+                plugin_id=plugin_id,
+                command_origin="local.cli",
+            )
+        for plugin_id in (
+            fixture.MODEL_PLUGIN_ID,
+            COMPUTER_PLUGIN_ID,
+            RESPONSE_CONSTRUCTION_PLUGIN_ID,
+            "ai.branespace.context.compaction",
+            fixture.EXTERNAL_AGENT_PLUGIN_ID,
+        ):
+            install_plugin(
+                home=self.home,
+                plugin_id=plugin_id,
+                plugin_source_roots=activation_roots,
+                command_origin="local.cli",
+            )
+            enable_plugin(
+                home=self.home,
+                plugin_id=plugin_id,
+                command_origin="local.cli",
+            )
+            activated = activate_plugin(
+                home=self.home,
+                plugin_id=plugin_id,
+                plugin_source_roots=activation_roots,
+                command_origin="local.cli",
+            )
+            if not activated.activated:
+                raise AssertionError(
+                    f"{plugin_id}: {activated.failure_code}: {activated.failure_detail}"
+                )
         self.source_roots = (
             fixture.CORE_PLUGIN_SOURCE_ROOT,
             self.sources,
@@ -176,6 +246,8 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
             model_provider_id=fixture.MODEL_PROVIDER_ID,
             model_provider_plugin_id=fixture.MODEL_PLUGIN_ID,
             model_id=fixture.MODEL_ID,
+            compaction_provider_id="ai.branespace.context.compaction.default",
+            compaction_provider_plugin_id="ai.branespace.context.compaction",
             command_origin="local.cli",
         ).preset
         sequential = create_sequential_agent_run_composition_preset_v5(
@@ -186,6 +258,8 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
             model_provider_id=fixture.MODEL_PROVIDER_ID,
             model_provider_plugin_id=fixture.MODEL_PLUGIN_ID,
             model_id=fixture.MODEL_ID,
+            compaction_provider_id="ai.branespace.context.compaction.default",
+            compaction_provider_plugin_id="ai.branespace.context.compaction",
             memory_mode="disabled",
             memory_plugin_id=None,
             memory_recall_provider_id=None,
@@ -204,13 +278,12 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
             AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
             AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
         ):
-            granted = grant_agent_run_model_authority(
+            authority_kwargs = dict(
                 storage_provider=self.mounted.loading_result._publication_metadata.storage_provider,
                 home=self.home,
                 runtime_snapshot=self.mounted,
                 plugin_source_roots=self.source_roots,
                 command_origin="local.http",
-                actor_id="local.node.operator",
                 agent_provider_id=fixture.EXTERNAL_SEQUENTIAL_AGENT_PROVIDER_ID,
                 expected_agent_provider_plugin_id=fixture.EXTERNAL_AGENT_PLUGIN_ID,
                 conversation_authority_agent_provider_id=fixture.EXTERNAL_AGENT_PROVIDER_ID,
@@ -219,6 +292,19 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
                 expected_model_provider_plugin_id=fixture.MODEL_PLUGIN_ID,
                 model_id=fixture.MODEL_ID,
                 execution_profile=profile,
+                preset_id=sequential.preset_id,
+                expected_preset_revision=sequential.revision,
+            )
+            reviewed = inspect_agent_run_model_authority(**authority_kwargs)
+            compaction_digest = next(
+                item.authority_scope_digest
+                for item in reviewed.required_grants
+                if item.kind == "context_compaction"
+            )
+            granted = grant_agent_run_model_authority(
+                **authority_kwargs,
+                actor_id="local.node.operator",
+                expected_compaction_scope_digest=compaction_digest,
             )
             self.assertTrue(granted.conjunction_active, granted)
         self.body = {
@@ -369,7 +455,9 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
         self.assertEqual(terminal.state, "failed", terminal)
         self.assertIsNone(terminal.output_message_id)
         inspected = inspect_agent_run_by_profile(
-            self.home, terminal.job_id, storage_provider=sqlite_storage_provider(self.home)
+            self.home,
+            terminal.job_id,
+            storage_provider=self.mounted.loading_result._publication_metadata.storage_provider,
         )
         self.assertEqual(inspected.sequential_inspection.classification, "completed")
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
@@ -463,7 +551,18 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
                 finally:
                     release.set()
                 stopping.result(timeout=10)
-            terminal = self.terminal(turn)
+                reopened = AgentSessionService(
+                    app_home=self.home,
+                    plugin_source_roots=self.source_roots,
+                )
+                self.addCleanup(reopened.close)
+                reopened_storage = reopened._execution.provider
+                terminal = reopened.get_turn(session_id=turn["session_id"], turn_id=turn["turn_id"])
+            else:
+                reopened_storage = (
+                    self.mounted.loading_result._publication_metadata.storage_provider
+                )
+                terminal = self.terminal(turn)
 
         self.assertEqual(terminal.state, "failed", terminal)
         self.assertEqual(len(logged.output), 1)
@@ -474,7 +573,7 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
         inspected = inspect_agent_run_by_profile(
             self.home,
             publication["response_payload"]["job_id"],
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=reopened_storage,
         )
         self.assertEqual(inspected.sequential_inspection.classification, "completed")
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)

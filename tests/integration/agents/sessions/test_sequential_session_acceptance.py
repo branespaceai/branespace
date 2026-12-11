@@ -359,16 +359,16 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 self.assertIsNotNone(claimed)
                 assert claimed is not None
 
-                with service._execution.provider.session(readonly=True) as session:
-                    session_type = type(session)
+                with service._execution.provider.phase_session() as owner:
+                    owner_type = type(owner)
                 with (
                     patch(
                         "branespace.app.services.agents.sessions.lifecycle.completion."
                         "_require_proven_sequential_completion"
                     ),
                     patch.object(
-                        session_type,
-                        "transaction",
+                        owner_type,
+                        "admitted_transaction",
                         side_effect=error_type("injected transaction uncertainty"),
                     ),
                     self.assertRaises(AgentSessionOutcomeUnknown),
