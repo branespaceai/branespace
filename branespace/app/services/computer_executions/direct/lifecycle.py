@@ -109,6 +109,7 @@ class _ExecutionCustody:
     operation_id: str | None = None
     http_lease: Any | None = None
     physical_handoff: PhysicalResourceGateOperationHandoff | Any | None = None
+    catalog: Any | None = None
     preparation: PreparedComputerResource | Any | None = None
     handoff: ComputerResourceOperationHandoff | Any | None = None
     response: ComputerExecutionResponse | None = None
@@ -344,8 +345,10 @@ class _DirectSupervisedComputerExecutionLifecycle:
             policy_digest=challenge.policy_digest,
             limits_digest=challenge.limits_digest,
         )
+        catalog = self._current_catalog()
+        custody.catalog = catalog
         try:
-            preparation = self._catalog.prepare_resource(
+            preparation = catalog.prepare_resource(
                 resource_reference=challenge.resource_reference,
                 identity=identity,
                 durable_quarantined_physical_resource_lock_ids=(first_quarantine_snapshot),
@@ -405,7 +408,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
 
         custody.handoff = ComputerResourceOperationHandoff()
         try:
-            self._catalog.freeze_prepared_resource(
+            catalog.freeze_prepared_resource(
                 preparation=preparation,
                 operation_id=operation_id,
                 durable_quarantined_physical_resource_lock_ids=(second_quarantine_snapshot),
@@ -705,7 +708,10 @@ class _DirectSupervisedComputerExecutionLifecycle:
             and not custody.catalog_fence_acknowledged
         ):
             try:
-                self._catalog.retain_process_local_quarantine(custody.preparation)
+                active_catalog = (
+                    custody.catalog if custody.catalog is not None else self._current_catalog()
+                )
+                active_catalog.retain_process_local_quarantine(custody.preparation)
                 custody.catalog_fence_acknowledged = True
             except BaseException as error:
                 if first_error is None:
@@ -786,7 +792,10 @@ class _DirectSupervisedComputerExecutionLifecycle:
             # caller-preemptible. Never start it at zero budget; after it
             # returns, finish_shutdown forwards only the actual remainder.
             try:
-                self._catalog.retain_process_local_quarantine(custody.preparation)
+                active_catalog = (
+                    custody.catalog if custody.catalog is not None else self._current_catalog()
+                )
+                active_catalog.retain_process_local_quarantine(custody.preparation)
                 custody.catalog_fence_acknowledged = True
             except BaseException:
                 pass

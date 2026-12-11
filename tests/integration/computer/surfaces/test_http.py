@@ -459,6 +459,89 @@ class HttpComputerExecutionTests(unittest.TestCase):
 
             self.assertFalse(app_home.exists())
 
+    def test_running_endpoint_and_service_follow_replaced_mounted_computer_catalog(self) -> None:
+        from unittest.mock import Mock
+
+        from branespace.app.services.extensions.runtime.computer.computer_mount_state import (
+            MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,
+            MountedComputerResourcesUnavailable,
+        )
+
+        class _MutableMountedRuntime:
+            def __init__(self, initial: object) -> None:
+                self.computer_resources = initial
+
+        stopped_catalog = Mock()
+        stopped_catalog.inspection_records.side_effect = MountedComputerResourcesUnavailable(
+            MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+        )
+        stopped_catalog.prepare_resource_for_challenge.side_effect = (
+            MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
+        )
+        ready_record = _resource_record()
+        expanded_catalog = Mock()
+        expanded_catalog.inspection_records.return_value = (ready_record,)
+        expanded_catalog.prepare_resource_for_challenge.side_effect = (
+            MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
+        )
+        prepare_result = _prepare_result()
+        prepare_body = {
+            "schema_id": COMPUTER_EXECUTION_PREPARE_REQUEST_SCHEMA_ID,
+            "resource_reference": prepare_result.plan.resource_reference,
+            "request": to_json_compatible(prepare_result.plan.request.payload),
+        }
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch(
+                "branespace.app.services.computer_executions.direct.queries.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
+            ),
+            patch(
+                "branespace.app.services.computer_executions.direct.commands.durable_quarantined_computer_resource_lock_ids",
+                return_value=(),
+            ),
+        ):
+            app_home = Path(tmpdir) / ".branespace"
+            runtime = _MutableMountedRuntime(stopped_catalog)
+            endpoint = AppComputerExecutionEndpoint(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                app_home=app_home,
+                mounted_runtime=runtime,  # type: ignore[arg-type]
+                process_gates=ComputerExecutionProcessGates(),
+            )
+            client = self._client(endpoint)
+
+            before = client.get("/api/v1/computer-resources", headers=AUTHORIZATION)
+            self.assertEqual(before.status_code, 503, before.text)
+            before_prepare = client.post(
+                "/api/v1/computer-execution-challenges",
+                headers=AUTHORIZATION,
+                json=prepare_body,
+            )
+            self.assertEqual(before_prepare.status_code, 503, before_prepare.text)
+            stopped_catalog.prepare_resource_for_challenge.assert_called_once()
+            expanded_catalog.prepare_resource_for_challenge.assert_not_called()
+
+            runtime.computer_resources = expanded_catalog
+            self.assertIs(endpoint._catalog, expanded_catalog)
+            self.assertIs(endpoint._service._catalog, expanded_catalog)
+
+            after = client.get("/api/v1/computer-resources", headers=AUTHORIZATION)
+            self.assertEqual(after.status_code, 200, after.text)
+            self.assertEqual(
+                after.json(),
+                [to_json_compatible(ready_record.payload)],
+            )
+            self.assertEqual(after.json()[0]["execution_ready"], True)
+            after_prepare = client.post(
+                "/api/v1/computer-execution-challenges",
+                headers=AUTHORIZATION,
+                json=prepare_body,
+            )
+            self.assertEqual(after_prepare.status_code, 503, after_prepare.text)
+            expanded_catalog.prepare_resource_for_challenge.assert_called_once()
+
     def test_operation_inspection_is_exact_authenticated_and_metadata_only(self) -> None:
         inspection = _inspection()
         endpoint = _Endpoint(inspection=inspection)

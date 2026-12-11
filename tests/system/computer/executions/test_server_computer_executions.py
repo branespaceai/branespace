@@ -16,6 +16,7 @@ from branespace.app.runtime.computer.protocol import (
     COMPUTER_SUPERVISOR_PROVIDER_CLEANUP_GRACE_SECONDS,
     COMPUTER_SUPERVISOR_RESPONSE_IPC_MARGIN_SECONDS,
 )
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.lifespan import (
     COMPUTER_EXECUTION_SERVER_SETTLEMENT_GRACE_SECONDS,
     COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS,
@@ -72,6 +73,8 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         catalog = object()
+        replacement_catalog = object()
+        storage_provider = object()
         runtime = _MountedRuntime(catalog=catalog)
         gates = ComputerExecutionProcessGates()
         service = _CommandService()
@@ -83,16 +86,26 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
         ) as service_factory:
             endpoint = AppComputerExecutionEndpoint(
                 app_home=Path("/tmp/brane-server-computer-fixture"),
+                storage_provider=storage_provider,  # type: ignore[arg-type]
                 mounted_runtime=runtime,  # type: ignore[arg-type]
                 process_gates=gates,
             )
 
-        service_factory.assert_called_once_with(
-            app_home=endpoint._app_home,
-            catalog=catalog,
-            process_gates=gates,
+        service_factory.assert_called_once()
+        call_kwargs = service_factory.call_args.kwargs
+        self.assertEqual(
+            set(call_kwargs),
+            {"app_home", "storage_provider", "catalog_source", "process_gates"},
         )
+        self.assertEqual(call_kwargs["app_home"], endpoint._app_home)
+        self.assertIs(call_kwargs["storage_provider"], storage_provider)
+        self.assertIs(call_kwargs["process_gates"], gates)
+        self.assertTrue(callable(call_kwargs["catalog_source"]))
+        self.assertIs(call_kwargs["catalog_source"](), catalog)
         self.assertIs(endpoint._catalog, catalog)
+        runtime.computer_resources = replacement_catalog
+        self.assertIs(call_kwargs["catalog_source"](), replacement_catalog)
+        self.assertIs(endpoint._catalog, replacement_catalog)
         self.assertIs(endpoint._process_gates, gates)
         self.assertIs(endpoint._service, service)
         self.assertNotIn("/tmp", repr(endpoint))
@@ -116,6 +129,7 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     AppComputerExecutionEndpoint(
                         app_home=Path("/tmp/brane-server-computer-fixture"),
+                        storage_provider=object(),  # type: ignore[arg-type]
                         mounted_runtime=runtime,  # type: ignore[arg-type]
                         process_gates=value,  # type: ignore[arg-type]
                     )
@@ -126,6 +140,7 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
         gates = ComputerExecutionProcessGates()
         endpoint = AppComputerExecutionEndpoint(
             app_home=Path("/tmp/brane-server-computer-fixture"),
+            storage_provider=object(),  # type: ignore[arg-type]
             mounted_runtime=_MountedRuntime(catalog=object()),  # type: ignore[arg-type]
             process_gates=gates,
         )
@@ -250,14 +265,24 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
     async def test_list_and_inspect_share_generation_catalog_and_home(self) -> None:
         service = _CommandService()
         endpoint = _endpoint(service)
-        calls: list[tuple[str, object, object]] = []
+        calls: list[tuple[str, object, object, object]] = []
 
-        def list_query(*, home: Path, catalog: object) -> tuple[()]:
-            calls.append(("list", home, catalog))
+        def list_query(
+            *,
+            home: Path,
+            storage_provider: object,
+            catalog: object,
+        ) -> tuple[()]:
+            calls.append(("list", home, storage_provider, catalog))
             return ()
 
-        def inspect_query(*, home: Path, operation_id: str) -> None:
-            calls.append(("inspect", home, operation_id))
+        def inspect_query(
+            *,
+            home: Path,
+            storage_provider: object,
+            operation_id: str,
+        ) -> None:
+            calls.append(("inspect", home, storage_provider, operation_id))
             return None
 
         with (
@@ -278,10 +303,16 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             calls,
             [
-                ("list", Path("/tmp/brane-server-computer-fixture"), endpoint._catalog),
+                (
+                    "list",
+                    Path("/tmp/brane-server-computer-fixture"),
+                    endpoint._storage_provider,
+                    endpoint._catalog,
+                ),
                 (
                     "inspect",
                     Path("/tmp/brane-server-computer-fixture"),
+                    endpoint._storage_provider,
                     "00000000-0000-4000-8000-000000000001",
                 ),
             ],
@@ -307,6 +338,7 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
         process_gates = ComputerExecutionProcessGates()
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_selected_core(app_home)
             with patch(
                 "branespace.app.server.application.main.ComputerExecutionProcessGates",
                 return_value=process_gates,
@@ -623,6 +655,7 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
 def _endpoint(service: object) -> AppComputerExecutionEndpoint:
     endpoint = object.__new__(AppComputerExecutionEndpoint)
     endpoint._app_home = Path("/tmp/brane-server-computer-fixture")
+    endpoint._storage_provider = object()
     endpoint._catalog = object()
     endpoint._process_gates = object()
     endpoint._service = service

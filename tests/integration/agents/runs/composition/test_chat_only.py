@@ -46,6 +46,9 @@ from tests.integration.onboarding.test_first_run_runtime_expansion import (
     stage_manifest_plugin,
 )
 from tests.support.extensions import runtime_artifacts
+from tests.support.plugins.staged_provider_transports import (
+    stage_authentic_windows_computer_provider,
+)
 from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
 
 STATUS = "/api/v1/onboarding"
@@ -375,6 +378,13 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             self.assertEqual(self.durable_counts()[1:3], grants)
 
     def test_saved_chat_upgrades_in_place_with_the_hosts_own_computer_plugin(self):
+        windows_package_dir = next(
+            path.parent
+            for source_root in self.roots
+            for path in source_root.glob("*/plugin.json")
+            if json.loads(path.read_text(encoding="utf-8"))["id"] == WINDOWS_COMPUTER
+        )
+        stage_authentic_windows_computer_provider(windows_package_dir, version="0.1.4")
         self.assert_saved_chat_upgrades_in_place()
 
     def test_native_filtered_windows_can_move_from_saved_chat_to_standard_in_the_same_database(

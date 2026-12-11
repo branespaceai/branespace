@@ -167,6 +167,97 @@ describe("inference provider table", () => {
     expect(document.body.querySelector<HTMLInputElement>('input[name="inference-default"]:checked')?.value).toBe("ollama");
   });
 
+  test("completes cloud-only Anthropic -> OpenAI -> Anthropic reselection with OpenAI embeddings and Ollama absent", async () => {
+    const base = state({ openAiDefaultConnectionAvailable: false, ollamaDefaultConnectionAvailable: false });
+    const openaiTemplate = base.providers.find((item) => item.providerKey === "openai")!;
+    const anthropicProvider = {
+      ...openaiTemplate,
+      providerKey: "anthropic",
+      pluginId: "ai.branespace.provider.anthropic",
+      label: "Anthropic",
+      modelProviderId: "ai.branespace.provider.anthropic.default",
+      embeddingProviderId: null,
+      suggestedModelIds: ["claude-sonnet-4-6"],
+      suggestedEmbeddingModelIds: [],
+      connectionTypeId: "ai.branespace.provider.anthropic.connection.account",
+      connectionConfigured: false,
+      defaultConnectionAvailable: false,
+    };
+    let latest: OnboardingSnapshot = {
+      ...base,
+      ollamaCliAvailable: false,
+      providers: [anthropicProvider, ...base.providers],
+    };
+    const prepareProvider = vi.fn<OnboardingOperations["prepareProvider"]>(async ({ providerKey }) => {
+      latest = {
+        ...latest,
+        providers: latest.providers.map((item) =>
+          item.providerKey === providerKey
+            ? { ...item, connectionConfigured: true, defaultConnectionAvailable: true, runtimeLoaded: true }
+            : item,
+        ),
+      };
+      return { state: "prepared", providerKey, completedSteps: [], restartRequired: false };
+    });
+    const applyOnboarding = vi.fn<OnboardingOperations["applyOnboarding"]>().mockResolvedValue(result);
+    const createCompositionPreset = vi.fn<OnboardingOperations["createCompositionPreset"]>().mockResolvedValue(savedExtra);
+    const { host, configured } = await mount(latest, {
+      inspectOnboarding: vi.fn(async () => latest),
+      prepareProvider,
+      applyOnboarding,
+      createCompositionPreset,
+      listCompositionPresets: vi.fn().mockResolvedValue({
+        defaultPresetId: savedPrimary.presetId,
+        presets: [{
+          ...savedPrimary,
+          modelProviderId: "ai.branespace.provider.anthropic.default",
+          modelProviderPluginId: "ai.branespace.provider.anthropic",
+          modelId: "claude-sonnet-4-6",
+        }],
+      }),
+    });
+    // Select Anthropic as default (A), then switch default to OpenAI (B), then reselect Anthropic as default (A).
+    choice(host, "anthropic").click();
+    setLabeledInput(row(host, "Anthropic"), "Inference API key", "fixture-only-anthropic-key");
+    setLabeledInput(row(host, "OpenAI"), "Inference API key", "fixture-only-openai-key");
+    document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="anthropic"]')!.click();
+    expect(document.body.querySelector<HTMLInputElement>('input[name="inference-default"]:checked')?.value).toBe("anthropic");
+    document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="openai"]')!.click();
+    expect(document.body.querySelector<HTMLInputElement>('input[name="inference-default"]:checked')?.value).toBe("openai");
+    document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="anthropic"]')!.click();
+    expect(document.body.querySelector<HTMLInputElement>('input[name="inference-default"]:checked')?.value).toBe("anthropic");
+    expect(choice(host, "ollama").checked).toBe(false);
+
+    buttonByLabel(document.body, "Next: Embeddings").click();
+    selectEmbeddingOnly(host, "openai");
+    buttonByLabel(document.body, "Next: Review").click();
+    expect(document.body.querySelector(".onboarding__review-table")?.textContent).toContain("claude-sonnet-4-6");
+    expect(document.body.querySelector(".onboarding__review-table")?.textContent).toContain("text-embedding-3-small");
+    buttonByLabel(document.body, "Save and review permissions").click();
+    await waitFor(() => configured.mock.calls.length === 1);
+
+    expect(prepareProvider).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ providerKey: "openai", secretValues: { api_key: "fixture-only-openai-key" } }),
+    );
+    expect(prepareProvider).not.toHaveBeenCalledWith(expect.objectContaining({ providerKey: "ollama" }));
+    expect(applyOnboarding).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      inference: {
+        providerKey: "anthropic",
+        modelId: "claude-sonnet-4-6",
+        settings: {},
+        secretValues: { api_key: "fixture-only-anthropic-key" },
+      },
+      embedding: { providerKey: "openai", modelId: "text-embedding-3-small", settings: {}, secretValues: {} },
+    }));
+    expect(createCompositionPreset).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      modelProviderId: "ai.branespace.provider.openai.default",
+      modelProviderPluginId: "ai.branespace.provider.openai",
+      modelId: "gpt-5.6",
+    }));
+    expect(document.body.textContent).not.toContain("fixture-only-anthropic-key");
+    expect(document.body.textContent).not.toContain("fixture-only-openai-key");
+  });
+
   test("shows inline required and URL errors and opens collapsed invalid rows", async () => {
     const { host, operations } = await mount(state({ openAiDefaultConnectionAvailable: false, ollamaDefaultConnectionAvailable: false }));
     choice(host, "ollama").click();

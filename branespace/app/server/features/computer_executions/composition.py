@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
@@ -64,14 +65,27 @@ class AppComputerExecutionEndpoint:
             raise TypeError("process_gates must be exact computer execution process gates.")
         self._app_home = resolve_home(app_home)
         self._storage_provider = storage_provider
-        self._catalog = mounted_runtime.computer_resources
+        self._mounted_runtime: MountedPluginRuntime | None = mounted_runtime
+        self._static_catalog: Any = None
         self._process_gates = process_gates
         self._service = DirectSupervisedComputerExecutionService(
             app_home=self._app_home,
             storage_provider=self._storage_provider,
-            catalog=self._catalog,
+            catalog_source=lambda: self._catalog,
             process_gates=self._process_gates,
         )
+
+    @property
+    def _catalog(self) -> Any:
+        mounted_runtime = getattr(self, "_mounted_runtime", None)
+        if mounted_runtime is not None:
+            return mounted_runtime.computer_resources
+        return self._static_catalog
+
+    @_catalog.setter
+    def _catalog(self, value: Any) -> None:
+        self._mounted_runtime = None
+        self._static_catalog = value
 
     async def list_resources(self) -> tuple[ComputerResourceInspectionRecord, ...]:
         result, cancellation = await _run_sync_to_settlement(

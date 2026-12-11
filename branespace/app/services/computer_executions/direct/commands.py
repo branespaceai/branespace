@@ -184,7 +184,8 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
         *,
         app_home: Path,
         storage_provider: ConversationStorageProvider,
-        catalog: MountedComputerResourceCatalog,
+        catalog: MountedComputerResourceCatalog | None = None,
+        catalog_source: Callable[[], MountedComputerResourceCatalog] | None = None,
         process_gates: ComputerExecutionProcessGates,
         utc_clock: Callable[[], datetime] = utc_now,
         monotonic_ns: Callable[[], int] = time.monotonic_ns,
@@ -193,6 +194,10 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
     ) -> None:
         if not isinstance(app_home, Path):
             raise TypeError("app_home must be a path.")
+        if (catalog is None) == (catalog_source is None):
+            raise TypeError("exactly one of catalog or catalog_source must be provided.")
+        if catalog_source is not None and not callable(catalog_source):
+            raise TypeError("catalog_source must be callable.")
         if (
             not callable(utc_clock)
             or not callable(monotonic_ns)
@@ -202,7 +207,8 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
             raise TypeError("computer execution service dependencies are invalid.")
         self._app_home = resolve_home(app_home)
         self._storage_provider = storage_provider
-        self._catalog = catalog
+        self._static_catalog = catalog
+        self._catalog_source = catalog_source
         self._process_gates = process_gates
         self._utc_clock = utc_clock
         self._monotonic_ns = monotonic_ns
@@ -211,6 +217,21 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
         self._unfenced_custody_lock = Lock()
         self._unfenced_custodies: list[_ExecutionCustody] = []
         self._shutdown_finalizer: ComputerExecutionProcessGateShutdownFinalizer | Any | None = None
+
+    def _current_catalog(self) -> MountedComputerResourceCatalog:
+        catalog_source = getattr(self, "_catalog_source", None)
+        if catalog_source is not None:
+            return catalog_source()
+        return self._static_catalog  # type: ignore[return-value]
+
+    @property
+    def _catalog(self) -> MountedComputerResourceCatalog:
+        return self._current_catalog()
+
+    @_catalog.setter
+    def _catalog(self, value: MountedComputerResourceCatalog) -> None:
+        self._catalog_source = None
+        self._static_catalog = value
 
     def prepare_supervised(
         self,
@@ -332,7 +353,8 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
             home=self._app_home,
             storage_provider=self._storage_provider,
         )
-        preparation = self._catalog.prepare_resource_for_challenge(
+        catalog = self._current_catalog()
+        preparation = catalog.prepare_resource_for_challenge(
             resource_reference=resource_reference,
             durable_quarantined_physical_resource_lock_ids=durable_quarantine_snapshot,
         )
@@ -437,7 +459,7 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
                         challenge_id=challenge.challenge_id,
                         expires_at=challenge.expires_at,
                         utc_clock=self._utc_clock,
-                        catalog=self._catalog,
+                        catalog=catalog,
                         preparation=preparation,
                     )
                 except Exception:
@@ -448,7 +470,7 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
                 return result
         finally:
             if not registered:
-                self._catalog.revoke_prepared_resource_for_challenge(preparation)
+                catalog.revoke_prepared_resource_for_challenge(preparation)
 
     def _new_challenge_token(self) -> ComputerExecutionChallengeToken:
         value = self._challenge_token_entropy()

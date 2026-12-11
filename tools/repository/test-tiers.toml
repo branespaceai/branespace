@@ -26,6 +26,7 @@ first_stable_modules = [
   "tests.integration.governance.secrets.test_windows_vault",  # Current-user Windows credential storage and first-run recovery.
   "tests.integration.memory.recall.test_memory_recall_revalidation",  # Recall admission and release identity before invocation.
   "tests.integration.models.providers.test_first_party_provider_snapshot_interoperability",  # Provider mount, ingress contracts and denial without a connection.
+  "tests.integration.onboarding.test_end_to_end_first_turn_journeys",  # Cloud-only reselection and single-server Chat only -> Full setup through settled turns.
   "tests.integration.onboarding.test_first_run_runtime_expansion",  # Onboarding with the selected first-party Plugins checkout.
   "tests.integration.relevance.context.test_embedding_claim_owner",  # Embedding claim ownership during selected-provider failures.
   "tests.integration.relevance.context.test_message_workflow",  # Public relevance workflow and persisted messages.

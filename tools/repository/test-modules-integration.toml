@@ -527,6 +527,7 @@
 "tests.integration.models.providers.test_ollama_embedding_provider_runtime" = "integration"
 "tests.integration.onboarding.test_cli_onboarding" = "integration"
 "tests.integration.onboarding.test_conversation_runtime_expansion" = "integration"
+"tests.integration.onboarding.test_end_to_end_first_turn_journeys" = "integration"
 "tests.integration.onboarding.test_first_run_runtime_expansion" = "integration"
 "tests.integration.onboarding.test_http_onboarding" = "integration"
 "tests.integration.onboarding.test_multiple_inference_providers" = "integration"
