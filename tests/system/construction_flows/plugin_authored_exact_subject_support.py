@@ -147,7 +147,16 @@ def _drift_source_manifest_after_stage_admission(fixture):
             )
             if len(matches) != 1:
                 raise AssertionError("expected one fresh metadata source record")
-            object.__setattr__(matches[0].manifest, "name", "Drifted metadata source")
+            selected = matches[0]
+            changed = replace(
+                selected, manifest=replace(selected.manifest, name="Drifted metadata source")
+            )
+            return replace(
+                result,
+                records=tuple(
+                    changed if record is selected else record for record in result.records
+                ),
+            )
         return result
 
     with (
