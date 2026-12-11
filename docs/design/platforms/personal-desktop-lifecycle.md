@@ -200,8 +200,8 @@ package-manager ordering and receipts, not native Core or database transitions.
 The three observer fault/child-cleanup tests also passed. Both disposable
 observation prefixes were removed after preserving logs and receipts.
 
-The refreshed [patch](../../../tools/web_shell/homebrew/experiments/lifecycle-proposal.patch)
-and [private submission draft](../../../tools/web_shell/homebrew/experiments/upstream-request.md)
+The refreshed [patch](https://github.com/branespaceai/branespace/blob/1778b7dd02a97a4777a2bdd3e2c492fc22899001/tools/web_shell/homebrew/experiments/lifecycle-proposal.patch)
+and [private submission draft](https://github.com/branespaceai/branespace/blob/1778b7dd02a97a4777a2bdd3e2c492fc22899001/tools/web_shell/homebrew/experiments/upstream-request.md)
 contain only the generic Homebrew extension, tests and documentation. Homebrew's
 contribution policy requires the human submitter to review AI-assisted work and
 answer maintainer questions without AI assistance. Nothing has been submitted

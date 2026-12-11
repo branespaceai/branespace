@@ -148,6 +148,8 @@ The pre-cold-observation report is
 `/private/tmp/branespace-vector-feasibility-2026-10-30-before-cold-custody.json`.
 No fixture database survives its temporary-directory scope.
 
+> Historical checkout note: the standalone `tests/integration/relevance/vector_feasibility` prototype harness referenced in the reproduction commands below is preserved in Git at commit `1778b7dd02a97a4777a2bdd3e2c492fc22899001`.
+
 Executed verification:
 
 ```sh
@@ -308,6 +310,8 @@ counts, failures and hashes of all imported experiment source files are in
 The initial failure report is retained beside it with `-initial` in its name.
 All databases were temporary and removed when their fixture scopes closed.
 
+> Historical checkout note: the standalone `tests/integration/relevance/vector_feasibility` prototype harness referenced in the reproduction commands below is preserved in Git at commit `1778b7dd02a97a4777a2bdd3e2c492fc22899001`.
+
 Executed verification:
 
 ```sh
@@ -446,6 +450,8 @@ The raw report, frozen-contract coordinate and imported-source hashes are in
 `/private/tmp/branespace-vector-artifact-feasibility-2026-10-30.json`.
 Original append-only and v2 source files remain byte-for-byte unchanged from
 their recorded hashes.
+
+> Historical checkout note: the standalone `tests/integration/relevance/vector_feasibility` prototype harness referenced in the reproduction commands below is preserved in Git at commit `1778b7dd02a97a4777a2bdd3e2c492fc22899001`.
 
 Executed verification:
 
