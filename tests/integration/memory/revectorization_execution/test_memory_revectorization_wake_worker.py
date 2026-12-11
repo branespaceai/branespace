@@ -26,10 +26,6 @@ from branespace.app.services.memory.revectorizations.execution.wake_worker impor
     MemoryRevectorizationWakeWorker,
     MemoryRevectorizationWakeWorkerUnavailable,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 
 
 class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -41,10 +37,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.source_root = root / "plugins"
         self.source_root.mkdir()
         initialize_selected_core(self.home)
-        self.provider = SQLiteConversationStorageProvider(database_path(self.home))
         self.mounted_runtime = load_and_mount_plugin_runtime(
             home=self.home,
-            storage_provider=self.provider,
             plugin_source_roots=(self.source_root,),
         )
         self.addAsyncCleanup(self.mounted_runtime.stop)
@@ -478,7 +472,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_plugin_catalog_has_a_valid_worker_lifecycle(self) -> None:
         empty_runtime = load_and_mount_plugin_runtime(
             home=self.home,
-            storage_provider=self.provider,
             plugin_source_roots=(),
         )
         self.addAsyncCleanup(empty_runtime.stop)

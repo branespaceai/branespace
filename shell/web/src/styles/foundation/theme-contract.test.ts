@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve, relative, dirname } from "node:path";
 import { createRequire } from "node:module";

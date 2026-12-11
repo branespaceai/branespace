@@ -986,7 +986,7 @@ The following **36 tests passed** in 21.030 seconds:
 PYTHONPATH=. /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest -v \
   tests.system.substrate.persistence.test_offline_node_snapshots \
   tests.integration.substrate.restore.custody.test_personal_snapshot_inventory \
-  tests.integration.memory.revectorization_storage.test_selected_snapshot \
+  tests.integration.memory.revectorization_storage.test_selected_restore.SQLiteMemorySnapshotTests \
   tests.architecture.application.test_backup_storage_boundary \
   tests.integration.substrate.restore.native.test_history.SQLiteStorageHistoryTests.test_personal_profile_and_local_snapshot_do_not_adopt_operator_enrollment
 ```

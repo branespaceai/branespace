@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test, vi } from "vitest";
 import { DEBUGGER_PRESET, DEBUGGER_REVISION, DEBUGGER_TEXT, debuggerOverview, debuggerRequest, debuggerWire } from "../../host/system/profiles/debugger/agentDebugger.test.fixture";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";

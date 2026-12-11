@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { createRoot } from "solid-js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";

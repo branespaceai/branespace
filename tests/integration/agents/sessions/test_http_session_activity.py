@@ -4,7 +4,7 @@ import asyncio
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +13,10 @@ from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import (
+    conversation_storage_scope,
+    initialize_selected_core,
+)
 from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
     AppAgentSessionEndpoint,
@@ -25,8 +28,6 @@ from branespace.app.services.agents.sessions import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -75,12 +76,21 @@ from tests.support.agents.runs.session_service import (
 )
 
 
+@contextmanager
+def _temporary_configured_service():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        try:
+            yield service, preset_id, preset_revision
+        finally:
+            service.close()
+
+
 class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_browser_projection_can_disconnect_while_core_finishes_and_a_fresh_client_reopens(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with _temporary_configured_service() as (service, preset_id, preset_revision):
             command = _BlockingSuccessfulAgentRunCommand(
                 app_home=service.app_home,
             )
@@ -168,8 +178,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_lifecycle_snapshot_includes_the_latest_turn_beyond_its_bounded_first_page(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with _temporary_configured_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope="test:agent-sessions",
@@ -212,8 +221,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         )
 
     def test_metadata_cancellation_and_lifecycle_stream_share_the_same_projection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with _temporary_configured_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             client = TestClient(route_app(endpoint))
             created = client.post(
@@ -279,8 +287,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertIn('"state":"cancelled"', streamed)
 
     def test_lifecycle_stream_multiplexes_exact_sanitized_live_activity(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with _temporary_configured_service() as (service, preset_id, preset_revision):
             activity_hub = AgentSessionActivityHub()
             endpoint = AppAgentSessionEndpoint(
                 service=service,
@@ -362,8 +369,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_lifecycle_stream_does_not_reread_the_durable_projection_at_activity_rate(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, _, _ = configured_service(Path(tmpdir))
+        with _temporary_configured_service() as (service, _, _):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope="test:agent-sessions",
@@ -395,8 +401,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(projection_reads, 0)
 
     def test_idle_lifecycle_stream_flushes_retained_activity_then_closes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with _temporary_configured_service() as (service, preset_id, preset_revision):
             activity_hub = AgentSessionActivityHub()
             endpoint = AppAgentSessionEndpoint(
                 service=service,
@@ -457,8 +462,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_active_lifecycle_stream_closes_after_delivering_terminal_snapshot(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with _temporary_configured_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope="test:agent-sessions",
@@ -509,8 +513,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_corpus_revision_tracks_session_and_runtime_lifecycle_facts_only(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, _, _ = configured_service(Path(tmpdir))
+        with _temporary_configured_service() as (service, _, _):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             initial = read_agent_session_corpus_revision(app_home=service.app_home)
             created = endpoint.create(
@@ -709,6 +712,7 @@ class SessionStreamRequestDrainTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         service, preset_id, preset_revision = configured_service(Path(directory.name))
+        self.addCleanup(service.close)
         endpoint = AppAgentSessionEndpoint(service=service, worker=None)
         created = endpoint.create(
             authority_scope="test:agent-sessions", idempotency_key="drain-create"
@@ -871,12 +875,6 @@ class CorpusRevisionFeedbackTests(unittest.TestCase):
         self.addCleanup(self.connection.close)
         self.events = SQLiteEventStore(self.connection)
         self.transactions = SQLiteUnitOfWork(self.connection)
-        self.feedback = FeedbackService(
-            SQLiteFeedbackStore(self.connection),
-            self.events,
-            SQLiteBraneStore(self.connection),
-            self.transactions,
-        )
         self.command = FeedbackCommand(
             command_id=str(uuid.uuid4()),
             actor_id="local-user",
@@ -887,15 +885,26 @@ class CorpusRevisionFeedbackTests(unittest.TestCase):
             strength=1,
             expected_revision=0,
         )
-        self.app = route_app(
-            AppAgentSessionEndpoint(
-                service=AgentSessionService(app_home=self.home, plugin_source_roots=()), worker=None
-            )
-        )
+        self.service = AgentSessionService(app_home=self.home, plugin_source_roots=())
+        self.addCleanup(self.service.close)
+        self.endpoint = AppAgentSessionEndpoint(service=self.service, worker=None)
+        self.app = route_app(self.endpoint)
 
     def record_feedback(self) -> int:
-        with self.transactions.transaction() as scope:
-            assessment = self.feedback.record(self.command, scope=scope)
+        provider = self.service._execution.provider
+        with (
+            conversation_storage_scope(self.home) as writer,
+            writer.session() as session,
+            session.transaction() as scope,
+        ):
+            self.assertIsNot(writer, provider)
+            self.assertIs(writer.local_changes, provider.local_changes)
+            assessment = FeedbackService(
+                session.feedback,
+                session.events,
+                session.branes,
+                session.transactions,
+            ).record(self.command, scope=scope)
         self.command = replace(
             self.command,
             command_id=str(uuid.uuid4()),
@@ -961,24 +970,47 @@ class CorpusRevisionFeedbackTests(unittest.TestCase):
         )
 
     def test_a_waiting_client_wakes_on_durable_feedback(self) -> None:
+        reads: list[int] = []
+        pulses: list[int] = []
+        original_corpus_revision = self.endpoint.corpus_revision
+
         async def exercise():
+            loop = asyncio.get_running_loop()
+            first_read_done = asyncio.Event()
+
+            def tracked_corpus_revision():
+                projection = original_corpus_revision()
+                reads.append(projection.revision)
+                if len(reads) == 1:
+                    loop.call_soon_threadsafe(first_read_done.set)
+                return projection
+
             async with AsyncClient(
                 transport=ASGITransport(app=self.app), base_url="http://test"
             ) as client:
-                pending = asyncio.create_task(
-                    client.get(
-                        f"{PATH}/corpus-revision?after_revision=0&wait_ms=1000",
-                        headers=AUTHORIZATION,
+                with patch.object(self.endpoint, "corpus_revision", tracked_corpus_revision):
+                    pending = asyncio.create_task(
+                        client.get(
+                            f"{PATH}/corpus-revision?after_revision=0&wait_ms=8000",
+                            headers=AUTHORIZATION,
+                        )
                     )
-                )
-                await asyncio.sleep(0.03)
-                self.assertFalse(pending.done())
-                revision = self.record_feedback()
-                response = await asyncio.wait_for(pending, timeout=1.5)
-                return revision, response
+                    await asyncio.wait_for(first_read_done.wait(), timeout=3.0)
+                    await asyncio.sleep(0)
+                    self.assertFalse(pending.done())
+                    provider = self.service._execution.provider
+                    pulses.append(provider.local_changes.sequence)
+                    revision = self.record_feedback()
+                    pulses.append(provider.local_changes.sequence)
+                    timely, _ = await asyncio.wait({pending}, timeout=3.0)
+                    response = await asyncio.wait_for(pending, timeout=10.0)
+                    return revision, response, bool(timely)
 
-        revision, response = asyncio.run(exercise())
+        revision, response, timely = asyncio.run(exercise())
+        self.assertTrue(timely, "Request did not return before the watchdog")
         self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(reads, [0, revision])
+        self.assertGreater(pulses[1], pulses[0])
         self.assertEqual(
             response.json(), {"revision": revision, "changed": True, "feedback_only": True}
         )

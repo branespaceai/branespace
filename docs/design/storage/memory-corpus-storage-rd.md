@@ -517,7 +517,7 @@ that all five principals created by the final fixture were removed.
 The final focused checks are:
 
 ```sh
-PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.integration.memory.revectorization_storage.test_selected_snapshot tests.unit.substrate.storage.test_binary_recovery_values -v
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.integration.memory.revectorization_storage.test_selected_restore.SQLiteMemorySnapshotTests tests.unit.substrate.storage.recovery.test_binary_recovery_values -v
 ```
 
 The native runners execute
