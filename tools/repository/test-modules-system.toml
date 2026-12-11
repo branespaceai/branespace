@@ -1,5 +1,4 @@
 [modules]
-"tests.system.agents.memory_aware.test_local_http_memory_aware_agent_runs" = "system"
 "tests.system.agents.runs.dynamic_callbacks.test_durability" = "system"
 "tests.system.agents.runs.dynamic_callbacks.test_lifecycle" = "system"
 "tests.system.agents.runs.dynamic_callbacks.test_proof" = "system"
@@ -79,9 +78,6 @@
 "tests.system.extensions.runtime_core.test_system_runtime_probe_plugin" = "system"
 "tests.system.extensions.settings.test_plugin_settings_acceptance" = "system"
 "tests.system.governance.test_local_http_secrets" = "system"
-"tests.system.information_flows.test_artifact_flow_experiment" = "system"
-"tests.system.information_flows.test_response_flow_experiment" = "system"
-"tests.system.information_flows.test_response_operator_binding_experiment" = "system"
 "tests.system.memory.provider_database.test_memory_provider_database_restart" = "system"
 "tests.system.memory.revectorization_lifecycle.test_server_memory_revectorizations" = "system"
 "tests.system.models.test_local_model_caller_plugin" = "system"

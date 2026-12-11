@@ -1,5 +1,4 @@
 [modules]
-"tests.integration.agents.artifact_approvals.test_approvals" = "integration"
 "tests.integration.agents.artifact_approvals.test_http_observation" = "integration"
 "tests.integration.agents.artifact_approvals.test_selected_storage" = "integration"
 "tests.integration.agents.artifact_approvals.test_terminal_wait" = "integration"
@@ -187,6 +186,7 @@
 "tests.integration.agents.inspection.test_session_creation_receipt" = "integration"
 "tests.integration.agents.memory_aware.test_cli_memory_aware_surfaces" = "integration"
 "tests.integration.agents.memory_aware.test_http_memory_aware_agent_runs" = "integration"
+"tests.integration.agents.memory_aware.test_local_http_memory_aware_idempotency" = "integration"
 "tests.integration.agents.memory_aware.test_memory_aware_agent_coordinator" = "integration"
 "tests.integration.agents.memory_aware.test_memory_aware_agent_coordinator_barriers" = "integration"
 "tests.integration.agents.memory_aware.test_memory_aware_agent_execution_preparation" = "integration"

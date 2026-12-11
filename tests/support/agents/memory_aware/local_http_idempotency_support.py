@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.memory_aware import (
     AgentRunMemoryObserveSelection,
     AgentRunMemoryRecallSelection,
@@ -24,11 +25,9 @@ from branespace.app.services.governance.local_access.http_memory_aware_agent_run
 )
 from branespace.app.services.memory.operation_contracts.bindings import _profile_digest
 from branespace.app.services.memory.operation_contracts.dtos import MEMORY_SCOPE_PROFILE_SCHEMA_ID
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
@@ -65,7 +64,7 @@ from branespace.kernel.services.agent_runs import (
     AGENT_RUN_COMPLETED_REASON,
     AgentRunFactValidationResult,
 )
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home
 
 NOW = datetime(2026, 7, 22, 10, 0, 0, tzinfo=UTC)
 IDEMPOTENCY_KEY = "memory-aware-agent-request-1"
@@ -95,8 +94,7 @@ def fixed_clock() -> datetime:
 
 
 def initialized_host(root: Path):
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    app_home = initialized_home(root)
     source_root = root / "plugins"
     mounted_runtime = mount_plugin_runtime(
         home=app_home,
@@ -156,12 +154,15 @@ def invoke_fixture(
     model_id: str = MODEL_ID,
     fact_reader: Any = None,
 ):
-    with patch(
-        f"{COMMANDS_MODULE}.read_agent_run_facts",
-        side_effect=durable_agent_facts if fact_reader is None else fact_reader,
+    with (
+        select_core_storage(app_home) as selected,
+        patch(
+            f"{COMMANDS_MODULE}.read_agent_run_facts",
+            side_effect=durable_agent_facts if fact_reader is None else fact_reader,
+        ),
     ):
         return invoke_memory_aware_agent_run_from_local_http(
-            storage_provider=sqlite_storage_provider(app_home),
+            storage_provider=selected.conversation_storage(),
             home=app_home,
             authority_scope=authority_scope,
             idempotency_key=IDEMPOTENCY_KEY,
@@ -415,7 +416,3 @@ def assert_no_private_content(
         PRIVATE_EXCEPTION,
     ):
         test.assertNotIn(private_value, durable)
-
-
-if __name__ == "__main__":
-    unittest.main()

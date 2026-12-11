@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import socket
 import threading
 import time
@@ -292,3 +293,183 @@ class ComputerArtifactSupervisorTests(unittest.TestCase):
                     maximum_bytes=1024,
                 )
         lease.close()
+
+    @unittest.skipIf(os.name == "nt", "POSIX supervised argv producer")
+    def test_real_supervised_producer_dynamic_filename_publishes_into_object_store(self):
+        import shutil
+        import tempfile
+        import uuid
+        from contextlib import closing
+        from pathlib import Path
+
+        from branespace.app.services.agents.sessions import AgentSessionService
+        from branespace.app.services.agents.sessions.context.operation_workspace import (
+            AgentSessionOperationWorkspace,
+            merge_agent_session_output_drafts,
+        )
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+        from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+        from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+        from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
+            AgentRunNativeImageArtifactDrafts,
+        )
+        from branespace.kernel.domain.agents.sessions.session_turns import new_worker_generation_id
+        from branespace.kernel.domain.computer.resources.computer_resources import (
+            COMPUTER_EXECUTE_REQUEST_SCHEMA_VERSION,
+            COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+            ComputerExecutionRequest,
+        )
+        from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+        from branespace.kernel.domain.substrate.objects import ObjectId
+        from tests.support.agents.runs.session_service import (
+            AUTHORITY_SCOPE,
+            CORE_PLUGIN_SOURCE_ROOT,
+            WEB_PRESENTER_SESSION_ID,
+            _create_qwen_sequential_preset,
+            configured_service,
+        )
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        service, preset_id, preset_revision = configured_service(
+            Path(temporary.name) / "session-home"
+        )
+        self.addCleanup(service.close)
+        sequential = _create_qwen_sequential_preset(service)
+        created = service.create_session(
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="supervised-dynamic-producer-create",
+        )
+        submitted = service.submit_turn(
+            session_id=created.session.session_id,
+            preset_id=preset_id,
+            preset_revision=preset_revision,
+            sequential_preset_id=sequential.preset_id,
+            sequential_preset_revision=sequential.revision,
+            web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+            web_presenter_preacceptance=lambda _limits: None,
+            model_id=None,
+            text_blocks=("Generate a dynamically named report file.",),
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="supervised-dynamic-producer-submit",
+        ).turn
+        generation_id = new_worker_generation_id()
+        claimed = service.claim_next_turn(generation_id=generation_id)
+        self.assertIsNotNone(claimed)
+        assert claimed is not None
+
+        workspace = AgentSessionOperationWorkspace.prepare(
+            home=service.app_home,
+            turn_id=claimed.turn_id,
+            attachments=(),
+        )
+
+        supervisor_fixture = support._SupervisorFixture(real_subprocess_execution=True)
+        self.addCleanup(supervisor_fixture.close)
+        manager = ComputerProviderSupervisorManager(app_home=supervisor_fixture.app_home)
+        self.addCleanup(manager.close)
+        proxy = manager.launch(
+            recipe=supervisor_fixture.recipe,
+            mounted_resource=supervisor_fixture.mounted,
+            binding=supervisor_fixture.binding,
+            declaration=supervisor_fixture.declaration,
+        )
+        lease = proxy.freeze_for_operation(support._OPERATION_ID)
+        self.addCleanup(lease.close)
+        expected_bytes = b"Supervised dynamic artifact output.\n"
+        response = lease.invoke(
+            request=ComputerExecutionRequest.from_payload(
+                {
+                    "schema_version": COMPUTER_EXECUTE_REQUEST_SCHEMA_VERSION,
+                    "executable": "/bin/sh",
+                    "arguments": [
+                        "-c",
+                        (
+                            'set -eu; umask 077; name="generated-$$.txt"; '
+                            'printf "%s\\n" "Supervised dynamic artifact output." > "$name"'
+                        ),
+                    ],
+                    "cwd": os.fspath(workspace.outputs),
+                },
+                contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+            ),
+            deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
+            limits=supervisor_fixture.declaration.limits,
+        )
+        self.assertEqual(response.outcome, "completed")
+        self.assertEqual(
+            dict(response.payload["termination"]),
+            {"kind": "exit_code", "code": 0},
+        )
+
+        (produced_output,) = workspace.outputs.iterdir()
+        drafts = workspace.collect_output_drafts()
+        self.assertEqual(len(drafts), 1)
+        dynamic_name = produced_output.name
+        self.assertEqual(drafts[0].display_name, dynamic_name)
+        self.assertRegex(dynamic_name, r"^generated-[1-9][0-9]*\.txt$")
+        self.assertEqual(drafts[0].media_type, "text/plain")
+        self.assertEqual(drafts[0].content, expected_bytes)
+
+        with closing(connect_database(database_path(service.app_home))) as connection:
+            runtime = SQLiteRuntimeStore(connection)
+            job = runtime.create_job(job_type="test.supervised.producer", payload={})
+            run = runtime.create_run(job_id=job.id)
+            move = runtime.create_move(run_id=run.id, move_type="agent.test.output", payload={})
+            connection.commit()
+
+        with patch(
+            "branespace.app.services.agents.sessions.lifecycle.completion."
+            "_require_proven_sequential_completion"
+        ) as proof:
+            service.complete_sequential_turn(
+                claimed=claimed,
+                generation_id=generation_id,
+                response_payload={
+                    "schema_id": "agent.run.sequential.response.v1",
+                    "schema_version": 1,
+                    "job_id": job.id,
+                    "run_id": run.id,
+                    "move_count": 1,
+                    "final_move_id": move.id,
+                    "output": [{"type": "text", "text": "Published dynamic artifact."}],
+                },
+                agent_run_invocation_id=str(uuid.uuid4()),
+                artifacts=merge_agent_session_output_drafts(
+                    workspace=drafts,
+                    generated=AgentRunNativeImageArtifactDrafts(),
+                ),
+            )
+        proof.assert_called_once()
+
+        shutil.rmtree(workspace.root)
+        self.assertFalse(workspace.outputs.exists())
+
+        reopened_service = AgentSessionService(
+            app_home=service.app_home,
+            plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+        )
+        self.addCleanup(reopened_service.close)
+        reopened = reopened_service.get_turn(
+            session_id=submitted.session_id,
+            turn_id=submitted.turn_id,
+        )
+        self.assertIsNone(reopened.output_artifacts_error)
+        self.assertEqual(len(reopened.output_artifacts), 1)
+        published_artifact = reopened.output_artifacts[0]
+        self.assertEqual(published_artifact.display_name, dynamic_name)
+        self.assertEqual(published_artifact.media_type, "text/plain")
+        self.assertEqual(published_artifact.size_bytes, len(expected_bytes))
+        readback = reopened_service.read_artifact_content(
+            session_id=submitted.session_id,
+            turn_id=submitted.turn_id,
+            artifact_version_id=published_artifact.artifact_version_id,
+        )
+        self.assertEqual(readback.display_name, dynamic_name)
+        self.assertEqual(readback.content, expected_bytes)
+        stored = LocalObjectStore(root=service.app_home / "objects").get(
+            ObjectId(published_artifact.content_object_id)
+        )
+        self.assertEqual(stored, expected_bytes)

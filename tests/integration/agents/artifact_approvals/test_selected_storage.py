@@ -1,6 +1,7 @@
 """Existing approval presenter/HTTP lifecycle on selected SQLite and PostgreSQL."""
 
 import tempfile
+import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -34,7 +35,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
-from tests.integration.agents.artifact_approvals import test_approvals as existing
+from tests.integration.agents.artifact_approvals import approval_contract as existing
 from tests.integration.substrate.restore.native import fixture as restore_fixture
 
 
@@ -434,7 +435,11 @@ class SelectedApprovalContract:
         self.assertEqual(self.approval_payloads(), ())
 
 
-class SQLiteSelectedArtifactApprovalTests(SelectedApprovalContract, existing.ArtifactApprovalTests):
+class SQLiteSelectedArtifactApprovalTests(
+    SelectedApprovalContract,
+    existing.ArtifactApprovalTests,
+    unittest.TestCase,
+):
     def test_confirmed_cancellation_waits_for_reader_before_invalidating_file_review(self):
         review = self.prepare()
         with closing(connect_existing_database(database_path(self.home))) as reader:

@@ -24,12 +24,7 @@ from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixt
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
 
-class ChallengeOwnershipContract:
-    initialize_case = SelectedChallengeContract.initialize_case
-    prepare = SelectedChallengeContract.prepare
-    approve = SelectedChallengeContract.approve
-    read = SelectedChallengeContract.read
-    candidate = SelectedChallengeContract.candidate
+class _NativeChallengeContractAliases:
     test_commit_loss = SelectedChallengeContract.test_lost_commit_acknowledgement_is_unknown_without_retrying_approval
     test_postcommit_session_cleanup_failure_is_unknown = (
         SelectedChallengeContract.test_postcommit_session_cleanup_failure_is_unknown
@@ -43,6 +38,14 @@ class ChallengeOwnershipContract:
     test_verified_web_decision_requires_exact_packet_and_has_one_cas = (
         SelectedChallengeContract.test_verified_web_decision_requires_exact_packet_and_has_one_cas
     )
+
+
+class ChallengeOwnershipContract:
+    initialize_case = SelectedChallengeContract.initialize_case
+    prepare = SelectedChallengeContract.prepare
+    approve = SelectedChallengeContract.approve
+    read = SelectedChallengeContract.read
+    candidate = SelectedChallengeContract.candidate
 
     def invalidate(self, challenge):
         return app.invalidate_durable_sequential_run_challenge(
@@ -195,7 +198,9 @@ class SQLiteChallengeOwnershipTests(ChallengeOwnershipContract, unittest.TestCas
 
 
 @unittest.skipUnless(
-    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL not supplied",
 )
 class PostgreSQLChallengeOwnershipTests(ChallengeOwnershipContract, unittest.TestCase):
     reopen = native.PostgreSQLConversationStorageTests.reopen
@@ -222,6 +227,7 @@ class _NativeOwnershipFixture:
 
 class MySQLChallengeOwnershipTests(
     ChallengeOwnershipContract,
+    _NativeChallengeContractAliases,
     _NativeOwnershipFixture,
     MySQLRestoreFixture,
 ):
@@ -230,6 +236,7 @@ class MySQLChallengeOwnershipTests(
 
 class OracleChallengeOwnershipTests(
     ChallengeOwnershipContract,
+    _NativeChallengeContractAliases,
     _NativeOwnershipFixture,
     OracleRestoreFixture,
 ):
@@ -238,6 +245,7 @@ class OracleChallengeOwnershipTests(
 
 class SQLServerChallengeOwnershipTests(
     ChallengeOwnershipContract,
+    _NativeChallengeContractAliases,
     _NativeOwnershipFixture,
     SQLServerRestoreFixture,
 ):

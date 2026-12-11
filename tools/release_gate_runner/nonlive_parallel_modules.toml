@@ -277,6 +277,7 @@
 "tests.integration.agents.memory_aware" = [
   "test_cli_memory_aware_surfaces",
   "test_http_memory_aware_agent_runs",
+  "test_local_http_memory_aware_idempotency",
   "test_memory_aware_agent_coordinator",
   "test_memory_aware_agent_coordinator_barriers",
   "test_memory_aware_agent_execution_preparation",

@@ -43,14 +43,8 @@ from tests.integration.agents.runs.sequential.computer import (
 from tests.integration.substrate.restore.native import fixture
 
 
-class SelectedApprovalContract:
+class _SelectedCeremonyAliases:
     _cases = ceremony.SequentialComputerOperationApprovalCeremonyTests
-    _records = records.SequentialComputerOperationApprovalSQLiteTests
-    _ceremony = _cases._ceremony
-    _assert_no_t1_facts = _cases._assert_no_t1_facts
-    _read_approval = _cases._read_approval
-    _read_delegation = _cases._read_delegation
-    parameter_marker = "?"
     test_ceremony_consumes = (
         _cases.test_t0_parks_content_free_then_t1_consumes_with_same_reservation
     )
@@ -61,6 +55,16 @@ class SelectedApprovalContract:
     )
     test_cancellation_during_review = _cases.test_cancellation_wins_while_callback_is_parked
     test_process_quarantine = _cases.test_process_quarantine_rejects_before_t0
+
+
+class SelectedApprovalContract:
+    _cases = ceremony.SequentialComputerOperationApprovalCeremonyTests
+    _records = records.SequentialComputerOperationApprovalSQLiteTests
+    _ceremony = _cases._ceremony
+    _assert_no_t1_facts = _cases._assert_no_t1_facts
+    _read_approval = _cases._read_approval
+    _read_delegation = _cases._read_delegation
+    parameter_marker = "?"
 
     def arrange(self):
         with self.storage.session() as writer:
@@ -418,7 +422,9 @@ class SQLiteSelectedComputerApprovalTests(SelectedApprovalContract, unittest.Tes
 
 
 class PostgreSQLSelectedComputerApprovalTests(
-    SelectedApprovalContract, fixture.PostgreSQLRestoreFixture
+    _SelectedCeremonyAliases,
+    SelectedApprovalContract,
+    fixture.PostgreSQLRestoreFixture,
 ):
     parameter_marker = "%s"
 

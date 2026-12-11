@@ -6,7 +6,6 @@ import json
 import shutil
 import tempfile
 import threading
-import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -73,7 +72,7 @@ DIGEST = "sha256:" + "a" * 64
 ORIGIN = "http://127.0.0.1:8766"
 
 
-class ArtifactApprovalTests(unittest.TestCase):
+class ArtifactApprovalTests:
     @classmethod
     def setUpClass(cls):
         # Migrate one blank disposable template; every scenario gets its own copy.

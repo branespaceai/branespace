@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import tempfile
+import unittest
 import uuid
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core import AgentRunInvocationResult
 from branespace.app.services.agents.runs.memory_aware import (
     MemoryAwareAgentRunInvocationResult,
@@ -36,9 +38,7 @@ from branespace.kernel.services.agent_runs import (
     AGENT_RUN_COMPLETED_REASON,
     AgentRunFactValidationResult,
 )
-from tests.support.substrate.home import sqlite_storage_provider
-
-from .local_http_memory_aware_agent_run_support import (
+from tests.support.agents.memory_aware.local_http_idempotency_support import (
     AGENT_PROVIDER_ID,
     COMMANDS_MODULE,
     FOREIGN_JOB_ID,
@@ -63,7 +63,7 @@ from .local_http_memory_aware_agent_run_support import (
 )
 
 
-class _LocalHttpMemoryAwareAgentRunCases:
+class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
     def test_changed_prompt_duplicates_without_reinvocation_or_output_replay(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, source_root, mounted_runtime = initialized_host(Path(tmpdir))
@@ -273,24 +273,25 @@ class _LocalHttpMemoryAwareAgentRunCases:
                 capability_name=AGENT_RUN_CAPABILITY_NAME,
                 requested_provider_id=None,
             )
-            legacy_reservation = reserve_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=legacy_scope,
-                idempotency_key=IDEMPOTENCY_KEY,
-                request_digest=command_idempotency_request_digest(
+            with select_core_storage(app_home) as selected:
+                legacy_reservation = reserve_command_idempotency(
+                    storage_provider=selected.conversation_storage(),
                     scope=legacy_scope,
-                    payload={
-                        "agent_provider_id": AGENT_PROVIDER_ID,
-                        "model_provider_id": MODEL_PROVIDER_ID,
-                        "model_id": MODEL_ID,
-                        "request": request_payload(PRIVATE_PROMPT_A),
-                    },
-                ),
-                selected_provider_id=None,
-                invocation_id="legacy-model-only-invocation",
-                now="2026-07-22T10:00:00Z",
-                expires_at="2026-07-23T10:00:00Z",
-            )
+                    idempotency_key=IDEMPOTENCY_KEY,
+                    request_digest=command_idempotency_request_digest(
+                        scope=legacy_scope,
+                        payload={
+                            "agent_provider_id": AGENT_PROVIDER_ID,
+                            "model_provider_id": MODEL_PROVIDER_ID,
+                            "model_id": MODEL_ID,
+                            "request": request_payload(PRIVATE_PROMPT_A),
+                        },
+                    ),
+                    selected_provider_id=None,
+                    invocation_id="legacy-model-only-invocation",
+                    now="2026-07-22T10:00:00Z",
+                    expires_at="2026-07-23T10:00:00Z",
+                )
             self.assertEqual(legacy_reservation.state.value, "reserved")
 
             def succeed(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:

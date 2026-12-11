@@ -14,7 +14,7 @@ from branespace.app.services.agents.tools.artifact_approvals.presenter import (
     ComputerArtifactApprovalPresenter,
 )
 from branespace.data_layer.common.transactions.connections import LocalStorageChanges
-from tests.integration.agents.artifact_approvals import test_approvals as fixture
+from tests.integration.agents.artifact_approvals import approval_contract as fixture
 
 
 class ArtifactApprovalTerminalWaitTests(unittest.TestCase):

@@ -52,6 +52,7 @@ class ConversationConstructionReviewTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.service, preset_id, revision = configured_service(Path(temporary.name))
+        self.addCleanup(self.service.close)
         self.generation = str(uuid4())
         self.registry = InMemoryWebShellPresenterRegistry(
             host_generation_id=self.generation,
