@@ -268,7 +268,18 @@ def _extend_source_and_installed_closure(
         encoding="utf-8",
     )
     fixture.git("add", "--all")
-    fixture.git("commit", "--quiet", "--amend", "--no-edit")
+    fixture.git(
+        "-c",
+        "user.name=Branespace Test",
+        "-c",
+        "user.email=branespace-test@invalid.example",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--quiet",
+        "--amend",
+        "--no-edit",
+    )
     fixture.source_commit = fixture.git("rev-parse", "--verify", "HEAD^{commit}")
     fixture._write_qualified_build_receipt()
     return integrities

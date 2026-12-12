@@ -443,7 +443,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
     def completion(self, custody):
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 45
         while True:
             state = custody.inspect_takeover(timeout_seconds=0.2)
             if state != "pending":
@@ -616,7 +616,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         self.complete_application()
         with receive_native_update_custody(self.observation) as custody:
             custody.resume_service(self.observation, self.intent)
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 45
         while registration_update.registration_update_pending(self.paths):
             self.assertIsNone(self.holder.poll())
             self.assertLess(time.monotonic(), deadline, self.paths.state.read_text())

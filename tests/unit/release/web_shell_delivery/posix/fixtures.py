@@ -4,17 +4,121 @@ import atexit
 import hashlib
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.runtime.desktop import bundles
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import support_profile
 from tools.web_shell.distribution import desktop_app
+
+_ALLOWLISTED_STDERR_MARKERS = (
+    "RuntimeError",
+    "TimeoutError",
+    "PermissionError",
+    "FileNotFoundError",
+    "FileExistsError",
+    "ConnectionError",
+    "BrokenPipeError",
+    "OSError",
+    "ValueError",
+    "AssertionError",
+    "EACCES",
+    "EPERM",
+    "EADDRINUSE",
+    "ENOENT",
+    "EEXIST",
+    "ETIMEDOUT",
+    "ECONNREFUSED",
+)
+_INNER_PAIR_FAILURE_RE = re.compile(
+    r"installed_pair Core ready failed "
+    r"\(init=([0-9]+\.[0-9]{2}s), total=([0-9]+\.[0-9]{2}s), exit=(-?[0-9]+|None)"
+)
+
+
+def settle_fixture_process(
+    process: subprocess.Popen[bytes],
+    *,
+    term_timeout: float = 2.0,
+    kill_timeout: float = 5.0,
+) -> bytes:
+    if process.poll() is None:
+        process.terminate()
+        try:
+            _, error = process.communicate(timeout=term_timeout)
+            return error or b""
+        except subprocess.TimeoutExpired:
+            process.kill()
+    _, error = process.communicate(timeout=kill_timeout)
+    return error or b""
+
+
+def format_fixture_startup_failure(
+    error: bytes,
+    *,
+    label: str,
+    phase: str,
+    elapsed_seconds: float,
+    returncode: int | None,
+) -> str:
+    text = (error or b"").decode("utf-8", errors="replace")
+    markers = [token for token in _ALLOWLISTED_STDERR_MARKERS if token in text]
+    if match := _INNER_PAIR_FAILURE_RE.search(text):
+        child_phase = "core_ready_wait"
+        inner = f"init={match.group(1)},total={match.group(2)},core_exit={match.group(3)}"
+    else:
+        child_phase = "child_bootstrap"
+        inner = "none"
+    return (
+        f"{label} (phase={phase}, child_phase={child_phase}, "
+        f"elapsed={elapsed_seconds:.2f}s, exit={returncode}, "
+        f"inner={inner}, stderr_bytes={len(error or b'')}, markers={markers})"
+    )
+
+
+def await_fixture_startup_line(
+    testcase,
+    process: subprocess.Popen[bytes],
+    *,
+    timeout_seconds: float = 35.0,
+    term_timeout: float = 2.0,
+    timeout_label: str,
+    early_exit_label: str,
+) -> bytes:
+    assert process.stdout is not None
+    t_wait = time.monotonic()
+    ready, _, _ = select.select([process.stdout], [], [], timeout_seconds)
+    if not ready:
+        error = settle_fixture_process(process, term_timeout=term_timeout)
+        testcase.fail(
+            format_fixture_startup_failure(
+                error,
+                label=timeout_label,
+                phase="startup_timeout",
+                elapsed_seconds=time.monotonic() - t_wait,
+                returncode=process.returncode,
+            )
+        )
+    raw = process.stdout.readline()
+    if not raw:
+        error = settle_fixture_process(process, term_timeout=term_timeout)
+        testcase.fail(
+            format_fixture_startup_failure(
+                error,
+                label=early_exit_label,
+                phase="early_exit",
+                elapsed_seconds=time.monotonic() - t_wait,
+                returncode=process.returncode,
+            )
+        )
+    return raw
 
 
 def coordinates(version="0.1.0rc1", architecture="arm64", os_version="27.0.1", *, bounded=False):
@@ -444,9 +548,7 @@ class NativeApplicationGuardFixture:
         ).encode()
 
     def settle(self, process):
-        if process.poll() is None:
-            process.terminate()
-        process.communicate(timeout=5)
+        settle_fixture_process(process)
 
     def start_guard(self, **changes):
         payload = self.request_bytes(**changes)

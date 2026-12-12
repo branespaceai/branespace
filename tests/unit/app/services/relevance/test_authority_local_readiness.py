@@ -25,6 +25,7 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
     _NOW_UNIX_MS,
     _SOURCE_PLUGIN_ID,
     SelectedInvocationFixture,
+    settle_timed_out_invocation_lane,
 )
 
 _READINESS_NONCE = "00000000-0000-4000-8000-000000000777"
@@ -190,19 +191,20 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
         )
 
     def test_timed_out_readiness_handler_cannot_use_retained_connection_secret(self) -> None:
-        release = threading.Event()
+        started, release, settled = threading.Event(), threading.Event(), threading.Event()
         connection_ready = threading.Event()
-        settled = threading.Event()
+        lane = RelevanceAuthorityLocalReadinessLane()
         failures: list[BaseException] = []
         reads: list[object] = []
         current = [_NOW_UNIX_MS]
 
         def handler(_request: object, context: object) -> object:
+            started.set()
             assert isinstance(context, RelevanceAuthorityLocalReadinessProviderContext)
             binding = context.operation_binding_context
             connection = context.require_default_connection("example.database")
             connection_ready.set()
-            release.wait(1.0)
+            release.wait(5.0)
             try:
                 connection.require_secret("api_key")
             except BaseException as exc:
@@ -217,7 +219,7 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
             readiness_handler=handler,
         )
         scope = self.make_request("external").authority_scope
-        deadline = _NOW_UNIX_MS + 30
+        deadline = _NOW_UNIX_MS + 250
         connection = self.connection
         default = SimpleNamespace(
             available=True,
@@ -241,27 +243,31 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
                 return_value=default,
             ),
         ):
-            result = invoke_relevance_authority_local_readiness(
-                app_home=_APP_HOME,
-                plugin_source_roots=(),
-                mounted_runtime=mounted,
-                sealed_route=sealed,
-                authority_scope=scope,
-                operation_id="00000000-0000-4000-8000-000000000780",
-                operation_nonce=_READINESS_NONCE,
-                deadline_unix_ms=deadline,
-                connection_binding_digest=scope.payload["connection"]["binding_digest"],
-                consume_operation_nonce=lambda _value: True,
-                revalidate_grant=lambda *_args: True,
-                revalidate_currentness=lambda *_args: True,
-                invocation_lane=RelevanceAuthorityLocalReadinessLane(),
-                vault=SimpleNamespace(read_secret=read_secret),
-                now_unix_ms=lambda: current[0],
-            )
-            self.assertTrue(connection_ready.is_set())
-            current[0] = deadline
-            release.set()
-            self.assertTrue(settled.wait(1.0))
+            try:
+                result = invoke_relevance_authority_local_readiness(
+                    app_home=_APP_HOME,
+                    plugin_source_roots=(),
+                    mounted_runtime=mounted,
+                    sealed_route=sealed,
+                    authority_scope=scope,
+                    operation_id="00000000-0000-4000-8000-000000000780",
+                    operation_nonce=_READINESS_NONCE,
+                    deadline_unix_ms=deadline,
+                    connection_binding_digest=scope.payload["connection"]["binding_digest"],
+                    consume_operation_nonce=lambda _value: True,
+                    revalidate_grant=lambda *_args: True,
+                    revalidate_currentness=lambda *_args: True,
+                    invocation_lane=lane,
+                    vault=SimpleNamespace(read_secret=read_secret),
+                    now_unix_ms=lambda: current[0],
+                )
+                self.assertTrue(connection_ready.is_set())
+                current[0] = deadline
+            finally:
+                current[0] = deadline
+                settle_timed_out_invocation_lane(
+                    self, lane=lane, started=started, release=release, settled=settled
+                )
 
         self.assertIs(
             result.state, RelevanceAuthorityLocalReadinessInvocationState.DEADLINE_EXCEEDED

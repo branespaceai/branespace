@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
 from branespace.app.services.extensions.runtime.computer.computer_mount_state import (
     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,
     MountedComputerResourcesUnavailable,
@@ -91,9 +92,10 @@ def _default(preset: SimpleNamespace) -> SimpleNamespace:
 
 
 def _runtime(*, resource_reference: str) -> SimpleNamespace:
+    local_platform = resolve_local_computer_platform()
     provider = SimpleNamespace(
-        provider_id="ai.branespace.provider.computer.local_macos.current_user",
-        provider_plugin_id="ai.branespace.provider.computer.local_macos",
+        provider_id=local_platform.provider_id,
+        provider_plugin_id=local_platform.plugin_id,
     )
     registry = SimpleNamespace(
         descriptors_for=lambda capability_name: (

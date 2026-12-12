@@ -254,12 +254,12 @@ class CliStorageLifetimeTests(unittest.TestCase):
                 conversation_storage=lambda: object(), close=Mock(side_effect=OSError("secret"))
             )
             with (
-                patch.object(selection, "select_core_storage", return_value=selected),
-                patch.object(selection, "report_storage_cleanup_failure") as report,
-                patch.object(plugin_commands, "activate_plugin", return_value=result),
                 patch(
                     "branespace.app.runtime.custody.record_activation.complete_record_activation"
                 ) as complete,
+                patch.object(selection, "select_core_storage", return_value=selected),
+                patch.object(selection, "report_storage_cleanup_failure") as report,
+                patch.object(plugin_commands, "activate_plugin", return_value=result),
             ):
                 actual = plugin_commands._activate_with_maintenance(
                     home=home,

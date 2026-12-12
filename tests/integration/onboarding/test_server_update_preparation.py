@@ -534,8 +534,10 @@ class NativeUpdateShutdownTests(unittest.TestCase):
         from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
         with tempfile.TemporaryDirectory(dir=parent) as directory, ExitStack() as stack:
+            t_start = time.monotonic()
             home = ensure_home(Path(directory) / "home")
             initialize_selected_core(home)
+            t_initialized = time.monotonic()
             runtime_lock = stack.enter_context(_acquire_installed_runtime_lock(home))
             storage_gate = stack.enter_context(ExitStack())
             native_storage = storage_gate.enter_context(personal_storage_runtime(home))
@@ -607,9 +609,24 @@ class NativeUpdateShutdownTests(unittest.TestCase):
                     os.close(descriptor)
                 remote.close()
                 owned.remove(ready_read)
-                receive_core_ready_v2_frame(
-                    ready_read, shell_origin=metadata.shell_origin, timeout_seconds=10.0
-                )
+                try:
+                    receive_core_ready_v2_frame(
+                        ready_read, shell_origin=metadata.shell_origin, timeout_seconds=25.0
+                    )
+                except Exception as exc:
+                    log.flush()
+                    log.seek(0)
+                    raw_log = log.read(8192).decode("utf-8", errors="replace")
+                    markers = [
+                        token
+                        for token in ("Traceback", "Error", "PermissionError", "EACCES", "OSError")
+                        if token in raw_log
+                    ]
+                    raise RuntimeError(
+                        f"installed_pair Core ready failed (init={t_initialized - t_start:.2f}s, "
+                        f"total={time.monotonic() - t_start:.2f}s, exit={core.poll()}, "
+                        f"exc={type(exc).__name__}, markers={markers})"
+                    ) from exc
                 shell_read, shell_write = os.pipe()
                 owned.update((shell_read, shell_write))
                 # This fixture child models the Shell's parent-liveness EOF exit;

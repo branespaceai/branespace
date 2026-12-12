@@ -169,7 +169,6 @@ jobs:
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PIP_NO_INPUT: "1"
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Check out the exact revision and history
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -189,44 +188,32 @@ jobs:
             pyproject.toml
             docs/release/locks/*/pylock.dev-macos-arm64-py314.toml
 
-      - name: Install the locked fast-lane dependencies and Core
+      - name: Install the locked fast-lane dependencies and Core in a virtual environment
         run: |
-          python -B - <<'PYCODE'
-          import os
-          import sys
-          import tomllib
-          from pathlib import Path
-          from branespace import __version__
-
-          assert sys.platform == "linux", sys.platform
-          assert sys.version_info[:3] == (3, 14, 5), sys.version
-          lock_path = Path("docs/release/locks") / __version__ / "pylock.dev-macos-arm64-py314.toml"
-          lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
-          plugin_only = {"numkong", "numpy", "usearch"}
-          requirements = Path(os.environ["RUNNER_TEMP"]) / "core-fast-requirements.txt"
-          requirements.write_text(
-              "".join(
-                  f"{p['name']}=={p['version']}\n"
-                  for p in lock["packages"]
-                  if p["name"].lower() not in plugin_only
-              ),
-              encoding="utf-8",
-          )
-          PYCODE
-          python -m pip install --no-deps --only-binary=:all: -r "$RUNNER_TEMP/core-fast-requirements.txt"
-          python -m pip install --no-deps --no-build-isolation .
-          python -m pip check
-          python -I -B -c "import branespace, pyodbc, sys; from pathlib import Path; assert Path(branespace.__file__).is_relative_to(sys.prefix)"
-          python -B -c "import tests.unit.substrate.storage.authorization.test_sqlserver_closed_reads"
+          python -B -m tools.development.hosted_ci_lanes prepare-fast-requirements \
+            --output "$RUNNER_TEMP/core-fast-requirements.txt" \
+            --pip-output "$RUNNER_TEMP/core-fast-pip.txt"
+          venv="$RUNNER_TEMP/core-fast-venv"
+          python -m venv "$venv"
+          "$venv/bin/python" -m pip install --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/core-fast-pip.txt"
+          "$venv/bin/python" -m pip install --no-deps --only-binary=:all: -r "$RUNNER_TEMP/core-fast-requirements.txt"
+          "$venv/bin/python" -m pip install --no-deps --no-build-isolation .
+          "$venv/bin/python" -m pip check
+          "$venv/bin/python" -I -B -c "import branespace, pyodbc, sys; from pathlib import Path; assert sys.prefix != sys.base_prefix and Path(branespace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"
+          "$venv/bin/python" -B -c "import tests.unit.substrate.storage.authorization.test_sqlserver_closed_reads"
+          echo "$venv/bin" >> "$GITHUB_PATH"
 
       - name: Validate the explicit test tier inventory
         if: ${{ matrix.shard == 1 }}
-        run: python -B tools/repository/test_tiers.py validate
+        run: |
+          test "$(command -v python)" = "$RUNNER_TEMP/core-fast-venv/bin/python"
+          python -B tools/repository/test_tiers.py validate
 
       - name: Run Core fast shard ${{ matrix.shard }}/4
         shell: bash
         run: |
           set -uo pipefail
+          test "$(command -v python)" = "$RUNNER_TEMP/core-fast-venv/bin/python"
           start_epoch=$(date +%s)
           log_file="$RUNNER_TEMP/core-fast-shard-${{ matrix.shard }}.log"
           if python -B tools/repository/test_tiers.py run fast -v --parallel --isolated-env --shard "${{ matrix.shard }}/4" 2>&1 | tee "$log_file"; then
@@ -257,7 +244,6 @@ jobs:
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PIP_NO_INPUT: "1"
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Check out the exact revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -268,7 +254,7 @@ jobs:
       - name: Install native ODBC runtime for SQL Server driver imports
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libodbc2 unixodbc
 
-      - name: Install the golden-smoke Python
+      - name: Install the bootstrap Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.14.5"
@@ -276,35 +262,18 @@ jobs:
           cache-dependency-path: |
             branespace/pyproject.toml
             branespace/docs/release/locks/*/pylock.dev-macos-arm64-py314.toml
+            branespace/tools/web_shell/linux/python_input.py
 
-      - name: Read pinned Plugins selection and development lock
+      - name: Read pinned Plugins selection and bootstrap portable Linux CPython 3.14.8
         id: selection
         run: |
-          python -B - <<'PYCODE' >> "$GITHUB_OUTPUT"
-          import json
-          import os
-          import re
-          import sys
-          import tomllib
-          from pathlib import Path
-          from branespace import __version__
-
-          assert sys.platform == "linux", sys.platform
-          assert sys.version_info[:3] == (3, 14, 5), sys.version
-          assert Path(__version__).name == __version__ and __version__ not in {"", ".", ".."}
-          locks = Path("docs/release/locks") / __version__
-          catalog = json.loads((locks / "official-plugin-archives.json").read_bytes())
-          assert catalog["coreVersion"] == __version__
-          assert catalog["pluginRepository"] == "https://github.com/branespaceai/branespace_plugins"
-          assert re.fullmatch(r"[0-9a-f]{40}", catalog["pluginCommit"])
-          lock = tomllib.loads((locks / "pylock.dev-macos-arm64-py314.toml").read_text(encoding="utf-8"))
-          requirements = Path(os.environ["RUNNER_TEMP"]) / "core-golden-requirements.txt"
-          requirements.write_text(
-              "".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]),
-              encoding="utf-8",
-          )
-          print("plugins_sha=" + catalog["pluginCommit"])
-          PYCODE
+          python -B -m tools.development.hosted_ci_lanes prepare-golden-selection \
+            --requirements-output "$RUNNER_TEMP/core-golden-requirements.txt" \
+            --pip-output "$RUNNER_TEMP/core-golden-pip.txt" >> "$GITHUB_OUTPUT"
+          pip_cache=$(python -m pip cache dir 2>/dev/null || printf '%s/.cache/pip' "$HOME")
+          python -B -m tools.development.hosted_ci_lanes bootstrap-portable-linux-python \
+            --workspace-parent "$RUNNER_TEMP/portable-python-workspace" \
+            --cache-dir "$pip_cache/branespace-portable-cpython" >> "$GITHUB_OUTPUT"
 
       - name: Check out the public sibling Plugins repository at the pinned revision
         env:
@@ -317,84 +286,82 @@ jobs:
           git -C ../branespace_plugins checkout --quiet --detach "$PLUGINS_SHA"
           test "$(git -C ../branespace_plugins rev-parse HEAD)" = "$PLUGINS_SHA"
 
-      - name: Install the locked dependencies and Core
+      - name: Install locked dependencies and Core into portable Linux CPython 3.14.8
+        env:
+          PORTABLE_PYTHON: ${{ steps.selection.outputs.portable_python }}
+          PIP_WHEEL_NAME: ${{ steps.selection.outputs.pip_wheel_filename }}
         run: |
-          python -m pip install --no-deps --only-binary=:all: -r "$RUNNER_TEMP/core-golden-requirements.txt"
-          python -m pip install --no-deps --no-build-isolation .
-          python -m pip check
-          python -I -B -c "import branespace, numpy, pyodbc, usearch, sys; from pathlib import Path; assert Path(branespace.__file__).is_relative_to(sys.prefix)"
+          wheelhouse="$RUNNER_TEMP/core-golden-pip-wheelhouse"
+          mkdir -p "$wheelhouse"
+          python -m pip download --no-deps --only-binary=:all: --require-hashes \
+            -d "$wheelhouse" -r "$RUNNER_TEMP/core-golden-pip.txt"
+          "$PORTABLE_PYTHON" "$wheelhouse/$PIP_WHEEL_NAME/pip" install \
+            --no-index --no-deps --upgrade --force-reinstall "$wheelhouse/$PIP_WHEEL_NAME"
+          "$PORTABLE_PYTHON" -m pip install --no-deps --only-binary=:all: \
+            -r "$RUNNER_TEMP/core-golden-requirements.txt"
+          "$PORTABLE_PYTHON" -m pip install --no-deps --no-build-isolation .
+          "$PORTABLE_PYTHON" -m pip check
+          "$PORTABLE_PYTHON" -I -B -c "import branespace, numpy, pyodbc, usearch, sys; from pathlib import Path; assert Path(branespace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"
 
       - name: Run the 7 zero-skip companion-backed golden smoke targets
         env:
+          PORTABLE_PYTHON: ${{ steps.selection.outputs.portable_python }}
           PLUGINS_SHA: ${{ steps.selection.outputs.plugins_sha }}
         run: |
-          python -B - <<'PYCODE'
-          import os
-          import subprocess
-          import sys
-          import tempfile
-          import textwrap
-          import time
-          from pathlib import Path
-          from tools.release_gate_runner.nonlive_tests import worker_environment
-          from tools.repository.repository_paths import REPOSITORY_ROOT
+          "$PORTABLE_PYTHON" -B -m tools.development.hosted_ci_lanes run-golden-smoke \
+            --plugins-sha "$PLUGINS_SHA" --require-linux-portable
 
-          inner = textwrap.dedent(
-              """
-              import unittest
+  core-darwin-fast:
+    if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
+    name: Core Darwin fast / Python 3.14 (unqualified)
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_INPUT: "1"
+    steps:
+      - name: Check out the exact revision and history
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
-              TARGETS = (
-                  "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_cloud_only_anthropic_openai_reselection_completes_first_conversation_turn",
-                  "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_single_server_chat_only_turn_upgrades_in_place_to_full_setup_and_second_turn",
-                  "tests.integration.extensions.authorization.catalog.test_oauth_mcp.OAuthMcpCatalogTests.test_catalog_refreshes_before_reserving_and_uses_the_new_access_token_once",
-                  "tests.integration.extensions.mcp_gateway.transport.test_bearer_custody.McpBearerCustodyGatewayTests.test_real_staged_catalog_pages_and_invoke_join_both_host_admissions_with_one_vault_read",
-                  "tests.integration.substrate.restore.sqlite.test_personal_browser_recovery.PersonalBrowserRecoveryTests.test_real_pairing_and_renewal_after_native_restore_and_normal_restart",
-                  "tests.integration.memory.recall.test_memory_recall_revalidation.MemoryRecallRevalidationTests.test_exact_memory_grant_revoked_at_final_reveal_denies_response",
-                  "tests.unit.app.development.test_development_supervisor_process.DevelopmentSupervisorProcessTests.test_actual_connection_plugin_rollover_drains_pending_browser_reads",
-              )
-              assert len(TARGETS) == 7 and len(set(TARGETS)) == 7, TARGETS
-              suite = unittest.defaultTestLoader.loadTestsFromNames(TARGETS)
-              assert not unittest.defaultTestLoader.errors, unittest.defaultTestLoader.errors
-              def _iter_ids(group):
-                  for item in group:
-                      if isinstance(item, unittest.TestSuite):
-                          yield from _iter_ids(item)
-                      else:
-                          yield item.id()
-              discovered_ids = tuple(_iter_ids(suite))
-              assert discovered_ids == TARGETS, (discovered_ids, TARGETS)
-              result = unittest.TextTestRunner(verbosity=2).run(suite)
-              if (
-                  not result.wasSuccessful()
-                  or result.testsRun != len(TARGETS)
-                  or result.skipped
-                  or result.expectedFailures
-                  or result.unexpectedSuccesses
-              ):
-                  raise SystemExit(1)
-              """
-          )
-          start = time.monotonic()
-          with tempfile.TemporaryDirectory(prefix="brane-golden-smoke-", dir="/tmp") as tmp:
-              env = worker_environment(Path(tmp).resolve() / "home")
-              completed = subprocess.run(
-                  [sys.executable, "-B", "-c", inner],
-                  env=env,
-                  cwd=REPOSITORY_ROOT,
-                  stdin=subprocess.DEVNULL,
-                  check=False,
-              )
-          elapsed = time.monotonic() - start
-          if completed.returncode != 0:
-              raise SystemExit(completed.returncode)
-          if summary_path := os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
-              plugins_sha = os.environ.get("PLUGINS_SHA", "")[:12]
-              with Path(summary_path).open("a", encoding="utf-8") as summary:
-                  summary.write(
-                      f"- **core-golden-smoke passed** (`{elapsed:.1f}s`): "
-                      f"7/7 companion-backed targets run, 0 skips, Plugins `{plugins_sha}`.\n"
-                  )
-          PYCODE
+      - name: Install the Darwin Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.5"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            docs/release/locks/*/pylock.dev-macos-arm64-py314.toml
+
+      - name: Install locked Darwin dependencies and Core in a virtual environment
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew list --versions unixodbc >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install unixodbc
+          dev_lock=$(python -B -m tools.development.hosted_ci_lanes prepare-darwin-lock --pip-output "$RUNNER_TEMP/core-darwin-pip.txt" | sed -n 's/^dev_lock=//p')
+          test -n "$dev_lock"
+          venv="$RUNNER_TEMP/core-darwin-venv"
+          python -m venv "$venv"
+          "$venv/bin/python" -m pip install --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/core-darwin-pip.txt"
+          "$venv/bin/python" -m pip install --no-deps --only-binary=:all: --require-hashes -r "$dev_lock"
+          "$venv/bin/python" -m pip install --no-deps --no-build-isolation .
+          "$venv/bin/python" -m pip check
+          "$venv/bin/python" -I -B -c "import branespace, pyodbc, sys; from pathlib import Path; assert sys.prefix != sys.base_prefix and Path(branespace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"
+          echo "$venv/bin" >> "$GITHUB_PATH"
+
+      - name: Diagnose macOS APFS directory rename modes and staging behavior
+        continue-on-error: true
+        run: |
+          test "$(command -v python)" = "$RUNNER_TEMP/core-darwin-venv/bin/python"
+          python -B -m tools.development.hosted_ci_lanes diagnose-darwin-rename
+
+      - name: Run Darwin-explicit fast unit regressions
+        run: |
+          test "$(command -v python)" = "$RUNNER_TEMP/core-darwin-venv/bin/python"
+          python -B -m tools.development.hosted_ci_lanes run-darwin-fast
 
   windows-download:
     needs: change-scope
@@ -985,7 +952,7 @@ jobs:
           constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
           PYCODE
           python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" setuptools
-          python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server,identity]'
+          python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server]'
           python -m pip check
 
       - name: Check image preparation and notarization orchestration without credentials
@@ -1000,25 +967,6 @@ jobs:
           tests.unit.release.web_shell_delivery.linux.test_repository
           tests.unit.release.web_shell_delivery.linux.test_package
           tests.unit.release.web_shell_delivery.posix.test_macos_delivery.MacOSInstallerCommandTests
-
-      - name: Run Darwin-explicit fast unit regressions on arm64
-        if: ${{ matrix.architecture == 'arm64' && (matrix.scope == 'install-update' || matrix.scope == 'repair') }}
-        run: |
-          if [ "$TEST_PACKAGE_SCOPE" = "install-update" ]; then
-            python -B -m unittest -v \
-              tests.unit.release.web_shell_delivery.posix.test_macos_delivery.MacOSInstallerTests \
-              tests.unit.release.web_shell_delivery.posix.test_macos_updates \
-              tests.unit.release.linux_runtime.test_desktop_protocol
-          else
-            python -B -m unittest -v \
-              tests.unit.app.desktop.test_bundles \
-              tests.unit.app.desktop.test_management \
-              tests.unit.app.inspection.test_legacy_workspace \
-              tests.unit.connections.test_oauth_writer_owner \
-              tests.unit.release.web_shell_delivery.posix.test_native_application_guard \
-              tests.unit.release.web_shell_distribution.test_desktop_app \
-              tests.unit.substrate.storage.recovery.test_sqlserver_media.SQLServerSharedMediaTests.test_acl_grant_cannot_override_the_configured_private_group
-          fi
 
       - name: Exercise disposable root-to-user install, update, cancellation and repair
         # Real native file replacement and ordinary-user handoff under /private/tmp.

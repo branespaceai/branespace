@@ -181,6 +181,16 @@ class AttachmentWorkflowTests(unittest.TestCase):
             checkpoint=lambda: self.checkpoint,
         )
         self.started = False
+        self.enterContext(
+            patch.object(
+                launchd.LaunchAgent,
+                "command",
+                autospec=True,
+                side_effect=lambda agent, *arguments, **_kwargs: (
+                    0 if arguments == ("print", agent.domain) else 1
+                ),
+            )
+        )
         self.agent = Mock(wraps=launchd.LaunchAgent(self.paths))
         self.agent.registered.return_value = False
         self.agent.start.side_effect = self.start_service

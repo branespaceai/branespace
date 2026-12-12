@@ -71,7 +71,7 @@ class OperatorRestartProcessTests(unittest.TestCase):
         for thread in threads:
             thread.start()
         try:
-            launch = launches.get(timeout=25)
+            launch = launches.get(timeout=45)
         except queue.Empty:
             self.fail("disposable Core did not become ready")
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=3) as client:

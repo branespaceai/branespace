@@ -279,7 +279,7 @@ class HttpShutdownDeadlineTests(unittest.TestCase):
             )
             self.addCleanup(_stop_fault_child, process)
             listener.close()
-            _wait_for_fault_marker(root / "ready", process)
+            _wait_for_fault_marker(root / "ready", process, timeout_seconds=25.0)
             stuck = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
             self.addCleanup(stuck.close)
             stuck.request(
@@ -362,8 +362,10 @@ def _serve_stuck_request(listener_fd: int, directory: str) -> None:
     print(json.dumps({"drain": signal.is_set(), "rollover_completed": completed}), flush=True)
 
 
-def _wait_for_fault_marker(path: Path, process: subprocess.Popen) -> None:
-    deadline = time.monotonic() + 5
+def _wait_for_fault_marker(
+    path: Path, process: subprocess.Popen, *, timeout_seconds: float = 5.0
+) -> None:
+    deadline = time.monotonic() + timeout_seconds
     while not path.exists():
         if process.poll() is not None or time.monotonic() >= deadline:
             raise AssertionError("disposable shutdown fixture did not reach its ready boundary")

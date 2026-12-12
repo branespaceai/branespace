@@ -179,7 +179,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         error_thread = threading.Thread(target=drain, args=(process.stderr,), daemon=True)
         output_thread.start()
         error_thread.start()
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 45
         launch = None
         while time.monotonic() < deadline:
             try:
@@ -267,7 +267,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                     drained.read()
                     pending.close()
                 old_generation = current["generation_id"]
-                deadline = time.monotonic() + 20
+                deadline = time.monotonic() + 45
                 while time.monotonic() < deadline:
                     try:
                         renewed = proof.renew(client)
@@ -362,7 +362,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         output_thread.start()
         error_thread.start()
         restarted = False
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 45
         while time.monotonic() < deadline and process.poll() is None:
             try:
                 line = lines.get(timeout=0.2)

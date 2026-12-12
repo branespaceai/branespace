@@ -828,10 +828,8 @@
 "tests.unit.app.development" = [
   "test_development_shell_binding",
   "test_development_supervisor",
-  "test_development_supervisor_process",
   "test_linux_native_rehearsal",
   "test_linux_package_rehearsal",
-  "test_operator_restart_process",
   "test_prompt_diagnostic_counts",
   "test_prompt_stage_timer",
   "test_record_preparation",

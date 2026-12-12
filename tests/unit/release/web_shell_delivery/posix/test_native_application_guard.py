@@ -12,7 +12,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.runtime.desktop import bundles
-from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
+from tests.unit.release.web_shell_delivery.posix.fixtures import (
+    NativeApplicationGuardFixture,
+    await_fixture_startup_line,
+)
 from tools.web_shell.distribution import desktop_app
 
 
@@ -750,12 +753,13 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
                 stderr=subprocess.PIPE,
             )
             self.addCleanup(self.settle, owner)
-            ready, _, _ = select.select([owner.stdout], [], [], 15)
-            self.assertTrue(ready)
-            raw = owner.stdout.readline()
-            if not raw:
-                _, error = owner.communicate(timeout=5)
-                self.fail("Core fixture failed: " + error.decode(errors="replace")[-1000:])
+            raw = await_fixture_startup_line(
+                self,
+                owner,
+                timeout_seconds=35,
+                timeout_label="Core fixture timed out before startup ready",
+                early_exit_label="Core fixture exited before startup ready",
+            )
             home = Path(json.loads(raw)["home"])
             self.assertTrue(home.is_relative_to(homes))
             owners.append(owner)

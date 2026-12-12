@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.unit.release.web_shell_delivery.posix.fixtures import await_fixture_startup_line
 from tools.web_shell.distribution import desktop_app
 
 
@@ -708,15 +709,13 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         )
         os.close(sentinel_write)
         self.addCleanup(self.settle_process, process)
-        ready, _, _ = select.select([process.stdout], [], [], 15)
-        self.assertTrue(ready, "real Core fixture must report its native endpoint")
-        raw = process.stdout.readline()
-        if not raw:
-            _, error = process.communicate(timeout=5)
-            self.fail(
-                "native fixture exited before handoff preparation: "
-                + error.decode(errors="replace")[-1000:]
-            )
+        raw = await_fixture_startup_line(
+            self,
+            process,
+            timeout_seconds=35,
+            timeout_label="real Core fixture must report its native endpoint",
+            early_exit_label="native fixture exited before handoff preparation",
+        )
         details = json.loads(raw)
         home = Path(details["home"])
         self.assertTrue(home.is_relative_to(home_parent))

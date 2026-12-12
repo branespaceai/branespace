@@ -296,7 +296,7 @@ extension DesktopUpdateCandidate {
                        "/bin/bash", "-c", program, "branespace-package-update",
                        application.deletingLastPathComponent().appendingPathComponent("release.dmg").path,
                        application.path].map(Self.shellQuote).joined(separator: " ")
-        let arguments = ["/usr/bin/osascript", "-e", Self.sharedAuthorizationScript, command].map { strdup($0)! }
+        let arguments = (["/usr/bin/osascript", "-e", Self.sharedAuthorizationScript, command] as [String]).map { strdup($0)! }
         let environment = (["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"] as [String]).map { strdup($0)! }
         defer { arguments.forEach { free($0) }; environment.forEach { free($0) } }
         var actions: posix_spawn_file_actions_t?
