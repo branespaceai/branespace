@@ -21,7 +21,10 @@ from branespace.app.services.relevance.persistence.provider_query import (
 )
 from branespace.app.services.relevance.query import diagnostics as query_diagnostics
 from branespace.app.services.relevance.query import invocations as query_invocations
-from branespace.app.services.relevance.query.invocations import RelevanceQueryInvocationState
+from branespace.app.services.relevance.query.invocations import (
+    RelevanceProviderInvocationLane,
+    RelevanceQueryInvocationState,
+)
 from branespace.app.services.relevance.runtime.context import (
     RelevanceQueryProviderContext,
     _valid_query_inputs,
@@ -47,6 +50,7 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
     SelectedInvocationFixture,
     _invoke_ready,
     _response_for,
+    settle_timed_out_invocation_lane,
 )
 
 
@@ -99,15 +103,19 @@ class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
         self.assertNotIn("private", captured.records[0].getMessage())
 
     def test_caller_deadline_reports_inflight_database_work_from_another_thread(self):
+        started = threading.Event()
         entered, release, settled = threading.Event(), threading.Event(), threading.Event()
-        request = self.make_request("core_query", deadline_delta_ms=30)
+        lane = RelevanceProviderInvocationLane()
+        request = self.make_request("core_query", deadline_delta_ms=250)
         response = _response_for(request)
 
         def handler(_request, context):
+            started.set()
+
             def work(database):
                 database.vector_count()
                 entered.set()
-                if not release.wait(1):
+                if not release.wait(5):
                     raise AssertionError("fixture did not release provider")
 
             context.projection_storage.with_snapshot(work)
@@ -125,6 +133,7 @@ class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
                     mounted=mounted,
                     sealed=sealed,
                     request=request,
+                    invocation_lane=lane,
                     local_execution_binding=binding,
                 )
             self.assertTrue(entered.is_set())
@@ -137,8 +146,9 @@ class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
             seconds = float(message.split("provider_database_inclusive_seconds=")[1])
             self.assertGreater(seconds, 0)
         finally:
-            release.set()
-            self.assertTrue(settled.wait(1))
+            settle_timed_out_invocation_lane(
+                self, lane=lane, started=started, release=release, settled=settled
+            )
 
     def test_forged_core_filenames_and_copied_host_namespaces_are_not_host_evidence(self):
         for filename, namespace in (

@@ -469,3 +469,92 @@ class NonLiveWorkerTests(unittest.TestCase):
                     self.assertRaises(ValueError),
                 ):
                     workers.run_shards([["a"]], {"a": ["a.case"]}, 1, Path(tmp).resolve())
+
+    def test_shard_spec_and_lane_sharding_keep_whole_modules_disjoint_and_complete(self):
+        self.assertEqual(tiers.parse_shard_spec("1/4"), (1, 4))
+        self.assertEqual(tiers.parse_shard_spec("16/16"), (16, 16))
+        for invalid in ("", "1", "0/4", "5/4", "1/0", "1/17", "01/4", "-1/4", "1/2/3", "a/b"):
+            with self.subTest(raw=invalid), self.assertRaises(tiers.TestTierManifestError):
+                tiers.parse_shard_spec(invalid)
+        for bad_tuple in ((0, 4), (5, 4), (1, 17), (True, 2), (1, False)):
+            with self.subTest(shard=bad_tuple), self.assertRaises(tiers.TestTierManifestError):
+                tiers.run_lane("fast", verbosity=1, shard=bad_tuple)
+        with (
+            patch.object(tiers, "load_test_tier_manifest", side_effect=AssertionError("discovery")),
+            self.assertRaisesRegex(tiers.TestTierManifestError, "non-live release lane"),
+        ):
+            tiers.run_lane("live", verbosity=1, shard=(1, 2))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(tiers.main(["run", "live", "--shard", "1/2"]), 2)
+
+        # Verify small mixed parallel/serial lane never produces an empty shard when modules == N,
+        # and refuses when modules < N.
+        small_modules = (
+            "tests.unit.a.test_one",
+            "tests.unit.a.test_two",
+            "tests.unit.a.test_three",
+            "tests.unit.a.test_serial",
+        )
+        small_ids = (
+            "tests.unit.a.test_one.Case.test_1",
+            "tests.unit.a.test_one.Case.test_2",
+            "tests.unit.a.test_two.Case.test_1",
+            "tests.unit.a.test_three.Case.test_1",
+            "tests.unit.a.test_serial.Case.test_1",
+        )
+        small_shards = tiers.partition_lane_shards(
+            small_ids,
+            small_modules,
+            eligible=small_modules[:3],
+            shard_count=4,
+        )
+        self.assertEqual(len(small_shards), 4)
+        self.assertTrue(all(mods and ids for mods, ids in small_shards))
+        self.assertEqual(
+            sorted(tid for _mods, ids in small_shards for tid in ids),
+            sorted(small_ids),
+        )
+        with self.assertRaisesRegex(tiers.TestTierManifestError, "non-empty shards"):
+            tiers.partition_lane_shards(
+                small_ids[:3],
+                small_modules[:2],
+                eligible=small_modules[:2],
+                shard_count=3,
+            )
+
+        # Verify actual fast inventory 4-way sharding covers 100% of modules and test IDs
+        # disjointly with matching SHA-256 digest and balanced parallel + serial buckets.
+        manifest = tiers.load_test_tier_manifest()
+        structure = tiers.validate_manifest_structure(tiers.PROJECT_ROOT, manifest)
+        eligible = workers.isolated_modules(structure.assignments)
+        fast_modules = tiers._module_names_for_lane("fast", structure, manifest)
+        inventory = tiers.load_test_inventory(fast_modules)
+        selected = tiers._selected_lane_ids(
+            lane="fast",
+            manifest=manifest,
+            inventory=inventory,
+            structure=structure,
+        )
+        fast_shards = tiers.partition_lane_shards(
+            selected,
+            structure.assignments,
+            eligible=eligible,
+            shard_count=4,
+        )
+        seen_modules: set[str] = set()
+        seen_ids: list[str] = []
+        id_counts: list[int] = []
+        serial_counts: list[int] = []
+        for shard_modules, shard_ids in fast_shards:
+            self.assertTrue(shard_modules)
+            self.assertTrue(shard_ids)
+            self.assertFalse(seen_modules & set(shard_modules))
+            seen_modules.update(shard_modules)
+            seen_ids.extend(shard_ids)
+            id_counts.append(len(shard_ids))
+            serial_counts.append(sum(1 for mod in shard_modules if mod not in eligible))
+        self.assertEqual(seen_modules, set(fast_modules))
+        self.assertEqual(len(seen_ids), len(selected))
+        self.assertEqual(tiers.test_id_digest(seen_ids), tiers.test_id_digest(selected))
+        self.assertLessEqual(max(id_counts) - min(id_counts), 10)
+        self.assertLessEqual(max(serial_counts) - min(serial_counts), 2)

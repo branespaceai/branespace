@@ -1,5 +1,7 @@
 """CI scope against real Git history, including cumulative and unavailable changes."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -107,6 +109,7 @@ class CIScopeTests(unittest.TestCase):
 
     def test_non_markdown_docs_and_plugin_markdown_keep_runtime_checks(self):
         for name in (
+            "LICENSING.md",
             "docs/release/locks/compatibility.json",
             "docs/examples/example.py",
             "plugins/example/SKILL.md",
@@ -195,20 +198,95 @@ class CIScopeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output.read_text(), "runtime_checks=true\n")
 
-    def invoke(self, event, output, head):
+    def test_cli_writes_shadow_telemetry_summary_without_altering_github_output(self):
+        # Authoritative mode must never invoke shadow rendering even if GITHUB_STEP_SUMMARY is set.
+        self.write("LICENSING.md", "Updated licensing notice")
+        head = self.commit()
+        event = self.root / "event.json"
+        event.write_text(json.dumps({"before": self.base, "after": head}))
+        output = self.root / "output"
+        output.write_text("existing=value\n")
+        summary = self.root / "step-summary.md"
+        with (
+            patch.object(ci_scope, "render_shadow_scope_summary", side_effect=RuntimeError("boom")),
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_EVENT_PATH": str(event),
+                    "GITHUB_OUTPUT": str(output),
+                    "GITHUB_EVENT_NAME": "push",
+                    "GITHUB_SHA": head,
+                    "GITHUB_STEP_SUMMARY": str(summary),
+                },
+            ),
+        ):
+            old_cwd = Path.cwd()
+            try:
+                os.chdir(self.root)
+                with (
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(ci_scope.main([]), 0)
+                    # Shadow-summary mode must contain internal renderer exceptions and return 0.
+                    self.assertEqual(ci_scope.main(["--shadow-summary"]), 0)
+            finally:
+                os.chdir(old_cwd)
+        self.assertEqual(output.read_text(), "existing=value\nruntime_checks=true\n")
+        self.assertFalse(summary.exists())
+
+        # Dedicated --shadow-summary mode records base, head, attempt, and distinct job predictions
+        # without touching GITHUB_OUTPUT.
+        shadow = self.invoke(event, output, head, summary=summary, extra_args=("--shadow-summary",))
+        self.assertEqual(shadow.returncode, 0, shadow.stderr)
+        self.assertEqual(output.read_text(), "existing=value\nruntime_checks=true\n")
+        rendered = summary.read_text(encoding="utf-8")
+        self.assertIn("Informational shadow telemetry only (Step 2E-A)", rendered)
+        self.assertIn(f"`{self.base}` -> `{head}`", rendered)
+        self.assertIn("| `legal_and_locks` | 1 |", rendered)
+        self.assertIn("| `shell-web` | `true` |", rendered)
+        self.assertIn("| `linux-packages` | `true` |", rendered)
+
+        # Verify presenter fixture vs Linux package rehearsal produce distinct shadow job choices.
+        presenter_jobs = ci_scope.predict_shadow_jobs(
+            ("tests/fixtures/governance/web_shell_presenter_proof_v1.json",)
+        )
+        linux_jobs = ci_scope.predict_shadow_jobs(
+            ("tests/system/package_managers/rehearse_package_service.py",)
+        )
+        self.assertTrue(presenter_jobs["shell-web"])
+        self.assertFalse(presenter_jobs["linux-packages"])
+        self.assertFalse(linux_jobs["shell-web"])
+        self.assertTrue(linux_jobs["linux-packages"])
+        self.assertNotEqual(presenter_jobs, linux_jobs)
+
+        unwritable_summary = self.root / "missing-dir" / "summary.md"
+        fallback = self.invoke(
+            event, output, head, summary=unwritable_summary, extra_args=("--shadow-summary",)
+        )
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        self.assertEqual(output.read_text(), "existing=value\nruntime_checks=true\n")
+
+    def invoke(self, event, output, head, *, summary=None, extra_args=()):
+        env = {
+            **os.environ,
+            "GITHUB_EVENT_PATH": str(event),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_SHA": head,
+            "GITHUB_RUN_ATTEMPT": "2",
+        }
+        if summary is None:
+            env.pop("GITHUB_STEP_SUMMARY", None)
+        else:
+            env["GITHUB_STEP_SUMMARY"] = str(summary)
         return subprocess.run(
-            [sys.executable, "-I", "-B", str(Path(ci_scope.__file__).resolve())],
+            [sys.executable, "-I", "-B", str(Path(ci_scope.__file__).resolve()), *extra_args],
             cwd=self.root,
             capture_output=True,
             text=True,
             timeout=10,
-            env={
-                **os.environ,
-                "GITHUB_EVENT_PATH": str(event),
-                "GITHUB_OUTPUT": str(output),
-                "GITHUB_EVENT_NAME": "push",
-                "GITHUB_SHA": head,
-            },
+            env=env,
         )
 
 

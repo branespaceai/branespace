@@ -36,6 +36,7 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
     SelectedInvocationFixture,
     _invoke_ready,
     _response_for,
+    settle_timed_out_invocation_lane,
 )
 
 
@@ -776,20 +777,20 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
         self.assertFalse(result.response.proves_no_match)
 
     def test_deadline_timeout_leaves_lane_busy_until_the_single_dispatch_settles(self) -> None:
-        release = threading.Event()
-        settled = threading.Event()
+        started, release, settled = threading.Event(), threading.Event(), threading.Event()
         handler_calls = 0
         response_box: dict[str, object] = {}
 
         def handler(_envelope: object, _context: object) -> object:
             nonlocal handler_calls
+            started.set()
             handler_calls += 1
-            release.wait(1.0)
+            release.wait(5.0)
             settled.set()
             return response_box["response"]
 
         mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
-        request = self.make_request("external", deadline_delta_ms=30)
+        request = self.make_request("external", deadline_delta_ms=150)
         response_box["response"] = _response_for(request)
         lane = RelevanceProviderInvocationLane()
         nonce_calls = 0
@@ -799,51 +800,55 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
             nonce_calls += 1
             return True
 
-        with self.assertLogs(
-            "branespace.app.services.relevance.query.diagnostics", level="WARNING"
-        ) as captured:
-            timed_out = _invoke_ready(
+        try:
+            with self.assertLogs(
+                "branespace.app.services.relevance.query.diagnostics", level="WARNING"
+            ) as captured:
+                timed_out = _invoke_ready(
+                    mounted=mounted,
+                    sealed=sealed,
+                    request=request,
+                    consume_operation_nonce=consume,
+                    invocation_lane=lane,
+                )
+            self.assertEqual(len(captured.records), 1)
+            self.assertIn(
+                f"operation={request.operation_id} stage=caller_wait wait_budget_seconds=0.15",
+                captured.records[0].getMessage(),
+            )
+            self.assertIsNone(captured.records[0].exc_info)
+            busy = _invoke_ready(
                 mounted=mounted,
                 sealed=sealed,
                 request=request,
                 consume_operation_nonce=consume,
                 invocation_lane=lane,
             )
-        self.assertEqual(len(captured.records), 1)
-        self.assertIn(
-            f"operation={request.operation_id} stage=caller_wait wait_budget_seconds=0.03",
-            captured.records[0].getMessage(),
-        )
-        self.assertIsNone(captured.records[0].exc_info)
-        busy = _invoke_ready(
-            mounted=mounted,
-            sealed=sealed,
-            request=request,
-            consume_operation_nonce=consume,
-            invocation_lane=lane,
-        )
-        self.assertIs(timed_out.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
-        self.assertFalse(timed_out.completion_proven)
-        self.assertIs(busy.reason, RelevanceQueryInvocationReason.PROVIDER_INVOCATION_IN_FLIGHT)
-        self.assertEqual(handler_calls, 1)
-        self.assertEqual(nonce_calls, 1)
-        release.set()
-        self.assertTrue(settled.wait(1.0))
+            self.assertIs(timed_out.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
+            self.assertFalse(timed_out.completion_proven)
+            self.assertIs(busy.reason, RelevanceQueryInvocationReason.PROVIDER_INVOCATION_IN_FLIGHT)
+            self.assertEqual(handler_calls, 1)
+            self.assertEqual(nonce_calls, 1)
+        finally:
+            settle_timed_out_invocation_lane(
+                self, lane=lane, started=started, release=release, settled=settled
+            )
 
     def test_timed_out_handler_cannot_resolve_a_retained_connection_secret(self) -> None:
-        release = threading.Event()
+        started, release, settled = threading.Event(), threading.Event(), threading.Event()
         connection_ready = threading.Event()
-        settled = threading.Event()
+        lane = RelevanceProviderInvocationLane()
         failures: list[BaseException] = []
         current = [_NOW_UNIX_MS]
         reads: list[object] = []
-        request = self.make_request("external", deadline_delta_ms=30)
+        request = self.make_request("external", deadline_delta_ms=250)
         response = _response_for(request)
 
         def handler(_envelope: object, context: object) -> object:
+            started.set()
             connection = context.require_default_connection("example.database")
             connection_ready.set()
-            release.wait(1.0)
+            release.wait(5.0)
             try:
                 connection.require_secret("api_key")
             except BaseException as exc:
@@ -864,29 +869,33 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
             reads.append(secret_ref)
             return SecretValue("must-not-be-read")
 
-        with (
-            patch(
-                "branespace.app.services.governance.connection_context.queries."
-                "resolve_activated_connection_type_in_session",
-                return_value=SimpleNamespace(plugin_id=_SOURCE_PLUGIN_ID),
-            ),
-            patch(
-                "branespace.app.services.governance.connection_context.queries."
-                "resolve_global_default_connection_in_session",
-                return_value=default,
-            ),
-        ):
-            result = _invoke_ready(
-                mounted=mounted,
-                sealed=sealed,
-                request=request,
-                vault=SimpleNamespace(read_secret=read_secret),
-                now_unix_ms=lambda: current[0],
+        try:
+            with (
+                patch(
+                    "branespace.app.services.governance.connection_context.queries."
+                    "resolve_activated_connection_type_in_session",
+                    return_value=SimpleNamespace(plugin_id=_SOURCE_PLUGIN_ID),
+                ),
+                patch(
+                    "branespace.app.services.governance.connection_context.queries."
+                    "resolve_global_default_connection_in_session",
+                    return_value=default,
+                ),
+            ):
+                result = _invoke_ready(
+                    mounted=mounted,
+                    sealed=sealed,
+                    request=request,
+                    invocation_lane=lane,
+                    vault=SimpleNamespace(read_secret=read_secret),
+                    now_unix_ms=lambda: current[0],
+                )
+                self.assertTrue(connection_ready.is_set())
+                current[0] = request.payload["deadline_unix_ms"]
+        finally:
+            settle_timed_out_invocation_lane(
+                self, lane=lane, started=started, release=release, settled=settled
             )
-            self.assertTrue(connection_ready.is_set())
-            current[0] = request.payload["deadline_unix_ms"]
-            release.set()
-            self.assertTrue(settled.wait(1.0))
 
         self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
         self.assertEqual(reads, [])
@@ -894,19 +903,20 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
         self.assertIs(type(failures[0]), RuntimeConnectionResolutionError)
 
     def test_timed_out_host_handler_cannot_use_retained_database_or_embed(self) -> None:
-        release = threading.Event()
+        started, release, settled = threading.Event(), threading.Event(), threading.Event()
         context_ready = threading.Event()
-        settled = threading.Event()
+        lane = RelevanceProviderInvocationLane()
         failures: list[BaseException] = []
         embed_calls: list[tuple[str, ...]] = []
         current = [_NOW_UNIX_MS]
-        request = self.make_request("core_query", deadline_delta_ms=30)
+        request = self.make_request("core_query", deadline_delta_ms=250)
         response = _response_for(request)
 
         def handler(_envelope: object, context: object) -> object:
+            started.set()
             database = context.projection_storage
             context_ready.set()
-            release.wait(1.0)
+            release.wait(5.0)
             for effect in (
                 lambda: database.with_snapshot(lambda private: private.vector_count()),
                 context.embed_query,
@@ -919,21 +929,22 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
             return response
 
         mounted, sealed = self.sealed_route(handler=handler, authority_kind="core_query")
-        local_execution = _local_execution_binding(
-            self.provider,
-            embed_calls=embed_calls,
-        )
-        result = _invoke_ready(
-            mounted=mounted,
-            sealed=sealed,
-            request=request,
-            local_execution_binding=local_execution,
-            now_unix_ms=lambda: current[0],
-        )
-        self.assertTrue(context_ready.is_set())
-        current[0] = request.payload["deadline_unix_ms"]
-        release.set()
-        self.assertTrue(settled.wait(1.0))
+        local_execution = _local_execution_binding(self.provider, embed_calls=embed_calls)
+        try:
+            result = _invoke_ready(
+                mounted=mounted,
+                sealed=sealed,
+                request=request,
+                invocation_lane=lane,
+                local_execution_binding=local_execution,
+                now_unix_ms=lambda: current[0],
+            )
+            self.assertTrue(context_ready.is_set())
+            current[0] = request.payload["deadline_unix_ms"]
+        finally:
+            settle_timed_out_invocation_lane(
+                self, lane=lane, started=started, release=release, settled=settled
+            )
 
         self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
         self.assertEqual(embed_calls, [])

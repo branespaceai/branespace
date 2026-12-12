@@ -84,6 +84,7 @@ jobs:
         env:
           DEV_LOCK: ${{ steps.selection.outputs.dev_lock }}
         run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew list --versions unixodbc >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install unixodbc
           venv="$RUNNER_TEMP/candidate-venv"
           python -m venv "$venv"
           python -B - <<'PY' > "$RUNNER_TEMP/candidate-pip.txt"
@@ -96,7 +97,8 @@ jobs:
           git archive "$GITHUB_SHA" | tar -xf - -C "$RUNNER_TEMP/candidate-source"
           "$venv/bin/python" -m pip --isolated install --no-index --no-deps --no-build-isolation "$RUNNER_TEMP/candidate-source"
           "$venv/bin/python" -m pip check
-          "$venv/bin/python" -I -B -c 'import branespace, sys; from pathlib import Path; assert Path(branespace.__file__).is_relative_to(sys.prefix)'
+          "$venv/bin/python" -I -B -c 'import branespace, pyodbc, sys; from pathlib import Path; assert Path(branespace.__file__).is_relative_to(sys.prefix)'
+          "$venv/bin/python" -B -c 'import tests.unit.substrate.storage.authorization.test_sqlserver_closed_reads, tests.integration.relevance.performance.test_sqlserver_fact_revisions'
           echo "$venv/bin" >> "$GITHUB_PATH"
 
       - name: Fast tests

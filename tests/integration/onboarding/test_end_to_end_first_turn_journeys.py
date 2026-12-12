@@ -52,10 +52,12 @@ from tests.support.plugins.staged_provider_transports import (
     OPENAI_MODEL_ID,
     OPENAI_SECRET,
     forbid_and_record_ollama_attempts,
+    forbid_and_record_openai_transport_attempts,
     install_staged_cloud_transports,
     install_staged_ollama_tripwire,
     ollama_turn_fixture,
     stage_authentic_windows_computer_provider,
+    stub_openai_account_catalog,
 )
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
@@ -208,13 +210,11 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                     cloud_root / plugin_dir,
                 )
             anthropic_wire_path = root / "anthropic-wire.jsonl"
-            openai_wire_path = root / "openai-wire.jsonl"
             ollama_wire_path = root / "ollama-wire.jsonl"
             install_staged_ollama_tripwire(starter_roots, ollama_wire_path=ollama_wire_path)
             install_staged_cloud_transports(
                 cloud_root,
                 anthropic_wire_path=anthropic_wire_path,
-                openai_wire_path=openai_wire_path,
             )
             source_roots = (*starter_roots, cloud_root)
             vault = RecordingReadWriteVault()
@@ -222,6 +222,10 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
             with (
                 _shared_recording_os_vault(vault),
                 forbid_and_record_ollama_attempts() as ollama_attempts,
+                forbid_and_record_openai_transport_attempts() as openai_attempts,
+                stub_openai_account_catalog(
+                    expected_provider_id=OPENAI_INFERENCE_PROVIDER_ID,
+                ) as openai_catalog_queries,
                 patch.dict(
                     inspect_onboarding.__kwdefaults__,
                     {"executable_lookup": lambda _name: None},
@@ -344,19 +348,15 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                         json.loads(line)
                         for line in anthropic_wire_path.read_text(encoding="utf-8").splitlines()
                     ]
-                    openai_calls = [
-                        json.loads(line)
-                        for line in openai_wire_path.read_text(encoding="utf-8").splitlines()
-                    ]
                     inference_posts = [
                         item["url"]
                         for item in anthropic_calls
                         if item["method"] == "POST" and item["url"].endswith("/v1/messages")
                     ]
                     self.assertEqual(len(inference_posts), 1, anthropic_calls)
-                    self.assertFalse(
-                        any(item["url"].endswith("/v1/responses") for item in openai_calls),
-                        openai_calls,
+                    self.assertEqual(
+                        openai_catalog_queries,
+                        [(OPENAI_INFERENCE_PROVIDER_ID, 10)],
                     )
 
                 reopened_app = create_server_app(app_home=home, plugin_source_roots=source_roots)
@@ -374,9 +374,11 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                     self.assertIsNotNone(reopened_turn["output_message_id"])
 
             self.assertEqual(ollama_attempts, [])
+            self.assertEqual(openai_attempts, [])
             self.assertFalse(ollama_wire_path.exists())
 
             turn_events, model_events = _turn_events(home)
+            self.assertEqual(len(model_events), 1, model_events)
             input_relations = _model_input_relations_by_terminal(home)
             self.assertIn(turn_id, turn_events)
             turn_completed = turn_events[turn_id]

@@ -132,6 +132,7 @@ class SafariProcessCustodyTests(unittest.TestCase):
         workspace = runtime.create_private_workspace("branespace-browser-group-test-")
         marker = workspace / "child-ready"
         process: subprocess.Popen[bytes] | None = None
+        gc.collect()
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always", ResourceWarning)
             try:

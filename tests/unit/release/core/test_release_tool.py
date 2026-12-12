@@ -331,6 +331,9 @@ class ReleaseToolTests(unittest.TestCase):
 
     def test_qualified_host_requires_exact_macos_release_and_build(self) -> None:
         with (
+            patch.object(inputs.sys, "platform", "darwin"),
+            patch.object(inputs.sys, "version_info", (3, 14, 5)),
+            patch.object(inputs.platform, "machine", return_value="arm64"),
             patch.object(
                 inputs.platform,
                 "mac_ver",
@@ -346,6 +349,9 @@ class ReleaseToolTests(unittest.TestCase):
 
     def test_qualified_host_accepts_the_exact_recorded_coordinates(self) -> None:
         with (
+            patch.object(inputs.sys, "platform", "darwin"),
+            patch.object(inputs.sys, "version_info", (3, 14, 5)),
+            patch.object(inputs.platform, "machine", return_value="arm64"),
             patch.object(
                 inputs.platform,
                 "mac_ver",

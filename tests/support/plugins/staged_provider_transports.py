@@ -13,6 +13,14 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Literal
+from unittest.mock import patch
+
+from branespace.app.services.extensions.runtime.loading.dtos import (
+    ModelProviderAccountCatalogResolverReference,
+)
+from branespace.app.services.models.provider_account_catalog.queries import (
+    MODEL_PROVIDER_ACCOUNT_CATALOG_SCHEMA_ID,
+)
 
 ANTHROPIC_MODEL_ID = "claude-sonnet-4-6"
 OPENAI_MODEL_ID = "gpt-5.6"
@@ -26,6 +34,7 @@ _WINDOWS_PROVIDER_FIXTURES = {
 }
 _AUDIT_LOCK = threading.Lock()
 _ACTIVE_OLLAMA_AUDIT_SINKS: dict[object, list[str]] = {}
+_ACTIVE_OPENAI_AUDIT_SINKS: dict[object, list[str]] = {}
 _AUDIT_HOOK_INSTALLED = False
 
 
@@ -40,42 +49,91 @@ def _is_ollama_url(url: str) -> bool:
         return False
 
 
-def _ollama_audit_hook(event: str, args: tuple[object, ...]) -> None:
-    if event not in {"socket.connect", "urllib.Request", "subprocess.Popen"}:
+def _is_openai_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        return host == "api.openai.com" or host.endswith(".openai.com")
+    except ValueError:
+        return False
+
+
+def _text_mentions_openai_host(value: object) -> bool:
+    text = (
+        bytes(value).decode("utf-8", errors="replace")
+        if isinstance(value, (bytes, bytearray))
+        else str(value)
+    )
+    lowered = text.lower()
+    return "api.openai.com" in lowered or ".openai.com" in lowered
+
+
+def _popen_targets_openai(audit_args: tuple[object, ...]) -> bool:
+    executable = audit_args[0] if audit_args else None
+    if executable is not None and _text_mentions_openai_host(executable):
+        return True
+    argv = audit_args[1] if len(audit_args) > 1 else ()
+    if isinstance(argv, (str, bytes, bytearray)) or not isinstance(argv, Iterable):
+        return _text_mentions_openai_host(argv)
+    return any(_text_mentions_openai_host(item) for item in argv)
+
+
+def _provider_audit_hook(event: str, args: tuple[object, ...]) -> None:
+    if event not in {"socket.connect", "socket.getaddrinfo", "urllib.Request", "subprocess.Popen"}:
         return
     with _AUDIT_LOCK:
-        if not _ACTIVE_OLLAMA_AUDIT_SINKS:
+        if not _ACTIVE_OLLAMA_AUDIT_SINKS and not _ACTIVE_OPENAI_AUDIT_SINKS:
             return
-        sinks = tuple(_ACTIVE_OLLAMA_AUDIT_SINKS.values())
-    if event == "socket.connect":
-        address = args[1] if len(args) > 1 else None
-        if isinstance(address, tuple) and len(address) >= 2 and address[1] == 11434:
-            for sink in sinks:
-                sink.append("socket.connect")
-            raise ConnectionRefusedError("Ollama port 11434 is forbidden.")
-    elif event == "urllib.Request":
-        url = str(args[0]) if args else ""
-        if _is_ollama_url(url):
-            for sink in sinks:
-                sink.append("urllib.Request")
-            raise ConnectionRefusedError("Ollama HTTP request is forbidden.")
-    elif event == "subprocess.Popen":
-        exe = str(args[0]) if args else ""
-        argv = args[1] if len(args) > 1 else ()
-        names = [exe.replace("\\", "/").rsplit("/", 1)[-1].lower()]
-        if isinstance(argv, (list, tuple)) and argv:
-            names.append(str(argv[0]).replace("\\", "/").rsplit("/", 1)[-1].lower())
-        if any(name in {"ollama", "ollama.exe"} for name in names):
-            for sink in sinks:
-                sink.append("subprocess.Popen")
-            raise FileNotFoundError("Ollama executable is forbidden.")
+        ollama_sinks = tuple(_ACTIVE_OLLAMA_AUDIT_SINKS.values())
+        openai_sinks = tuple(_ACTIVE_OPENAI_AUDIT_SINKS.values())
+    if ollama_sinks:
+        if event == "socket.connect":
+            address = args[1] if len(args) > 1 else None
+            if isinstance(address, tuple) and len(address) >= 2 and address[1] == 11434:
+                for sink in ollama_sinks:
+                    sink.append("socket.connect")
+                raise ConnectionRefusedError("Ollama port 11434 is forbidden.")
+        elif event == "urllib.Request":
+            url = str(args[0]) if args else ""
+            if _is_ollama_url(url):
+                for sink in ollama_sinks:
+                    sink.append("urllib.Request")
+                raise ConnectionRefusedError("Ollama HTTP request is forbidden.")
+        elif event == "subprocess.Popen":
+            exe = str(args[0]) if args else ""
+            argv = args[1] if len(args) > 1 else ()
+            names = [exe.replace("\\", "/").rsplit("/", 1)[-1].lower()]
+            if isinstance(argv, (list, tuple)) and argv:
+                names.append(str(argv[0]).replace("\\", "/").rsplit("/", 1)[-1].lower())
+            if any(name in {"ollama", "ollama.exe"} for name in names):
+                for sink in ollama_sinks:
+                    sink.append("subprocess.Popen")
+                raise FileNotFoundError("Ollama executable is forbidden.")
+    if openai_sinks:
+        if event == "urllib.Request":
+            url = str(args[0]) if args else ""
+            if _is_openai_url(url):
+                for sink in openai_sinks:
+                    sink.append("urllib.Request")
+                raise ConnectionRefusedError("OpenAI HTTP request is forbidden.")
+        elif event == "socket.getaddrinfo":
+            host = (str(args[0]) if args else "").lower().rstrip(".")
+            if host == "api.openai.com" or host.endswith(".openai.com"):
+                for sink in openai_sinks:
+                    sink.append("socket.getaddrinfo")
+                raise OSError("OpenAI DNS resolution is forbidden.")
+        elif event == "subprocess.Popen":
+            if _popen_targets_openai(args):
+                for sink in openai_sinks:
+                    sink.append("subprocess.Popen")
+                raise PermissionError("OpenAI transport worker launch is forbidden.")
 
 
-def _ensure_ollama_audit_hook() -> None:
+def _ensure_provider_audit_hook() -> None:
     global _AUDIT_HOOK_INSTALLED
     with _AUDIT_LOCK:
         if not _AUDIT_HOOK_INSTALLED:
-            sys.addaudithook(_ollama_audit_hook)
+            sys.addaudithook(_provider_audit_hook)
             _AUDIT_HOOK_INSTALLED = True
 
 
@@ -169,7 +227,7 @@ def pull(model, *_args, **_kwargs):
 @contextmanager
 def forbid_and_record_ollama_attempts():
     """Record and refuse any Ollama CLI, port-11434, or ollama.com/ollama.ai transport attempt."""
-    _ensure_ollama_audit_hook()
+    _ensure_provider_audit_hook()
     attempts: list[str] = []
     scope = object()
     with _AUDIT_LOCK:
@@ -179,6 +237,21 @@ def forbid_and_record_ollama_attempts():
     finally:
         with _AUDIT_LOCK:
             del _ACTIVE_OLLAMA_AUDIT_SINKS[scope]
+
+
+@contextmanager
+def forbid_and_record_openai_transport_attempts():
+    """Record and refuse any direct OpenAI HTTP, DNS, or transport-worker subprocess attempt."""
+    _ensure_provider_audit_hook()
+    attempts: list[str] = []
+    scope = object()
+    with _AUDIT_LOCK:
+        _ACTIVE_OPENAI_AUDIT_SINKS[scope] = attempts
+    try:
+        yield attempts
+    finally:
+        with _AUDIT_LOCK:
+            del _ACTIVE_OPENAI_AUDIT_SINKS[scope]
 
 
 def stage_authentic_windows_computer_provider(
@@ -217,9 +290,8 @@ def install_staged_cloud_transports(
     cloud_root: Path,
     *,
     anthropic_wire_path: Path,
-    openai_wire_path: Path,
 ) -> None:
-    """Seal deterministic offline HTTP transport shims into staged temporary cloud copies."""
+    """Seal deterministic offline Anthropic HTTP shim while leaving provider.openai untouched."""
     (cloud_root / "provider.anthropic" / "branespace_anthropic_http_transport.py").write_text(
         f"""from __future__ import annotations
 
@@ -293,75 +365,45 @@ def run_anthropic_http_transport_process(http_request, **_kwargs):
 """,
         encoding="utf-8",
     )
-    (cloud_root / "provider.openai" / "branespace_openai_http_transport.py").write_text(
-        f"""from __future__ import annotations
-
-import json
-
-HTTP_DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-HTTP_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
-_HTTP_TRANSPORT_MAX_INPUT_BYTES = 32 * 1024 * 1024
-HTTP_UNIFIED_MAX_INPUT_BYTES = 104 * 1024 * 1024
 
 
-class OpenAIHttpTransportError(RuntimeError):
-    def __init__(self, value: object = "provider_failed") -> None:
-        self.failure_code = value if isinstance(value, str) else "provider_failed"
-        super().__init__(str(value))
+@contextmanager
+def stub_openai_account_catalog(
+    *,
+    expected_provider_id: str,
+    expected_secret: str = OPENAI_SECRET,
+    model_id: str = OPENAI_MODEL_ID,
+):
+    """Serve OpenAI onboarding catalog queries via Core's public account-catalog resolver."""
+    original_resolve = ModelProviderAccountCatalogResolverReference.resolve
+    queries: list[tuple[str, int]] = []
 
+    def _catalog_resolve(self, query, context):
+        if self.provider_id != expected_provider_id:
+            return original_resolve(self, query, context)
+        connection = context.require_bound_connection()
+        revealed = connection.require_secret("api_key").reveal()
+        if revealed != expected_secret:
+            raise AssertionError(
+                "OpenAI bound connection secret did not match expected credential."
+            )
+        queries.append((self.provider_id, query.max_models))
+        return {
+            "schema_id": MODEL_PROVIDER_ACCOUNT_CATALOG_SCHEMA_ID,
+            "provider_id": self.provider_id,
+            "capability_name": self.capability_name,
+            "models": (
+                {
+                    "model_id": model_id,
+                    "classification": "recommended",
+                    "owned_by": "openai",
+                    "created_at": 1759190400,
+                },
+            ),
+        }
 
-class OpenAIImageInputUnsupported(OpenAIHttpTransportError):
-    pass
-
-
-def run_openai_http_transport_process(http_request, **kwargs):
-    headers = {{key.lower(): value for key, value in http_request.header_items()}}
-    assert headers.get("authorization") == "Bearer " + {OPENAI_SECRET!r}
-    url = http_request.full_url
-    method = http_request.get_method()
-    with open({str(openai_wire_path)!r}, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps({{"method": method, "url": url}}) + "\\n")
-    if url.endswith("/v1/models"):
-        raw = json.dumps(
-            {{
-                "object": "list",
-                "data": [
-                    {{
-                        "id": {OPENAI_MODEL_ID!r},
-                        "object": "model",
-                        "created": 1759190400,
-                        "owned_by": "openai",
-                    }}
-                ],
-            }}
-        ).encode("utf-8")
-    elif url.endswith("/v1/embeddings"):
-        body = json.loads((http_request.data or b"{{}}").decode("utf-8"))
-        inputs = body.get("input", [])
-        raw = json.dumps(
-            {{
-                "object": "list",
-                "model": {OPENAI_EMBEDDING_MODEL_ID!r},
-                "data": [
-                    {{
-                        "object": "embedding",
-                        "index": idx,
-                        "embedding": [1.0] + [0.0] * 1535,
-                    }}
-                    for idx in range(len(inputs))
-                ],
-                "usage": {{"prompt_tokens": 6, "total_tokens": 6}},
-            }}
-        ).encode("utf-8")
-    else:
-        raise AssertionError(f"unexpected OpenAI URL (inference must stay on Anthropic): {{url}}")
-    on_chunk = kwargs.get("on_chunk")
-    if on_chunk is not None:
-        on_chunk(raw)
-    return raw
-""",
-        encoding="utf-8",
-    )
+    with patch.object(ModelProviderAccountCatalogResolverReference, "resolve", _catalog_resolve):
+        yield queries
 
 
 @contextmanager

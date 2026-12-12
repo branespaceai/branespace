@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+import threading
+import time
 from pathlib import Path
 from unittest import TestCase
 
@@ -376,3 +379,27 @@ class SelectedInvocationFixture(SQLiteVectorFixture, TestCase):
 
     def make_request(self, authority_kind, **kwargs):
         return _request(authority_kind, connection_record=self.connection, **kwargs)
+
+
+def settle_timed_out_invocation_lane(
+    test_case: TestCase,
+    *,
+    lane: RelevanceProviderInvocationLane,
+    started: threading.Event,
+    release: threading.Event,
+    settled: threading.Event,
+    timeout_seconds: float = 5.0,
+) -> None:
+    """Release a blocked deadline handler and wait for active lane work to close."""
+    primary_exc = sys.exc_info()[0]
+    release.set()
+    if not lane.has_active_work() and not started.is_set():
+        return
+    deadline = time.monotonic() + timeout_seconds
+    while lane.has_active_work() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    lane_settled = not lane.has_active_work()
+    callback_settled = settled.is_set() if started.is_set() else True
+    if primary_exc is None:
+        test_case.assertTrue(lane_settled, "timed-out invocation lane did not finish cleanup")
+        test_case.assertTrue(callback_settled, "timed-out provider callback did not return")

@@ -236,17 +236,16 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 )
 
     def lifecycle_composition(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        home = Path(temporary.name)
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(home)
+        selected = self.enterContext(select_core_storage(home))
         return create_production_relevance_composition(
             app_home=home,
             plugin_source_roots=(home,),
             mounted_runtime=mounted_runtime(
                 app_home=home,
                 source_roots=(home,),
-                storage_provider=select_core_storage(home).conversation_storage(),
+                storage_provider=selected.conversation_storage(),
             ),
         )
 
@@ -523,20 +522,20 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
     def test_factory_shares_one_exact_resolver_across_query_and_maintenance(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            home = Path(temporary)
-            initialize_selected_core(home)
-            runtime = mounted_runtime(
-                app_home=home,
-                source_roots=(home,),
-                storage_provider=select_core_storage(home).conversation_storage(),
-            )
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        initialize_selected_core(home)
+        selected = self.enterContext(select_core_storage(home))
+        runtime = mounted_runtime(
+            app_home=home,
+            source_roots=(home,),
+            storage_provider=selected.conversation_storage(),
+        )
 
-            composition = create_production_relevance_composition(
-                app_home=home,
-                plugin_source_roots=(home,),
-                mounted_runtime=runtime,
-            )
+        composition = create_production_relevance_composition(
+            app_home=home,
+            plugin_source_roots=(home,),
+            mounted_runtime=runtime,
+        )
 
         query_resolver = composition.query_service._resolve_host_local_execution_binding
         maintenance_preplan = (
@@ -714,7 +713,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         sealed_route.dataset.source_plugin_id = activated_source.source_plugin_id
         # Another source transaction commits after coordinate capture, before the
         # production resolver opens its independent, revision-fenced count read.
-        provider = select_core_storage(resolver._app_home).conversation_storage()
+        provider = self.enterContext(select_core_storage(resolver._app_home)).conversation_storage()
         with provider.session() as session, session.transaction():
             event = session.events.append(
                 event_type="example.record.changed",

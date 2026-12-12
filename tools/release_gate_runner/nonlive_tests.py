@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -17,8 +18,63 @@ from functools import partial
 from pathlib import Path
 
 MAX_WORKERS = 8
+MAX_SHARDS = 16
+SHARD_SPEC_PATTERN = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)\Z")
 MODULE_POLICY = Path(__file__).with_name("nonlive_parallel_modules.toml")
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def validate_shard(shard: object) -> tuple[int, int]:
+    if (
+        not isinstance(shard, tuple)
+        or len(shard) != 2
+        or type(shard[0]) is not int
+        or type(shard[1]) is not int
+        or not (1 <= shard[0] <= shard[1] <= MAX_SHARDS)
+    ):
+        raise ValueError(f"shard must satisfy 1 <= K <= N <= {MAX_SHARDS}; got {shard!r}")
+    return shard[0], shard[1]
+
+
+def parse_shard(raw: object) -> tuple[int, int]:
+    if not isinstance(raw, str) or (match := SHARD_SPEC_PATTERN.fullmatch(raw)) is None:
+        raise ValueError(
+            f"invalid --shard {raw!r}: expected K/N with positive integers (1 <= K <= N <= {MAX_SHARDS})"
+        )
+    return validate_shard((int(match.group(1)), int(match.group(2))))
+
+
+def partition_shards(
+    by_module: dict[str, list[str]], *, eligible: set[str] | frozenset[str], shard_count: int
+) -> tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]:
+    validate_shard((1, shard_count))
+    if len(by_module) < shard_count:
+        raise ValueError(
+            f"cannot split {len(by_module)} module(s) across {shard_count} non-empty shards"
+        )
+    buckets: list[list[str]] = [[] for _ in range(shard_count)]
+    total_ids = [0] * shard_count
+    serial_ids = [0] * shard_count
+    for module in sorted(by_module.keys() & eligible, key=lambda m: (-len(by_module[m]), m)):
+        idx = min(range(shard_count), key=lambda i: (total_ids[i], len(buckets[i]), i))
+        buckets[idx].append(module)
+        total_ids[idx] += len(by_module[module])
+    for module in sorted(by_module.keys() - eligible, key=lambda m: (-len(by_module[m]), m)):
+        idx = min(
+            range(shard_count),
+            key=lambda i: (0 if buckets[i] else -1, serial_ids[i], total_ids[i], i),
+        )
+        buckets[idx].append(module)
+        count = len(by_module[module])
+        serial_ids[idx] += count
+        total_ids[idx] += count
+    return tuple(
+        (
+            tuple(sorted(bucket)),
+            tuple(sorted(tid for module in bucket for tid in by_module[module])),
+        )
+        for bucket in buckets
+    )
 
 
 def isolated_modules(known=None) -> frozenset[str]:

@@ -71,12 +71,7 @@ EXPECTED_TOP_LEVEL_FIELDS: Final = frozenset(
     }
 )
 EXPECTED_V5_REQUIRED_FIELDS: Final = frozenset(
-    {
-        "fast_support",
-        "live_test_id",
-        "module_files",
-        "schema_version",
-    }
+    {"fast_support", "live_test_id", "module_files", "schema_version"}
 )
 MODULE_NAME_PATTERN: Final = re.compile(
     r"tests\.(?:unit|contract|architecture|integration|system)"
@@ -84,6 +79,7 @@ MODULE_NAME_PATTERN: Final = re.compile(
 )
 SUPPORT_MODULE_PATTERN: Final = re.compile(r"tests\.support(?:\.[a-z][a-z0-9_]*)+")
 SHA256_PATTERN: Final = re.compile(r"[0-9a-f]{64}")
+MAX_SHARDS: Final = 16
 
 
 class TestTierManifestError(ValueError):
@@ -157,24 +153,14 @@ def load_test_tier_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> TestTierManif
         if not isinstance(lanes, dict):
             raise TestTierManifestError("lanes must be a TOML table")
         for lane_name, lane_raw in lanes.items():
-            if not isinstance(lane_raw, dict) or set(lane_raw) != {
-                "test_count",
-                "test_id_sha256",
-            }:
+            if not isinstance(lane_raw, dict) or set(lane_raw) != {"test_count", "test_id_sha256"}:
                 found = sorted(lane_raw) if isinstance(lane_raw, dict) else type(lane_raw).__name__
                 raise TestTierManifestError(
                     f"lane {lane_name!r} must contain exactly test_count and "
                     f"test_id_sha256; found {found}"
                 )
-            lane_expectations.append(
-                (
-                    lane_name,
-                    LaneExpectation(
-                        test_count=lane_raw["test_count"],
-                        test_id_sha256=lane_raw["test_id_sha256"],
-                    ),
-                )
-            )
+            expectation = LaneExpectation(lane_raw["test_count"], lane_raw["test_id_sha256"])
+            lane_expectations.append((lane_name, expectation))
     return TestTierManifest(
         schema_version=schema_version,
         test_count=raw.get("test_count"),
@@ -222,8 +208,7 @@ def _load_module_assignments(directory: Path, names: object) -> dict[str, str]:
 
 
 def validate_manifest_structure(
-    project_root: Path,
-    manifest: TestTierManifest,
+    project_root: Path, manifest: TestTierManifest
 ) -> TestTierStructure:
     _validate_scalar_fields(manifest)
     assignments = _validate_assignment_entries(manifest.modules)
@@ -237,25 +222,17 @@ def validate_manifest_structure(
             f"module assignments do not match tests/test_*.py; missing={missing}, stale={stale}"
         )
 
-    live_module = _test_module_name(
-        manifest.live_test_id,
-        assignments,
-    )
+    live_module = _test_module_name(manifest.live_test_id, assignments)
     if live_module not in assignments:
         raise TestTierManifestError(f"live_test_id belongs to unknown test module {live_module!r}")
     if assignments[live_module] != "integration":
         raise TestTierManifestError("the live override's base module must remain integration")
 
     for support_module in fast_support:
-        _validate_support_module(
-            project_root=project_root,
-            module_name=support_module,
-        )
+        _validate_support_module(project_root=project_root, module_name=support_module)
 
     return TestTierStructure(
-        assignments=assignments,
-        module_paths=module_paths,
-        fast_support=fast_support,
+        assignments=assignments, module_paths=module_paths, fast_support=fast_support
     )
 
 
@@ -423,9 +400,7 @@ def validate_test_id_inventory(
 
 
 def partition_test_ids(
-    manifest: TestTierManifest,
-    structure: TestTierStructure,
-    test_ids: Sequence[str],
+    manifest: TestTierManifest, structure: TestTierStructure, test_ids: Sequence[str]
 ) -> dict[str, tuple[str, ...]]:
     categories: dict[str, list[str]] = {category: [] for category in CATEGORIES}
     live: list[str] = []
@@ -483,10 +458,7 @@ def _first_stable_partition(
     return {"first-stable-focused": tuple(focused), "first-stable-remaining": tuple(remaining)}
 
 
-def _test_module_name(
-    test_id: str,
-    module_names: Collection[str],
-) -> str:
+def _test_module_name(test_id: str, module_names: Collection[str]) -> str:
     matches = []
     prefix, separator, _ = test_id.rpartition(".")
     while separator:
@@ -528,11 +500,7 @@ def run_validation(manifest_path: Path = DEFAULT_MANIFEST_PATH) -> None:
         for category in CATEGORIES
     }
     inventory = load_test_inventory(structure.assignments)
-    lanes = validate_test_id_inventory(
-        manifest,
-        structure,
-        inventory.test_ids,
-    )
+    lanes = validate_test_id_inventory(manifest, structure, inventory.test_ids)
     print(
         f"Validated {len(inventory.test_ids)} tests across "
         f"{len(structure.assignments)} explicit modules "
@@ -553,13 +521,57 @@ def run_validation(manifest_path: Path = DEFAULT_MANIFEST_PATH) -> None:
     print(f"all: {len(inventory.test_ids)} tests, sha256:{test_id_digest(inventory.test_ids)}")
 
 
+def parse_shard_spec(raw: str) -> tuple[int, int]:
+    _install_import_roots()
+    from tools.release_gate_runner.nonlive_tests import parse_shard
+
+    try:
+        return parse_shard(raw)
+    except ValueError as exc:
+        raise TestTierManifestError(str(exc)) from exc
+
+
+def _validate_shard_tuple(shard: tuple[int, int]) -> tuple[int, int]:
+    _install_import_roots()
+    from tools.release_gate_runner.nonlive_tests import validate_shard
+
+    try:
+        return validate_shard(shard)
+    except ValueError as exc:
+        raise TestTierManifestError(str(exc)) from exc
+
+
+def partition_lane_shards(
+    selected_ids: Sequence[str],
+    module_names: Collection[str],
+    *,
+    eligible: Collection[str],
+    shard_count: int,
+) -> tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]:
+    _install_import_roots()
+    from tools.release_gate_runner.nonlive_tests import partition_shards
+
+    by_module: dict[str, list[str]] = {}
+    for test_id in sorted(selected_ids):
+        by_module.setdefault(_test_module_name(test_id, module_names), []).append(test_id)
+    try:
+        return partition_shards(by_module, eligible=frozenset(eligible), shard_count=shard_count)
+    except ValueError as exc:
+        raise TestTierManifestError(str(exc)) from exc
+
+
 def run_lane(
     lane: LaneName | FirstStableLane,
     *,
     verbosity: int,
     manifest_path: Path = DEFAULT_MANIFEST_PATH,
     parallel: bool = False,
+    shard: tuple[int, int] | None = None,
 ) -> bool:
+    if shard is not None:
+        shard_index, shard_count = _validate_shard_tuple(shard)
+        if lane == "live":
+            raise TestTierManifestError("sharded execution requires a non-live release lane")
     if parallel:
         if lane == "live":
             raise TestTierManifestError("parallel execution requires a non-live release lane")
@@ -585,9 +597,7 @@ def run_lane(
             )
         inventory = load_test_inventory(focus)
         _require_live_test_discovered_when_module_loaded(
-            manifest=manifest,
-            structure=structure,
-            inventory=inventory,
+            manifest=manifest, structure=structure, inventory=inventory
         )
         selected_ids = tuple(
             sorted(tid for tid in inventory.test_ids if tid != manifest.live_test_id)
@@ -603,16 +613,11 @@ def run_lane(
         module_names = _module_names_for_lane(base_lane, structure, manifest)
         inventory = load_test_inventory(module_names)
         selected_ids = _selected_lane_ids(
-            lane=base_lane,
-            manifest=manifest,
-            inventory=inventory,
-            structure=structure,
+            lane=base_lane, manifest=manifest, inventory=inventory, structure=structure
         )
         if manifest.lanes:
             _validate_declared_lane(
-                lane=base_lane,
-                test_ids=selected_ids,
-                expectation=dict(manifest.lanes)[base_lane],
+                lane=base_lane, test_ids=selected_ids, expectation=dict(manifest.lanes)[base_lane]
             )
         suites = inventory.module_suites
         if lane in FIRST_STABLE_LANES:
@@ -633,8 +638,22 @@ def run_lane(
             }
     if not selected_ids:
         raise TestTierManifestError(f"lane {lane!r} selects no tests")
+    label = str(lane)
+    if shard is not None:
+        _install_import_roots()
+        from tools.release_gate_runner.nonlive_tests import isolated_modules
+
+        shards = partition_lane_shards(
+            selected_ids,
+            structure.assignments,
+            eligible=isolated_modules(structure.assignments),
+            shard_count=shard_count,
+        )
+        shard_modules, selected_ids = shards[shard_index - 1]
+        suites = {module: suites[module] for module in shard_modules}
+        label = f"{lane} (shard {shard_index}/{shard_count})"
     print(
-        f"Running {lane}: {len(suites)} module(s), {len(selected_ids)} test(s), "
+        f"Running {label}: {len(suites)} module(s), {len(selected_ids)} test(s), "
         f"sha256:{test_id_digest(selected_ids)}",
         flush=True,
     )
@@ -751,11 +770,7 @@ def _validate_support_entries(
     return result
 
 
-def _validate_support_module(
-    *,
-    project_root: Path,
-    module_name: str,
-) -> None:
+def _validate_support_module(*, project_root: Path, module_name: str) -> None:
     relative_parts = module_name.split(".")
     path = project_root.joinpath(*relative_parts).with_suffix(".py")
     if path.is_symlink() or not path.is_file():
@@ -782,11 +797,7 @@ def _test_ids(suite: unittest.TestSuite) -> Iterator[str]:
             yield test_id
 
 
-def _validate_lane_partition(
-    *,
-    lanes: dict[str, tuple[str, ...]],
-    all_ids: frozenset[str],
-) -> None:
+def _validate_lane_partition(*, lanes: dict[str, tuple[str, ...]], all_ids: frozenset[str]) -> None:
     operational = ("fast", "extended", "live")
     lane_sets = {lane: frozenset(lanes[lane]) for lane in operational}
     for index, left in enumerate(operational):
@@ -803,24 +814,15 @@ def _validate_lane_partition(
 
 
 def _validate_declared_lane_inventory(
-    *,
-    manifest: TestTierManifest,
-    lanes: dict[str, tuple[str, ...]],
+    *, manifest: TestTierManifest, lanes: dict[str, tuple[str, ...]]
 ) -> None:
     expectations = dict(manifest.lanes)
     for lane in expectations:
-        _validate_declared_lane(
-            lane=lane,
-            test_ids=lanes[lane],
-            expectation=expectations[lane],
-        )
+        _validate_declared_lane(lane=lane, test_ids=lanes[lane], expectation=expectations[lane])
 
 
 def _validate_declared_lane(
-    *,
-    lane: str,
-    test_ids: Sequence[str],
-    expectation: LaneExpectation,
+    *, lane: str, test_ids: Sequence[str], expectation: LaneExpectation
 ) -> None:
     if len(test_ids) != expectation.test_count:
         raise TestTierManifestError(
@@ -836,9 +838,7 @@ def _validate_declared_lane(
 
 
 def _module_names_for_lane(
-    lane: LaneName,
-    structure: TestTierStructure,
-    manifest: TestTierManifest,
+    lane: LaneName, structure: TestTierStructure, manifest: TestTierManifest
 ) -> tuple[str, ...]:
     if lane == "live":
         return (_test_module_name(manifest.live_test_id, structure.assignments),)
@@ -885,9 +885,7 @@ def _selected_lane_ids(
             raise TestTierManifestError("live_test_id is stale or not discovered")
         return (manifest.live_test_id,)
     _require_live_test_discovered_when_module_loaded(
-        manifest=manifest,
-        structure=structure,
-        inventory=inventory,
+        manifest=manifest, structure=structure, inventory=inventory
     )
     selected = tuple(
         sorted(test_id for test_id in inventory.test_ids if test_id != manifest.live_test_id)
@@ -898,9 +896,7 @@ def _selected_lane_ids(
 
 
 def _filtered_combined_suite(
-    *,
-    module_suites: dict[str, unittest.TestSuite],
-    included_ids: frozenset[str],
+    *, module_suites: dict[str, unittest.TestSuite], included_ids: frozenset[str]
 ) -> unittest.TestSuite:
     return unittest.TestSuite(
         _filter_suite(module_suites[module_name], included_ids=included_ids)
@@ -947,6 +943,12 @@ def _build_parser() -> argparse.ArgumentParser:
             action="store_true",
             help="re-invoke inside a sanitized closed worker environment for local R&D parallel runs",
         )
+        command.add_argument(
+            "--shard",
+            default=None,
+            metavar="K/N",
+            help=f"run deterministic module shard K of N (1 <= K <= N <= {MAX_SHARDS})",
+        )
     return parser
 
 
@@ -958,6 +960,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "validate":
             run_validation()
             return 0
+        shard = parse_shard_spec(args.shard) if args.shard is not None else None
+        if shard is not None and args.lane == "live":
+            raise TestTierManifestError("sharded execution requires a non-live release lane")
         if args.isolated_env:
             if args.lane == "live":
                 raise TestTierManifestError("isolated environment requires a non-live lane")
@@ -980,7 +985,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                     return completed.returncode
         verbosity = 2 if args.verbose else 1
-        return 0 if run_lane(args.lane, verbosity=verbosity, parallel=args.parallel) else 1
+        return (
+            0
+            if run_lane(args.lane, verbosity=verbosity, parallel=args.parallel, shard=shard)
+            else 1
+        )
     except TestTierManifestError as exc:
         print(f"test tier error: {exc}", file=sys.stderr)
         return 2
