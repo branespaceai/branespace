@@ -3,8 +3,8 @@
 import hashlib
 from contextlib import closing
 from dataclasses import asdict
-from uuid import UUID
 
+from branespace.data_layer.common.runtime.retained import _event_payload, _uuid, _work
 from branespace.data_layer.sqlserver.database.snapshot import SQLServerSnapshot, _part, _value
 from branespace.data_layer.sqlserver.database.statements import iter_rows
 from branespace.data_layer.sqlserver.database.statements import row as native_row
@@ -17,7 +17,6 @@ from branespace.data_layer.sqlserver.runtime.history import (
 )
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
 from branespace.kernel.domain.agents.sessions.deletion import (
-    TURN_DELETION_EVENT_TYPES,
     ConversationDeletion,
     PermanentDeletionExclusion,
     require_deletion_provenance,
@@ -27,7 +26,6 @@ from branespace.kernel.domain.relevance.query_history import (
     QUERY_OPERATION_BRANE,
     QUERY_OPERATION_EVENT,
     QUERY_OPERATION_SOURCE,
-    query_record_from_event,
 )
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationValidationError,
@@ -43,72 +41,6 @@ from branespace.kernel.domain.substrate.storage import (
     RETAINED_QUERY_TERMINAL_STATES as _QUERY_TERMINAL,
 )
 from branespace.kernel.domain.substrate.storage import RETAINED_TERMINAL_STATES as _TERMINAL
-from branespace.kernel.domain.substrate.storage import RETAINED_WORK_REFERENCES as _RELATED
-
-
-def _uuid(value):
-    if type(value) is not str or str(UUID(value)) != value:
-        raise CoreStorageUnavailable("Retained work identity is invalid.")
-
-
-def _work(event, history_id, event_digest):
-    payload = event.payload
-    if event.event_type == QUERY_OPERATION_EVENT or event.source == QUERY_OPERATION_SOURCE:
-        record = query_record_from_event(event)
-        related = (("operation_id", record.operation_id),)
-        if record.focus_session_id is not None:
-            related += (("session_id", record.focus_session_id),)
-        return RetainedWorkFact(
-            history_id,
-            "relevance_query",
-            record.operation_id,
-            event.id,
-            event.sequence,
-            record.state.value,
-            event_digest,
-            related,
-        )
-    kind = identity = state = None
-    for candidate in ("job", "run", "move"):
-        if event.event_type in {f"kernel.{candidate}.created", f"kernel.{candidate}.state_changed"}:
-            if event.source != "kernel.runtime":
-                raise CoreStorageUnavailable("Retained runtime facts have inconsistent provenance.")
-            kind, identity = (candidate, payload.get(candidate + "_id"))
-            state = payload.get("to_state", payload.get("state"))
-    if event.event_type in TURN_DELETION_EVENT_TYPES:
-        if event.source != "kernel.conversation.runtime":
-            raise CoreStorageUnavailable("Retained turn provenance is invalid.")
-        kind, identity = ("turn", payload.get("turn_id"))
-        suffix = event.event_type.rsplit(".", 1)[-1]
-        state = {"accepted": "queued", "dispatch_started": "running"}.get(suffix, suffix)
-    elif event.event_type == "kernel.conversation_inputs.updated":
-        if event.source != "kernel.conversation_inputs":
-            raise CoreStorageUnavailable("Retained input provenance is invalid.")
-        kind, identity, state = ("input", payload.get("input_id"), payload.get("state"))
-    elif event.event_type in {
-        "kernel.identity.attempt_authority_retained.v1",
-        "kernel.identity.attempt_authority_changed.v1",
-    }:
-        if event.source != "kernel.identity":
-            raise CoreStorageUnavailable("Retained attempt provenance is invalid.")
-        kind, identity, state = (
-            "attempt_authority",
-            payload.get("authority_id"),
-            payload.get("custody_state"),
-        )
-        history_id = payload.get("history_id")
-    if kind is None:
-        return None
-    return RetainedWorkFact(
-        history_id,
-        kind,
-        identity,
-        event.id,
-        event.sequence,
-        state,
-        event_digest,
-        tuple((key, payload[key]) for key in _RELATED if payload.get(key) is not None),
-    )
 
 
 def _require_query_custody(snapshot, transactions):
@@ -266,20 +198,6 @@ def capture_retained_tail(snapshot, *, backup_history_id, backup_event_id, backu
         tuple(sorted(review.values(), key=lambda item: (item.kind, item.record_id))),
         tuple(sorted(exclusions.values(), key=lambda item: item.deletion.conversation_id)),
     )
-
-
-def _event_payload(event):
-    from branespace.kernel.domain.substrate.json_values import to_json_compatible
-
-    return {
-        "sequence": event.sequence,
-        "id": event.id,
-        "event_type": event.event_type,
-        "actor_id": event.actor_id,
-        "source": event.source,
-        "payload": to_json_compatible(event.payload),
-        "created_at": event.created_at,
-    }
 
 
 def _deletion(connection, events, event):
