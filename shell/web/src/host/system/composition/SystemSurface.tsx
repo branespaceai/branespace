@@ -305,6 +305,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
     }
   });
 
+  const registryInventory = () => props.visible !== false && section() === "registries" && props.pluginLifecycle && !props.commandsReconnecting &&
+    !managedRuntimeReconciliationPending() && !systemLoading() && !inventoryError() && !lifecycleBusyPluginId() && !updateBatch.running() ? inventory() : undefined;
+
   function registryInstalled(pluginId: string): void {
     if (activationConfirmation() === pluginId) setActivationConfirmation(undefined);
     void refreshSystem();
@@ -855,8 +858,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="registries" active={props.visible !== false && section() === "registries"}>
         <RegistryManager operations={props.pluginRegistries} context="system"
-          inventory={props.visible !== false && section() === "registries" && props.pluginLifecycle && !props.commandsReconnecting &&
-            !managedRuntimeReconciliationPending() && !systemLoading() && !inventoryError() && !lifecycleBusyPluginId() && !updateBatch.running() ? inventory() : undefined}
+          inventory={registryInventory()}
           onInstalled={registryInstalled} onReady={plugin => openPlugin(plugin.pluginId)} />
       </SystemPanel>
 

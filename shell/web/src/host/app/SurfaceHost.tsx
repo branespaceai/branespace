@@ -154,6 +154,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   });
   const [systemOpen, setSystemOpen] = createSignal(false);
   const [systemDialogReady, setSystemDialogReady] = createSignal(false);
+  const systemVisible = () => systemOpen() && systemDialogReady();
   const [systemHeaderActionsMount, setSystemHeaderActionsMount] = createSignal<HTMLElement>();
   const [systemMenuOpen, setSystemMenuOpen] = createSignal(false);
   const [aboutOpen, setAboutOpen] = createSignal(false);
@@ -801,7 +802,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           onCleanup(() => setSystemHeaderActionsMount(undefined));
         }} />}>
         <SystemSurface embedded
-          visible={systemOpen() && systemDialogReady()}
+          visible={systemVisible()}
           headerActionsMount={systemHeaderActionsMount()}
           agenticHost={props.agenticHost}
           runControls={props.runControls}

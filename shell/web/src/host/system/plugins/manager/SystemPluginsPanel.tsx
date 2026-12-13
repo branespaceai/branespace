@@ -119,9 +119,9 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       ?? updateFinding(plugin.pluginId)?.claims.map(({ source, item }) => ({ source, item }));
     return releases?.length ? { pluginId: plugin.pluginId, releases } : undefined;
   }
-  const inventoryReady = () => knownInventory() && !lifecycleControlsDisabled() && !props.loading && !props.busyPluginId && !props.updateBatchRunning;
+  const readyInventory = () => knownInventory() && !lifecycleControlsDisabled() && !props.loading && !props.busyPluginId && !props.updateBatchRunning ? props.inventory : undefined;
   function canAcquire(id: string, detail: PluginCatalogDetail): boolean {
-    if (!inventoryReady()) return false;
+    if (!readyInventory()) return false;
     const plugin = localById().get(id);
     if (!plugin) return true;
     if (plugin.sourceOnly || plugin.installed === null) return false;
@@ -885,7 +885,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       </Show>
       <Show when={selectedOffer()} keyed>{offer =>
         <RegistryOfferDetails offer={offer} operations={props.registryOperations} canInstall={detail => canAcquire(offer.pluginId, detail)}
-          inventory={inventoryReady() ? props.inventory : undefined}
+          inventory={readyInventory()}
           onInstalled={id => props.onRegistryInstalled?.(id)} onClose={() => setSelectedOffer(undefined)}
           onReady={plugin => {
             setSelectedOffer(undefined);
