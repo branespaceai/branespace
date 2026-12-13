@@ -745,5 +745,5 @@ _QUARANTINE_READERS = graph_reader_implementations(
     PostgreSQLComputerQuarantineReader, PostgreSQLComputerAdmissionReader
 )
 _QUARANTINE_PROGRAM = capture_command_implementations(globals()) + capture_command_implementations(
-    vars(_quarantine_records)
+    vars(_quarantine_records), vars(_quarantine_records.execution_records)
 )
