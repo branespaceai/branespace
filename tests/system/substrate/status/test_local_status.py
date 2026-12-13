@@ -31,6 +31,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.status import StatusState
 from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tests.support.substrate.cli import append_malformed_activation_event
 
 
 class LocalNodeStatusProbeTests(unittest.TestCase):
@@ -436,12 +437,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
                     manifest_path=str(manifest_path),
                 )
                 store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
-                SQLiteEventStore(connection).append(
-                    event_type="kernel.plugin.activation.succeeded",
-                    actor_id=None,
-                    source="kernel.plugins",
-                    payload={"plugin_id": plugin_id},
-                )
+            append_malformed_activation_event(app_home, plugin_id=plugin_id)
 
             status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
             activated_plugins = check_named(status.checks, "activated plugins")

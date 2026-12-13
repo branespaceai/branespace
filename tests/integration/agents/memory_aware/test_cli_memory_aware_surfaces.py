@@ -387,6 +387,8 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
         memory_aware_invoke.assert_not_called()
         model_only_invoke.assert_called_once_with(
             home=APP_HOME,
+            storage_provider=ANY,
+            native_stats_repository=None,
             caller_plugin_id="ai.example.caller",
             request_payload={
                 "schema_version": 1,
@@ -398,6 +400,10 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
             model_id=MODEL_ID,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             plugin_source_roots=(SOURCE_ROOT,),
+        )
+        self.assertIs(
+            type(model_only_invoke.call_args.kwargs["storage_provider"]),
+            type(cli_main_module.conversation_storage(None)),
         )
 
     def run_cli(self, argv: list[str]) -> tuple[int, str, str]:

@@ -280,7 +280,14 @@ def write_cli_binding_provider_fixture(source_root: Path) -> Path:
 
 
 def append_malformed_activation_event(app_home: Path, *, plugin_id: str) -> None:
-    with closing(connect_database(database_path(app_home))) as connection:
+    # Give the fixture a current reference despite its missing version. Reads validate normally.
+    with (
+        closing(connect_database(database_path(app_home))) as connection,
+        patch(
+            "branespace.data_layer.sqlite.extensions.plugins.store.activation_plugin_id",
+            return_value=plugin_id,
+        ),
+    ):
         SQLiteEventStore(connection).append(
             event_type="kernel.plugin.activation.succeeded",
             actor_id=None,

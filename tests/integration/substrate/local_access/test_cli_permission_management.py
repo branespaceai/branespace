@@ -138,7 +138,7 @@ class BranespaceCliTests(LocalCliTestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
+            app_home = Path(tmpdir).resolve() / ".branespace"
 
             code, stdout, stderr = self.run_cli(
                 permission_change_args(app_home, "grant", "core.chat", "filesystem.write", "high")

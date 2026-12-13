@@ -139,11 +139,10 @@ class BranespaceCliTests(LocalCliTestCase):
             from branespace.app.runtime.storage.selection import select_core_storage
             from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 
-            summary = token_usage_summary(
-                select_core_storage(app_home).native_statistics_repository(),
-                days=30,
-                today=datetime.now(UTC).date(),
-            )
+            with select_core_storage(app_home) as selected:
+                summary = token_usage_summary(
+                    selected.native_statistics_repository(), days=30, today=datetime.now(UTC).date()
+                )
             self.assertEqual(summary.total_tokens, 5)
             self.assertEqual(summary.reported_calls, 1)
 

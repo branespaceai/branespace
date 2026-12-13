@@ -71,8 +71,11 @@ class SelectedPluginCliContract:
         return output
 
     def facts(self):
-        provider = select_core_storage(self.home).plugin_configuration_storage()
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            select_core_storage(self.home) as selected,
+            selected.plugin_configuration_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             return session.lifecycle.get(self.plugin_id), tuple(
                 event
                 for event in session.events.list_events()
@@ -139,8 +142,8 @@ class SelectedPluginCliContract:
                     session.transaction = interrupted_transaction
                     yield session
 
-        selected = SimpleNamespace(plugin_configuration_storage=lambda: FaultedProvider())
-        with patch("branespace.app.cli.main.select_core_storage", return_value=selected):
+        owner = SimpleNamespace(plugin_configuration_storage=FaultedProvider, close=selected.close)
+        with patch("branespace.app.cli.main.select_core_storage", return_value=owner):
             result = LocalCliTestCase.run_cli(self, self.arguments("install"))
         self.assertEqual(attempts, [True])
         self.assertEqual(result[0], 1)
