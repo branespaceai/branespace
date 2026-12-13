@@ -6,9 +6,11 @@ from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
     load_plugin_runtime_providers,
+)
+from branespace.app.services.extensions.runtime.loading.health import (
+    RuntimeFailureDiagnostics,
+    runtime_failure_diagnostics,
 )
 from branespace.app.services.models.inference.bindings import (
     CALLER_SUPPLIED_DOWNSTREAM_REQUIREMENT_REASON,
@@ -26,29 +28,6 @@ from branespace.kernel.ports.extensions.configuration import PluginConfiguration
 from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.ports.substrate.events import EventReadError
 from branespace.kernel.ports.substrate.transactions import TransactionError
-
-
-@dataclass(frozen=True)
-class ModelInferenceRuntimeFailureDiagnostics:
-    failed_import_count: int
-    failed_entrypoint_count: int
-    failed_provider_validation_count: int
-
-    @staticmethod
-    def none() -> ModelInferenceRuntimeFailureDiagnostics:
-        return ModelInferenceRuntimeFailureDiagnostics(
-            failed_import_count=0,
-            failed_entrypoint_count=0,
-            failed_provider_validation_count=0,
-        )
-
-    @property
-    def has_failures(self) -> bool:
-        return (
-            self.failed_import_count
-            + self.failed_entrypoint_count
-            + self.failed_provider_validation_count
-        ) > 0
 
 
 @dataclass(frozen=True)
@@ -107,7 +86,7 @@ def inspect_model_inference_downstream_binding(
             database_error="Model binding storage is unavailable.",
             runtime_lifecycle_error=None,
             runtime_activation_error=None,
-            runtime_failures=ModelInferenceRuntimeFailureDiagnostics.none(),
+            runtime_failures=RuntimeFailureDiagnostics.none(),
             source_error_count=0,
             source_conflict_count=0,
         )
@@ -182,40 +161,13 @@ def _inspect_loaded_binding(
     )
 
 
-def runtime_failure_diagnostics(
-    plugin_results: Iterable[PluginRuntimeLoadResult],
-) -> ModelInferenceRuntimeFailureDiagnostics:
-    results = tuple(plugin_results)
-    return ModelInferenceRuntimeFailureDiagnostics(
-        failed_import_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_IMPORT,
-        ),
-        failed_entrypoint_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-        ),
-        failed_provider_validation_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        ),
-    )
-
-
-def count_runtime_results(
-    plugin_results: Iterable[PluginRuntimeLoadResult],
-    state: PluginRuntimeLoadState,
-) -> int:
-    return sum(1 for result in plugin_results if result.state is state)
-
-
 def unavailable_result(
     *,
     app_home: Path,
     database_error: str | None,
     runtime_lifecycle_error: str | None,
     runtime_activation_error: str | None,
-    runtime_failures: ModelInferenceRuntimeFailureDiagnostics,
+    runtime_failures: RuntimeFailureDiagnostics,
     source_error_count: int,
     source_conflict_count: int,
 ) -> ModelInferenceDownstreamBindingInspectionResult:

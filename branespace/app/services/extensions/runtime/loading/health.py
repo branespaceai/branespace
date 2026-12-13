@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Protocol
 
 from .dtos import PluginRuntimeLoadResult, PluginRuntimeLoadState
@@ -54,3 +56,53 @@ def plugin_runtime_contribution_failed(
         result.plugin_id == plugin_id and result.state in _FAILED_RUNTIME_STATES
         for result in plugin_results
     )
+
+
+@dataclass(frozen=True)
+class RuntimeFailureDiagnostics:
+    failed_import_count: int
+    failed_entrypoint_count: int
+    failed_provider_validation_count: int
+
+    @staticmethod
+    def none() -> RuntimeFailureDiagnostics:
+        return RuntimeFailureDiagnostics(
+            failed_import_count=0,
+            failed_entrypoint_count=0,
+            failed_provider_validation_count=0,
+        )
+
+    @property
+    def has_failures(self) -> bool:
+        return (
+            self.failed_import_count
+            + self.failed_entrypoint_count
+            + self.failed_provider_validation_count
+        ) > 0
+
+
+def runtime_failure_diagnostics(
+    plugin_results: Iterable[PluginRuntimeLoadResult],
+) -> RuntimeFailureDiagnostics:
+    results = tuple(plugin_results)
+    return RuntimeFailureDiagnostics(
+        failed_import_count=count_plugin_results(
+            results,
+            PluginRuntimeLoadState.FAILED_IMPORT,
+        ),
+        failed_entrypoint_count=count_plugin_results(
+            results,
+            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+        ),
+        failed_provider_validation_count=count_plugin_results(
+            results,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        ),
+    )
+
+
+def count_plugin_results(
+    plugin_results: Iterable[PluginRuntimeLoadResult],
+    state: PluginRuntimeLoadState,
+) -> int:
+    return sum(1 for result in plugin_results if result.state is state)

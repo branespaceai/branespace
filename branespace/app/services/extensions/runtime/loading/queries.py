@@ -75,6 +75,7 @@ from .dtos import (
     require_non_empty,
     validate_sha256_digest,
 )
+from .health import count_plugin_results, runtime_failure_diagnostics
 
 RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT = 4_096
 RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT = 1_048_576
@@ -251,6 +252,7 @@ def runtime_inspection_from_loading_result(
     load_results = result.plugin_results + tuple(
         PluginRuntimeLoadResult.no_runtime_entrypoint(item.plugin_id) for item in declarations
     )
+    failures = runtime_failure_diagnostics(load_results)
     identities = result.activated_manifest_digests + declarations
     activated_plugins, activated_plugin_omitted_count = bounded_runtime_identity_records(
         identities,
@@ -310,18 +312,9 @@ def runtime_inspection_from_loading_result(
             load_results,
             PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
         ),
-        failed_import_count=count_plugin_results(
-            load_results,
-            PluginRuntimeLoadState.FAILED_IMPORT,
-        ),
-        failed_entrypoint_count=count_plugin_results(
-            load_results,
-            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-        ),
-        failed_provider_validation_count=count_plugin_results(
-            load_results,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        ),
+        failed_import_count=failures.failed_import_count,
+        failed_entrypoint_count=failures.failed_entrypoint_count,
+        failed_provider_validation_count=failures.failed_provider_validation_count,
         active_provider_count=len(result.active_capabilities.descriptors()),
         active_providers=tuple(
             active_provider_inspection_result(
@@ -368,13 +361,6 @@ def bounded_runtime_identity_records(
         selected.append(record)
         used_bytes += record_bytes
     return tuple(selected), omitted_count
-
-
-def count_plugin_results(
-    plugin_results: Iterable[PluginRuntimeLoadResult],
-    state: PluginRuntimeLoadState,
-) -> int:
-    return sum(1 for result in plugin_results if result.state is state)
 
 
 def active_provider_inspection_result(

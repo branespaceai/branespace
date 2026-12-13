@@ -6,9 +6,11 @@ from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
     load_plugin_runtime_providers,
+)
+from branespace.app.services.extensions.runtime.loading.health import (
+    RuntimeFailureDiagnostics,
+    runtime_failure_diagnostics,
 )
 from branespace.app.services.governance.permissions.storage import (
     permission_storage_scope,
@@ -46,29 +48,6 @@ class ProviderDiagnostics:
             provider_plugin_id=None,
             risk_class=None,
         )
-
-
-@dataclass(frozen=True)
-class RuntimeFailureDiagnostics:
-    failed_import_count: int
-    failed_entrypoint_count: int
-    failed_provider_validation_count: int
-
-    @staticmethod
-    def none() -> RuntimeFailureDiagnostics:
-        return RuntimeFailureDiagnostics(
-            failed_import_count=0,
-            failed_entrypoint_count=0,
-            failed_provider_validation_count=0,
-        )
-
-    @property
-    def has_failures(self) -> bool:
-        return (
-            self.failed_import_count
-            + self.failed_entrypoint_count
-            + self.failed_provider_validation_count
-        ) > 0
 
 
 def inspect_permission_decision(
@@ -244,33 +223,6 @@ def _inspect_permission_decision(
 def decide_registered_permission(*, active_capabilities, request, grants=()):
     """Evaluate already composed contracts and grants without discovery or effects."""
     return PermissionBroker(active_capabilities=active_capabilities, grants=grants).decide(request)
-
-
-def runtime_failure_diagnostics(
-    plugin_results: Iterable[PluginRuntimeLoadResult],
-) -> RuntimeFailureDiagnostics:
-    results = tuple(plugin_results)
-    return RuntimeFailureDiagnostics(
-        failed_import_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_IMPORT,
-        ),
-        failed_entrypoint_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-        ),
-        failed_provider_validation_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        ),
-    )
-
-
-def count_runtime_results(
-    plugin_results: Iterable[PluginRuntimeLoadResult],
-    state: PluginRuntimeLoadState,
-) -> int:
-    return sum(1 for result in plugin_results if result.state is state)
 
 
 def provider_diagnostics(

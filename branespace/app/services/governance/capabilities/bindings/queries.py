@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.extensions.runtime import (
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
     load_plugin_runtime_providers,
+)
+from branespace.app.services.extensions.runtime.loading.health import (
+    RuntimeFailureDiagnostics,
+    runtime_failure_diagnostics,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.capability_binding import (
@@ -30,29 +31,6 @@ from .dtos import (
 )
 
 PROVIDER_DIAGNOSTIC_LIMIT = 50
-
-
-@dataclass(frozen=True)
-class RuntimeFailureDiagnostics:
-    failed_import_count: int
-    failed_entrypoint_count: int
-    failed_provider_validation_count: int
-
-    @staticmethod
-    def none() -> RuntimeFailureDiagnostics:
-        return RuntimeFailureDiagnostics(
-            failed_import_count=0,
-            failed_entrypoint_count=0,
-            failed_provider_validation_count=0,
-        )
-
-    @property
-    def has_failures(self) -> bool:
-        return (
-            self.failed_import_count
-            + self.failed_entrypoint_count
-            + self.failed_provider_validation_count
-        ) > 0
 
 
 def inspect_capability_bindings(
@@ -128,33 +106,6 @@ def inspect_capability_bindings(
         source_error_count=runtime_result.source_error_count,
         source_conflict_count=runtime_result.source_conflict_count,
     )
-
-
-def runtime_failure_diagnostics(
-    plugin_results: Iterable[PluginRuntimeLoadResult],
-) -> RuntimeFailureDiagnostics:
-    results = tuple(plugin_results)
-    return RuntimeFailureDiagnostics(
-        failed_import_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_IMPORT,
-        ),
-        failed_entrypoint_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-        ),
-        failed_provider_validation_count=count_runtime_results(
-            results,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        ),
-    )
-
-
-def count_runtime_results(
-    plugin_results: Iterable[PluginRuntimeLoadResult],
-    state: PluginRuntimeLoadState,
-) -> int:
-    return sum(1 for result in plugin_results if result.state is state)
 
 
 def inspection_result_from_plan(
