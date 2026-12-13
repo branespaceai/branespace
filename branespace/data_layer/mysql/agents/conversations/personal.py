@@ -5,13 +5,14 @@ from contextlib import closing, contextmanager
 from itertools import groupby
 
 from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkWitness
+from branespace.data_layer.common.agent_custody.turns import personal_operations
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
     read_complete_history,
 )
 from branespace.data_layer.common.agent_custody.turns.private_owner import require_turn_ownership
-from branespace.data_layer.common.transactions.phase import read_observed_record, repository_write
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.agents.conversations import personal_queries
 from branespace.data_layer.mysql.agents.conversations.attachments import (
     first_appearance_attachment_versions,
@@ -169,18 +170,7 @@ class MySQLPersonalTurnStore:
             scope=scope,
         )
 
-    def inspect_local(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
-        from branespace.data_layer.common.agent_custody.turns.personal_reads import (
-            inspect_local_turn,
-        )
-
-        return inspect_local_turn(
-            self,
-            turn_id,
-            principal_scope=principal_scope,
-            allowed_profiles=allowed_profiles,
-            scope=scope,
-        )
+    inspect_local = personal_operations.inspect_local
 
     def get(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
@@ -367,56 +357,11 @@ class MySQLPersonalTurnStore:
                 )
             return tuple(selected)
 
-    def next_queued(self, *, principal_scope, allowed_profiles, scope=None):
-        records = self._queued(principal_scope, allowed_profiles, scope, limit=1)
-        return records[0] if records else None
-
-    def queued_for_claim(self, *, principal_scope, allowed_profiles, scope=None):
-        records = self._queued(principal_scope, allowed_profiles, scope, limit=2)
-        return (records[0] if records else None), len(records) > 1
-
-    def _queued(self, principal_scope, allowed_profiles, scope, *, limit):
-        try:
-            return self._select(
-                principal_scope,
-                allowed_profiles,
-                scope,
-                states={"queued"},
-                limit=limit,
-                reuse_idle=limit == 1,
-            )
-        except BaseException:
-            if self._no_work_proof is not None:
-                self._no_work_proof.fail()
-            raise
-
-    def list_running(self, *, principal_scope, allowed_profiles, limit, scope=None):
-        return self._select(
-            principal_scope,
-            allowed_profiles,
-            scope,
-            states={"running", "cancellation_requested"},
-            limit=limit,
-        )
-
-    def list_interrupted_remote_turns(self, *, principal_scope, allowed_profiles, limit, scope):
-        self._transactions.require_active_for_connection(scope, connection=self._connection)
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise AgentSessionTurnValidationError("Remote recovery selection limit is invalid.")
-        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            selected = []
-            with self._active_candidates(principal_scope, current) as records:
-                for record in records:
-                    if (
-                        record is not None
-                        and record.command_origin == "remote.channel"
-                        and record.execution_profile in allowed_profiles
-                        and record.state in {"running", "cancellation_requested"}
-                    ):
-                        selected.append(record)
-                        selected.sort(key=lambda item: item.accepted_event_sequence)
-                        del selected[limit:]
-            return tuple(selected)
+    next_queued = personal_operations.next_queued
+    queued_for_claim = personal_operations.queued_for_claim
+    _queued = personal_operations.queued
+    list_running = personal_operations.list_running
+    list_interrupted_remote_turns = personal_operations.list_interrupted_remote_turns
 
     def active_for_conversation(
         self, conversation_id, *, principal_scope, allowed_profiles, scope=None
@@ -455,201 +400,19 @@ class MySQLPersonalTurnStore:
             terminal=terminal,
         )
 
-    def _read_inventory_record(self, turn_id, principal_scope, current, ownership):
-        return self._read_owned_inventory_record(turn_id, principal_scope, current, ownership)
-
-    def _read_owned_inventory_record(self, turn_id, principal_scope, current, ownership):
-        """Candidate: join only this inventory's already acquired ownership facts."""
-        return self._read(turn_id, principal_scope, current, ownership=ownership)
-
-    def _inventory(
-        self,
-        conversation_id,
-        principal_scope,
-        current,
-        *,
-        after_sequence,
-        before_sequence,
-        limit,
-        terminal,
-    ):
-        from branespace.kernel.domain.agents.sessions.history_contracts import (
-            CONVERSATION_HISTORY_PAGE_SIZE,
-        )
-
-        maximum = CONVERSATION_HISTORY_PAGE_SIZE if terminal else 101
-        if type(limit) is not int or not 1 <= limit <= maximum:
-            raise AgentSessionTurnValidationError("Personal turn inventory limit is invalid.")
-        for value, minimum in ((after_sequence, 0), (before_sequence, 1)):
-            if value is not None and (type(value) is not int or not minimum <= value < 2**63):
-                raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
-        conversation_id = validate_uuid("conversation_id", conversation_id)
-        ownership = self._ownership.get_owned(conversation_id, principal_scope)
-        if ownership is None:
-            raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-        selectors = dict(
-            conversation_id=conversation_id,
-            after_sequence=after_sequence,
-            before_sequence=before_sequence,
-            limit=limit,
-            terminal=terminal,
-        )
-        records = NotImplemented
-        if type(self._read_adapter) is PersonalTurnReadAdapter:
-            records = self._read_adapter.acquire_page(
-                self, principal_scope, current, ownership, **selectors
-            )
-        if records is NotImplemented:
-            records = tuple(
-                self._read_inventory_record(row["turn_id"], principal_scope, current, ownership)
-                for row in self._conversation_rows(**selectors)
-            )
-        if any(
-            record is None
-            or record.conversation_id != conversation_id
-            or (terminal and record.state not in {"completed", "failed", "cancelled"})
-            or (before_sequence is not None and record.accepted_event_sequence >= before_sequence)
-            or (after_sequence is not None and record.accepted_event_sequence <= after_sequence)
-            for record in records
-        ):
-            raise AgentSessionTurnValidationError(
-                "Personal turn inventory contradicts canonical facts."
-            )
-        return records
-
-    def history_before(
-        self,
-        *,
-        conversation_id,
-        before_sequence,
-        limit,
-        principal_scope,
-        allowed_profiles,
-        scope=None,
-    ):
-        from branespace.kernel.domain.agents.sessions.history_contracts import (
-            CONVERSATION_HISTORY_PAGE_SIZE,
-        )
-
-        conversation_id = validate_uuid("conversation_id", conversation_id)
-        if type(limit) is not int or not 1 <= limit <= CONVERSATION_HISTORY_PAGE_SIZE:
-            raise AgentSessionTurnValidationError("Personal turn inventory limit is invalid.")
-        if before_sequence is not None and (
-            type(before_sequence) is not int or not 1 <= before_sequence < 2**63
-        ):
-            raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
-        from branespace.data_layer.common.agent_custody.turns.personal_reads import (
-            read_history_page,
-        )
-
-        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            return read_history_page(
-                self,
-                conversation_id,
-                before_sequence,
-                limit,
-                principal_scope,
-                allowed_profiles,
-                current,
-            )
-
-    def list_for_conversation(
-        self,
-        *,
-        conversation_id,
-        limit,
-        principal_scope,
-        allowed_profiles,
-        after_sequence=None,
-        scope=None,
-    ):
-        # Validate before lookup: Python considers True == 1 and 1.0 == 1,
-        # but neither is an admitted integer selector for this contract.
-        conversation_id = validate_uuid("conversation_id", conversation_id)
-        if type(limit) is not int or not 1 <= limit <= 101:
-            raise AgentSessionTurnValidationError("Personal turn inventory limit is invalid.")
-        if after_sequence is not None and (
-            type(after_sequence) is not int or not 0 <= after_sequence < 2**63
-        ):
-            raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
-        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            return read_observed_record(
-                self,
-                participant="personal_turns",
-                key=(
-                    "for_conversation",
-                    conversation_id,
-                    after_sequence,
-                    limit,
-                    principal_scope,
-                    allowed_profiles,
-                ),
-                read=lambda: self._inventory(
-                    conversation_id,
-                    principal_scope,
-                    current,
-                    after_sequence=after_sequence,
-                    before_sequence=None,
-                    limit=limit,
-                    terminal=False,
-                ),
-            )
-
-    def publish_turn_message(self, registry, content_store, events, message, fields, **transition):
-        from branespace.data_layer.common.agent_custody.turns.transitions import (
-            publish_turn_message,
-        )
-
-        return publish_turn_message(
-            self, registry, content_store, events, message, fields, **transition
-        )
+    _read_inventory_record = personal_operations.read_inventory_record
+    _read_owned_inventory_record = personal_operations.read_owned_inventory_record
+    _inventory = personal_operations.inventory
+    history_before = personal_operations.history_before
+    list_for_conversation = personal_operations.list_for_conversation
+    publish_turn_message = personal_operations.publish_turn_message
 
     publish_reserved_queued_turn = publish_turn_message
     publish_queued_turn_answer = publish_turn_message
     publish_constructed_turn_message = publish_turn_message
 
-    def append_queued_acceptance(
-        self, events, fields, values, *, principal_scope, allowed_profiles, scope
-    ):
-        from branespace.data_layer.common.agent_custody.turns.transitions import (
-            append_queued_acceptance,
-        )
-
-        return append_queued_acceptance(
-            self,
-            events,
-            fields,
-            values,
-            principal_scope=principal_scope,
-            allowed_profiles=allowed_profiles,
-            scope=scope,
-        )
-
-    def append_transition(
-        self,
-        events,
-        previous,
-        fields,
-        timestamp,
-        *,
-        reason,
-        principal_scope,
-        allowed_profiles,
-        scope,
-    ):
-        from branespace.data_layer.common.agent_custody.turns.transitions import append_transition
-
-        return append_transition(
-            self,
-            events,
-            previous,
-            fields,
-            timestamp,
-            reason=reason,
-            principal_scope=principal_scope,
-            allowed_profiles=allowed_profiles,
-            scope=scope,
-        )
+    append_queued_acceptance = personal_operations.append_queued_acceptance
+    append_transition = personal_operations.append_transition
 
     def insert_queued(
         self, record, *, principal_scope, allowed_profiles, scope, attachment_relation_ids=()

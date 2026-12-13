@@ -93,6 +93,8 @@ class ContextGraphAdapter:
     def __init__(
         self, dialect, *classes, relation_class=None, profile_class=None, model_preset_class=None
     ):
+        from branespace.data_layer.common.agent_custody.turns import personal_operations
+
         from .routing import RoutingContextReads
 
         self.dialect = dialect
@@ -106,6 +108,7 @@ class ContextGraphAdapter:
         # Native composition already loaded these classes; inspection loads no code.
         self.ownership = loaded_modules[classes[4].__module__]
         modules = {loaded_modules[cls.__module__] for cls in classes}
+        modules.add(personal_operations)
         root = f"branespace.data_layer.{dialect}."
         modules.add(import_module(root + "runtime.exclusions"))
         if dialect == "sqlite":
