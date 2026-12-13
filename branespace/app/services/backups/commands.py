@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ctypes
 import errno
 import hashlib
 import json
@@ -9,12 +8,12 @@ import re
 import secrets
 import shutil
 import stat
-import sys
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from branespace import __version__
+from branespace.app.runtime.plugins.artifact_filesystem import rename_directory_no_replace
 from branespace.app.services.backups.admission import snapshot_storage_revision
 from branespace.app.services.backups.dtos import (
     NodeSnapshotCreationResult,
@@ -120,6 +119,7 @@ def _create_stopped_snapshot(
     home: Path, target: Path, parent: Path, compatibility_digest: str | None
 ) -> NodeSnapshotCreationResult:
     initial_scan = _scan_source_home(home)
+    _validate_runtime_artifact_source_inventory(initial_scan)
     with _hold_source_database_locks(home, initial_scan) as held_databases:
         locked_scan = _scan_source_home(home)
         if locked_scan != initial_scan:
@@ -406,46 +406,51 @@ def _create_private_stage(parent: Path, target_name: str, *, purpose: str) -> Pa
     raise NodeSnapshotError("private snapshot stage could not be allocated.")
 
 
+def _validate_runtime_artifact_source_inventory(scan: _TreeScan) -> None:
+    for item in scan.files:
+        parts = PurePosixPath(item.entry.path).parts
+        if len(parts) == 2 and parts[0] == "runtime_artifacts":
+            raise NodeSnapshotError(
+                f"runtime_artifacts contains an unexpected top-level file: {parts[1]}."
+            )
+    for item in scan.directories:
+        parts = PurePosixPath(item.entry.path).parts
+        if parts == ("runtime_artifacts",):
+            if stat.S_IMODE(item.fingerprint.mode) != SNAPSHOT_ROOT_MODE:
+                raise NodeSnapshotError(
+                    "runtime_artifacts root must have mode 0700 before snapshot creation."
+                )
+            continue
+        if len(parts) != 2 or parts[0] != "runtime_artifacts":
+            continue
+        child = parts[1]
+        if child.startswith((".tmp", ".publish")):
+            raise NodeSnapshotError(
+                f"runtime_artifacts contains unfinished staging scratch: {child}."
+            )
+        raw_mode = stat.S_IMODE(item.fingerprint.mode)
+        if raw_mode != 0o500:
+            if len(child) == 64 and all(character in "0123456789abcdef" for character in child):
+                raise NodeSnapshotError(
+                    f"runtime artifact stage sha256:{child} is not sealed (mode {raw_mode:04o})."
+                )
+            raise NodeSnapshotError(
+                f"runtime_artifacts directory {child} must have sealed mode 0500."
+            )
+
+
 def _publish_directory_no_replace(source: Path, destination: Path) -> bool:
     if source.parent != destination.parent:
         raise NodeSnapshotError("atomic snapshot publication requires one parent directory.")
     parent_descriptor = _open_directory(source.parent)
     try:
-        library = ctypes.CDLL(None, use_errno=True)
-        if sys.platform == "darwin":
-            function = getattr(library, "renameatx_np", None)
-            flag = 0x00000004  # RENAME_EXCL
-        elif sys.platform.startswith("linux"):
-            function = getattr(library, "renameat2", None)
-            flag = 0x00000001  # RENAME_NOREPLACE
-        else:
-            function = None
-            flag = 0
-        if function is None:
-            raise NodeSnapshotError("atomic no-replace snapshot publication is unavailable.")
-        function.argtypes = [
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_uint,
-        ]
-        function.restype = ctypes.c_int
-        result = function(
-            parent_descriptor,
-            os.fsencode(source.name),
-            parent_descriptor,
-            os.fsencode(destination.name),
-            flag,
-        )
-        if result == 0:
-            return True
-        error_number = ctypes.get_errno()
-        if error_number == errno.EEXIST:
-            return False
-        raise NodeSnapshotError("atomic snapshot publication failed closed.") from OSError(
-            error_number,
-            os.strerror(error_number),
+        return rename_directory_no_replace(
+            parent_descriptor=parent_descriptor,
+            source_name=source.name,
+            destination_name=destination.name,
+            error_type=NodeSnapshotError,
+            unavailable_message="atomic no-replace snapshot publication is unavailable.",
+            failed_message="atomic snapshot publication failed closed.",
         )
     finally:
         os.close(parent_descriptor)

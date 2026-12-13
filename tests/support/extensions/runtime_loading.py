@@ -170,17 +170,22 @@ def append_activation_success(
     events: SQLiteEventStore,
     manifest_path: Path,
     manifest: PluginManifest,
+    *,
+    runtime_artifact_revision: str | None = None,
 ) -> None:
     manifest_path = manifest_path.resolve(strict=True)
+    payload = {
+        "plugin_id": manifest.id,
+        "name": manifest.name,
+        "version": manifest.version,
+        "manifest_path": str(manifest_path),
+        "manifest_digest": manifest_contract_digest(manifest),
+    }
+    if runtime_artifact_revision is not None:
+        payload["runtime_artifact_revision"] = runtime_artifact_revision
     events.append(
         event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
         actor_id=None,
         source=PLUGIN_EVENT_SOURCE,
-        payload={
-            "plugin_id": manifest.id,
-            "name": manifest.name,
-            "version": manifest.version,
-            "manifest_path": str(manifest_path),
-            "manifest_digest": manifest_contract_digest(manifest),
-        },
+        payload=payload,
     )

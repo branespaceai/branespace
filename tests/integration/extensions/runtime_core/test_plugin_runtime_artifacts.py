@@ -743,7 +743,9 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                     result.root_path.chmod(0o500)
                 else:
                     backup = result.root_path.with_name(result.root_path.name + ".backup")
+                    result.root_path.chmod(0o700)
                     result.root_path.rename(backup)
+                    backup.chmod(0o500)
                     result.root_path.symlink_to(backup, target_is_directory=True)
 
                 with self.assertRaises(PluginRuntimeArtifactIntegrityError):

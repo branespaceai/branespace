@@ -273,9 +273,11 @@ def resume_native_storage_runtime(home: Path, *, directory: int, descriptor: int
 
 
 def _require_directory(home, directory):
+    home_status = home.lstat()
     opened, named = os.fstat(directory), (home / "config").lstat()
     if (
-        not stat.S_ISDIR(opened.st_mode)
+        not stat.S_ISDIR(home_status.st_mode)
+        or not stat.S_ISDIR(opened.st_mode)
         or stat.S_IMODE(opened.st_mode) != 0o700
         or opened.st_uid != os.getuid()
         or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)
@@ -528,7 +530,9 @@ def _runtime_custody(home: Path, *, shared: bool, require_existing: bool = False
         custody = (
             StorageRuntimeCustody(home, directory, descriptor, admission, _key=_MAINTENANCE_KEY)
             if shared
-            else StorageMaintenanceCustody(home, _key=_MAINTENANCE_KEY)
+            else StorageMaintenanceCustody(
+                home, _key=_MAINTENANCE_KEY, _native=(directory, descriptor)
+            )
         )
         fcntl.flock(admission, fcntl.LOCK_UN)
         yield custody

@@ -352,12 +352,6 @@ jobs:
           "$venv/bin/python" -I -B -c "import branespace, pyodbc, sys; from pathlib import Path; assert sys.prefix != sys.base_prefix and Path(branespace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"
           echo "$venv/bin" >> "$GITHUB_PATH"
 
-      - name: Diagnose macOS APFS directory rename modes and staging behavior
-        continue-on-error: true
-        run: |
-          test "$(command -v python)" = "$RUNNER_TEMP/core-darwin-venv/bin/python"
-          python -B -m tools.development.hosted_ci_lanes diagnose-darwin-rename
-
       - name: Run Darwin-explicit fast unit regressions
         run: |
           test "$(command -v python)" = "$RUNNER_TEMP/core-darwin-venv/bin/python"

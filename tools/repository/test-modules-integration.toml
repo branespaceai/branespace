@@ -248,6 +248,7 @@
 "tests.integration.extensions.runtime_computer.test_plugin_runtime_computer_operation_handoffs" = "integration"
 "tests.integration.extensions.runtime_computer.test_plugin_runtime_computer_supervisor_ownership" = "integration"
 "tests.integration.extensions.runtime_core.test_mounted_currentness_namespace" = "integration"
+"tests.integration.extensions.runtime_core.test_plugin_darwin_artifact_publication" = "integration"
 "tests.integration.extensions.runtime_core.test_plugin_runtime_artifacts" = "integration"
 "tests.integration.extensions.runtime_core.test_plugin_runtime_failures" = "integration"
 "tests.integration.extensions.runtime_core.test_plugin_runtime_import_isolation" = "integration"

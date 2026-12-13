@@ -189,12 +189,9 @@ class HostedCILanesTests(unittest.TestCase):
 
         darwin_job = jobs["core-darwin-fast"]
         self.assertEqual(darwin_job["runs-on"], "macos-15")
-        diag_steps = [
-            s for s in darwin_job["steps"] if "diagnose-darwin-rename" in s.get("run", "")
-        ]
-        self.assertEqual(len(diag_steps), 1)
-        self.assertIs(diag_steps[0].get("continue-on-error"), True)
+        self.assertFalse(any(s.get("continue-on-error") for s in darwin_job["steps"]))
         darwin_runs = "\n".join(s.get("run", "") for s in darwin_job["steps"])
+        self.assertNotIn("diagnose-darwin-rename", darwin_runs)
         self.assertIn('venv="$RUNNER_TEMP/core-darwin-venv"', darwin_runs)
         self.assertIn("run-darwin-fast", darwin_runs)
 
@@ -306,7 +303,7 @@ class HostedCILanesTests(unittest.TestCase):
                 hosted_ci_lanes.ensure_portable_linux_python_archive(cache_dir=cache_dir)
             self.assertEqual(list(cache_dir.iterdir()), [])
 
-    def test_target_inventories_resolve_and_darwin_rename_diagnostic_is_structured(self):
+    def test_target_inventories_resolve_and_darwin_fast_enforces_exact_id_execution(self):
         self.assertEqual(len(hosted_ci_lanes.GOLDEN_SMOKE_TARGETS), 7)
         self.assertEqual(len(set(hosted_ci_lanes.GOLDEN_SMOKE_TARGETS)), 7)
         golden_loader = unittest.TestLoader()
@@ -314,23 +311,188 @@ class HostedCILanesTests(unittest.TestCase):
         self.assertEqual(golden_loader.errors, [])
         self.assertEqual(golden_suite.countTestCases(), 7)
 
-        darwin_loader = unittest.TestLoader()
-        darwin_suite = darwin_loader.loadTestsFromNames(hosted_ci_lanes.DARWIN_FAST_TARGETS)
-        self.assertEqual(darwin_loader.errors, [])
-        self.assertGreater(darwin_suite.countTestCases(), 0)
+        self.assertFalse(hasattr(hosted_ci_lanes, "diagnose_darwin_rename"))
+        pub_mod = (
+            "tests.integration.extensions.runtime_core.test_plugin_darwin_artifact_publication"
+        )
+        saved_pub = sys.modules.pop(pub_mod, None)
+        try:
+            with patch.dict(sys.modules, {"fcntl": None}):
+                win_loader = unittest.TestLoader()
+                win_suite = win_loader.loadTestsFromName(pub_mod)
+                self.assertEqual(win_loader.errors, [])
+                self.assertEqual(win_suite.countTestCases(), 5)
+        finally:
+            sys.modules.pop(pub_mod, None)
+            if saved_pub is not None:
+                sys.modules[pub_mod] = saved_pub
+        for selector in hosted_ci_lanes.DARWIN_FAST_TARGETS:
+            darwin_loader = unittest.TestLoader()
+            darwin_suite = darwin_loader.loadTestsFromName(selector)
+            self.assertEqual(darwin_loader.errors, [])
+            self.assertGreater(darwin_suite.countTestCases(), 0, selector)
 
-        if sys.platform == "darwin":
-            with tempfile.TemporaryDirectory() as tmp:
-                summary = Path(tmp) / "summary.md"
+        custody_id = hosted_ci_lanes.REQUIRED_DARWIN_CUSTODY_ID
+        art_p = "tests.integration.extensions.runtime_core.test_plugin_runtime_artifacts."
+        pub_p = "tests.integration.extensions.runtime_core.test_plugin_darwin_artifact_publication."
+        req = frozenset({"sel.desktop", "sel.artifacts", "sel.darwin_pub"})
+
+        class _Case(unittest.TestCase):
+            def __init__(self, tid: str, action: str = "pass") -> None:
+                super().__init__("runTest")
+                self._id, self._action = tid, action
+
+            def id(self) -> str:
+                return self._id
+
+            def runTest(self) -> None:
+                if self._action == "skip":
+                    self.skipTest("skipped")
+                elif self._action == "fail":
+                    self.fail("failed")
+
+        def base() -> dict[str, unittest.TestSuite]:
+            return {
+                "sel.desktop": unittest.TestSuite((_Case(custody_id),)),
+                "sel.artifacts": unittest.TestSuite(_Case(f"{art_p}t{i}") for i in range(27)),
+                "sel.darwin_pub": unittest.TestSuite(_Case(f"{pub_p}t{i}") for i in range(5)),
+            }
+
+        def run_with(mapping, *, override=None, receipt: Path | None = None, nonce=None) -> int:
+            runner_ctx = (
+                patch.object(unittest.TextTestRunner, "run", side_effect=override)
+                if override is not None
+                else contextlib.nullcontext()
+            )
+            with (
+                patch.object(hosted_ci_lanes, "REQUIRED_DARWIN_FAST_SELECTORS", req),
+                patch.object(
+                    unittest.TestLoader, "loadTestsFromName", side_effect=mapping.__getitem__
+                ),
+                contextlib.redirect_stdout(io.StringIO()),
+                runner_ctx,
+            ):
+                return hosted_ci_lanes.execute_darwin_fast_targets(
+                    tuple(mapping), stream=io.StringIO(), receipt_path=receipt, receipt_nonce=nonce
+                )
+
+        ok_skip = next(iter(hosted_ci_lanes.ALLOWLISTED_DARWIN_FAST_SKIPS))
+        for expected, suites in (
+            (0, base()),
+            (1, {k: v for k, v in base().items() if k != "sel.darwin_pub"}),
+            (1, {**base(), "sel.empty": unittest.TestSuite()}),
+            (1, {**base(), "sel.skip": unittest.TestSuite((_Case("sel.s", "skip"),))}),
+            (0, {**base(), "sel.ok_skip": unittest.TestSuite((_Case(ok_skip, "skip"),))}),
+            (1, {**base(), "sel.desktop": unittest.TestSuite((_Case("sel.other"),))}),
+            (1, {**base(), "sel.fail": unittest.TestSuite((_Case("sel.f", "fail"),))}),
+        ):
+            self.assertEqual(run_with(suites), expected)
+
+        def dup_omit(suite: unittest.TestSuite):
+            res = hosted_ci_lanes._DarwinFastResult(io.StringIO(), True, 1)
+            flat = hosted_ci_lanes._flatten_suite_ids(suite)
+            res.testsRun, doubled = len(flat), [flat[0], flat[0], *flat[2:]]
+            res.started_ids.extend(doubled)
+            res.succeeded_ids.extend(doubled)
+            return res
+
+        self.assertEqual(run_with(base(), override=dup_omit), 1)
+
+        self.assertIsNone(hosted_ci_lanes._short_temp_parent("nt"))
+        with tempfile.TemporaryDirectory() as tmp:
+            summary_file, receipt = Path(tmp) / "summary.md", Path(tmp) / "receipt.json"
+            mock_terminated: list[bool] = []
+
+            class _FakeChild:
+                def __init__(self, *, interrupt: bool = False) -> None:
+                    self._interrupt = interrupt
+                    self.returncode: int | None = None if interrupt else 0
+
+                def poll(self) -> int | None:
+                    return self.returncode
+
+                def terminate(self) -> None:
+                    mock_terminated.append(True)
+                    self.returncode = -15
+
+                def wait(self, timeout: float | None = None) -> int:
+                    if self._interrupt and timeout is None:
+                        raise KeyboardInterrupt
+                    assert self.returncode is not None
+                    return self.returncode
+
+            for fake, expected_code, marker in (
+                (lambda *_a, **_k: _FakeChild(), 1, "missing or invalid completion receipt"),
+                (
+                    lambda *_a, **_k: _FakeChild(interrupt=True),
+                    130,
+                    "interrupted before completion",
+                ),
+            ):
+                summary_file.write_text("", encoding="utf-8")
                 with (
-                    contextlib.redirect_stdout(io.StringIO()) as out,
-                    patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}),
+                    patch.object(hosted_ci_lanes, "_short_temp_parent", return_value=None),
+                    patch.object(hosted_ci_lanes.subprocess, "Popen", side_effect=fake),
+                    patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_file)}),
                 ):
-                    report = hosted_ci_lanes.diagnose_darwin_rename()
-                self.assertIn("DARWIN_RENAME_DIAGNOSTIC=", out.getvalue())
-                self.assertIn("renameatx_np_probes", report)
-                self.assertIn("stage_plugin_runtime_artifacts", report)
-                self.assertIn("rename diagnostic", summary.read_text(encoding="utf-8"))
+                    self.assertEqual(hosted_ci_lanes.run_darwin_fast(), expected_code)
+                txt = summary_file.read_text(encoding="utf-8")
+                self.assertTrue("core-darwin-fast failed" in txt and marker in txt)
+            self.assertEqual(mock_terminated, [True])
+
+            if os.name == "posix":
+                real_popen, spawned = subprocess.Popen, []
+
+                def spawn(code: str, *, interrupt: bool = False):
+                    def _spawner(_cmd, **kw):
+                        child = real_popen([sys.executable, "-B", "-c", code], **kw)
+                        if interrupt:
+                            spawned.append(child)
+                            orig_wait = child.wait
+
+                            def _wait(*args, **kwargs):
+                                if not args and "timeout" not in kwargs:
+                                    raise KeyboardInterrupt
+                                return orig_wait(*args, **kwargs)
+
+                            child.wait = _wait  # type: ignore[method-assign]
+                        return child
+
+                    return _spawner
+
+                for spawner, expected_code, marker in (
+                    (spawn("raise SystemExit(0)"), 1, "missing or invalid completion receipt"),
+                    (
+                        spawn("import os, signal; os.kill(os.getpid(), signal.SIGTERM)"),
+                        143,
+                        "missing or invalid completion receipt",
+                    ),
+                    (
+                        spawn("import time; time.sleep(30)", interrupt=True),
+                        130,
+                        "interrupted before completion",
+                    ),
+                ):
+                    summary_file.write_text("", encoding="utf-8")
+                    with (
+                        patch.object(hosted_ci_lanes.subprocess, "Popen", side_effect=spawner),
+                        patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_file)}),
+                    ):
+                        self.assertEqual(hosted_ci_lanes.run_darwin_fast(), expected_code)
+                    txt = summary_file.read_text(encoding="utf-8")
+                    self.assertTrue("core-darwin-fast failed" in txt and marker in txt)
+                self.assertEqual([p.poll() is not None for p in spawned], [True])
+
+            self.assertEqual(run_with(base(), receipt=receipt, nonce="n1"), 0)
+            tgs = ("sel.desktop", "sel.artifacts", "sel.darwin_pub")
+            with patch.object(hosted_ci_lanes, "REQUIRED_DARWIN_FAST_SELECTORS", req):
+                for n, exp in (("n1", (True, 33)), ("bad", (False, 0))):
+                    self.assertEqual(
+                        hosted_ci_lanes._verify_darwin_fast_receipt(
+                            receipt, expected_nonce=n, expected_targets=tgs
+                        ),
+                        exp,
+                    )
 
     def test_verify_installed_core_isolation_and_checkout_worker_origin(self):
         with tempfile.TemporaryDirectory() as tmp:

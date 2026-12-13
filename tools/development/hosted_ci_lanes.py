@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import argparse
-import ctypes
-import errno
 import hashlib
+import io
 import json
 import os
 import platform
 import re
+import secrets
+import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
 import time
 import tomllib
+import unittest
 import urllib.request
+from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 from branespace import __version__
@@ -57,6 +61,32 @@ DARWIN_FAST_TARGETS = (
     "tests.unit.release.web_shell_delivery.posix.test_native_application_guard",
     "tests.unit.release.web_shell_distribution.test_desktop_app",
     "tests.unit.substrate.storage.recovery.test_sqlserver_media.SQLServerSharedMediaTests.test_acl_grant_cannot_override_the_configured_private_group",
+    "tests.integration.extensions.runtime_core.test_plugin_runtime_artifacts",
+    "tests.integration.extensions.runtime_core.test_plugin_darwin_artifact_publication",
+)
+
+REQUIRED_DARWIN_FAST_SELECTORS = frozenset(
+    {
+        "tests.unit.release.web_shell_distribution.test_desktop_app",
+        "tests.integration.extensions.runtime_core.test_plugin_runtime_artifacts",
+        "tests.integration.extensions.runtime_core.test_plugin_darwin_artifact_publication",
+    }
+)
+REQUIRED_DARWIN_CUSTODY_ID = (
+    "tests.unit.release.web_shell_distribution.test_desktop_app."
+    "DesktopCommandLauncherTests."
+    "test_actual_agent_worker_receives_native_custody_through_clean_environment"
+)
+ZERO_SKIP_DARWIN_MODULE_MINIMUMS = (
+    ("tests.integration.extensions.runtime_core.test_plugin_runtime_artifacts.", 27),
+    ("tests.integration.extensions.runtime_core.test_plugin_darwin_artifact_publication.", 5),
+)
+ALLOWLISTED_DARWIN_FAST_SKIPS = frozenset(
+    {
+        "tests.unit.app.desktop.test_bundles.LocalBundleTests.test_linux_copy_and_exchange_preserve_both_exact_trees",
+        "tests.unit.connections.test_oauth_writer_owner.OAuthWriterOwnerTests.test_nonprivate_windows_lock_is_not_adopted",
+        "tests.unit.connections.test_oauth_writer_owner.OAuthWriterOwnerTests.test_windows_owner_rejects_contents_outside_the_locked_byte",
+    }
 )
 
 
@@ -233,6 +263,11 @@ def verify_installed_core_isolation(
         )
 
 
+def _short_temp_parent(os_name: str | None = None) -> str | None:
+    active_os = os.name if os_name is None else os_name
+    return "/tmp" if active_os == "posix" and Path("/tmp").is_dir() else None
+
+
 def run_golden_smoke(*, plugins_sha: str, require_linux_portable: bool) -> int:
     inner = textwrap.dedent(
         f"""
@@ -314,7 +349,7 @@ def run_golden_smoke(*, plugins_sha: str, require_linux_portable: bool) -> int:
         """
     )
     start = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="brane-golden-smoke-", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="brane-golden-smoke-", dir=_short_temp_parent()) as tmp:
         env = worker_environment(Path(tmp).resolve() / "home")
         if require_linux_portable:
             verify_installed_core_isolation(
@@ -347,148 +382,229 @@ def run_golden_smoke(*, plugins_sha: str, require_linux_portable: bool) -> int:
     return completed.returncode
 
 
-def diagnose_darwin_rename() -> dict[str, object]:
-    """Compare same-parent RENAME_EXCL directory renames for 0o700 vs 0o500 on macOS."""
-    report: dict[str, object] = {
-        "platform": sys.platform,
-        "release": platform.release(),
-        "version": platform.mac_ver()[0],
-        "machine": platform.machine(),
-    }
-    if sys.platform != "darwin":
-        return report
+class _DarwinFastResult(unittest.TextTestResult):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.started_ids: list[str] = []
+        self.succeeded_ids: list[str] = []
+        self.skipped_ids: list[str] = []
 
-    libc = ctypes.CDLL(None, use_errno=True)
-    fn = getattr(libc, "renameatx_np", None)
-    assert fn is not None
-    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
-    fn.restype = ctypes.c_int
+    def startTest(self, test: unittest.TestCase) -> None:
+        super().startTest(test)
+        self.started_ids.append(test.id())
 
-    roots = [Path("/private/tmp")]
-    if runner_tmp := os.environ.get("RUNNER_TEMP", "").strip():
-        rt_path = Path(runner_tmp).resolve()
-        if rt_path not in roots and rt_path.is_dir():
-            roots.append(rt_path)
+    def addSuccess(self, test: unittest.TestCase) -> None:
+        super().addSuccess(test)
+        self.succeeded_ids.append(test.id())
 
-    probes: list[dict[str, object]] = []
-    for base in roots:
-        with tempfile.TemporaryDirectory(prefix="brane-darwin-rename-", dir=str(base)) as tmp:
-            parent = Path(tmp).resolve()
-            parent.chmod(0o700)
-            parent_fd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-            try:
-                for mode in (0o700, 0o500):
-                    src_name = f"src_{mode:o}"
-                    dst_name = f"dst_{mode:o}"
-                    src_path = parent / src_name
-                    src_path.mkdir(mode=0o700)
-                    (src_path / "entry.py").write_bytes(b"x = 1\n")
-                    (src_path / "entry.py").chmod(0o400)
-                    src_path.chmod(mode)
-                    ctypes.set_errno(0)
-                    rc = fn(
-                        parent_fd,
-                        os.fsencode(src_name),
-                        parent_fd,
-                        os.fsencode(dst_name),
-                        0x00000004,
-                    )
-                    err = ctypes.get_errno() if rc != 0 else 0
-                    if src_path.exists():
-                        src_path.chmod(0o700)
-                    if (parent / dst_name).exists():
-                        (parent / dst_name).chmod(0o700)
-                    probes.append(
-                        {
-                            "root": str(base),
-                            "dir_mode": oct(mode),
-                            "rc": rc,
-                            "errno": err,
-                            "errname": errno.errorcode.get(err, "OK") if err else "OK",
-                        }
-                    )
-            finally:
-                os.close(parent_fd)
-    report["renameatx_np_probes"] = probes
-
-    from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-    from branespace.bootstrap.home.paths import ensure_home
-
-    with tempfile.TemporaryDirectory(prefix="brane-darwin-stage-", dir="/private/tmp") as tmp:
-        root = Path(tmp).resolve()
-        home = ensure_home(root / "home")
-        src = root / "plugin_src"
-        src.mkdir(mode=0o700)
-        (src / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
-        try:
-            staged = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id="ai.branespace.diagnostic.probe",
-                source_root=src,
-                artifact_paths=("mod.py",),
-            )
-            report["stage_plugin_runtime_artifacts"] = {
-                "outcome": "ok",
-                "revision": staged.runtime_artifact_revision,
-            }
-        except Exception as exc:
-            cause = exc.__cause__
-            report["stage_plugin_runtime_artifacts"] = {
-                "outcome": "error",
-                "exception": type(exc).__name__,
-                "cause_errno": getattr(cause, "errno", None),
-                "cause_errname": errno.errorcode.get(getattr(cause, "errno", 0), None),
-            }
-
-    print("DARWIN_RENAME_DIAGNOSTIC=" + json.dumps(report, sort_keys=True), flush=True)
-    if summary_path := os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
-        with Path(summary_path).open("a", encoding="utf-8") as summary:
-            summary.write(
-                f"- **macOS `{report['version']}` (`Darwin {report['release']}`) rename diagnostic**: "
-                f"`{json.dumps(report['renameatx_np_probes'])}` · "
-                f"`stage={json.dumps(report['stage_plugin_runtime_artifacts'])}`\n"
-            )
-    return report
+    def addSkip(self, test: unittest.TestCase, reason: str) -> None:
+        super().addSkip(test, reason)
+        self.skipped_ids.append(test.id())
 
 
-def run_darwin_fast() -> int:
-    inner = textwrap.dedent(
-        f"""
-        import unittest
+def _flatten_suite_ids(suite: unittest.TestSuite) -> list[str]:
+    discovered: list[str] = []
+    for item in suite:
+        if item is None:
+            continue
+        if isinstance(item, unittest.TestSuite):
+            discovered.extend(_flatten_suite_ids(item))
+        else:
+            discovered.append(item.id())
+    return discovered
 
-        TARGETS = {DARWIN_FAST_TARGETS!r}
-        suite = unittest.defaultTestLoader.loadTestsFromNames(TARGETS)
-        assert not unittest.defaultTestLoader.errors, unittest.defaultTestLoader.errors
-        result = unittest.TextTestRunner(verbosity=2).run(suite)
-        print(
-            f"DARWIN_FAST_SUMMARY testsRun={{result.testsRun}} "
-            f"failures={{len(result.failures)}} errors={{len(result.errors)}} "
-            f"skipped={{len(result.skipped)}}",
-            flush=True,
-        )
-        if not result.wasSuccessful() or result.testsRun == 0:
-            raise SystemExit(1)
-        """
+
+def _darwin_fast_record_valid(record: dict[str, object], targets: Sequence[str]) -> bool:
+    if not REQUIRED_DARWIN_FAST_SELECTORS.issubset(targets) or record.get("targets") != list(
+        targets
+    ):
+        return False
+    lists: list[list[str]] = []
+    for key in ("discovered", "started", "succeeded", "skipped"):
+        val = record.get(key)
+        if not isinstance(val, list) or not all(isinstance(item, str) for item in val):
+            return False
+        lists.append(val)
+    discovered, started, succeeded, skipped = lists
+    ok_set, skip_set = set(succeeded), set(skipped)
+    if (
+        not discovered
+        or len(discovered) != len(set(discovered))
+        or record.get("ok") is not True
+        or type(record.get("tests_run")) is not int
+        or record.get("tests_run") != len(discovered)
+        or Counter(started) != Counter(discovered)
+        or len(succeeded) + len(skipped) != len(discovered)
+        or len(ok_set) != len(succeeded)
+        or len(skip_set) != len(skipped)
+        or not ok_set.isdisjoint(skip_set)
+        or (ok_set | skip_set) != set(discovered)
+        or REQUIRED_DARWIN_CUSTODY_ID not in ok_set
+        or not skip_set.issubset(ALLOWLISTED_DARWIN_FAST_SKIPS)
+    ):
+        return False
+    return all(
+        not any(i.startswith(pfx) for i in skip_set)
+        and sum(i.startswith(pfx) for i in ok_set) >= minimum
+        for pfx, minimum in ZERO_SKIP_DARWIN_MODULE_MINIMUMS
     )
-    start = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="brane-darwin-fast-", dir="/tmp") as tmp:
-        env = worker_environment(Path(tmp).resolve() / "home")
-        completed = subprocess.run(
-            [sys.executable, "-B", "-c", inner],
-            env=env,
-            cwd=REPOSITORY_ROOT,
-            stdin=subprocess.DEVNULL,
-            check=False,
+
+
+def execute_darwin_fast_targets(
+    targets: Sequence[str] = DARWIN_FAST_TARGETS,
+    *,
+    stream: io.TextIOBase | None = None,
+    receipt_path: Path | None = None,
+    receipt_nonce: str | None = None,
+) -> int:
+    if not REQUIRED_DARWIN_FAST_SELECTORS.issubset(targets) or (
+        receipt_path is not None and (not isinstance(receipt_nonce, str) or not receipt_nonce)
+    ):
+        return 1
+    combined, discovered_ids = unittest.TestSuite(), []
+    for selector in targets:
+        loader = unittest.TestLoader()
+        suite = loader.loadTestsFromName(selector)
+        if loader.errors or not (selector_ids := _flatten_suite_ids(suite)):
+            return 1
+        discovered_ids.extend(selector_ids)
+        combined.addTest(suite)
+    if len(discovered_ids) != len(set(discovered_ids)):
+        return 1
+    runner = unittest.TextTestRunner(
+        stream=stream or sys.stderr, verbosity=2, resultclass=_DarwinFastResult
+    )
+    result = runner.run(combined)
+    assert isinstance(result, _DarwinFastResult)
+    print(
+        f"DARWIN_FAST_SUMMARY testsRun={result.testsRun} failures={len(result.failures)} "
+        f"errors={len(result.errors)} skipped={len(result.skipped_ids)}",
+        flush=True,
+    )
+    ok = result.wasSuccessful() and not result.expectedFailures and not result.unexpectedSuccesses
+    record: dict[str, object] = {
+        "nonce": receipt_nonce,
+        "targets": list(targets),
+        "ok": ok,
+        "tests_run": result.testsRun,
+        "discovered": discovered_ids,
+        "started": result.started_ids,
+        "succeeded": result.succeeded_ids,
+        "skipped": result.skipped_ids,
+    }
+    if not _darwin_fast_record_valid(record, targets):
+        return 1
+    if receipt_path is not None:
+        flags = (
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_EXCL
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
         )
-    elapsed = time.monotonic() - start
-    if summary_path := os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
-        status_word = "passed" if completed.returncode == 0 else "failed"
-        with Path(summary_path).open("a", encoding="utf-8") as summary:
-            summary.write(
-                f"- **core-darwin-fast {status_word}** (`{elapsed:.1f}s`, exit `{completed.returncode}`): "
-                f"`{len(DARWIN_FAST_TARGETS)}` Darwin target selectors.\n"
+        with os.fdopen(os.open(receipt_path, flags, 0o600), "wb") as handle:
+            handle.write(json.dumps(record).encode("utf-8"))
+    return 0
+
+
+def _verify_darwin_fast_receipt(
+    receipt_path: Path, *, expected_nonce: str, expected_targets: Sequence[str]
+) -> tuple[bool, int]:
+    try:
+        st = receipt_path.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 1_048_576:
+            return False, 0
+        payload = json.loads(receipt_path.read_bytes())
+    except OSError, UnicodeDecodeError, ValueError:
+        return False, 0
+    if not isinstance(payload, dict) or payload.get("nonce") != expected_nonce:
+        return False, 0
+    ok = _darwin_fast_record_valid(payload, expected_targets)
+    return ok, int(payload["tests_run"]) if ok else 0  # type: ignore[arg-type]
+
+
+def _normalize_child_failure_code(returncode: int | None, *, interrupted: bool) -> int:
+    if interrupted:
+        return 130
+    if returncode is None or returncode == 0:
+        return 1
+    return 128 + min(-returncode, 127) if returncode < 0 else min(returncode, 255)
+
+
+def run_darwin_fast(targets: Sequence[str] = DARWIN_FAST_TARGETS) -> int:
+    inner = (
+        "import json, sys; from pathlib import Path; "
+        "from tools.development.hosted_ci_lanes import execute_darwin_fast_targets; "
+        "raise SystemExit(execute_darwin_fast_targets("
+        "tuple(json.loads(sys.argv[1])), receipt_path=Path(sys.argv[2]), receipt_nonce=sys.argv[3]))"
+    )
+    start, nonce = time.monotonic(), secrets.token_hex(16)
+    verified, interrupted, tests_run, returncode = False, False, 0, None
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="brane-darwin-fast-", dir=_short_temp_parent()
+        ) as tmp:
+            workspace = Path(tmp).resolve()
+            receipt_dir = workspace / "receipt"
+            receipt_dir.mkdir(mode=0o700)
+            receipt_path = receipt_dir / "completion.json"
+            cmd = [
+                sys.executable,
+                "-B",
+                "-c",
+                inner,
+                json.dumps(list(targets)),
+                str(receipt_path),
+                nonce,
+            ]
+            proc = subprocess.Popen(
+                cmd,
+                env=worker_environment(workspace / "home"),
+                cwd=REPOSITORY_ROOT,
+                stdin=subprocess.DEVNULL,
             )
-    return completed.returncode
+            try:
+                returncode = proc.wait()
+            except BaseException:
+                interrupted = True
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5.0)
+                returncode = proc.returncode
+                if not isinstance(sys.exc_info()[1], KeyboardInterrupt):
+                    raise
+            if not interrupted and returncode == 0:
+                verified, tests_run = _verify_darwin_fast_receipt(
+                    receipt_path, expected_nonce=nonce, expected_targets=targets
+                )
+    finally:
+        elapsed = time.monotonic() - start
+        exit_code = (
+            0
+            if (verified and not interrupted)
+            else _normalize_child_failure_code(returncode, interrupted=interrupted)
+        )
+        if summary_path := os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
+            status_word = "passed" if exit_code == 0 else "failed"
+            reason = (
+                "interrupted before completion"
+                if interrupted
+                else "missing or invalid completion receipt"
+            )
+            detail = (
+                f"`{tests_run}` tests verified across `{len(targets)}` Darwin target selectors"
+                if exit_code == 0
+                else f"`{len(targets)}` Darwin target selectors ({reason})"
+            )
+            with Path(summary_path).open("a", encoding="utf-8") as summary:
+                summary.write(
+                    f"- **core-darwin-fast {status_word}** (`{elapsed:.1f}s`, exit `{exit_code}`): {detail}.\n"
+                )
+    return exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -514,7 +630,6 @@ def main(argv: list[str] | None = None) -> int:
     darwin_prep = sub.add_parser("prepare-darwin-lock")
     darwin_prep.add_argument("--pip-output", type=Path, required=True)
 
-    sub.add_parser("diagnose-darwin-rename")
     sub.add_parser("run-darwin-fast")
 
     args = parser.parse_args(argv)
@@ -548,9 +663,6 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(f"unexpected Darwin host: {sys.platform} {platform.machine()}")
         write_qualified_pip_requirement(args.pip_output)
         print(f"dev_lock={_locks_root() / 'pylock.dev-macos-arm64-py314.toml'}")
-        return 0
-    if args.command == "diagnose-darwin-rename":
-        diagnose_darwin_rename()
         return 0
     if args.command == "run-darwin-fast":
         return run_darwin_fast()
