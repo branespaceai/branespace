@@ -5,6 +5,7 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
+import type { PluginInventory, PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
 import { ApiClientError } from "../../../../bridge/transport/apiClient";
 import type {
   PluginRegistryCatalogPage,
@@ -22,7 +23,9 @@ export interface RegistryManagerProps {
   onEnabledStateChange?(hasEnabledSource: boolean): void;
   onLocalOnlyChange?(useLocalSourcesOnly: boolean): void;
   onContinueActionChange?(action: RegistryContinueAction | undefined): void;
+  inventory?: PluginInventory;
   onInstalled?(pluginId: string): void;
+  onReady?(plugin: PluginLifecycleProjection): void;
 }
 
 export interface RegistryContinueAction {
@@ -53,6 +56,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   const [customUrl, setCustomUrl] = createSignal("");
   const [allowInsecureHttp, setAllowInsecureHttp] = createSignal(false);
   const [checked, setChecked] = createSignal<CheckedRegistry>();
+  const [installed, setInstalled] = createSignal<{ pluginId: string; version: string; runtimeReconciliation: string; generation?: string }>();
   const [catalog, setCatalog] = createSignal<PluginRegistryCatalogPage>();
   const [catalogLoading, setCatalogLoading] = createSignal(false);
   const [catalogError, setCatalogError] = createSignal<string>();
@@ -503,6 +507,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     if (dialogKind() === "add") setChecked(undefined);
     if (dialogKind() === "edit") cancelSourceEdit();
     if (dialogKind() === "catalog") {
+      setInstalled(undefined);
       catalogController?.abort();
       catalogController = undefined;
       setCatalogLoading(false);
@@ -547,13 +552,33 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     finally { setBusy(false); }
   }
 
+  const canInstall = () => !installed() && (!props.onReady || !!props.inventory?.runtimeStarted);
+
+  // The registry receipt survives a reconnect. Only fresh Core inventory can supply lifecycle controls.
+  createEffect(() => {
+    const receipt = installed();
+    if (!receipt || !props.onReady || busy() || !props.operations) return;
+    const inventory = props.inventory;
+    if (!inventory?.runtimeStarted || inventory.lifecycleError) return;
+    const { pluginId, version, runtimeReconciliation, generation } = receipt;
+    if (runtimeReconciliation === "managed_reconnect") {
+      if (!generation || generation === inventory.runtimeGenerationId) return;
+    } else if (runtimeReconciliation !== "not_required") return;
+    const plugin = inventory.entries.find(entry => entry.pluginId === pluginId);
+    if (!plugin?.installed || !plugin.sourceDiscovered || plugin.lifecycleVersion !== version || plugin.sourceVersion !== version) return;
+    if (dialogKind() === "catalog") closeDialog();
+    props.onReady(plugin);
+  });
+
   async function installCatalogPlugin(source: PluginRegistrySource, plugin: PluginRegistryCatalogItem) {
     const operation = props.operations?.acquireRegistryPlugin;
-    if (!operation || busy() || !source.acquisitionAvailable) return;
+    if (!operation || busy() || !source.acquisitionAvailable || !canInstall()) return;
+    const generation = props.inventory?.runtimeGenerationId;
     setBusy(true); setError(undefined); setStatus(undefined);
     try {
       const result = await operation({ sourceId: source.sourceId, expectedRevision: source.revision,
         pluginId: plugin.pluginId, version: plugin.currentVersion });
+      if (props.onReady) setInstalled({ ...result, generation });
       props.onInstalled?.(result.pluginId);
       setStatus(result.runtimeReconciliation === "manual_development_restart"
         ? `${plugin.displayName} is installed. Restart Core, then enable and activate it in Plugins.`
@@ -610,6 +635,8 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     checkPackageRoot,
     trustPackageRoot,
     installCatalogPlugin,
+    canInstall,
+    dismissInstallation: () => setInstalled(undefined),
     listing,
     selection,
     customUrl,

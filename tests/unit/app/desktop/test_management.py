@@ -61,6 +61,21 @@ class DesktopManagementTests(unittest.TestCase):
         ready.assert_called_once_with(paths)
         self.assertEqual(runner.read_state(paths)["attempts"], [])
 
+    def test_wait_ready_distinguishes_occupied_origin_from_generic_service_failure(self):
+        paths, _selected = prepared(self)
+        for recorded, expected in (
+            ("shell_origin_in_use", "shell_origin_in_use"),
+            ("startup_failed", "service_needs_attention"),
+        ):
+            runner.record(paths, "needs_attention", attempts=[1], reason=recorded)
+            with (
+                self.subTest(recorded=recorded),
+                patch.object(management, "_origin", return_value=None),
+                patch.object(management, "_runner_active", return_value=False),
+                self.assertRaisesRegex(DesktopServiceError, expected),
+            ):
+                management._wait_ready(paths, timeout=1)
+
     def test_runtime_loss_before_final_status_does_not_report_success(self):
         paths, _selected = prepared(self)
         with (

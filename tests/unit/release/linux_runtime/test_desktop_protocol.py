@@ -2,6 +2,7 @@
 
 import json
 import os
+import queue
 import stat
 import subprocess
 import sys
@@ -228,9 +229,13 @@ class DesktopProtocolTests(unittest.TestCase):
             patch.object(ui.subprocess, "Popen") as spawn,
         ):
             commands = ui.NativeCommands(Path("/app"), Path("/home/person"))
-            for action in ("open", "pair", "storage-review", "update-review"):
+            for action in ("open", "pair", "storage-review", "update-review", "origin-rebind"):
                 with self.subTest(action=action):
-                    commands.spawn(action, Path("/instance"))
+                    commands.spawn(
+                        action,
+                        Path("/instance"),
+                        confirm_origin_rebind=(action == "origin-rebind"),
+                    )
                     self.assertEqual(
                         spawn.call_args.kwargs["env"]["XDG_DATA_DIRS"],
                         "/usr/share:/var/lib/snapd/desktop",
@@ -274,10 +279,15 @@ class DesktopProtocolTests(unittest.TestCase):
                 ("open", "a" * 64),
                 ("update-review", "bad"),
                 ("package-repair", "bad"),
+                ("origin-rebind", None),
             ):
                 with self.subTest(action=action), self.assertRaises(ValueError):
                     commands.spawn(action, Path("/instance"), expected_update=digest)
+            with self.assertRaises(ValueError):
+                commands.spawn("open", Path("/instance"), confirm_origin_rebind=True)
             spawn.assert_not_called()
+            commands.spawn("origin-rebind", Path("/instance"), confirm_origin_rebind=True)
+            self.assertEqual(spawn.call_args.args[0][-1], "--confirm-origin-rebind")
             commands.spawn("update-review", Path("/instance"), expected_update="a" * 64)
             self.assertEqual(spawn.call_args.args[0][-2:], ["--expected-update", "a" * 64])
             commands.spawn("package-repair", Path("/instance"), expected_update="b" * 64)
@@ -352,6 +362,76 @@ class DesktopProtocolTests(unittest.TestCase):
         window.background_registered = True
         window.render()
         window.heading.configure.assert_called_with(text="Background startup needs attention")
+
+    def test_occupied_saved_origin_offers_confirmed_rebind_and_waits_for_new_foreground_before_pairing_poll(
+        self,
+    ):
+        window = self.recovery_window("retiring")
+        window.reason = "shell_origin_in_use"
+        window.start_at_login = True
+        window.enabling = window.awaiting_pairing = window.rebinding_origin = False
+        window.launch, window.review = Mock(), Mock()
+        window.render()
+        window.heading.configure.assert_called_with(text="Background startup needs attention")
+        window.buttons["update"].state.assert_called_once_with(["!disabled"])
+        window.buttons["update"].configure.assert_called_once_with(text="Use a new local port…")
+        window.buttons["update"].grid.assert_called_once()
+        window.buttons["open"].state.assert_called_once_with(["!disabled"])
+        window.confirm.return_value = False
+        window.update()
+        window.launch.assert_not_called()
+        window.review.assert_not_called()
+        self.assertFalse(window.rebinding_origin)
+        for login, reason in ((False, "shell_origin_in_use"), (True, "origin_rebind_incomplete")):
+            with self.subTest(login=login, reason=reason):
+                window = self.recovery_window("retiring")
+                window.reason = reason
+                window.start_at_login = window.background_registered = login
+                window.enabling = window.awaiting_pairing = window.rebinding_origin = False
+                window.report_failure = False
+                window.epoch, window.results = 0, queue.SimpleQueue()
+                window.commands, window.root, window.dialogs = Mock(), Mock(), Mock()
+                window.commands.spawn.return_value.poll.return_value = None
+                window.first_observation = window.polling = False
+                window.next_refresh = float("inf")
+                window.confirm.return_value = True
+                window.update()
+                window.commands.spawn.assert_called_once_with(
+                    "origin-rebind",
+                    window.home,
+                    foreground=True,
+                    expected_update=None,
+                    confirm_origin_rebind=True,
+                )
+                stale = {
+                    "state": "needs_attention",
+                    "reason": window.reason,
+                    "start_at_login": login,
+                }
+                window.results.put(("status", window.epoch, stale))
+                window.tick()
+                self.assertEqual(window.state, "starting")
+                self.assertFalse(window.awaiting_pairing)
+                window.buttons["update"].state.assert_called_with(["disabled"])
+                window.buttons["open"].state.assert_called_with(["disabled"])
+                window.results.put(
+                    ("status", window.epoch, {"state": "foreground", "start_at_login": login})
+                )
+                window.tick()
+                self.assertFalse(window.rebinding_origin)
+                self.assertEqual(window.awaiting_pairing, login)
+                self.assertEqual(window.enabling, login)
+
+                # A foreground port-conflict exit updates status without generic database advice.
+                window.commands.request.return_value = stale
+                window.commands.spawn.return_value.poll.return_value = 1
+                window.commands.spawn.return_value.returncode = 1
+                window.tick()
+                window.dialogs.showerror.assert_not_called()
+                window.results.put(("status", window.epoch, stale))
+                window.tick()
+                window.dialogs.showerror.assert_not_called()
+                self.assertEqual(window.reason, reason)
 
 
 class DesktopPreferencesTests(unittest.TestCase):

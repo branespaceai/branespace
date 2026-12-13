@@ -48,6 +48,10 @@ class WebShellRuntimeAlreadyActiveError(WebShellLaunchError):
     """The per-home runtime lock is held by another active supervisor."""
 
 
+class WebShellOriginInUseError(WebShellLaunchError):
+    """The saved installed Shell loopback port is already bound by another process."""
+
+
 class CoreLaunchSpec(Protocol):
     """Coordinates common to installed and development Core children."""
 

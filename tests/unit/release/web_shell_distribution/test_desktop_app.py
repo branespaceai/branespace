@@ -880,17 +880,20 @@ class DesktopWindowLocationTests(unittest.TestCase):
         native = source.parent.parent / "native"
         # Compile the whole production window and its real native entries. Do not
         # launch it or acquire a real instance, service, browser or database.
+        swiftc = [
+            "/usr/bin/xcrun",
+            "swiftc",
+            "-swift-version",
+            "5",
+            "-framework",
+            "AppKit",
+            "-module-cache-path",
+            str(root / "module-cache"),
+        ]
         compiled = subprocess.run(
             [
-                "/usr/bin/xcrun",
-                "swiftc",
-                "-swift-version",
-                "5",
-                "-framework",
-                "AppKit",
+                *swiftc,
                 "-lc++",
-                "-module-cache-path",
-                str(root / "module-cache"),
                 "-import-objc-header",
                 str(native / "application_lease.h"),
                 *map(str, sorted(root.glob("*.o"))),
@@ -905,30 +908,35 @@ class DesktopWindowLocationTests(unittest.TestCase):
         )
         if compiled.returncode:
             raise RuntimeError(compiled.stderr.decode())
-        # Execute the actual presentation function without starting AppKit's event
-        # loop. These file locations are inert; they confer no runtime authority.
+        # Exercise the actual location check and reopen delegate without starting AppKit.
         probe = root / "location.swift"
         probe.write_text(
-            source.read_text().split("// Presentation only.", 1)[0]
+            source.read_text().split("final class DesktopApp:", 1)[0]
+            + """
+struct NSApplication {}
+final class DesktopApp {
+    let installed = true
+    var window: DesktopApp { self }
+    var fronts = 0, opens = 0
+    func makeKeyAndOrderFront(_ sender: Any?) { fronts += 1 }
+    func openBranespace() { opens += 1 }
+}
+if CommandLine.arguments[1] == "reopen" {
+    let app = DesktopApp()
+    for visible in [true, false, true] {
+        _ = app.applicationShouldHandleReopen(NSApplication(), hasVisibleWindows: visible)
+    }
+    print(app.fronts, app.opens)
+    exit(0)
+}
+"""
             + "\nprint(desktopApplicationIsInstalled(application: "
             + 'URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: CommandLine.arguments[3] == "true"), '
             + 'userHome: URL(fileURLWithPath: CommandLine.arguments[2])) ? "installed" : "installer")\n'
         )
         cls.probe = root / "location-probe"
         subprocess.run(
-            [
-                "/usr/bin/xcrun",
-                "swiftc",
-                "-swift-version",
-                "5",
-                "-framework",
-                "AppKit",
-                "-module-cache-path",
-                str(root / "module-cache"),
-                str(probe),
-                "-o",
-                str(cls.probe),
-            ],
+            [*swiftc, str(probe), "-o", str(cls.probe)],
             capture_output=True,
             check=True,
             timeout=30,
@@ -944,6 +952,9 @@ class DesktopWindowLocationTests(unittest.TestCase):
         )
         self.assertEqual(result.stderr, b"")
         return result.stdout.strip()
+
+    def test_reopening_the_installed_app_only_brings_its_window_forward(self):
+        self.assertEqual(self.observation("reopen"), b"3 0")
 
     def test_shared_package_app_exposes_installed_controls_for_each_ordinary_user(self):
         for home in ("/Users/example", "/Users/Another Person", "/Users/žluťoučký"):

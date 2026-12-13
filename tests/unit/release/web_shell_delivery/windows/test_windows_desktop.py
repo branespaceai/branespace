@@ -309,6 +309,42 @@ class WindowsDesktopTests(unittest.TestCase):
                     self.assertIn("installer window", window.dialogs.showerror.call_args.args[1])
                     self.assertNotIn("again", window.dialogs.showerror.call_args.args[1])
 
+    def test_update_failure_repeats_only_the_confirmed_windows_builds_and_local_owner(self):
+        window = self.update_window()
+        window.commands = self.commands()
+        check = dict(
+            state="update_check",
+            status="available",
+            checked_at=1_798_000_000,
+            installed_version="0.1.0",
+            installed_revision=8,
+            available_version="0.1.0",
+            available_revision=12,
+            proposal_sha256="b" * 64,
+            installation_owner="untrusted",
+        )
+        window.results.put(("check-updates", window.epoch, check))
+        with patch.object(ui, "update_owner", return_value="chocolatey") as owner:
+            window.tick()
+        owner.assert_called_once_with(self.app, updates.clean_check_observation(check))
+        window.results.put(
+            (
+                "apply-update",
+                window.epoch,
+                {"state": "update_launch", "status": "failed", "reason": "untrusted"},
+            )
+        )
+        window.tick()
+        for dialog in (window.confirm, window.dialogs.showerror):
+            detail = dialog.call_args.args[1]
+            self.assertIn("0.1.0 (build 8)", detail)
+            self.assertIn("0.1.0 (build 12)", detail)
+            self.assertIn("Chocolatey", detail)
+            self.assertNotIn("untrusted", detail)
+        window._request.assert_called_once_with(
+            "apply-update", "apply-update", expected_update="b" * 64
+        )
+
     def test_foreground_workspace_or_declined_update_never_dispatches(self):
         window = self.update_window()
         window.confirm.return_value = False
@@ -599,6 +635,16 @@ class WindowsDistributionTests(unittest.TestCase):
         with self.assertRaises(files.DesktopServiceError):
             write_distribution(self.root, dict(self.configuration, signer_sha256=["f" * 64]))
         self.assertEqual(files.read_bytes(self.root / "distribution.json"), before)
+
+    def test_display_owner_requires_the_checked_build_and_valid_local_distribution(self):
+        check = dict(installed_version="1.0.0", installed_revision=1)
+        for owner in ("direct", "chocolatey"):
+            write_distribution(self.root, self.configuration | {"installation_owner": owner})
+            self.assertEqual(windows.update_owner(self.root, check), owner)
+            changed = check | {"installed_revision": 2}
+            self.assertEqual(windows.update_owner(self.root, changed), "unknown")
+            files.remove_file(self.root / "distribution.json")
+        self.assertEqual(windows.update_owner(self.root, check), "unknown")
 
     def test_missing_or_invalid_owner_signer_policy_stops_before_network_access(self):
         write_distribution(self.root, self.configuration)

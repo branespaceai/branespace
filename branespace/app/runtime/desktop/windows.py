@@ -809,6 +809,24 @@ def open_default_browser(url: str) -> None:
         raise OSError("Windows browser launch was not confirmed") from None
 
 
+def update_owner(resources: Path, check: dict) -> str:
+    """Display the local installation method only for the checked build."""
+    from branespace.app.runtime.inspection.application_updates import read_distribution
+
+    try:
+        installed = read_distribution(resources)
+    except DesktopServiceError, OSError, TypeError, ValueError:
+        return "unknown"
+    if (
+        installed is None
+        or installed.platform != "windows"
+        or installed.version != check["installed_version"]
+        or installed.revision != check["installed_revision"]
+    ):
+        return "unknown"
+    return installed.installation_owner
+
+
 def _application_update_selection(resources: Path, expected_proposal: str | None) -> str:
     """Recheck one offer; pass only closed inert coordinates to the protected updater."""
     import base64

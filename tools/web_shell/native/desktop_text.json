@@ -6,6 +6,8 @@
     "browser_pairing_required": "Finish pairing in the browser first. If the link expired, choose Pair this browser.",
     "pairing_unavailable": "Branespace could not open a browser pairing link. Make sure your workspace can open, then try Pair this browser again.",
     "service_needs_attention": "Background startup is registered, but the service did not finish starting. Choose Open Branespace to retry, Review storage if the database needs attention, or Disable background startup.",
+    "origin_rebind_incomplete": "The previous port change did not finish. Choose Use a new local port to confirm a new port and pair this browser again.",
+    "shell_origin_in_use": "Branespace’s saved local port on 127.0.0.1 is in use or unavailable. Free that port and choose Open Branespace to retry and keep your browser pairing, or choose Use a new local port to switch ports and pair your browser again.",
     "startup_failed": "Background startup is registered, but the service failed to start. Choose Open Branespace to retry, Review storage if the database needs attention, or Disable background startup.",
     "registration_changed": "This app does not match the registered instance. Open the matching installed app before changing its service.",
     "installation_changed": "The selected instance changed. Reopen its matching installed app. Your data has been retained.",
@@ -54,10 +56,16 @@
     "pair_for_enable": ["Pair this browser?", "Finish pairing in your browser first. Branespace will open a pairing link and finish enabling background startup automatically once paired."],
     "storage": ["Review this instance’s storage?", "Branespace will stop this instance and open its saved database for review. Database updates require separate confirmation in the browser. Return here to resume background startup."],
     "update_review": ["Review this app update?", "Branespace will stop this instance and register this app for it. Its saved database will open for review; updates require separate confirmation. Background startup remains paused until you resume it."],
+    "origin_rebind": ["Use a new local port?", "Branespace will choose a new local port on 127.0.0.1, revoke existing browser pairings for the old port, and open a new pairing link in your default browser. Your workspace data and settings are kept."],
     "package_repair": ["Finish this interrupted update?", "The package files and database update are complete. Finish updating this account’s instances and resume only those that were running before the update."],
     "stop": ["Stop Branespace?", "Your workspace will be unavailable until you open it again. Current work will settle before shutdown."],
     "close_setup": ["Stop setup and close?", "Background startup has not taken over this window’s workspace. Closing stops that setup or storage review. Your data is retained."],
     "save_failed": ["Instance choice was not saved", "Choose a writable folder and check your desktop preference file. The previous selection was retained."]
+  },
+  "update_owner": {
+    "direct": "\nInstalled directly with Branespace.",
+    "chocolatey": "\nInstalled through Chocolatey.",
+    "unknown": "\nInstallation method unavailable."
   },
   "update_checks": {
     "available": "Branespace {available_version} (build {available_revision}) is available. Installed: {installed_version} (build {installed_revision}).",

@@ -40,6 +40,14 @@ _MESSAGES = {
         "Boot-before-login operation uses the managed service profile."
     ),
     "service_needs_attention": "Branespace could not start. Check shell service status before retrying.",
+    "shell_origin_in_use": (
+        "This instance's saved Web Shell port on 127.0.0.1 is in use or unavailable. "
+        "Free that port and retry, or confirm an origin rebind and pair your browser again."
+    ),
+    "origin_rebind_incomplete": (
+        "The previous port change did not finish. "
+        "Confirm an origin rebind and pair your browser again."
+    ),
     "service_start_unverified": (
         "Startup is not confirmed. Check shell service status; the request may still be in progress."
     ),

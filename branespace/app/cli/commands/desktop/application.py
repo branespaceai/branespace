@@ -17,7 +17,7 @@ from branespace.app.runtime.desktop import application, management, replacement,
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.selection import paths_for
 from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
-from branespace.app.runtime.web_shell.supervisor import launch_web_shell
+from branespace.app.runtime.web_shell.supervisor import WebShellOriginInUseError, launch_web_shell
 from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 from branespace.bootstrap.home.paths import resolve_home
 
@@ -32,6 +32,10 @@ _REASONS = frozenset(
         "browser_pairing_required",
         "pairing_unavailable",
         "startup_failed",
+        "shell_origin_in_use",
+        "origin_rebind_incomplete",
+        "plugin_preparation_failed",
+        "homebrew_repair_required",
         "service_needs_attention",
         "service_busy",
         "service_start_unverified",
@@ -90,6 +94,7 @@ def register_app_parser(commands, *, add_home_argument) -> None:
             "pairing-status",
             "storage-review",
             "update-review",
+            "origin-rebind",
             "resume",
             "replacement-plan",
             "replace-app",
@@ -103,6 +108,11 @@ def register_app_parser(commands, *, add_home_argument) -> None:
     )
     parser.add_argument("--resources", type=Path, required=True)
     parser.add_argument("--expected-update", help="Exact inspected app-update selection digest.")
+    parser.add_argument(
+        "--confirm-origin-rebind",
+        action="store_true",
+        help="Confirm revoking old-origin browser bindings and pairing a new local port.",
+    )
     parser.add_argument("--destination", type=Path, help="New backup directory.")
     parser.add_argument("--native-tool-directory", type=Path)
     add_home_argument(parser)
@@ -140,6 +150,8 @@ def run_app_command(args) -> int:
 
     previous = signal.signal(signal.SIGTERM, runner._terminate)
     try:
+        if args.confirm_origin_rebind and args.action != "origin-rebind":
+            raise DesktopServiceError("operation_failed")
         paths = paths_for(
             resolve_home(args.home),
             macos_only=args.action in {"replacement-plan", "replace-app"},
@@ -172,38 +184,53 @@ def run_app_command(args) -> int:
             )
         elif args.action == "status":
             result = application.observation(paths, spec)
-        elif args.action in {"open", "storage-review", "update-review"}:
+        elif args.action in {"open", "storage-review", "update-review", "origin-rebind"}:
             from branespace.app.cli.commands.common.web_shell import (
                 _open_browser_url,
                 _open_trusted_launch,
             )
 
-            review = args.action != "open"
+            rebind = args.action == "origin-rebind"
+            review = args.action in {"storage-review", "update-review"}
+            before_origin_rebind = None
             if args.action == "update-review":
                 spec = application.app_update_review_spec(
                     paths, spec, expected_update=args.expected_update
                 )
             elif review:
                 spec = application.storage_review_spec(paths, spec)
-            open_browser = partial(_open_browser_url, browser="default")
-            if review or not application.open_running(paths, spec, open_url=open_browser):
-                code = launch_web_shell(
-                    spec,
-                    trusted_launch_sink=lambda launch: _open_trusted_launch(
-                        launch, browser="default"
-                    ),
-                    setup_launch_sink=open_browser,
-                    recovery_launch_sink=None if review else open_browser,
-                    paired_origin_sink=None if review else open_browser,
-                    on_ready=partial(
-                        management.remember,
-                        paths,
-                        replace(spec, storage_setup=False),
-                        reviewed=review,
-                    ),
+            elif rebind:
+                spec, before_origin_rebind = application.origin_rebind_spec(
+                    paths, spec, confirmed=args.confirm_origin_rebind
                 )
-                if code:
-                    raise DesktopServiceError("startup_failed")
+            open_browser = partial(_open_browser_url, browser="default")
+            try:
+                if (
+                    review
+                    or rebind
+                    or not application.open_running(paths, spec, open_url=open_browser)
+                ):
+                    code = launch_web_shell(
+                        spec,
+                        trusted_launch_sink=lambda launch: _open_trusted_launch(
+                            launch, browser="default"
+                        ),
+                        setup_launch_sink=None if rebind else open_browser,
+                        recovery_launch_sink=None if (review or rebind) else open_browser,
+                        paired_origin_sink=None if (review or rebind) else open_browser,
+                        before_origin_rebind=before_origin_rebind,
+                        on_ready=partial(
+                            management.remember,
+                            paths,
+                            replace(spec, storage_setup=False, rebind_origin=False),
+                            reviewed=review,
+                        ),
+                    )
+                    if code:
+                        raise DesktopServiceError("startup_failed")
+            except WebShellOriginInUseError as exc:
+                application.record_origin_in_use(paths)
+                raise DesktopServiceError("shell_origin_in_use") from exc
             result = {"state": "opened"}
         elif args.action == "enable":
             application.enable_background(paths, spec)
@@ -233,6 +260,8 @@ def run_app_command(args) -> int:
                     raise DesktopServiceError("pairing_unavailable")
             else:
                 require_no_registration_update(paths)
+                if runner.read_state(paths)["reason"] == runner.REBIND_INCOMPLETE:
+                    raise DesktopServiceError(runner.REBIND_INCOMPLETE)
                 registered = application.require_same_selection(paths, spec)
                 if (
                     not registered
@@ -258,16 +287,20 @@ def run_app_command(args) -> int:
                         if needs_pair_request and run_web_shell_pair(args):
                             raise DesktopServiceError("pairing_unavailable")
 
-                    code = launch_web_shell(
-                        spec,
-                        trusted_launch_sink=lambda launch: _open_trusted_launch(
-                            launch, browser="default"
-                        ),
-                        setup_launch_sink=open_browser,
-                        recovery_launch_sink=open_browser,
-                        paired_origin_sink=None,
-                        on_ready=_pair_on_ready,
-                    )
+                    try:
+                        code = launch_web_shell(
+                            spec,
+                            trusted_launch_sink=lambda launch: _open_trusted_launch(
+                                launch, browser="default"
+                            ),
+                            setup_launch_sink=open_browser,
+                            recovery_launch_sink=open_browser,
+                            paired_origin_sink=None,
+                            on_ready=_pair_on_ready,
+                        )
+                    except WebShellOriginInUseError as exc:
+                        application.record_origin_in_use(paths)
+                        raise DesktopServiceError("shell_origin_in_use") from exc
                     if code:
                         raise DesktopServiceError("startup_failed")
             result = {"state": "pairing_opened"}
@@ -293,7 +326,9 @@ def run_app_command(args) -> int:
                 raise DesktopServiceError("backup_failed") from None
             result = {"state": "backup_retained", "service_state": outcome.service_state}
         else:
-            if application.require_same_selection(paths, spec):
+            if runner.read_state(paths)["reason"] == runner.REBIND_INCOMPLETE:
+                application._require_origin_rebind_state(paths, spec)
+            elif application.require_same_selection(paths, spec):
                 management.stop(paths)
             application.stop_foreground(paths)
             result = {"state": "stopped"}

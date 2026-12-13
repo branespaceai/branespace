@@ -108,6 +108,15 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
             **{key: result[key] for key in ("state", "reason", "start_at_login")},
             "background_registered": not update_only(paths, load(paths)),
         }
+    if runner.read_state(paths)["reason"] == runner.REBIND_INCOMPLETE:
+        _, selected = _require_origin_rebind_state(paths, spec)
+        login = selected is not None and not update_only(paths, selected)
+        return {
+            "state": "needs_attention",
+            "reason": runner.REBIND_INCOMPLETE,
+            "start_at_login": login and management.manager(paths).enabled(),
+            "background_registered": login,
+        }
     try:
         registered = require_same_selection(paths, spec)
     except DesktopServiceError as error:
@@ -156,6 +165,13 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
     if origin:
         state = "foreground"
     elif metadata is not None and metadata.initial_pairing_issued:
+        if runner.read_state(paths)["reason"] == runner.ORIGIN_IN_USE:
+            return {
+                "state": "needs_attention",
+                "reason": runner.ORIGIN_IN_USE,
+                "start_at_login": False,
+                "background_registered": False,
+            }
         state = "prepared"
     else:
         state = "setup_required"
@@ -181,6 +197,8 @@ def open_running(
     paths: ServicePaths, spec: WebShellLaunchSpec, *, open_url: Callable[[str], None]
 ) -> bool:
     require_no_registration_update(paths)
+    if runner.read_state(paths)["reason"] == runner.REBIND_INCOMPLETE:
+        raise DesktopServiceError(runner.REBIND_INCOMPLETE)
     registered = require_same_selection(paths, spec)
     if not registered and runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING:
         raise DesktopServiceError("storage_review_required")
@@ -210,6 +228,8 @@ def storage_review_spec(paths: ServicePaths, spec: WebShellLaunchSpec) -> WebShe
     exact database decision and exclusive maintenance custody.
     """
     require_no_registration_update(paths)
+    if runner.read_state(paths)["reason"] == runner.REBIND_INCOMPLETE:
+        raise DesktopServiceError(runner.REBIND_INCOMPLETE)
     if spec.app_home != paths.home or spec.storage_setup or spec.rebind_origin:
         raise DesktopServiceError("installation_changed")
     registered = require_same_selection(paths, spec)
@@ -223,6 +243,128 @@ def storage_review_spec(paths: ServicePaths, spec: WebShellLaunchSpec) -> WebShe
     return replace(spec, storage_setup=True)
 
 
+def _require_origin_rebind_state(
+    paths: ServicePaths,
+    spec: WebShellLaunchSpec,
+    *,
+    expected_installation_id: str | None = None,
+    installed_runtime: object | None = None,
+) -> tuple[str, DesktopSelection | None]:
+    from branespace.app.runtime.custody.homebrew.checkpoint import handoff_pending
+    from branespace.app.runtime.web_shell.processes import pending_record_preparation
+
+    if handoff_pending(paths):
+        raise DesktopServiceError("homebrew_repair_required")
+    require_no_registration_update(paths)
+    state = runner.read_state(paths)
+    if state["reason"] == runner.UPDATE_REVIEW_PENDING:
+        raise DesktopServiceError("storage_review_required")
+    if state["reason"] == runner.REGISTRATION_RETIRING:
+        raise DesktopServiceError("package_registration_retiring")
+    retry = state["reason"] == runner.REBIND_INCOMPLETE
+    if state["state"] != "needs_attention" or not (
+        retry or state["reason"] == runner.ORIGIN_IN_USE
+    ):
+        raise DesktopServiceError("origin_rebind_not_required")
+    try:
+        selected = load(paths)
+    except FileNotFoundError:
+        if retry:
+            raise DesktopServiceError("registration_changed") from None
+        selected = None
+    if selected is not None:
+        if selected.interpreter != runtime_path(sys.executable):
+            raise DesktopServiceError("interpreter_changed")
+        if selected.spec != spec:
+            raise DesktopServiceError("registration_changed")
+        management.require_participant(paths, selected)
+        shared = SharedPackageRegistration.for_selection(paths, selected)
+        if shared is not None:
+            shared.require_active()
+    config = paths.home / "config"
+    metadata = (
+        (
+            load_installed_runtime_metadata(paths.home)
+            if installed_runtime is None
+            else installed_runtime
+        )
+        if (installed_runtime is not None or config.exists() or config.is_symlink())
+        else None
+    )
+    if metadata is None or not (metadata.initial_pairing_issued or retry):
+        raise DesktopServiceError("interactive_setup_required")
+    if selected is not None and metadata.installation_id != selected.installation_id:
+        raise DesktopServiceError("installation_changed")
+    if (
+        expected_installation_id is not None
+        and metadata.installation_id != expected_installation_id
+    ):
+        raise DesktopServiceError("installation_changed")
+    if management._runner_active(paths):
+        raise DesktopServiceError("service_busy")
+    if pending_record_preparation(paths.home) is not None:
+        raise DesktopServiceError("plugin_preparation_failed")
+    return metadata.installation_id, selected
+
+
+def origin_rebind_spec(
+    paths: ServicePaths, spec: WebShellLaunchSpec, *, confirmed: bool = False
+) -> tuple[WebShellLaunchSpec, Callable[[object], None]]:
+    """Explicit confirmed recovery for an occupied/unavailable saved Shell origin.
+
+    Refuses healthy, active, retiring or pending homes without stopping anything.
+    """
+    if type(confirmed) is not bool or not confirmed:
+        raise DesktopServiceError("origin_rebind_confirmation_required")
+    if spec.app_home != paths.home or spec.storage_setup or spec.rebind_origin:
+        raise DesktopServiceError("installation_changed")
+    with locked(paths.directory / "operator.lock"):
+        installation_id, selected = _require_origin_rebind_state(paths, spec)
+        if running_origin(paths) is not None:
+            raise DesktopServiceError("foreground_runtime_active")
+    verify_web_shell_release(
+        **{key: getattr(spec, key) for key in RELEASE_FILES},
+        expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+    )
+
+    def before_mutation(installed_runtime: object) -> None:
+        with locked(paths.directory / "operator.lock"):
+            _, current = _require_origin_rebind_state(
+                paths,
+                spec,
+                expected_installation_id=installation_id,
+                installed_runtime=installed_runtime,
+            )
+            # Preserve a retry for an exact desktop selection through interrupted
+            # revocation or initial pairing. A quiet login must never perform it.
+            if current != selected:
+                raise DesktopServiceError("registration_changed")
+            if selected is not None:
+                runner.record(
+                    paths, "needs_attention", attempts=[], reason=runner.REBIND_INCOMPLETE
+                )
+
+    return replace(spec, rebind_origin=True), before_mutation
+
+
+def record_origin_in_use(paths: ServicePaths) -> None:
+    config = paths.home / "config"
+    metadata = (
+        load_installed_runtime_metadata(paths.home)
+        if config.exists() or config.is_symlink()
+        else None
+    )
+    if metadata is None or not metadata.initial_pairing_issued:
+        return
+    paths.prepare(login=False)
+    with locked(paths.directory / "operator.lock"):
+        if runner.read_state(paths)["reason"] not in {
+            runner.UPDATE_REVIEW_PENDING,
+            runner.REGISTRATION_RETIRING,
+        }:
+            runner.record(paths, "needs_attention", attempts=[], reason=runner.ORIGIN_IN_USE)
+
+
 def disable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> None:
     """Settle the selected login job and retain its ordinary update participation."""
     try:
@@ -231,8 +373,13 @@ def disable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> None:
         return
     with registration_locked(paths.directory.parent), locked(paths.directory / "operator.lock"):
         require_no_registration_update(paths)
-        login = require_same_selection(paths, spec)
-        selected = load(paths)
+        if runner.read_state(paths)["reason"] == runner.REBIND_INCOMPLETE:
+            _, selected = _require_origin_rebind_state(paths, spec)
+            assert selected is not None
+            login = not update_only(paths, selected)
+        else:
+            login = require_same_selection(paths, spec)
+            selected = load(paths)
         if not login:
             try:
                 management.require_no_login_definition(paths, selected)
@@ -254,6 +401,8 @@ def disable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> None:
 
 def resume_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     """Explicitly return a reviewed instance to its unchanged login registration."""
+    if runner.read_state(paths)["reason"] == runner.REBIND_INCOMPLETE:
+        raise DesktopServiceError(runner.REBIND_INCOMPLETE)
     if not require_same_selection(paths, spec):
         raise DesktopServiceError("service_registration_required")
     with locked(paths.directory / "operator.lock"):
@@ -339,7 +488,7 @@ def has_active_browser_binding(paths: ServicePaths, spec: WebShellLaunchSpec) ->
     if not config.exists() and not config.is_symlink():
         return False
     metadata = load_installed_runtime_metadata(paths.home)
-    if metadata is None:
+    if metadata is None or not metadata.initial_pairing_issued:
         return False
     try:
         with select_core_storage(paths.home) as storage:
@@ -363,6 +512,8 @@ def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
     before invalidating the initial launch's ephemeral pairing authority.
     """
     require_no_registration_update(paths)
+    if runner.read_state(paths)["reason"] == runner.REBIND_INCOMPLETE:
+        raise DesktopServiceError(runner.REBIND_INCOMPLETE)
     if require_same_selection(paths, spec):
         if runner.read_state(paths)["reason"] == runner.REGISTRATION_RETIRING:
             raise DesktopServiceError("package_registration_retiring")

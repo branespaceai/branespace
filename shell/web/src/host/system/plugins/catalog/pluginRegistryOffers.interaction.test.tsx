@@ -14,6 +14,7 @@ const root = "a".repeat(64);
 function setup(configured: PluginRegistrySource[], total = 84) {
   const [request, browse] = createSignal(0);
   const [active, show] = createSignal(true);
+  const [connected, connect] = createSignal(true);
   const [local, setLocal] = createSignal(inventory(Array.from({ length: 26 }, (_, index) => ({
     ...plugin(index, { installed: index < 10 }), sourceOnly: index >= 17,
   }))));
@@ -50,12 +51,14 @@ function setup(configured: PluginRegistrySource[], total = 84) {
   const manage = vi.fn();
   renderPanel(host, local, lifecycle, operations, {
     get browseRequest() { return request(); }, get active() { return active(); },
+    get registryOperations() { return connected() ? operations : undefined; },
+    get authorityAvailable() { return connected(); },
     onManageRegistries: manage,
     onRegistryInstalled(id) { setLocal(old => inventory([...old.entries, { ...plugin(83, { installed: true }), pluginId: id, name: "Shumbark Studio" }])); },
   });
   const counts = () => ["all", "installed", "available"].map(name => filterInput(host, name).labels?.[0]?.querySelector(".br-tab-count")?.textContent);
   const find = (value: string) => setInput(host.querySelector('input[type="search"]'), value);
-  return { host, browse, show, pages, list, pending, probe, trust, acquire, denied, lifecycle, counts, find, manage };
+  return { host, browse, show, connect, setLocal, pages, list, pending, probe, trust, acquire, denied, lifecycle, counts, find, manage };
 }
 
 describe("the unified Plugins Manager", () => {
@@ -88,6 +91,7 @@ describe("the unified Plugins Manager", () => {
     expect(t.acquire.mock.calls).toEqual([[{ sourceId: "official", expectedRevision: "confirmed", pluginId: fresh, version: "1.0.0" }]]);
     t.pending.resolve({ pluginId: fresh, version: "1.0.0", runtimeReconciliation: "not_required" });
     await vi.waitFor(() => expect(details().textContent).toContain("Shumbark Studio is installed."));
+    await vi.waitFor(() => expect(button(details(), "Enable").disabled).toBe(false));
     buttonByAriaLabel(details(), "Close plugin details").click();
     expect(t.counts()).toEqual(["95", "11", "75"]);
     expect(t.host.querySelectorAll(".plugin-card")).toHaveLength(0);
@@ -98,7 +102,7 @@ describe("the unified Plugins Manager", () => {
     expect(t.denied).not.toHaveBeenCalled();
   });
 
-  test("preserves competing releases, requires a source choice and skips disabled registries", async () => {
+  test("requires a source choice, skips disabled registries and keeps details through managed reconnect", async () => {
     const second = { ...team, revision: "team-3", acquisitionAvailable: true, acquisitionReady: true };
     const t = setup([official, second, { ...team, sourceId: "disabled", enabled: false }]);
     t.browse(1);
@@ -115,7 +119,24 @@ describe("the unified Plugins Manager", () => {
     expect(t.acquire.mock.calls).toEqual([[{ sourceId: "team", expectedRevision: "team-3", pluginId: fresh, version: "1.0.0" }]]);
     expect(t.pages.mock.calls.map(([r]) => r.sourceId)).toEqual(["official", "official", "team", "team"]);
     expect(t.trust).not.toHaveBeenCalled();
-    t.pending.resolve({ pluginId: fresh, version: "1.0.0", runtimeReconciliation: "not_required" });
+    t.pending.resolve({ pluginId: fresh, version: "1.0.0", runtimeReconciliation: "managed_reconnect" });
+    await vi.waitFor(() => expect(details().textContent).toContain("Core is reconnecting"));
+    expect(() => button(details(), "Enable")).toThrow("Button not found: Enable");
+    t.connect(false);
+    expect(details().textContent).toContain("Core is reconnecting");
+    const installed = { ...plugin(83, { installed: true }), pluginId: fresh, name: "Shumbark Studio" };
+    const next = { ...inventory([installed]), runtimeGenerationId: "10000000-0000-4000-8000-000000000002" };
+    t.setLocal(next);
+    expect(() => button(details(), "Enable")).toThrow("Button not found: Enable");
+    t.setLocal({ ...next, entries: [{ ...installed, lifecycleVersion: "2.0.0", sourceVersion: "2.0.0" }] });
+    t.connect(true);
+    expect(() => button(details(), "Enable")).toThrow("Button not found: Enable");
+    t.setLocal(next);
+    await vi.waitFor(() => expect(button(details(), "Enable").disabled).toBe(false));
+    expect(t.lifecycle).not.toHaveBeenCalled();
+    button(details(), "Enable").click();
+    expect(t.lifecycle.mock.calls).toEqual([[installed, "enable"]]);
+    expect(t.acquire).toHaveBeenCalledOnce();
   });
 
   test("keeps local inventory available during an outage, with an explicit retry", async () => {

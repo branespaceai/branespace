@@ -305,6 +305,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
     }
   });
 
+  function registryInstalled(pluginId: string): void {
+    if (activationConfirmation() === pluginId) setActivationConfirmation(undefined);
+    void refreshSystem();
+  }
+
   async function refreshSystem(): Promise<PluginInventory | undefined> {
     setSystemRefreshKey((value) => value + 1);
     if (managedRuntimeReconciliationPending()) return undefined;
@@ -805,7 +810,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
             runtimeReconciliationPending={managedRuntimeReconciliationPending() || props.commandsReconnecting}
             registryOperations={props.pluginRegistries}
             active={props.visible !== false && section() === "plugins" && pluginListVisible()}
-            browseRequest={pluginBrowseRequest()} onRegistryInstalled={() => void refreshSystem()}
+            browseRequest={pluginBrowseRequest()} onRegistryInstalled={registryInstalled}
             onManageRegistries={() => openSection("registries")}
             previewOperations={props.pluginPreviews}
             settingsCatalog={settingsCatalog()}
@@ -849,7 +854,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
 
       <SystemPanel id="registries" active={props.visible !== false && section() === "registries"}>
-        <RegistryManager operations={props.pluginRegistries} context="system" />
+        <RegistryManager operations={props.pluginRegistries} context="system"
+          inventory={props.visible !== false && section() === "registries" && props.pluginLifecycle && !props.commandsReconnecting &&
+            !managedRuntimeReconciliationPending() && !systemLoading() && !inventoryError() && !lifecycleBusyPluginId() && !updateBatch.running() ? inventory() : undefined}
+          onInstalled={registryInstalled} onReady={plugin => openPlugin(plugin.pluginId)} />
       </SystemPanel>
 
       <SystemPanel id="connections" active={props.visible !== false && section() === "connections"}>

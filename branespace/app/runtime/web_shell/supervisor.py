@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import socket
 import sys
@@ -80,16 +81,17 @@ from .installed_endpoints import (
     _probe_shell,
     _reserve_different_loopback_listener,
     _reserve_loopback_listener,
-)
-from .installed_endpoints import (
-    wait_for_web_shell_runtime_exit as wait_for_web_shell_runtime_exit,
+    wait_for_web_shell_runtime_exit,
 )
 from .processes import (
-    CORE_SHUTDOWN_SECONDS as CORE_SHUTDOWN_SECONDS,
-)
-from .processes import (
+    CORE_SHUTDOWN_SECONDS,
     WEB_SHELL_PROCESS_POLL_SECONDS,
+    WEB_SHELL_SHUTDOWN_SECONDS,
     PreparedUpdateShutdown,
+    WebShellLaunchError,
+    WebShellLaunchSpec,
+    WebShellOriginInUseError,
+    WebShellRuntimeAlreadyActiveError,
     _Child,
     _shutdown_children,
     _spawn_core,
@@ -97,24 +99,25 @@ from .processes import (
     complete_record_preparation,
     pending_record_preparation,
 )
-from .processes import (
-    WEB_SHELL_SHUTDOWN_SECONDS as WEB_SHELL_SHUTDOWN_SECONDS,
-)
-from .processes import (
-    WebShellLaunchError as WebShellLaunchError,
-)
-from .processes import (
-    WebShellLaunchSpec as WebShellLaunchSpec,
-)
-from .processes import (
-    WebShellRuntimeAlreadyActiveError as WebShellRuntimeAlreadyActiveError,
-)
+
+__all__ = [
+    "CORE_SHUTDOWN_SECONDS",
+    "WEB_SHELL_CHILD_RESTART_LIMIT",
+    "WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS",
+    "WEB_SHELL_SHUTDOWN_SECONDS",
+    "WebShellLaunchError",
+    "WebShellLaunchSpec",
+    "WebShellOriginInUseError",
+    "WebShellRuntimeAlreadyActiveError",
+    "WebShellSession",
+    "launch_web_shell",
+    "start_web_shell",
+    "wait_for_web_shell_runtime_exit",
+]
 
 # Installed Open waits for a new Core to import and compose its full server before READY.
 _INSTALLED_CORE_INITIAL_READY_TIMEOUT_SECONDS = 60.0
 WEB_SHELL_CHILD_RESTART_LIMIT = 3
-
-
 WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS = 60.0
 
 
@@ -537,22 +540,15 @@ class WebShellSession:
                 return self._handle_update_control(request)
             except WebShellControlError:
                 return WebShellUpdateResult.for_request(request, state="unavailable")
-        if request.operation in {"open", "status"}:
+        if request.operation in {"open", "status", "shutdown"}:
+            if request.operation == "shutdown":
+                self._shutdown_requested.set()
             return WebShellControlResult(
                 request_id=request.request_id,
                 operation=request.operation,
                 state="ok",
                 shell_origin=self._shell_origin,
             )
-        if request.operation == "shutdown":
-            result = WebShellControlResult(
-                request_id=request.request_id,
-                operation=request.operation,
-                state="ok",
-                shell_origin=self._shell_origin,
-            )
-            self._shutdown_requested.set()
-            return result
         core_operation = "pair" if request.operation == "pair" else "revoke_origin"
         try:
             core_result = self._exchange_core_control(
@@ -691,6 +687,7 @@ def launch_web_shell(
     setup_launch_sink: Callable[[str], None] | None = None,
     recovery_launch_sink: Callable[[str], None] | None = None,
     paired_origin_sink: Callable[[str], None] | None = None,
+    before_origin_rebind: Callable[[InstalledRuntimeMetadata], None] | None = None,
     on_ready: Callable[[], None] | None = None,
 ) -> int:
     """Verify, start, disclose once, and supervise one exact Core/Shell pair."""
@@ -701,6 +698,7 @@ def launch_web_shell(
         setup_launch_sink=setup_launch_sink,
         recovery_launch_sink=recovery_launch_sink,
         paired_origin_sink=paired_origin_sink,
+        before_origin_rebind=before_origin_rebind,
     )
     if session is None:
         return 0
@@ -717,6 +715,7 @@ def start_web_shell(
     setup_launch_sink: Callable[[str], None] | None = None,
     recovery_launch_sink: Callable[[str], None] | None = None,
     paired_origin_sink: Callable[[str], None] | None = None,
+    before_origin_rebind: Callable[[InstalledRuntimeMetadata], None] | None = None,
     native_custody: NativeRuntimeCustody | None = None,
 ) -> WebShellSession | None:
     """Start one verified pair and return explicit, idempotent stop custody."""
@@ -753,13 +752,11 @@ def start_web_shell(
     os.chmod(runtime_parent, 0o700)
     materialized: MaterializedWebShell | None = None
     runtime_lock: ExitStack | None = None
-    core_listener: socket.socket | None = None
-    shell_listener: socket.socket | None = None
+    core_listener = shell_listener = None
     control_listener: RuntimeControlListener | None = None
     children: list[_Child] = []
     supervisor_lifetime_id = str(uuid4())
-    storage_runtime_gate = None
-    native_storage_custody = None
+    storage_runtime_gate = native_storage_custody = None
     try:
         if native_custody is not None:
             adopted = adopt_native_runtime(spec.app_home, native_custody)
@@ -781,6 +778,8 @@ def start_web_shell(
         if spec.rebind_origin:
             if installed_runtime is None:
                 raise WebShellLaunchError("installed Shell origin is unavailable for rebind.")
+            if before_origin_rebind is not None:
+                before_origin_rebind(installed_runtime)
             with select_core_storage(spec.app_home) as storage:
                 if installed_runtime.initial_pairing_issued:
                     installed_runtime = replace_installed_runtime_metadata(
@@ -809,9 +808,18 @@ def start_web_shell(
         elif shell_listener is None:
             # Closed browser connections may retain this stable port in TIME_WAIT.
             # Address reuse does not share a live listener or select another origin.
-            shell_listener = _reserve_loopback_listener(
-                installed_runtime.shell_port, reuse_address=True
-            )
+            try:
+                shell_listener = _reserve_loopback_listener(
+                    installed_runtime.shell_port, reuse_address=True
+                )
+            except OSError as exc:
+                if exc.errno == errno.EADDRINUSE or (
+                    os.name == "nt" and getattr(exc, "winerror", None) in {10013, 10048}
+                ):
+                    raise WebShellOriginInUseError(
+                        "saved Web Shell origin port is unavailable."
+                    ) from None
+                raise
         if core_listener is None:
             core_listener = _reserve_loopback_listener()
         core_port = core_listener.getsockname()[1]
@@ -948,12 +956,8 @@ def start_web_shell(
             native_storage_custody=native_storage_custody,
         )
         children = []
-        materialized = None
-        core_listener = None
-        shell_listener = None
-        runtime_lock = None
-        control_listener = None
-        storage_runtime_gate = None
+        materialized = core_listener = shell_listener = runtime_lock = None
+        control_listener = storage_runtime_gate = None
         return session
     except (
         OSError,
@@ -966,14 +970,9 @@ def start_web_shell(
     ) as exc:
         raise WebShellLaunchError("Web Shell launch failed before trusted disclosure.") from exc
     finally:
-        if core_listener is not None:
-            core_listener.close()
-        if shell_listener is not None:
-            shell_listener.close()
-        if runtime_lock is not None:
-            runtime_lock.close()
-        if control_listener is not None:
-            control_listener.close()
+        for resource in (core_listener, shell_listener, runtime_lock, control_listener):
+            if resource is not None:
+                resource.close()
         _shutdown_children(children)
         if storage_runtime_gate is not None:
             storage_runtime_gate.__exit__(None, None, None)

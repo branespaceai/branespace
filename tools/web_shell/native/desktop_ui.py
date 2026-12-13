@@ -24,7 +24,7 @@ from pathlib import Path
 from branespace.app.runtime.desktop.inputs import read_json as read_application_json
 from branespace.app.runtime.desktop.selection import runtime_path
 from branespace.app.runtime.desktop.windows import desktop_context as windows_context
-from branespace.app.runtime.desktop.windows import desktop_environment
+from branespace.app.runtime.desktop.windows import desktop_environment, update_owner
 from branespace.app.runtime.inspection.application_updates import (
     clean_check_observation as clean_update_reply,
 )
@@ -50,37 +50,40 @@ class NativeCommands:
     """Own only direct CLI children; lifecycle authority remains in Core."""
 
     def __init__(self, resources: Path, user_home: Path):
-        self.resources = resources
-        self.user_home = user_home
+        self.resources, self.user_home = resources, user_home
         self.windows = sys.platform == "win32"
         self.context = windows_context() if self.windows else None
         if self.context is not None and self.context[0] != user_home:
             raise ValueError("The desktop user changed")
 
-    def spawn(self, action: str, home: Path, *, foreground=False, expected_update=None):
+    def spawn(
+        self,
+        action: str,
+        home: Path,
+        *,
+        foreground=False,
+        expected_update=None,
+        confirm_origin_rebind=False,
+    ):
         if action not in ACTIONS:
             raise ValueError("Unknown desktop action")
+        if confirm_origin_rebind != (action == "origin-rebind"):
+            raise ValueError("Invalid origin rebind confirmation")
         entry = (
             [str(self.resources / "runtime/python.exe"), "-I", "-B", "-m", "branespace"]
             if self.windows
             else [str(self.resources / "bin/branespace")]
         )
-        command = [
-            *entry,
-            "shell",
-            "desktop",
-            action,
-            "--resources",
-            str(self.resources),
-            "--home",
-            str(home),
-        ]
+        command = [*entry, "shell", "desktop", action]
+        command.extend(["--resources", str(self.resources), "--home", str(home)])
         if expected_update is not None:
             if action not in {"update-review", "package-repair"} or not re.fullmatch(
                 r"[0-9a-f]{64}", expected_update
             ):
                 raise ValueError("Invalid update selection")
             command.extend(["--expected-update", expected_update])
+        if confirm_origin_rebind:
+            command.append("--confirm-origin-rebind")
         environment = {name: os.environ[name] for name in SESSION_ENV if name in os.environ}
         environment.update(HOME=str(self.user_home), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
         if sys.platform == "linux" and action in {
@@ -88,6 +91,7 @@ class NativeCommands:
             "pair",
             "storage-review",
             "update-review",
+            "origin-rebind",
         }:
             data_dirs = linux_browser_data_dirs(os.environ.get("XDG_DATA_DIRS", ""))
             if data_dirs:
@@ -241,7 +245,10 @@ class Preferences:
 
 
 class DesktopWindow:
-    enabling = awaiting_pairing = polling_pairing = False
+    enabling = awaiting_pairing = polling_pairing = rebinding_origin = False
+    stopping_foreground = report_failure = False
+    after_stop = None
+    update_info = ""
 
     def __init__(
         self, root, commands: NativeCommands, home: Path, preferences: Preferences, icon=None
@@ -256,14 +263,11 @@ class DesktopWindow:
         self.busy = self.polling = self.closing = self.checking_updates = False
         self.opening = self.enabling = self.awaiting_pairing = self.polling_pairing = False
         self.first_observation = True
-        self.foreground = None
-        self.stopping_foreground = False
-        self.after_stop = None
-        self.pending_update = None
-        self.reviewing = False
-        self.start_at_login = False
-        self.background_registered = False
-        self.expected_update = None
+        self.foreground = self.after_stop = self.pending_update = self.expected_update = None
+        self.stopping_foreground = self.reviewing = self.rebinding_origin = self.report_failure = (
+            False
+        )
+        self.start_at_login = self.background_registered = False
         self.epoch = 0
         self.state, self.reason = "loading", ""
         root.title("Branespace")
@@ -329,6 +333,7 @@ class DesktopWindow:
             "update": not self.enabling
             and (
                 self.package_repair_available()
+                or self.origin_rebind_available()
                 or (self.state == "app_update_required" and self.expected_update is not None)
             ),
             "refresh": True,
@@ -364,12 +369,19 @@ class DesktopWindow:
         self.buttons["update"].configure(
             text="Repair interrupted update…"
             if self.package_repair_available()
+            else "Use a new local port…"
+            if self.origin_rebind_available()
             else "Review app update…"
         )
         for key, visible in (
             ("enable", ready or self.enabling),
             ("disable", self.background_registered and self.state != "app_update_required"),
-            ("update", self.state == "app_update_required" or self.package_repair_available()),
+            (
+                "update",
+                self.state == "app_update_required"
+                or self.package_repair_available()
+                or self.origin_rebind_available(),
+            ),
             ("storage", self.state != "app_update_required"),
         ):
             self.buttons[key].grid() if visible else self.buttons[key].grid_remove()
@@ -383,6 +395,8 @@ class DesktopWindow:
             in {
                 "startup_failed",
                 "service_needs_attention",
+                "shell_origin_in_use",
+                "origin_rebind_incomplete",
                 "interrupted_start",
                 "recovery_limit",
                 "runtime_recovery_failed",
@@ -438,6 +452,7 @@ class DesktopWindow:
             self.busy = True
             self.epoch += 1
             self.render()
+            self.update_info = "\n\n" + message if sys.platform == "win32" else ""
             proposal = reply["proposal_sha256"]
             if sys.platform == "linux" and self.polling:
                 # The status child must release its package lease before the installer starts.
@@ -475,6 +490,9 @@ class DesktopWindow:
                         "%c", time.localtime(reply["checked_at"])
                     )
                 if sys.platform in {"win32", "linux"} and reply.get("status") == "available":
+                    if sys.platform == "win32":
+                        owner = update_owner(self.commands.resources, reply)
+                        message += _TEXT["update_owner"][owner]
                     self.offer_application_update(reply, message)
                 else:
                     self.dialogs.showinfo("Branespace updates", message, parent=self.root)
@@ -488,6 +506,8 @@ class DesktopWindow:
             if kind == "pairing-status":
                 self.polling_pairing = False
             if epoch != self.epoch:
+                if kind == "status":
+                    self.refresh()
                 continue
             if kind == "pairing-status":
                 if self.awaiting_pairing and not self.busy and not self.closing:
@@ -527,7 +547,7 @@ class DesktopWindow:
                 if reply.get("status") != "cancelled":
                     messages = _TEXT["update_handoff"]
                     title, detail = messages.get(reply.get("status"), messages["failed"])
-                    self.dialogs.showerror(title, detail, parent=self.root)
+                    self.dialogs.showerror(title, detail + self.update_info, parent=self.root)
                 continue
             if kind == "package-repair-plan":
                 self.busy = False
@@ -595,7 +615,12 @@ class DesktopWindow:
             self.background_registered = reply.get("background_registered", False)
             self.expected_update = reply.get("expected_update")
             if self.foreground is not None and self.foreground.poll() is None:
-                if self.reviewing and self.state not in {"foreground", "running"}:
+                if self.rebinding_origin and self.state == "foreground":
+                    self.rebinding_origin = False
+                    self.enabling = self.awaiting_pairing = self.start_at_login
+                elif self.rebinding_origin and self.state != "running":
+                    self.state = "starting"
+                elif self.reviewing and self.state not in {"foreground", "running"}:
                     self.state = "reviewing_storage"
                 elif self.state in {"setup_required", "prepared"}:
                     self.state = "setting_up"
@@ -603,6 +628,10 @@ class DesktopWindow:
                     self.state = "starting"
             if self.state != "starting":
                 self.opening = False
+            if self.report_failure and self.state != "needs_attention":
+                message = MESSAGES.get(self.reason, GENERIC_ERROR)
+                self.dialogs.showerror("Branespace could not open", message, parent=self.root)
+            self.report_failure = False
             reopen = (
                 self.first_observation
                 and self.start_at_login
@@ -614,15 +643,15 @@ class DesktopWindow:
         if self.foreground is not None and self.foreground.poll() is not None:
             failed = self.foreground.returncode != 0
             self.foreground = None
-            self.reviewing = False
-            self.opening = False
+            self.reviewing = self.rebinding_origin = self.opening = False
             if self.awaiting_pairing or (failed and not self.busy):
                 self.enabling = self.awaiting_pairing = False
                 self.render()
             if self.stopping_foreground:
                 self.stopping_foreground = self.busy = False
             elif failed and not self.closing:
-                self.dialogs.showerror("Branespace could not open", GENERIC_ERROR, parent=self.root)
+                self.report_failure = True
+            self.epoch += 1
             self._continue_review()
             self.refresh()
         idle = not (self.polling or self.polling_pairing or self.busy or self.checking_updates)
@@ -654,7 +683,7 @@ class DesktopWindow:
             kind = "foreground-stop"
         self._request(action, kind)
 
-    def launch(self, action, expected_update=None):
+    def launch(self, action, expected_update=None, *, confirm_origin_rebind=False):
         if (
             self.busy
             or self.closing
@@ -664,13 +693,17 @@ class DesktopWindow:
         try:
             self.epoch += 1
             self.foreground = self.commands.spawn(
-                action, self.home, foreground=True, expected_update=expected_update
+                action,
+                self.home,
+                foreground=True,
+                expected_update=expected_update,
+                confirm_origin_rebind=confirm_origin_rebind,
             )
             self.reviewing = action in {"storage-review", "update-review"}
             self.state = "starting"
             self.render()
         except OSError, ValueError:
-            self.opening = self.enabling = self.awaiting_pairing = False
+            self.opening = self.enabling = self.awaiting_pairing = self.rebinding_origin = False
             self.state, self.reason = "needs_attention", "app_runtime_unavailable"
             self.render()
 
@@ -758,8 +791,20 @@ class DesktopWindow:
         if self.package_repair_available():
             self.perform("package-repair-plan")
             return
+        if self.origin_rebind_available():
+            if self.confirm(*_TEXT["dialogs"]["origin_rebind"]):
+                self.rebinding_origin = True
+                self.launch("origin-rebind", confirm_origin_rebind=True)
+            return
         if self.expected_update and self.confirm(*_TEXT["dialogs"]["update_review"]):
             self.review("update-review", self.expected_update)
+
+    def origin_rebind_available(self):
+        return (
+            self.state == "needs_attention"
+            and self.reason in {"shell_origin_in_use", "origin_rebind_incomplete"}
+            and self.foreground is None
+        )
 
     def package_repair_available(self):
         return (

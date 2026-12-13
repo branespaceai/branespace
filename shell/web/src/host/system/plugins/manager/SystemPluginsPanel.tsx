@@ -100,13 +100,11 @@ interface SystemPluginsPanelProps {
 export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   const lifecycleControlsDisabled = () => !props.authorityAvailable || props.runtimeReconciliationPending === true;
   const [query, setQuery] = createSignal("");
-  const [selectedView, setSelectedView] =
-    createSignal<PluginCatalogView>();
+  const [selectedView, setSelectedView] = createSignal<PluginCatalogView>();
   const [visibleLimit, setVisibleLimit] = createSignal(PLUGIN_PAGE_SIZE);
   const [uninstallTarget, setUninstallTarget] = createSignal<PluginLifecycleProjection>();
   const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
-  const [catalogDetail, setCatalogDetail] =
-    createSignal<PluginCatalogDetail>();
+  const [catalogDetail, setCatalogDetail] = createSignal<PluginCatalogDetail>();
   const [catalogDetailLoading, setCatalogDetailLoading] = createSignal(false);
   const [catalogDetailError, setCatalogDetailError] = createSignal<string>();
   const [updateCheck, setUpdateCheck] = createSignal<PluginUpdateCheckResult>();
@@ -121,8 +119,9 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       ?? updateFinding(plugin.pluginId)?.claims.map(({ source, item }) => ({ source, item }));
     return releases?.length ? { pluginId: plugin.pluginId, releases } : undefined;
   }
+  const inventoryReady = () => knownInventory() && !lifecycleControlsDisabled() && !props.loading && !props.busyPluginId && !props.updateBatchRunning;
   function canAcquire(id: string, detail: PluginCatalogDetail): boolean {
-    if (!knownInventory() || lifecycleControlsDisabled() || props.loading || props.busyPluginId || props.updateBatchRunning) return false;
+    if (!inventoryReady()) return false;
     const plugin = localById().get(id);
     if (!plugin) return true;
     if (plugin.sourceOnly || plugin.installed === null) return false;
@@ -884,10 +883,16 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           </p>
         </Show>
       </Show>
-      <Show when={selectedOffer()} keyed>{offer => <Show when={props.registryOperations}>{operations =>
-        <RegistryOfferDetails offer={offer} operations={operations()} canInstall={detail => canAcquire(offer.pluginId, detail)}
-          onInstalled={id => props.onRegistryInstalled?.(id)} onClose={() => setSelectedOffer(undefined)} />
-      }</Show>}</Show>
+      <Show when={selectedOffer()} keyed>{offer =>
+        <RegistryOfferDetails offer={offer} operations={props.registryOperations} canInstall={detail => canAcquire(offer.pluginId, detail)}
+          inventory={inventoryReady() ? props.inventory : undefined}
+          onInstalled={id => props.onRegistryInstalled?.(id)} onClose={() => setSelectedOffer(undefined)}
+          onReady={plugin => {
+            setSelectedOffer(undefined);
+            if (selectedPluginId() !== plugin.pluginId) openPluginDetails(plugin, searchInput ?? document.body);
+            setStepAnnouncement(`${plugin.name} is installed.`);
+          }} />
+      }</Show>
       <Show keyed when={uninstallTarget()}>{target =>
         <DialogWindow role="alertdialog" size="small" title={`Uninstall ${target.name}?`}
           onCloseAutoFocus={() => (liveFocusOrigin(uninstallOrigin, target.pluginId) ?? searchInput)?.focus()}

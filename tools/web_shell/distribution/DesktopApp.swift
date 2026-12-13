@@ -50,46 +50,32 @@ func desktopUpdateCheckMessage(_ reply: [String: Any], installationOwner: String
 
 // Presentation only. Native acquisition and the Python lifecycle own release
 // verification; this process never sees a pairing URL or database credentials.
+extension DesktopApp {
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+}
+
 final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private let heading = NSTextField(labelWithString: "Welcome to Branespace")
     private let detail = NSTextField(wrappingLabelWithString: "")
     private let location = NSTextField(wrappingLabelWithString: "")
-    private var openButton: NSButton!
+    private var openButton, enableButton, disableButton, pairButton, stopButton: NSButton!
+    private var chooseButton, storageButton, updateButton, installButton: NSButton!
+    private var backupButton, checkUpdatesButton, optionsButton: NSButton!
     private let openProgress = NSProgressIndicator()
-    private var opening = false
-    private var enabling = false
-    private var awaitingPairing = false
-    private var pollingPairing = false
-    private var openGeneration = 0
-    private var enableButton: NSButton!
-    private var disableButton: NSButton!
-    private var pairButton: NSButton!
-    private var stopButton: NSButton!
-    private var chooseButton: NSButton!
-    private var storageButton: NSButton!
-    private var updateButton: NSButton!
-    private var installButton: NSButton!
-    private var backupButton: NSButton!
-    private var checkUpdatesButton: NSButton!
-    private var optionsButton: NSButton!
+    private var opening = false, enabling = false, awaitingPairing = false, pollingPairing = false
+    private var openGeneration = 0, expectedUpdate: String?
     private var optionsPanel: NSGridView!
     private var contentStack: NSStackView!
-    private var optionsNeedAttention = false
-    private var checkingUpdates = false
-    private var acquiringUpdate = false
-    private var timer: Timer?
-    private var polling = false
-    private var busy = false
-    private var foreground: Process?
-    private var reviewingStorage = false
-    private var stoppingForeground = false
-    private var quitting = false
-    private var state = "loading"
-    private var startAtLogin = false
-    private var backgroundRegistered = false
-    private var expectedUpdate: String?
-    private var firstObservation = true
+    private var optionsNeedAttention = false, checkingUpdates = false, acquiringUpdate = false
+    private var polling = false, busy = false, reviewingStorage = false, rebindingOrigin = false
+    private var stoppingForeground = false, quitting = false, reportFailure = false
+    private var foreground: Process?, timer: Timer?
+    private var state = "loading", reason = ""
+    private var startAtLogin = false, backgroundRegistered = false, firstObservation = true
     private var home: URL {
         let saved = UserDefaults.standard.string(forKey: "instanceHome")
         return saved.map { URL(fileURLWithPath: $0) }
@@ -253,15 +239,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.setFrame(frame, display: true)
     }
 
-    private func render(_ reason: String = "") {
+    private func render() {
         location.stringValue = home.path
-        let attention = ["needs_attention", "update_review_required"].contains(state) ||
-            ["package_registration_incomplete", "package_registration_retiring"].contains(reason)
-        if attention && !optionsNeedAttention {
-            optionsButton.state = .on
-            updateOptionsLayout(resize: true)
-        }
-        optionsNeedAttention = attention
         checkUpdatesButton.isHidden = !installed
         checkUpdatesButton.isEnabled = !busy && !checkingUpdates
         checkUpdatesButton.title = checkingUpdates ? "Checking for updates…" : "Check for updates…"
@@ -282,8 +261,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         chooseButton.isEnabled = !busy && !enabling && foreground?.isRunning != true
         storageButton.isHidden = !installed || state == "app_update_required"
         storageButton.isEnabled = !busy && !enabling && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
-        updateButton.isHidden = !installed || state != "app_update_required"
-        updateButton.isEnabled = !busy && !enabling && expectedUpdate != nil
+        let originInUse = state == "needs_attention" && ["shell_origin_in_use", "origin_rebind_incomplete"].contains(reason)
+        updateButton.title = originInUse ? "Use a new local port…" : "Review app update…"
+        updateButton.isHidden = !installed || !(state == "app_update_required" || originInUse)
+        updateButton.isEnabled = !busy && !enabling && ((originInUse && foreground?.isRunning != true) || expectedUpdate != nil)
         openButton.title = opening ? "Opening…" : (state == "setup_required" ? "Set up Branespace" : "Open Branespace")
         let activeProgress = opening || enabling
         openProgress.setAccessibilityLabel(enabling ? "Enabling background startup" : "Opening Branespace")
@@ -343,11 +324,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 heading.stringValue = "Checking Branespace"
                 detail.stringValue = "Checking the selected instance and its background service."
             default:
-                let serviceFailed = backgroundRegistered && ["startup_failed", "service_needs_attention", "interrupted_start", "recovery_limit", "runtime_recovery_failed"].contains(reason)
+                let serviceFailed = backgroundRegistered && ["startup_failed", "service_needs_attention", "shell_origin_in_use", "origin_rebind_incomplete", "interrupted_start", "recovery_limit", "runtime_recovery_failed"].contains(reason)
                 heading.stringValue = serviceFailed ? "Background startup needs attention" : "Branespace needs attention"
                 detail.stringValue = message(reason)
             }
         }
+        let attention = ["needs_attention", "update_review_required"].contains(state) ||
+            ["package_registration_incomplete", "package_registration_retiring"].contains(reason)
+        if attention && !optionsNeedAttention {
+            optionsButton.state = .on
+            updateOptionsLayout(resize: true)
+        }
+        optionsNeedAttention = attention
     }
 
     private func message(_ reason: String) -> String {
@@ -356,6 +344,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "Background startup is registered, but the service failed to start. Choose Open Branespace to retry, Review storage if the database needs attention, or Disable background startup."
         case "service_needs_attention":
             return "Background startup is registered, but the service did not finish starting. Choose Open Branespace to retry, Review storage if the database needs attention, or Disable background startup."
+        case "origin_rebind_incomplete":
+            return "The previous port change did not finish. Choose Use a new local port to confirm a new port and pair this browser again."
+        case "shell_origin_in_use":
+            return "Branespace’s saved local port on 127.0.0.1 is in use or unavailable. Free that port and choose Open Branespace to retry and keep your browser pairing, or choose Use a new local port to switch ports and pair your browser again."
         case "pairing_unavailable":
             return "Branespace could not open a browser pairing link. Make sure your workspace can open, then try Pair this browser again."
         case "recovery_limit", "runtime_recovery_failed":
@@ -418,7 +410,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func process(_ action: String, expectedUpdate: String? = nil,
-                         backupDestination: URL? = nil, nativeTools: URL? = nil) -> Process {
+                         backupDestination: URL? = nil, nativeTools: URL? = nil,
+                         confirmOriginRebind: Bool = false) -> Process {
         let task = Process()
         // Foundation closes unrelated descriptors. Enter through the native
         // command so each child can obtain application custody before Python.
@@ -427,6 +420,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         task.arguments = ["shell", "desktop", action,
                           "--resources", resources.path, "--home", home.path]
         if let expectedUpdate { task.arguments! += ["--expected-update", expectedUpdate] }
+        if confirmOriginRebind { task.arguments! += ["--confirm-origin-rebind"] }
         if let backupDestination { task.arguments! += ["--destination", backupDestination.path] }
         if let nativeTools { task.arguments! += ["--native-tool-directory", nativeTools.path] }
         task.currentDirectoryURL = URL(fileURLWithPath: "/")
@@ -582,8 +576,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard self.home == requestedHome, self.openGeneration == generation else { self.refresh(); return }
             guard !self.busy else { return }
             self.state = reply["state"] as? String ?? "needs_attention"
+            self.reason = reply["reason"] as? String ?? ""
+            self.startAtLogin = reply["start_at_login"] as? Bool ?? false
             if self.foreground?.isRunning == true {
-                if self.reviewingStorage && !["foreground", "running"].contains(self.state) {
+                if self.rebindingOrigin && self.state == "foreground" {
+                    self.rebindingOrigin = false; self.enabling = self.startAtLogin; self.awaitingPairing = self.startAtLogin
+                } else if self.rebindingOrigin && self.state != "running" {
+                    self.state = "starting"
+                } else if self.reviewingStorage && !["foreground", "running"].contains(self.state) {
                     self.state = "reviewing_storage"
                 } else if ["setup_required", "prepared"].contains(self.state) {
                     self.state = "setting_up"
@@ -591,13 +591,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.state = "starting"
                 }
             }
-            self.startAtLogin = reply["start_at_login"] as? Bool ?? false
             self.backgroundRegistered = reply["background_registered"] as? Bool ?? false
             self.expectedUpdate = reply["expected_update"] as? String
             if self.state != "starting" { self.opening = false }
-            self.render(reply["reason"] as? String ?? "")
+            self.render()
             let reopen = self.firstObservation && self.startAtLogin && ["running", "stopped"].contains(self.state)
             self.firstObservation = false
+            if self.reportFailure && self.state != "needs_attention" { self.showError("Branespace could not open", self.message(self.reason)) }
+            self.reportFailure = false
             if reopen { self.openBranespace() }
         }
     }
@@ -638,14 +639,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         launchForeground("open")
     }
 
-    private func launchForeground(_ action: String, expectedUpdate: String? = nil) {
-        let task = process(action, expectedUpdate: expectedUpdate)
+    private func launchForeground(_ action: String, expectedUpdate: String? = nil, confirmOriginRebind: Bool = false) {
+        let task = process(action, expectedUpdate: expectedUpdate, confirmOriginRebind: confirmOriginRebind)
         task.standardOutput = FileHandle.nullDevice
         task.terminationHandler = { finished in
             DispatchQueue.main.async {
                 guard self.foreground === finished else { return }
                 self.foreground = nil
                 self.reviewingStorage = false
+                self.rebindingOrigin = false
                 self.opening = false
                 if self.awaitingPairing || (finished.terminationStatus != 0 && !self.busy) {
                     self.enabling = false
@@ -656,9 +658,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.stoppingForeground = false
                     self.busy = false
                 }
-                if finished.terminationStatus != 0 && !self.quitting {
-                    self.showError("Branespace could not open", "Check the release files and selected database. Use Review storage if the database needs an update. Your data has been retained.")
-                }
+                self.reportFailure = finished.terminationStatus != 0 && !self.quitting
+                self.openGeneration += 1
                 self.refresh()
             }
         }
@@ -668,11 +669,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             reviewingStorage = ["storage-review", "update-review"].contains(action)
             state = "starting"
             render()
-            openButton.isEnabled = false
         } catch {
-            opening = false
-            enabling = false
-            awaitingPairing = false
+            opening = false; rebindingOrigin = false
+            enabling = false; awaitingPairing = false
             render()
             showError("Branespace could not open", message("app_runtime_unavailable"))
         }
@@ -784,7 +783,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func reviewAppUpdate() {
-        guard !busy, state == "app_update_required", let inspected = expectedUpdate else { return }
+        guard !busy, !enabling else { return }
+        if state == "needs_attention", ["shell_origin_in_use", "origin_rebind_incomplete"].contains(reason), foreground?.isRunning != true {
+            guard confirm("Use a new local port?", "Branespace will choose a new local port on 127.0.0.1, revoke existing browser pairings for the old port, and open a new pairing link in your default browser. Your workspace data and settings are kept.", "Use new port") else { return }
+            openGeneration += 1
+            rebindingOrigin = true
+            launchForeground("origin-rebind", confirmOriginRebind: true)
+            return
+        }
+        guard state == "app_update_required", let inspected = expectedUpdate else { return }
         guard confirm("Review this app update?", "Branespace will stop this instance and register this app for it. Its saved database will open for review in your browser; any database update needs a separate confirmation. Background startup stays paused until you explicitly resume it.", "Stop and review update") else { return }
         launchForeground("update-review", expectedUpdate: inspected)
     }
@@ -806,6 +813,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard !busy else { return }
         guard confirm("Stop Branespace?", "The workspace will be unavailable until you open it again. Current work will be settled before shutdown.", "Stop Branespace") else { return }
         enabling = false
+        rebindingOrigin = false
         awaitingPairing = false
         if foreground?.isRunning == true && ["starting", "setting_up", "reviewing_storage"].contains(state) {
             stoppingForeground = true
@@ -942,9 +950,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ? "Closing this app stops the storage review and its workspace. Your data and any pending maintenance are retained. Open Branespace again to continue; background startup has not resumed."
             : "Background startup is not enabled yet. Closing this app will stop this first-run workspace; its data will be kept."
         guard confirm(reviewingStorage ? "Stop storage review?" : "Stop first-time setup?", closeMessage, "Stop and close") else { return .terminateCancel }
-        enabling = false
-        awaitingPairing = false
-        quitting = true
+        enabling = false; rebindingOrigin = false
+        awaitingPairing = false; quitting = true
         task.terminate()
         DispatchQueue.global().async {
             task.waitUntilExit()
@@ -959,11 +966,6 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         NSApp.terminate(nil)
         return false
-    }
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        window.makeKeyAndOrderFront(nil)
-        if installed { openBranespace() }
-        return true
     }
 }
 

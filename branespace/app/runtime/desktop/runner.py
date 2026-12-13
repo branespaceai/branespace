@@ -9,13 +9,15 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 
-from branespace.app.runtime.web_shell.supervisor import start_web_shell
+from branespace.app.runtime.web_shell.supervisor import WebShellOriginInUseError, start_web_shell
 
 from .files import DesktopServiceError, json_bytes, locked, read_json, write_bytes
 from .selection import ServicePaths, load, update_only
 
 START_LIMIT = 3
 START_WINDOW_SECONDS = 60
+ORIGIN_IN_USE = "shell_origin_in_use"
+REBIND_INCOMPLETE = "origin_rebind_incomplete"
 UPDATE_REVIEW_PENDING = "update_review_pending"
 REGISTRATION_RETIRING = "registration_retiring"
 STATES = frozenset({"starting", "running", "stopped", "needs_attention"})
@@ -24,6 +26,8 @@ REASONS = frozenset(
         "",
         "recovery_limit",
         "startup_failed",
+        ORIGIN_IN_USE,
+        REBIND_INCOMPLETE,
         "runtime_recovery_failed",
         "interrupted_start",
         "plugin_preparation_failed",
@@ -148,12 +152,12 @@ def _run_owned(
             return 0
         if expected_selection is not None and selection != expected_selection:
             raise DesktopServiceError("registration_changed")
-        selection.require_runtime()
         state = read_state(paths)
         if state["state"] == "needs_attention":
             # A new login is not an operator retry of an exhausted supervisor
             # or failed startup. Only explicit start/open clears this latch.
             return 0
+        selection.require_runtime()
         if paths.platform in {"linux", "win32"}:
             from branespace.app.runtime.custody.registrations import SharedPackageRegistration
 
@@ -198,6 +202,9 @@ def _run_owned(
     except KeyboardInterrupt:
         with suppress(Exception):
             record(paths, "stopped", attempts=attempts)
+    except WebShellOriginInUseError:
+        with suppress(Exception):
+            record(paths, "needs_attention", attempts=attempts, reason=ORIGIN_IN_USE)
     except Exception:
         with suppress(Exception):
             record(paths, "needs_attention", attempts=attempts, reason="startup_failed")

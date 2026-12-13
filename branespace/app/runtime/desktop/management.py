@@ -26,7 +26,14 @@ from .files import (
     write_bytes,
 )
 from .launchd import LaunchAgent
-from .runner import REGISTRATION_RETIRING, UPDATE_REVIEW_PENDING, read_state, record
+from .runner import (
+    ORIGIN_IN_USE,
+    REBIND_INCOMPLETE,
+    REGISTRATION_RETIRING,
+    UPDATE_REVIEW_PENDING,
+    read_state,
+    record,
+)
 from .selection import (
     DesktopSelection,
     ServicePaths,
@@ -120,6 +127,8 @@ def remember(
                 raise DesktopServiceError("registration_changed")
             if reason == REGISTRATION_RETIRING:
                 raise DesktopServiceError("package_registration_retiring")
+            if reason in {ORIGIN_IN_USE, REBIND_INCOMPLETE}:
+                record(paths, "stopped", attempts=[])
             if not remembered:
                 return
         require_no_login_definition(paths, selected)
@@ -141,7 +150,7 @@ def remember(
             return
         if shared is not None:
             shared.prepare()
-        if reason == REGISTRATION_RETIRING:
+        if reason in {REGISTRATION_RETIRING, ORIGIN_IN_USE, REBIND_INCOMPLETE}:
             # Private selection removal committed the prior retirement. Any
             # remaining shared retirement would have refused preparation above.
             record(paths, "stopped", attempts=[])
@@ -257,6 +266,8 @@ def _wait_ready(paths: ServicePaths, *, timeout: float = 95) -> str:
             return origin
         state = read_state(paths)
         if state["state"] == "needs_attention":
+            if state["reason"] in {ORIGIN_IN_USE, REBIND_INCOMPLETE}:
+                raise DesktopServiceError(state["reason"])
             raise DesktopServiceError("service_needs_attention")
         time.sleep(0.2)
     raise DesktopServiceError("service_start_unverified")

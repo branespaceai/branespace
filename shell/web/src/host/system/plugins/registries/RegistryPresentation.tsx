@@ -174,8 +174,12 @@ export function RegistryCatalogDialog(props: { manager: RegistryManagerControlle
           <Show when={selectedPlugin()}>{(detail) =>
             <RegistryPluginDetailsDialog detail={{ ...detail(), source: source() }}
               busy={props.manager.busy()} error={props.manager.error()} status={props.manager.status()}
-              onInstall={() => void props.manager.installCatalogPlugin(source(), detail().item)}
-              onClose={() => { if (!props.manager.busy()) setSelectedPlugin(undefined); }} />
+              onInstall={props.manager.canInstall() ? () => void props.manager.installCatalogPlugin(source(), detail().item) : undefined}
+              onClose={() => {
+                if (props.manager.busy()) return;
+                props.manager.dismissInstallation();
+                setSelectedPlugin(undefined);
+              }} />
           }</Show>
           <div class="registry-subdialog__actions">
             <Button variant="secondary" class="system-action" type="button" disabled={props.manager.busy()} onClick={closeDialog}>Close</Button>

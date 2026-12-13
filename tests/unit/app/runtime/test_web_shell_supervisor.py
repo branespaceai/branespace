@@ -71,6 +71,7 @@ from tests.unit.app.runtime.web_shell_supervisor_fixtures import (
     _paired_restart,
     _sleeping_child,
     _spec,
+    _stubbed_release_launch,
 )
 
 SHELL_ORIGIN = "http://127.0.0.1:49152"
@@ -521,9 +522,6 @@ class WebShellSupervisorTests(unittest.TestCase):
                 shell_port=49152
             ).mark_initial_pairing_issued()
             persist_installed_runtime_metadata(app_home, metadata)
-            materialized_root = root / "materialized"
-            materialized_root.mkdir()
-            materialized = MaterializedWebShell(root=materialized_root)
             core = _sleeping_child("Core")
             shell = _sleeping_child("Shell")
             rebound_origin = "http://127.0.0.1:49154"
@@ -542,22 +540,11 @@ class WebShellSupervisorTests(unittest.TestCase):
                 return 1
 
             with (
+                _stubbed_release_launch(root),
                 patch(
                     "branespace.app.runtime.web_shell.supervisor.select_core_storage",
                     return_value=storage_owner,
                 ) as selection,
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
-                    return_value=_FakeControlListener(),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
-                    return_value=Mock(),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
-                    return_value=materialized,
-                ),
                 patch(
                     "branespace.app.runtime.web_shell.supervisor.revoke_browser_bindings_for_origin_rebind",
                     side_effect=observe_rebind_marker,
@@ -623,21 +610,8 @@ class WebShellSupervisorTests(unittest.TestCase):
                 shell_port=49152
             ).mark_initial_pairing_issued()
             persist_installed_runtime_metadata(app_home, metadata)
-            materialized_root = root / "materialized"
-            materialized_root.mkdir()
             with (
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
-                    return_value=_FakeControlListener(),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
-                    return_value=Mock(),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
-                    return_value=MaterializedWebShell(root=materialized_root),
-                ),
+                _stubbed_release_launch(root),
                 patch(
                     "branespace.app.runtime.web_shell.supervisor._reserve_different_loopback_listener"
                 ) as reserve,
@@ -652,6 +626,54 @@ class WebShellSupervisorTests(unittest.TestCase):
             self.assertEqual(load_installed_runtime_metadata(app_home), metadata)
             reserve.assert_not_called()
             spawn.assert_not_called()
+
+    def test_saved_origin_port_collision_raises_distinct_error_and_rebind_hook_aborts_before_mutation(
+        self,
+    ) -> None:
+        from branespace.app.runtime.desktop.files import DesktopServiceError
+        from branespace.app.runtime.web_shell.supervisor import WebShellOriginInUseError
+
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupier,
+        ):
+            occupier.bind(("127.0.0.1", 0))
+            occupier.listen(1)
+            occupier.setblocking(False)
+            port = occupier.getsockname()[1]
+            root = Path(temporary).resolve()
+            app_home = ensure_home(root / "home")
+            metadata = InstalledRuntimeMetadata.create(
+                shell_port=port
+            ).mark_initial_pairing_issued()
+            persist_installed_runtime_metadata(app_home, metadata)
+            with (
+                _stubbed_release_launch(root),
+                patch("branespace.app.runtime.web_shell.supervisor._spawn_core") as spawn,
+                self.assertRaises(WebShellOriginInUseError),
+            ):
+                start_web_shell(_spec(root), trusted_launch_sink=Mock())
+            with self.assertRaises(BlockingIOError):
+                occupier.accept()
+            spawn.assert_not_called()
+            self.assertEqual(load_installed_runtime_metadata(app_home), metadata)
+
+            with (
+                _stubbed_release_launch(root),
+                patch(
+                    "branespace.app.runtime.web_shell.supervisor.select_core_storage"
+                ) as select_storage,
+                self.assertRaisesRegex(DesktopServiceError, "origin_rebind_not_required"),
+            ):
+                start_web_shell(
+                    replace(_spec(root), rebind_origin=True),
+                    trusted_launch_sink=Mock(),
+                    before_origin_rebind=Mock(
+                        side_effect=DesktopServiceError("origin_rebind_not_required")
+                    ),
+                )
+            select_storage.assert_not_called()
+            self.assertEqual(load_installed_runtime_metadata(app_home), metadata)
 
     def test_running_origin_rebind_arms_recovery_before_shutdown(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -847,9 +869,6 @@ class WebShellSupervisorTests(unittest.TestCase):
     def test_sink_failure_cleans_both_process_groups_without_redisclosure(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            materialized_root = root / "materialized"
-            materialized_root.mkdir()
-            materialized = MaterializedWebShell(root=materialized_root)
             core = _sleeping_child("Core")
             shell = _sleeping_child("Shell")
             core_port = 49153
@@ -863,18 +882,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 raise OSError("stdout unavailable")
 
             with (
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
-                    return_value=_FakeControlListener(),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
-                    return_value=Mock(),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
-                    return_value=materialized,
-                ),
+                _stubbed_release_launch(root),
                 patch(
                     "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     side_effect=listeners,

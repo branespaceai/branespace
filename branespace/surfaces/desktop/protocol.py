@@ -61,6 +61,7 @@ ACTIONS = frozenset(
         "pairing-status",
         "storage-review",
         "update-review",
+        "origin-rebind",
         "package-repair-plan",
         "package-repair",
     }

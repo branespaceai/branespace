@@ -176,6 +176,22 @@ class DesktopRunnerTests(unittest.TestCase):
         self.assertEqual(runner.read_state(paths)["reason"], "startup_failed")
         self.assertNotIn("canary", paths.state.read_text())
 
+    def test_occupied_saved_origin_records_distinct_reason_without_probing_listener(self):
+        from branespace.app.runtime.web_shell.supervisor import WebShellOriginInUseError
+
+        paths, _selected = prepared(self)
+        with patch.object(
+            runner,
+            "start_web_shell",
+            side_effect=WebShellOriginInUseError("saved Web Shell origin port is unavailable."),
+        ):
+            self.assertEqual(runner.run(paths), 0)
+        self.assertEqual(runner.read_state(paths)["state"], "needs_attention")
+        self.assertEqual(runner.read_state(paths)["reason"], "shell_origin_in_use")
+        with patch.object(runner, "start_web_shell") as retry:
+            self.assertEqual(runner.run(paths), 0)
+        retry.assert_not_called()
+
     def test_sigterm_during_ready_wait_settles_session(self):
         paths, _selected = prepared(self)
         session = MagicMock()

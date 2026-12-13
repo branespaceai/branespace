@@ -349,3 +349,242 @@ class DesktopStorageReviewTests(unittest.TestCase):
             self.assertEqual(self.invoke("stop", paths), 0)
         service_stop.assert_called_once_with(paths)
         foreground_stop.assert_called_once_with(paths)
+
+    def test_origin_rebind_requires_confirmation_and_active_collision_without_stopping_anything(
+        self,
+    ):
+        from branespace.app.runtime.desktop import runner
+        from branespace.app.runtime.desktop.launchd import LaunchAgent
+        from branespace.bootstrap.home.installed_runtime import (
+            load_installed_runtime_metadata,
+            replace_installed_runtime_metadata,
+        )
+
+        paths, selected = prepared(self)
+        LaunchAgent(paths).publish(selected)
+        with (
+            patch.object(application, "verify_web_shell_release") as verify,
+            patch.object(application.management, "stop") as service_stop,
+            patch.object(application, "stop_foreground") as foreground_stop,
+        ):
+            with self.assertRaisesRegex(DesktopServiceError, "origin_rebind_confirmation_required"):
+                application.origin_rebind_spec(paths, selected.spec, confirmed=False)
+            for state, reason, expected in (
+                ("stopped", "", "origin_rebind_not_required"),
+                ("needs_attention", "startup_failed", "origin_rebind_not_required"),
+                ("needs_attention", runner.UPDATE_REVIEW_PENDING, "storage_review_required"),
+                ("needs_attention", runner.REGISTRATION_RETIRING, "package_registration_retiring"),
+            ):
+                runner.record(paths, state, attempts=[], reason=reason)
+                with (
+                    self.subTest(state=state, reason=reason),
+                    self.assertRaisesRegex(DesktopServiceError, expected),
+                ):
+                    application.origin_rebind_spec(paths, selected.spec, confirmed=True)
+            runner.record(paths, "needs_attention", attempts=[1], reason=runner.ORIGIN_IN_USE)
+            with (
+                patch.object(application, "running_origin", return_value="http://127.0.0.1:49152"),
+                self.assertRaisesRegex(DesktopServiceError, "foreground_runtime_active"),
+            ):
+                application.origin_rebind_spec(paths, selected.spec, confirmed=True)
+            with (
+                patch.object(application.management, "_runner_active", return_value=True),
+                self.assertRaisesRegex(DesktopServiceError, "service_busy"),
+            ):
+                application.origin_rebind_spec(paths, selected.spec, confirmed=True)
+            verify.assert_not_called()
+            service_stop.assert_not_called()
+            foreground_stop.assert_not_called()
+
+        phases = []
+        with (
+            patch.object(application, "running_origin", return_value=None),
+            patch.object(
+                application,
+                "verify_web_shell_release",
+                side_effect=lambda **_: phases.append("verify"),
+            ),
+            patch.object(application.management, "stop") as service_stop,
+            patch.object(application, "stop_foreground") as foreground_stop,
+        ):
+            rebound, before_mutation = application.origin_rebind_spec(
+                paths, selected.spec, confirmed=True
+            )
+        self.assertEqual(phases, ["verify"])
+        service_stop.assert_not_called()
+        foreground_stop.assert_not_called()
+        self.assertEqual(rebound, replace(selected.spec, rebind_origin=True))
+        self.assertTrue(paths.selection.is_file())
+        metadata = load_installed_runtime_metadata(paths.home)
+        before_mutation(metadata)
+        self.assertEqual(runner.read_state(paths)["reason"], runner.REBIND_INCOMPLETE)
+        runner.record(paths, "stopped", attempts=[])
+        with self.assertRaisesRegex(DesktopServiceError, "origin_rebind_not_required"):
+            before_mutation(metadata)
+
+        runner.record(paths, "needs_attention", attempts=[1], reason=runner.ORIGIN_IN_USE)
+        replace_installed_runtime_metadata(
+            paths.home, expected=metadata, replacement=metadata.require_initial_pairing()
+        )
+        with (
+            patch.object(application, "verify_web_shell_release") as verify,
+            self.assertRaisesRegex(DesktopServiceError, "interactive_setup_required"),
+        ):
+            application.origin_rebind_spec(paths, selected.spec, confirmed=True)
+        verify.assert_not_called()
+
+        runner.record(paths, "needs_attention", attempts=[], reason=runner.REBIND_INCOMPLETE)
+        self.assertEqual(runner.run(paths), 0)
+        self.assertEqual(runner.read_state(paths)["reason"], runner.REBIND_INCOMPLETE)
+        with patch.object(LaunchAgent, "enabled", return_value=True):
+            self.assertEqual(
+                application.observation(paths, selected.spec),
+                {
+                    "state": "needs_attention",
+                    "reason": "origin_rebind_incomplete",
+                    "start_at_login": True,
+                    "background_registered": True,
+                },
+            )
+        for blocked in (
+            lambda: application.open_running(paths, selected.spec, open_url=Mock()),
+            lambda: application.storage_review_spec(paths, selected.spec),
+            lambda: application.enable_background(paths, selected.spec),
+            lambda: application.resume_background(paths, selected.spec),
+        ):
+            with self.assertRaisesRegex(DesktopServiceError, "origin_rebind_incomplete"):
+                blocked()
+        with (
+            patch.object(application, "running_origin", return_value=None),
+            patch.object(application, "verify_web_shell_release") as retry_verify,
+        ):
+            retried, _ = application.origin_rebind_spec(paths, selected.spec, confirmed=True)
+        retry_verify.assert_called_once()
+        self.assertEqual(retried, replace(selected.spec, rebind_origin=True))
+
+        stale_spec = replace(
+            selected.spec, expected_compatibility_record_sha256="sha256:" + "5" * 64
+        )
+        stale_stop = io.StringIO()
+        with (
+            patch.object(command, "paths_for", return_value=paths),
+            patch.object(application, "app_spec", return_value=stale_spec),
+            patch.object(application.management, "stop") as service_stop,
+            patch.object(application, "stop_foreground") as foreground_stop,
+            contextlib.redirect_stdout(stale_stop),
+        ):
+            self.assertEqual(self.invoke("stop", paths), 1)
+        service_stop.assert_not_called()
+        foreground_stop.assert_not_called()
+        self.assertEqual(
+            json.loads(stale_stop.getvalue()),
+            {"state": "needs_attention", "reason": "registration_changed"},
+        )
+
+    def test_cli_origin_collision_and_confirmed_rebind_preserve_closed_desktop_protocol(self):
+        from branespace.app.runtime.web_shell.supervisor import WebShellOriginInUseError
+
+        paths, selected = prepared(self)
+        paths.selection.unlink()
+        output = io.StringIO()
+        with (
+            patch.object(command, "paths_for", return_value=paths),
+            patch.object(application, "app_spec", return_value=selected.spec),
+            patch.object(application, "open_running", return_value=False),
+            patch.object(
+                command, "launch_web_shell", side_effect=WebShellOriginInUseError("occupied")
+            ),
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(self.invoke("open", paths), 1)
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {"state": "needs_attention", "reason": "shell_origin_in_use"},
+        )
+        with patch.object(application, "running_origin", return_value=None):
+            self.assertEqual(
+                application.observation(paths, selected.spec),
+                {
+                    "state": "needs_attention",
+                    "reason": "shell_origin_in_use",
+                    "start_at_login": False,
+                    "background_registered": False,
+                },
+            )
+
+        unconfirmed_out = io.StringIO()
+        with (
+            patch.object(command, "paths_for", return_value=paths),
+            patch.object(application, "app_spec", return_value=selected.spec),
+            patch.object(command, "launch_web_shell") as unconfirmed_launch,
+            contextlib.redirect_stdout(unconfirmed_out),
+        ):
+            self.assertEqual(self.invoke("origin-rebind", paths), 1)
+        unconfirmed_launch.assert_not_called()
+        self.assertEqual(
+            json.loads(unconfirmed_out.getvalue()),
+            {"state": "needs_attention", "reason": "operation_failed"},
+        )
+
+        misused_out = io.StringIO()
+        with contextlib.redirect_stdout(misused_out):
+            self.assertEqual(
+                main(
+                    [
+                        "shell",
+                        "desktop",
+                        "open",
+                        "--confirm-origin-rebind",
+                        "--resources",
+                        str(paths.home.parent / "resources"),
+                        "--home",
+                        str(paths.home),
+                    ]
+                ),
+                1,
+            )
+        self.assertEqual(
+            json.loads(misused_out.getvalue()),
+            {"state": "needs_attention", "reason": "operation_failed"},
+        )
+
+        rebound = replace(selected.spec, rebind_origin=True)
+        recheck = Mock()
+        rebind_out = io.StringIO()
+        with (
+            patch.object(command, "paths_for", return_value=paths),
+            patch.object(application, "app_spec", return_value=selected.spec),
+            patch.object(
+                application, "origin_rebind_spec", return_value=(rebound, recheck)
+            ) as rebind_spec,
+            patch.object(application, "open_running") as open_running,
+            patch.object(command.management, "remember") as remember,
+            patch.object(
+                command,
+                "launch_web_shell",
+                side_effect=lambda _spec, **kw: (kw["on_ready"](), 0)[1],
+            ) as launch,
+            contextlib.redirect_stdout(rebind_out),
+        ):
+            self.assertEqual(
+                main(
+                    [
+                        "shell",
+                        "desktop",
+                        "origin-rebind",
+                        "--confirm-origin-rebind",
+                        "--resources",
+                        str(paths.home.parent / "resources"),
+                        "--home",
+                        str(paths.home),
+                    ]
+                ),
+                0,
+            )
+        rebind_spec.assert_called_once_with(paths, selected.spec, confirmed=True)
+        open_running.assert_not_called()
+        remember.assert_called_once_with(paths, selected.spec, reviewed=False)
+        self.assertIs(launch.call_args.kwargs["before_origin_rebind"], recheck)
+        self.assertIsNone(launch.call_args.kwargs["setup_launch_sink"])
+        self.assertIsNone(launch.call_args.kwargs["paired_origin_sink"])
+        self.assertEqual(json.loads(rebind_out.getvalue()), {"state": "opened"})

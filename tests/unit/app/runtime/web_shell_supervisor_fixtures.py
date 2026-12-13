@@ -11,6 +11,7 @@ from itertools import chain, repeat
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from branespace.app.runtime.web_shell.processes import (
     WebShellLaunchSpec,
@@ -104,15 +105,33 @@ def _paired_frame_after(
 
 
 @contextmanager
+def _stubbed_release_launch(root: Path):
+    materialized_root = root / f"materialized-{uuid4().hex}"
+    materialized_root.mkdir()
+    with (
+        patch(
+            "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
+            return_value=_FakeControlListener(),
+        ),
+        patch(
+            "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
+            return_value=Mock(),
+        ),
+        patch(
+            "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
+            return_value=MaterializedWebShell(root=materialized_root),
+        ),
+    ):
+        yield
+
+
+@contextmanager
 def _paired_restart(case: TestCase):
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary).resolve()
         app_home = ensure_home(root / "home")
         metadata = InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued()
         persist_installed_runtime_metadata(app_home, metadata)
-        materialized_root = root / "materialized"
-        materialized_root.mkdir()
-        materialized = MaterializedWebShell(root=materialized_root)
         core = _sleeping_child("Core")
         shell = None
         case.addCleanup(_shutdown_children, [core])
@@ -125,18 +144,7 @@ def _paired_restart(case: TestCase):
             return shell, 1002
 
         with (
-            patch(
-                "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
-                return_value=_FakeControlListener(),
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
-                return_value=Mock(),
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
-                return_value=materialized,
-            ),
+            _stubbed_release_launch(root),
             patch(
                 "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                 side_effect=[_FakeListener(49152), _FakeListener(49153)],
