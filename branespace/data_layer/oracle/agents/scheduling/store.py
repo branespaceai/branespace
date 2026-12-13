@@ -4,6 +4,7 @@ import hashlib
 from contextlib import closing, contextmanager
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.agent_custody.scheduling import record_reads
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.oracle.agents.routing.attempts import OracleRoutingAttemptStore
@@ -84,16 +85,7 @@ class OracleScheduleStore:
     def _writer(self, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
 
-    def _event(self, event_id, kind):
-        event = self.events.get_event(event_id)
-        if (
-            event is None
-            or event.source != SOURCE
-            or event.event_type != SOURCE + "." + kind
-            or (event.actor_id != "local.node.operator")
-        ):
-            raise ScheduleConflict("Schedule canonical authority is invalid.")
-        return event
+    _event = record_reads._event
 
     def read_claim_facts(self, request, *, scope):
         from branespace.data_layer.common.agent_custody.scheduling.claim_reads import read_claim
@@ -401,33 +393,7 @@ class OracleScheduleStore:
                     raise ScheduleConflict("Active occurrence inventory exceeds its bound.")
             return tuple(values)
 
-    def _current_intake(self, events, rows):
-        identities = dict.fromkeys(
-            [
-                e.payload.get("occurrence_id")
-                for e in events
-                if e.event_type == SOURCE + ".occurrence"
-            ]
-            + [row["occurrence_id"] for row in rows]
-        )
-        historical = set()
-        for occurrence_id in identities:
-            value = self.occurrence(occurrence_id)
-            if value is None:
-                raise ScheduleConflict("Scheduled intake projection is unavailable.")
-            if not self.definition_is_current(value.definition_id):
-                historical.add(occurrence_id)
-        return (
-            [
-                e
-                for e in events
-                if not (
-                    e.event_type == SOURCE + ".occurrence"
-                    and e.payload.get("occurrence_id") in historical
-                )
-            ],
-            [row for row in rows if row["occurrence_id"] not in historical],
-        )
+    _current_intake = record_reads._current_intake
 
     def put(self, value, *, previous=None, scope=None):
         self._writer(scope)
@@ -497,35 +463,7 @@ class OracleScheduleStore:
         self._project(value, event.id)
         return value
 
-    def _require_relation(self, value, name, role, target, *, object_target=False):
-        is_schedule = type(value) is Schedule
-        key = "schedule_id" if is_schedule else "occurrence_id"
-        value_id = getattr(value, key)
-        relation = self._relations.get_relation(str(uuid5(UUID(value_id), name)))
-        participants = (
-            RelationParticipant("source", RelationTargetType.BRANE, value_id, 1),
-            RelationParticipant(
-                role,
-                RelationTargetType.OBJECT if object_target else RelationTargetType.BRANE,
-                target,
-                2,
-            ),
-        )
-        if (
-            relation is None
-            or relation.relation_type != "core.scheduled." + role
-            or relation.participants != participants
-            or (relation.schema_version != 1)
-            or (relation.weight != 1.0)
-        ):
-            raise ScheduleConflict("Schedule relation does not match canonical state.")
-        event = self._event(relation.source_event_id, "schedule" if is_schedule else "occurrence")
-        if (
-            event.payload.get(key) != value_id
-            or event.payload.get("definition_id") != value.definition_id
-            or (name in {"session_id", "turn_id"} and event.payload.get(name) != target)
-        ):
-            raise ScheduleConflict("Schedule relation provenance is invalid.")
+    _require_relation = record_reads._require_relation
 
     def _relate(self, value_id, name, role, target, event_id, *, object_target=False):
         self._relations.create_relation(

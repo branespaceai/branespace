@@ -47,6 +47,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations.pending_inputs 
 from branespace.data_layer.common.agent_custody.turns.consent_reads import ConsentReadAdapter
 from branespace.data_layer.common.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.common.relevance.planning.owned import planning_reader_implementations
+from branespace.data_layer.common.sequential import delegations as delegation_records
 from branespace.data_layer.common.transactions.admission import (
     participant_admission,
     require_admitted_participants,
@@ -935,7 +936,7 @@ _TERMINAL_COMMAND = TerminalCommandAdapter(
     OracleEventStore,
     OracleSequentialRunDelegationStore,
     OracleUnitOfWork,
-    native_helpers=(terminal_mutations, terminal_statements),
+    native_helpers=(terminal_mutations, terminal_statements, delegation_records),
 )
 
 _MODEL_SETTLEMENT = ModelSettlementAdapter(

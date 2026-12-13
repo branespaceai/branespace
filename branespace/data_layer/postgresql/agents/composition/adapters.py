@@ -13,6 +13,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations.pending_inputs 
 )
 from branespace.data_layer.common.agent_custody.turns.consent_reads import ConsentReadAdapter
 from branespace.data_layer.common.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+from branespace.data_layer.common.sequential import delegations as delegation_records
 from branespace.data_layer.postgresql.agents.conversations.personal import (
     PostgreSQLPersonalTurnStore,
 )
@@ -94,6 +95,7 @@ _TERMINAL_COMMAND = TerminalCommandAdapter(
     PostgreSQLEventStore,
     PostgreSQLSequentialRunDelegationStore,
     PostgreSQLUnitOfWork,
+    native_helpers=(delegation_records,),
 )
 
 _MODEL_SETTLEMENT = ModelSettlementAdapter(
