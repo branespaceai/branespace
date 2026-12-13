@@ -721,12 +721,12 @@ class PostgreSQLSelectedChallengeTests(SelectedChallengeContract, unittest.TestC
     def test_native_cross_profile_race_at_repeatable_read_cannot_admit_both(self):
         from threading import Barrier
 
-        from branespace.data_layer.postgresql.database.connection import open_connection
-        from branespace.data_layer.postgresql.sequential.challenge_records import (
+        from branespace.data_layer.common.sequential.challenge_records import (
             CHALLENGE_COLUMNS_SQL,
             payload_values,
-            placeholders,
         )
+        from branespace.data_layer.postgresql.database.connection import open_connection
+        from branespace.data_layer.postgresql.sequential.challenges import placeholders
 
         ready = Barrier(2)
         direct = fixture._direct_candidate(self.challenge, value=9100, issued_at=fixture._ISSUED)

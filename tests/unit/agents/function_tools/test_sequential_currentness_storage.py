@@ -37,12 +37,12 @@ class InvocationQueryShapeTests(unittest.TestCase):
             MAXIMUM_ROWS,
             invocation_parts,
         )
+        from branespace.data_layer.common.sequential.challenge_records import CHALLENGE_COLUMNS
         from branespace.data_layer.common.transactions.query_parts import statement
         from branespace.data_layer.oracle.governance.identity.current import (
             current_identity_query_parts,
         )
         from branespace.data_layer.oracle.governance.identity.ownership import _FACT_COLUMNS
-        from branespace.data_layer.oracle.sequential.challenge_records import CHALLENGE_COLUMNS
 
         request = SimpleNamespace(
             job_id="11111111-1111-4111-8111-111111111111",

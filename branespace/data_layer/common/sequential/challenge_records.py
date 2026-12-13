@@ -1,4 +1,4 @@
-"""Native SQLServer row adapters for initial sequential Run challenges."""
+"""Canonical mapping-row adapters for initial sequential Run challenges."""
 
 from __future__ import annotations
 

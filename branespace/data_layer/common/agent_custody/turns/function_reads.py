@@ -89,8 +89,9 @@ def read_function_turn(connection, *, dialect, turn_id, turns=None, current=None
 
 def function_turn_parts(turn_id, dialect):
     challenge_records = import_module(
-        f"branespace.data_layer.{dialect}."
-        + ("agents.challenges.records" if dialect == "sqlite" else "sequential.challenge_records")
+        "branespace.data_layer.sqlite.agents.challenges.records"
+        if dialect == "sqlite"
+        else "branespace.data_layer.common.sequential.challenge_records"
     )
     return (
         turn_projection_parts(turn_id, dialect=dialect),

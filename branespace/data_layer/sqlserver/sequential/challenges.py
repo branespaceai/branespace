@@ -10,6 +10,14 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
     preparation_program,
     prepare_unopposed,
 )
+from branespace.data_layer.common.sequential import challenge_records as _preparation_records
+from branespace.data_layer.common.sequential.challenge_records import (
+    _challenge_from_row_or_none,
+    payload_values,
+    require_timestamp,
+    require_uuid,
+    revalidate_challenge,
+)
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.computer.challenge_coordination import (
     SQLServerDirectChallengeParticipant,
@@ -17,14 +25,6 @@ from branespace.data_layer.sqlserver.computer.challenge_coordination import (
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
-from branespace.data_layer.sqlserver.sequential import challenge_records as _preparation_records
-from branespace.data_layer.sqlserver.sequential.challenge_records import (
-    _challenge_from_row_or_none,
-    payload_values,
-    require_timestamp,
-    require_uuid,
-    revalidate_challenge,
-)
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,

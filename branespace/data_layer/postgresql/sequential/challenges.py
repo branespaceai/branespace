@@ -10,19 +10,19 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
     preparation_program,
     prepare_unopposed,
 )
-from branespace.data_layer.common.transactions.phase import repository_write
-from branespace.data_layer.postgresql.computer.challenge_coordination import (
-    PostgreSQLDirectChallengeParticipant,
-)
-from branespace.data_layer.postgresql.sequential import challenge_records as _preparation_records
-from branespace.data_layer.postgresql.sequential.challenge_records import (
+from branespace.data_layer.common.sequential import challenge_records as _preparation_records
+from branespace.data_layer.common.sequential.challenge_records import (
+    CHALLENGE_COLUMNS,
     CHALLENGE_COLUMNS_SQL,
     _challenge_from_row_or_none,
     payload_values,
-    placeholders,
     require_timestamp,
     require_uuid,
     revalidate_challenge,
+)
+from branespace.data_layer.common.transactions.phase import repository_write
+from branespace.data_layer.postgresql.computer.challenge_coordination import (
+    PostgreSQLDirectChallengeParticipant,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
@@ -72,6 +72,10 @@ _MUTABLE_COLUMNS = (
     "delegation_id",
     "invalidation_code",
 )
+
+
+def placeholders(columns: tuple[str, ...] = CHALLENGE_COLUMNS) -> str:
+    return ", ".join("%s" for _ in columns)
 
 
 class PostgreSQLSequentialRunChallengeStore:

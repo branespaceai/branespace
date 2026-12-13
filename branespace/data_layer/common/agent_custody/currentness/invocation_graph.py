@@ -115,12 +115,9 @@ class InvocationGraphAdapter:
             )
         )
         self.challenges = import_module(
-            root
-            + (
-                "agents.challenges.records"
-                if dialect == "sqlite"
-                else "sequential.challenge_records"
-            )
+            "branespace.data_layer.sqlite.agents.challenges.records"
+            if dialect == "sqlite"
+            else "branespace.data_layer.common.sequential.challenge_records"
         )
         modules = {loaded_modules[cls.__module__] for cls in classes}
         modules.update((self.identity, self.challenges))
