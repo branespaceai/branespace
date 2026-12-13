@@ -7,7 +7,6 @@ from pathlib import Path
 
 from branespace.app.services.agents.conversations import (
     append_capability_result_message,
-    create_text_message,
     inspect_turn_step_chain,
     record_model_capability_request_causality,
 )
@@ -28,6 +27,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.integration.conversations.fixtures import seed_sqlite_text
 from tests.support.conversations import selected as native_fixture
 from tests.support.conversations.events import (
     append_capability_trace_event,
@@ -54,13 +54,7 @@ class TurnStepChainInspectionTests(unittest.TestCase):
                 capability_invocation_trace_event_id=trace_event.id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             result_message = append_capability_result_message(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
@@ -117,13 +111,7 @@ class TurnStepChainInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             result_message = append_capability_result_message(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
@@ -163,13 +151,7 @@ class TurnStepChainInspectionTests(unittest.TestCase):
                 capability_invocation_trace_event_id=trace_event.id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             result_message = append_capability_result_message(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
@@ -216,13 +198,7 @@ class TurnStepChainInspectionTests(unittest.TestCase):
                 capability_invocation_trace_event_id=trace_event.id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             result_message = append_capability_result_message(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,

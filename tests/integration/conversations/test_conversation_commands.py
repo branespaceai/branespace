@@ -6,7 +6,6 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.conversations import (
     ConversationCommandError,
     append_text_message,
@@ -43,6 +42,7 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from tests.integration.conversations.fixtures import initialized_home, seed_sqlite_text
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
@@ -57,13 +57,7 @@ class ConversationCommandTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="Input message",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "Input message")
             terminal_event = append_fixture_event(
                 app_home,
                 "kernel.model.invocation.completed",
@@ -91,13 +85,7 @@ class ConversationCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
 
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="First message",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "First message")
             appended = append_text_message(
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
@@ -168,13 +156,7 @@ class ConversationCommandTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="Original message",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "Original message")
 
             with self.assertRaisesRegex(
                 ConversationCommandError,
@@ -515,12 +497,6 @@ class ConversationCommandTests(unittest.TestCase):
                 )
 
         self.assertFalse(app_home.exists())
-
-
-def initialized_home(tmpdir: str) -> Path:
-    app_home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def append_fixture_event(app_home: Path, event_type: str) -> Event:

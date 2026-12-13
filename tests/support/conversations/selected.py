@@ -6,7 +6,6 @@ import os
 import unittest
 from contextlib import contextmanager
 from json import loads
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -53,8 +52,8 @@ class SelectedProvenanceFixture:
 
     def with_provider(self, provider, *arguments):
         with patch(
-            "branespace.app.cli.main.select_core_storage",
-            return_value=SimpleNamespace(conversation_storage=lambda: provider),
+            "branespace.app.cli.main.conversation_commands.conversation_storage",
+            return_value=provider,
         ):
             return LocalCliTestCase.run_cli(
                 self, ["conversations", *arguments, "--home", str(self.home)]

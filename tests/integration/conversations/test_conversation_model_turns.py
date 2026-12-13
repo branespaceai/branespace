@@ -30,7 +30,6 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
-from branespace.kernel.domain.substrate.branes import BraneValidationError
 from tests.integration.substrate.local_access import test_cli_conversation_inspection as cli_fixture
 from tests.support.conversations.fixtures import (
     CONVERSATION_PLUGIN_SOURCE_ROOT,
@@ -435,39 +434,11 @@ class ConversationModelTurnTests(unittest.TestCase):
                 storage_provider=storage,
             )
 
-            from branespace.data_layer.sqlite.substrate.relations.store import (
-                SQLiteRelationStore,
-            )
+            from tests.integration.conversations.fixtures import fail_after_link
 
-            original_create_relation = SQLiteRelationStore.create_relation
-
-            def fail_generated_relation(
-                self: SQLiteRelationStore,
-                *,
-                relation_id: str,
-                relation_type: str,
-                participants: object,
-                source_event_id: str,
-                weight: float = 1.0,
-                schema_version: int = 1,
-            ) -> object:
-                if relation_type == CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE:
-                    raise BraneValidationError("forced generated relation failure.")
-                return original_create_relation(
-                    self,
-                    relation_id=relation_id,
-                    relation_type=relation_type,
-                    participants=participants,  # type: ignore[arg-type]
-                    source_event_id=source_event_id,
-                    weight=weight,
-                    schema_version=schema_version,
-                )
-
-            with patch(
-                "branespace.data_layer.sqlite.substrate.relations.store.SQLiteRelationStore.create_relation",
-                autospec=True,
-                side_effect=fail_generated_relation,
-            ):
+            with fail_after_link(
+                CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE
+            ) as generated:
                 result = run_conversation_model_turn(
                     storage_provider=storage,
                     home=app_home,
@@ -480,6 +451,10 @@ class ConversationModelTurnTests(unittest.TestCase):
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
 
+            self.assertEqual(len(generated), 1)
+            with storage.session(readonly=True) as session, session.read_snapshot():
+                self.assertIsNone(session.relations.get_relation(generated[0].id))
+                self.assertIsNone(session.events.get_event(generated[0].source_event_id))
             window = window_conversation_messages(
                 home=app_home,
                 conversation_id=seed.conversation_id,
@@ -553,7 +528,7 @@ class SelectedModelTurnContract:
         )
         from tests.support.models import scoped_authority as fixture
 
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.plugins = self.root / "model-plugins"
         self.calls = self.root / "model-calls"
         fixture.write_scoped_model_provider_fixture(self.plugins, call_log_path=self.calls)
@@ -804,7 +779,6 @@ class SelectedModelTurnContract:
 
     def faulted_command(self, *, fault, context=False):
         from contextlib import contextmanager
-        from types import SimpleNamespace
 
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
         from branespace.kernel.ports.substrate.events import EventReadError
@@ -865,9 +839,9 @@ class SelectedModelTurnContract:
 
         with (
             patch(
-                "branespace.app.cli.main.select_core_storage",
-                return_value=SimpleNamespace(conversation_storage=lambda: InterruptedProvider()),
-            ),
+                "branespace.app.cli.main.storage.conversation_storage",
+                return_value=InterruptedProvider(),
+            ) as intercepted,
             patch.object(
                 self, "run_cli", side_effect=lambda args: LocalCliTestCase.run_cli(self, args)
             ),
@@ -875,6 +849,7 @@ class SelectedModelTurnContract:
             code, output, error = self.model_command(
                 created["conversation_id"], context=context, reveal=True
             )
+        intercepted.assert_called_once()
         self.assertEqual(code, 1, output + error)
         self.assertNotIn("private commit diagnostic", output + error)
         self.assertNotIn("private read diagnostic", output + error)

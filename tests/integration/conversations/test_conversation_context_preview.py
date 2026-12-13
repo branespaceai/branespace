@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.agents.conversations.turns.context_preview as context_preview_service
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.conversations import (
     ConversationCommandError,
     append_text_message,
@@ -21,7 +20,6 @@ from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
 from branespace.app.services.agents.conversations.messages.content import MessageContentReader
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
@@ -44,6 +42,11 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.integration.conversations.fixtures import (
+    append_sqlite_text,
+    initialized_home,
+    seed_sqlite_text,
+)
 from tests.support.conversations.relations import attach_extra_text_content_object
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -126,21 +129,8 @@ class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_blocks_older_text_when_newest_valid_message_exceeds_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="old",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            appended = append_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                conversation_id=created.conversation_id,
-                text="newest-too-long",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "old")
+            appended = append_sqlite_text(app_home, created.conversation_id, "newest-too-long")
 
             result = preview_context_for_conversation(
                 home=app_home,
@@ -261,13 +251,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_reports_missing_and_wrong_type_conversations_without_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="message brane text",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "message brane text")
 
             missing = preview_context_for_conversation(
                 home=app_home,
@@ -293,13 +277,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_omits_corrupt_content_without_echoing_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="safe before corruption",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "safe before corruption")
             corrupt_content(
                 app_home, created.content_object_id, b'{"text":"corrupt secret preview bytes"}'
             )
@@ -325,13 +303,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_rejects_oversized_object_from_metadata_without_reading_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="safe before oversized replacement",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "safe before oversized replacement")
             oversized_bytes = raw_message_content_bytes("raw-sensitive-oversized-content")
             corrupt_content(app_home, created.content_object_id, oversized_bytes)
 
@@ -369,13 +341,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_accepts_multibyte_utf8_content_at_exact_decode_limits(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "seed")
             text = "\u00e9\U0001f642"
             content_bytes = raw_message_content_bytes(text)
             message_id, object_id = append_raw_content_message(
@@ -421,13 +387,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_omits_decoded_text_over_character_cap_without_leakage(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "seed")
             secret_text = "private-\u00e9-text"
             content_bytes = raw_message_content_bytes(secret_text)
             append_raw_content_message(
@@ -474,21 +434,8 @@ class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_applies_total_object_byte_budget_newest_first(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="older-private-text",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            appended = append_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                conversation_id=created.conversation_id,
-                text="newest-text",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "older-private-text")
+            appended = append_sqlite_text(app_home, created.conversation_id, "newest-text")
             observed_object_ids: list[str] = []
             original_get_bounded = MessageContentReader.get_bounded
 
@@ -537,13 +484,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_omits_multiple_content_objects_without_revealing_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="first text",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            created = seed_sqlite_text(app_home, "first text")
             attach_extra_text_content_object(
                 app_home,
                 message_id=created.message_id,
@@ -570,12 +511,6 @@ class ConversationContextPreviewTests(unittest.TestCase):
         )
         self.assertNotIn("first text", repr(result))
         self.assertNotIn("second secret text", repr(result))
-
-
-def initialized_home(tmpdir: str) -> Path:
-    app_home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def seed_four_messages(app_home: Path):

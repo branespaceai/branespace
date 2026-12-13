@@ -5,6 +5,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations import (
     create_text_message,
     inspect_message_model_provenance,
@@ -28,28 +29,36 @@ from tests.support.models.scoped_authority import (
 
 
 class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
-    def test_message_anchor_returns_input_and_output_provenance_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="seed provenance",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+    def _completed_turn(self, root: Path, *, seed_text: str, input_text: str):
+        app_home, plugin_source_root, _ = scoped_fixture(root)
+        roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+        grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+        seed = create_text_message(
+            home=app_home,
+            plugin_source_roots=roots,
+            text=seed_text,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+        )
+        with select_core_storage(app_home) as selected:
             turn = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=selected.conversation_storage(),
                 home=app_home,
-                plugin_source_roots=plugin_source_roots,
+                plugin_source_roots=roots,
                 conversation_id=seed.conversation_id,
-                input_text="private input text",
+                input_text=input_text,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
                 model_id="deterministic.echo",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+        self.assertEqual(turn.state, "succeeded", turn.reason)
+        return app_home, turn
+
+    def test_message_anchor_returns_input_and_output_provenance_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, turn = self._completed_turn(
+                Path(tmpdir), seed_text="seed provenance", input_text="private input text"
             )
 
             input_result = inspect_message_model_provenance(
@@ -86,26 +95,8 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
 
     def test_invocation_anchor_returns_linked_input_and_output_messages(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="seed invocation",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            turn = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
-                input_text="invocation private text",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            app_home, turn = self._completed_turn(
+                Path(tmpdir), seed_text="seed invocation", input_text="invocation private text"
             )
 
             result = inspect_model_invocation_message_links(
@@ -127,26 +118,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
 
     def test_message_anchor_filters_provenance_relations_before_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="seed noisy message",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            turn = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
+            app_home, turn = self._completed_turn(
+                Path(tmpdir),
+                seed_text="seed noisy message",
                 input_text="noisy message private text",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             append_unrelated_relations(
                 app_home,
@@ -175,26 +150,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
 
     def test_invocation_anchor_filters_provenance_relations_before_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="seed noisy invocation",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            turn = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
+            app_home, turn = self._completed_turn(
+                Path(tmpdir),
+                seed_text="seed noisy invocation",
                 input_text="noisy invocation private text",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             append_unrelated_relations(
                 app_home,
@@ -264,26 +223,8 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
 
     def test_unscoped_malformed_message_participant_is_not_disclosed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="seed malformed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            turn = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
-                input_text="malformed relation text",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            app_home, turn = self._completed_turn(
+                Path(tmpdir), seed_text="seed malformed", input_text="malformed relation text"
             )
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -312,26 +253,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="seed structurally malformed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            turn = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
+            app_home, turn = self._completed_turn(
+                Path(tmpdir),
+                seed_text="seed structurally malformed",
                 input_text="structurally malformed private text",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -359,26 +284,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="seed malformed event participant",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            turn = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
+            app_home, turn = self._completed_turn(
+                Path(tmpdir),
+                seed_text="seed malformed event participant",
                 input_text="malformed invocation anchor text",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -404,26 +313,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
 
     def test_terminal_target_projection_substitution_withholds_results(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="seed invalid event",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            turn = run_conversation_model_turn(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
+            app_home, turn = self._completed_turn(
+                Path(tmpdir),
+                seed_text="seed invalid event",
                 input_text="invalid event payload text",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             with closing(connect_database(database_path(app_home))) as connection:
                 invalid_terminal_event_id = "invalid-terminal-event"

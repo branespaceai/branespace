@@ -3,18 +3,16 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from json import loads
 from pathlib import Path
 from threading import Event, Thread
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.conversations import (
     append_capability_result_message,
-    create_text_message,
     inspect_capability_invocation_message_links,
     inspect_message_capability_result_provenance,
 )
@@ -29,9 +27,11 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.integration.conversations.fixtures import fail_after_link, seed_sqlite_text
 from tests.integration.substrate.local_access import test_cli_conversation_inspection as cli_fixture
 from tests.support.conversations.events import append_capability_trace_event
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
+from tests.support.conversations.selected import SelectedProvenanceFixture
 from tests.support.substrate.cli import LocalCliTestCase
 from tests.support.substrate.home import initialized_home
 
@@ -42,13 +42,7 @@ class ConversationCapabilityResultProvenanceTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             trace = append_capability_trace_event(app_home)
             result_message = append_capability_result_message(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
@@ -102,13 +96,7 @@ class ConversationCapabilityResultProvenanceTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            message = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="ordinary private text",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            message = seed_sqlite_text(app_home, "ordinary private text")
 
             result = inspect_message_capability_result_provenance(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
@@ -126,13 +114,7 @@ class ConversationCapabilityResultProvenanceTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             trace = append_capability_trace_event(app_home)
             result_message = append_capability_result_message(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
@@ -166,14 +148,7 @@ class SelectedCapabilityMessageContract:
     def selected_provider(self):
         return self.provider
 
-    def with_provider(self, provider, *arguments):
-        with patch(
-            "branespace.app.cli.main.select_core_storage",
-            return_value=SimpleNamespace(conversation_storage=lambda: provider),
-        ):
-            return LocalCliTestCase.run_cli(
-                self, ["conversations", *arguments, "--home", str(self.home)]
-            )
+    with_provider = SelectedProvenanceFixture.with_provider
 
     def events(self):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
@@ -189,7 +164,7 @@ class SelectedCapabilityMessageContract:
         from branespace.app.runtime.storage.selection import select_core_storage
         from tests.support.conversations.events import capability_trace_payload
 
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         created = self.command(
             "create-text-message",
             "--plugin-source-root",
@@ -341,7 +316,6 @@ class SelectedCapabilityMessageContract:
         self.assertEqual(self.events(), before)
 
     def interrupted_recording(self, fault):
-        from branespace.kernel.domain.substrate.branes import BraneValidationError
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
         from branespace.kernel.ports.substrate.events import EventReadError
         from branespace.kernel.ports.substrate.transactions import (
@@ -362,7 +336,6 @@ class SelectedCapabilityMessageContract:
                     if not readonly:
                         original_transaction = session.transaction
                         original_read = session.events.get_event
-                        original_relation = session.relations.create_relation
                         original_history = session.history.require_current
 
                         @contextmanager
@@ -395,16 +368,6 @@ class SelectedCapabilityMessageContract:
                                 return replace(event, id=str(uuid4()))
                             return event
 
-                        def relation(**values):
-                            if (
-                                fault == "provenance"
-                                and values["relation_type"]
-                                == CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE
-                            ):
-                                interceptions.append(fault)
-                                raise BraneValidationError("private relation diagnostic")
-                            return original_relation(**values)
-
                         def history(expected, **values):
                             if fault == "history" and expected is not None:
                                 interceptions.append(fault)
@@ -416,7 +379,6 @@ class SelectedCapabilityMessageContract:
 
                         session.transaction = transaction
                         session.events.get_event = read
-                        session.relations.create_relation = relation
                         session.history.require_current = history
                     elif attempts and fault == "readback":
 
@@ -427,9 +389,16 @@ class SelectedCapabilityMessageContract:
                         session.events.get_event = unavailable
                     yield session
 
-        code, output, error = self.with_provider(
-            InterruptedProvider(), *self.append_arguments(created["conversation_id"])
+        failure = (
+            fail_after_link(CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE)
+            if fault == "provenance"
+            else nullcontext(())
         )
+        with failure as generated:
+            code, output, error = self.with_provider(
+                InterruptedProvider(), *self.append_arguments(created["conversation_id"])
+            )
+        interceptions.extend("provenance" for _ in generated)
         self.assertEqual(code, 1)
         self.assertEqual(output, "")
         self.assertEqual(attempts, [True])

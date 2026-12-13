@@ -9,7 +9,6 @@ from branespace.app.services.agents.conversations import (
     CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
     ConversationCommandError,
     append_capability_result_message,
-    create_text_message,
     window_conversation_messages,
 )
 from branespace.app.services.agents.conversations.contracts.identities import (
@@ -25,6 +24,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.integration.conversations.fixtures import seed_sqlite_text
 from tests.support.conversations.events import (
     append_capability_trace_event,
     append_event,
@@ -69,13 +69,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             trace = append_capability_trace_event(app_home)
 
             result = append_capability_result_message(
@@ -157,13 +151,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
     def test_missing_trace_event_appends_no_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
 
             with self.assertRaisesRegex(
                 ConversationCommandError,
@@ -193,13 +181,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
     def test_wrong_type_trace_event_appends_no_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             event = append_event(app_home, event_type="kernel.unrelated", payload={"ok": True})
 
             with self.assertRaisesRegex(
@@ -230,13 +212,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
     def test_wrong_source_trace_event_appends_no_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             event = append_event(
                 app_home,
                 event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -272,13 +248,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
     def test_malformed_trace_event_appends_no_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             event = append_event(
                 app_home,
                 event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -315,13 +285,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             trace = append_capability_trace_event(app_home)
             stale_source_root = write_stale_core_conversations_manifest(root)
 
@@ -353,13 +317,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
     def test_invalid_text_blocks_append_no_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = create_text_message(
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                text="seed",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            seed = seed_sqlite_text(app_home, "seed")
             trace = append_capability_trace_event(app_home)
 
             with self.assertRaisesRegex(

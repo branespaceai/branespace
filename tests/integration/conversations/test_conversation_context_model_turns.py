@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -47,6 +47,34 @@ from tests.support.models.scoped_authority import (
 )
 
 
+@contextmanager
+def _seeded_context(text: str, *, provider_raises: bool = False):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home, plugin_root, _ = scoped_fixture(Path(tmpdir), provider_raises=provider_raises)
+        with select_core_storage(home) as selected:
+            storage = selected.conversation_storage()
+            roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_root)
+            grant_scoped_model_infer(home, model_id="deterministic.echo")
+            created = create_text_message(
+                home=home,
+                plugin_source_roots=roots,
+                text=text,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=storage,
+            )
+            yield home, storage, roots, created
+
+
+def _content_window(home, storage, conversation_id):
+    return window_conversation_messages(
+        home=home,
+        conversation_id=conversation_id,
+        limit=10,
+        include_content=True,
+        storage_provider=storage,
+    )
+
+
 class ContextBoundConversationModelTurnTests(unittest.TestCase):
     def test_missing_command_origin_fails_before_home_or_runtime_work(self) -> None:
         for command_origin in (None, ""):
@@ -80,18 +108,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
     def test_successful_context_bound_turn_uses_prior_context_and_records_input_provenance(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="prior one",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
+        with _seeded_context("prior one") as (app_home, storage, plugin_source_roots, created):
             appended = append_text_message(
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
@@ -116,13 +133,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 storage_provider=storage,
             )
 
-            window = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=10,
-                include_content=True,
-                storage_provider=storage,
-            )
+            window = _content_window(app_home, storage, created.conversation_id)
             invocation_relations = read_relations_for_target(
                 database_path(app_home),
                 target_type="event",
@@ -174,19 +185,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
     ) -> None:
         history_text = " \n\t "
         current_text = "current question"
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text=history_text,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
-
+        with _seeded_context(history_text) as (app_home, storage, plugin_source_roots, created):
             result = run_context_bound_conversation_model_turn(
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
@@ -201,13 +200,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 reveal_output=True,
                 storage_provider=storage,
             )
-            window = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=10,
-                include_content=True,
-                storage_provider=storage,
-            )
+            window = _content_window(app_home, storage, created.conversation_id)
 
         expected_output = f"scoped: {history_text} {current_text}"
         self.assertEqual(result.state, "succeeded")
@@ -219,19 +212,12 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         )
 
     def test_empty_selected_context_fails_before_submitted_message_append(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="too long for budget",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
-
+        with _seeded_context("too long for budget") as (
+            app_home,
+            storage,
+            plugin_source_roots,
+            created,
+        ):
             result = run_context_bound_conversation_model_turn(
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
@@ -246,13 +232,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 storage_provider=storage,
             )
 
-            window = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=10,
-                include_content=True,
-                storage_provider=storage,
-            )
+            window = _content_window(app_home, storage, created.conversation_id)
 
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.reason, CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON)
@@ -263,18 +243,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         self.assertNotIn("must not append", repr(result))
 
     def test_ambiguous_context_message_is_not_sent_to_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="prior safe",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
+        with _seeded_context("prior safe") as (app_home, storage, plugin_source_roots, created):
             attach_extra_text_content_object(
                 app_home,
                 message_id=created.message_id,
@@ -294,13 +263,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 storage_provider=storage,
             )
-            window = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=10,
-                include_content=True,
-                storage_provider=storage,
-            )
+            window = _content_window(app_home, storage, created.conversation_id)
 
         self.assertEqual(result.state, "failed")
         self.assertEqual(result.reason, CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON)
@@ -316,19 +279,12 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
     def test_provider_failure_keeps_submitted_message_and_records_input_provenance_when_terminal_exists(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir), provider_raises=True)
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="prior context",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
-
+        with _seeded_context("prior context", provider_raises=True) as (
+            app_home,
+            storage,
+            plugin_source_roots,
+            created,
+        ):
             result = run_context_bound_conversation_model_turn(
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
@@ -343,13 +299,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 storage_provider=storage,
             )
 
-            window = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=10,
-                include_content=True,
-                storage_provider=storage,
-            )
+            window = _content_window(app_home, storage, created.conversation_id)
 
         self.assertEqual(result.state, "failed")
         self.assertIsNotNone(result.submitted_message_id)
@@ -360,19 +310,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
     def test_input_provenance_failure_prevents_output_message(self) -> None:
         import branespace.app.services.agents.conversations.turns.context_model_turns as service
 
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="prior context",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
-
+        with _seeded_context("prior context") as (app_home, storage, plugin_source_roots, created):
             with patch.object(
                 service,
                 "_record_input_provenance_relations",
@@ -392,13 +330,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                     storage_provider=storage,
                 )
 
-            window = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=10,
-                include_content=True,
-                storage_provider=storage,
-            )
+            window = _content_window(app_home, storage, created.conversation_id)
 
         self.assertEqual(result.state, "failed")
         self.assertIsNotNone(result.submitted_message_id)
@@ -409,18 +341,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
     def test_input_provenance_batch_failure_rolls_back_all_input_relations(self) -> None:
         import branespace.app.services.agents.conversations.messages.message_graph as message_graph
 
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="prior context",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
+        with _seeded_context("prior context") as (app_home, storage, plugin_source_roots, created):
             original_write_links = message_graph._write_model_invocation_links
             written_before_fail: list[str] = []
 
@@ -460,13 +381,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 target_id=result.terminal_event_id or "",
                 limit=10,
             )
-            window = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=10,
-                include_content=True,
-                storage_provider=storage,
-            )
+            window = _content_window(app_home, storage, created.conversation_id)
 
         self.assertEqual(len(written_before_fail), 1)
         self.assertIsNotNone(result.terminal_event_id)
@@ -492,19 +407,12 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
     def test_missing_terminal_event_is_reported_before_provider_failure(self) -> None:
         import branespace.app.services.agents.conversations.turns.context_model_turns as service
 
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir), provider_raises=True)
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="prior context",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
-
+        with _seeded_context("prior context", provider_raises=True) as (
+            app_home,
+            storage,
+            plugin_source_roots,
+            created,
+        ):
             with patch.object(service, "terminal_model_fact", return_value=None):
                 result = run_context_bound_conversation_model_turn(
                     home=app_home,
@@ -520,13 +428,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                     storage_provider=storage,
                 )
 
-            window = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=10,
-                include_content=True,
-                storage_provider=storage,
-            )
+            window = _content_window(app_home, storage, created.conversation_id)
 
         self.assertEqual(result.state, "failed")
         self.assertEqual(
@@ -539,19 +441,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         self.assertEqual(message_text_blocks(window), ("prior context", "provider fails"))
 
     def test_reveal_output_returns_text_blocks_when_explicitly_requested(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            storage = resources.enter_context(select_core_storage(app_home)).conversation_storage()
-            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                text="prior context",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
-            )
-
+        with _seeded_context("prior context") as (app_home, storage, plugin_source_roots, created):
             result = run_context_bound_conversation_model_turn(
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
