@@ -39,6 +39,7 @@ export interface OnboardingActivity {
 
 export interface OnboardingWizardViewModel {
   readonly snapshot: Accessor<OnboardingSnapshot | undefined>;
+  readonly snapshotFresh: Accessor<boolean>;
   readonly chatOnly: Accessor<boolean>;
   readonly chooseChatOnly: () => void;
   readonly chooseStandard: () => void;
@@ -216,7 +217,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
             </Show>
             <Show when={!managed()}>
             <RegistryStep model={model} />
-            <Show when={model.registryStepReady() && model.snapshot()}>
+            <Show when={model.registryStepReady() && model.snapshotFresh() && model.snapshot()}>
               {(snapshot) => (
                 <>
                   <InferenceStep model={model} snapshot={snapshot()} />

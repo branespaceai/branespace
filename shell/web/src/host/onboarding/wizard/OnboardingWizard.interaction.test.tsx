@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import {
   describe,
@@ -15,6 +15,8 @@ import {
   advanceWizard,
   buttonByLabel,
   deferred,
+  DIGEST,
+  selectInferenceOnly,
   labeledValue,
   onboardingOperations,
   onboardingSnapshot,
@@ -23,7 +25,7 @@ import {
   waitFor,
 } from "./onboarding.test.fixture";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
-import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
+import type { AgenticHostOperations, AgenticViewOperations } from "../../../contracts/agents/agentic";
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
@@ -34,6 +36,7 @@ import type {
   PluginRegistryOperations,
 } from "../../../contracts/plugins/pluginRegistry";
 import { OnboardingWizard } from "./OnboardingWizard";
+import { createProviderSelection } from "../providers/providerSelection";
 import type { ManagedContextOperations } from "../../../contracts/onboarding/managedContexts";
 
 describe("OnboardingWizard mixed-provider composition", () => {
@@ -495,8 +498,8 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(status?.classList.contains("is-planned")).toBe(false);
   });
 
-  test("restores both durable default model selections after a fresh mount", async () => {
-    const configured: OnboardingSnapshot = {
+  function savedSnapshot(): OnboardingSnapshot {
+    return {
       ...onboardingSnapshot(),
       state: "configured",
       hasDefaultPreset: true,
@@ -517,6 +520,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
         modelId: "pplx-embed-context-v1-4B",
       },
     };
+  }
+
+  test("restores both durable default model selections after a fresh mount", async () => {
+    const configured = savedSnapshot();
     const host = document.createElement("div");
     document.body.append(host);
     const [openRequest, setOpenRequest] = createSignal<number>();
@@ -627,5 +634,95 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(labeledValue(document.body, "Inference model ID")).toBe("account-selected-model");
     expect(document.body.querySelector(".onboarding__activity")).toBeNull();
     expect(document.body.querySelector(".onboarding")).not.toBeNull();
+  });
+
+  test("reopening requires fresh inspection and a deliberate replacement for an unavailable role", async () => {
+    const saved = savedSnapshot();
+    const { providerId, providerPluginId, providerKey, modelId } = saved.defaultInference!;
+    const pending = deferred<OnboardingSnapshot>();
+    const inspect = vi.fn<OnboardingOperations["inspectOnboarding"]>()
+      .mockResolvedValueOnce(saved).mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error("Core status offline"));
+    const lookup = vi.fn<AgenticViewOperations["listProviderAccountModels"]>().mockResolvedValue({
+      state: "ready", reason: null, requestedProviderId: providerId, providerId, providerPluginId,
+      capabilityName: "model.infer", providerClass: "cloud_api", dataEgressClass: "external_provider",
+      connectionTypeId: saved.providers.find(item => item.providerKey === providerKey)!.connectionTypeId,
+      providerArtifactDigest: DIGEST,
+      models: [{ modelId, classification: "recommended", ownedBy: null, createdAt: null }],
+    });
+    const [request, setRequest] = createSignal(1);
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => <OnboardingWizard openRequest={request()}
+      operations={onboardingOperations({ inspectOnboarding: inspect })}
+      agenticHost={agenticHost({ listProviderAccountModels: lookup })}
+      registryOperations={registryOperations()} />, host));
+
+    const body = document.body;
+    async function reopenAfterLookup(visit: number) {
+      await waitFor(() => lookup.mock.calls.length === 1 && !buttonByLabel(body, "Close").disabled);
+      expect(lookup.mock.calls[0]?.[0]).toBe(providerId);
+      buttonByLabel(body, "Close").click();
+      buttonByLabel(body, "Close setup").click();
+      await waitFor(() => !body.querySelector(".onboarding"));
+      expect(lookup).toHaveBeenCalledOnce();
+      lookup.mockClear();
+      setRequest(visit);
+      await waitFor(() => inspect.mock.calls.length === visit);
+    }
+
+    await waitFor(() => body.textContent?.includes("Inference model ID"));
+    advanceWizard(body, 1);
+    await reopenAfterLookup(2);
+    advanceWizard(body, 1);
+    expect(body.textContent).toContain("Core onboarding state is still loading.");
+    expect(lookup).not.toHaveBeenCalled();
+
+    pending.resolve({
+      ...saved, readinessState: "repair_required",
+      defaultInference: { ...saved.defaultInference!, providerKey: null, providerId: "ai.example.custom.default",
+        providerPluginId: "ai.example.custom", modelId: "custom-saved-model" },
+    });
+    await waitFor(() => body.textContent?.includes("Saved inference provider is unavailable"));
+    advanceWizard(body, 1);
+    expect(body.textContent).toContain("ai.example.custom.default");
+    expect(body.textContent).toContain("custom-saved-model");
+    expect(body.querySelector('input[name="inference-providers"]:checked')).toBeNull();
+    buttonByLabel(body, "Next: Embeddings").click();
+    expect(body.textContent).toContain("Saved inference selection is unavailable.");
+    expect(lookup).not.toHaveBeenCalled();
+    selectInferenceOnly(body, providerKey!);
+    await reopenAfterLookup(3);
+    await waitFor(() => body.textContent?.includes("Core status offline"));
+    advanceWizard(body, 1);
+    expect(body.textContent).toContain("Core status offline");
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  test("refresh retains valid choices and clears credentials and options when the owner changes", () => {
+    const initial = onboardingSnapshot({ openAiDefaultConnectionAvailable: false });
+    const [current, setCurrent] = createSignal(initial);
+    const selection = createRoot(dispose => {
+      activeDisposers.push(dispose);
+      return createProviderSelection(current, "inference");
+    });
+    selection.hydrate(initial);
+    selection.toggle("ollama", true);
+    selection.setField("openai", "secret:api_key", "stale-owner-secret");
+    selection.patch("openai", { savedSettings: { organization_id: "org-old" },
+      options: [{ modelId: "gpt-5.6", availability: "available" }] });
+    selection.reconcileSnapshot(initial);
+    expect(selection.selectedKeys()).toEqual(["openai", "ollama"]);
+    expect(selection.secretValues("openai")).toEqual({ api_key: "stale-owner-secret" });
+
+    const changed = { ...initial, providers: initial.providers.map(item =>
+      item.providerKey === "openai" ? { ...item, pluginId: "ai.example.replaced_owner" } : item) };
+    selection.reconcileSnapshot(changed);
+    setCurrent(changed);
+    expect(selection.selectedKeys()).toEqual(["ollama"]);
+    expect(selection.defaultKey()).toBe("ollama");
+    expect(selection.secretValues("openai")).toEqual({});
+    expect(selection.draft("openai").savedSettings).toEqual({});
+    expect(selection.draft("openai").options).toEqual([]);
   });
 });

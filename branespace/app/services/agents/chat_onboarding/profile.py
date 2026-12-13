@@ -19,7 +19,7 @@ from branespace.app.services.onboarding.provider_catalog import (
     COMPACTION_PROVIDER_ID,
     COMPACTION_STEWARD_PLUGIN_ID,
     COMPUTER_RESOURCES_STEWARD_PLUGIN_ID,
-    ONBOARDING_PROVIDERS,
+    onboarding_providers,
 )
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
@@ -145,7 +145,7 @@ def chat_state(observation, plugins, default_connections):
     provider = next(
         (
             item
-            for item in ONBOARDING_PROVIDERS
+            for item in onboarding_providers()
             if item.plugin_id == preset.document.model_provider_plugin_id
             and item.model_provider_id == preset.document.model_provider_id
         ),

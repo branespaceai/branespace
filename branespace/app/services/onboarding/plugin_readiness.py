@@ -3,6 +3,11 @@
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.runtime.plugins.artifacts import (
+    PluginRuntimeArtifactError,
+    plugin_runtime_source_revision,
+)
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.extensions.management.lifecycle import list_plugins
 from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
@@ -17,7 +22,12 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 from .command_errors import OnboardingCommandError
-from .provider_catalog import ONBOARDING_SOURCE_ONLY_PLUGIN_IDS
+from .provider_catalog import (
+    ONBOARDING_SOURCE_ONLY_PLUGIN_IDS,
+    OnboardingProviderPolicyError,
+    onboarding_provider_policy,
+    verify_approved_onboarding_manifest,
+)
 
 
 def require_plugin_sources(
@@ -71,6 +81,62 @@ def require_plugin_sources(
             failure_code="plugin_release_review_required",
             repair_plugin_ids=review,
         )
+    try:
+        policy = onboarding_provider_policy()
+    except OnboardingProviderPolicyError:
+        raise OnboardingCommandError(
+            "The host onboarding provider policy could not be verified.",
+            failure_code="runtime_expansion_unavailable",
+        ) from None
+    policy_ids = tuple(
+        dict.fromkeys(plugin_id for plugin_id in required if plugin_id in policy.by_plugin_id)
+    )
+    if policy_ids:
+        discovery = discover_source_plugins(roots)
+        if discovery.errors or discovery.conflicts:
+            raise OnboardingCommandError(
+                "The plugin release could not be verified for onboarding setup.",
+                failure_code="runtime_expansion_unavailable",
+                repair_plugin_ids=policy_ids[:32],
+            )
+        source_records = {record.manifest.id: record for record in discovery.records}
+        unapproved: list[str] = []
+        for plugin_id in policy_ids:
+            approved = policy.by_plugin_id[plugin_id]
+            record = source_records.get(plugin_id)
+            activation = activations.get(plugin_id)
+            try:
+                if record is None:
+                    raise OnboardingProviderPolicyError("missing provider source record.")
+                revision = plugin_runtime_source_revision(
+                    plugin_id=plugin_id,
+                    source_root=Path(record.manifest_path).parent,
+                    artifact_paths=record.manifest.runtime_artifacts,
+                )
+                verify_approved_onboarding_manifest(
+                    record.manifest,
+                    runtime_artifact_revision=revision,
+                    approved=approved,
+                )
+                if (
+                    activation is not None
+                    and activation.activated
+                    and (
+                        activation.version != approved.version
+                        or activation.manifest_digest != approved.manifest_contract_digest
+                        or activation.runtime_artifact_revision
+                        != approved.runtime_artifact_revision
+                    )
+                ):
+                    raise OnboardingProviderPolicyError("activated provider release is unapproved.")
+            except OnboardingProviderPolicyError, PluginRuntimeArtifactError, OSError, ValueError:
+                unapproved.append(plugin_id)
+        if unapproved:
+            raise OnboardingCommandError(
+                "The plugin release is not approved for onboarding setup.",
+                failure_code="runtime_expansion_unavailable",
+                repair_plugin_ids=tuple(unapproved[:32]),
+            )
 
 
 def require_current_onboarding_runtime(

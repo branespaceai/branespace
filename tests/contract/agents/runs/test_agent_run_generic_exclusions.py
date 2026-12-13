@@ -164,7 +164,10 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
             )
         )
         self.assertNotIn("py-modules", setuptools_config)
-        expected_data = {"branespace.data_layer.sqlite.migrations": ["**/*.sql"]}
+        expected_data = {
+            "branespace.app.services.onboarding": ["provider_policy.json"],
+            "branespace.data_layer.sqlite.migrations": ["**/*.sql"],
+        }
         for backend in ("postgresql", "mysql", "sqlserver", "oracle"):
             expected_data[f"branespace.data_layer.{backend}.migrations"] = ["**/*.sql"]
             expected_data[f"branespace.data_layer.{backend}.database"] = ["*.json"]

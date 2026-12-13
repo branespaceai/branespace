@@ -335,6 +335,8 @@ class OnboardingResponse(BaseModel):
     providers: list[OnboardingProviderResponse]
     chat_only_state: Literal["unavailable", "available", "profile_configured"] = "unavailable"
     windows_setup_choice: bool = False
+    suggested_inference_provider_key: str | None = None
+    suggested_embedding_provider_key: str | None = None
 
     @classmethod
     def from_result(cls, result: OnboardingProjection) -> OnboardingResponse:

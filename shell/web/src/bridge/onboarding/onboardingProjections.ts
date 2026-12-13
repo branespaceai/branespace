@@ -90,6 +90,12 @@ export function parseOnboarding(value: unknown): OnboardingSnapshot {
     state,
     chatOnlyState,
     windowsSetupChoice: Object.hasOwn(source, "windows_setup_choice") && boolean(source.windows_setup_choice),
+    ...(Object.hasOwn(source, "suggested_inference_provider_key")
+      ? { suggestedInferenceProviderKey: nullableString(source.suggested_inference_provider_key) }
+      : {}),
+    ...(Object.hasOwn(source, "suggested_embedding_provider_key")
+      ? { suggestedEmbeddingProviderKey: nullableString(source.suggested_embedding_provider_key) }
+      : {}),
     hasDefaultPreset: boolean(source.has_default_preset),
     hasDefaultEmbeddingPreset: boolean(source.has_default_embedding_preset),
     defaultInference,

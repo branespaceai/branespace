@@ -85,6 +85,8 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     buttonByLabel(host, "Next: Inference").click();
+    expect(accountModels).not.toHaveBeenCalled();
+    buttonByLabel(host, "Fetch inference models from OpenAI").click();
     await waitFor(() => accountModels.mock.calls.length === 1);
     const fetchButton = buttonByLabel(host, "Fetch inference models from OpenAI");
     expect(fetchButton.textContent?.trim()).toBe("Fetch models");
@@ -151,7 +153,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(fetchButton.querySelector(".ui-async-button__spinner")).toBeNull();
   });
 
-  test("automatically renders provider-backed selectors on their visible steps", async () => {
+  test("automatically renders saved provider-backed selectors on their visible steps", async () => {
     const accountModels = vi.fn<AgenticViewOperations["listProviderAccountModels"]>(
       async (providerId) => ({
         state: "ready",
@@ -208,14 +210,24 @@ describe("OnboardingWizard mixed-provider composition", () => {
         ],
       }),
     );
+    const snapshot = onboardingSnapshot();
+    const chat = snapshot.providers[0]!, vectors = snapshot.providers[1]!;
     const container = document.createElement("div");
     document.body.append(container);
     const host = document.body;
     const disposeSolid = render(
       () => (
         <OnboardingWizard
+          openRequest={1}
           operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
+            inspectOnboarding: vi.fn().mockResolvedValue({
+              ...snapshot, state: "configured", hasDefaultPreset: true, hasDefaultEmbeddingPreset: true,
+              suggestedInferenceProviderKey: null, suggestedEmbeddingProviderKey: null,
+              defaultInference: { presetId: "chat", providerKey: chat.providerKey, providerId: chat.modelProviderId!,
+                providerPluginId: chat.pluginId, modelId: chat.suggestedModelIds[0]! },
+              defaultEmbedding: { presetId: "vectors", providerKey: vectors.providerKey, providerId: vectors.embeddingProviderId!,
+                providerPluginId: vectors.pluginId, modelId: vectors.suggestedEmbeddingModelIds[0]! },
+            }),
           })}
           agenticHost={agenticHost({
             listProviderAccountModels: accountModels,
@@ -320,6 +332,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     buttonByLabel(host, "Next: Inference").click();
+    buttonByLabel(host, "Fetch inference models from OpenAI").click();
     await waitFor(() => accountModels.mock.calls.length === 1);
 
     expect(embeddingModels).not.toHaveBeenCalled();
@@ -389,6 +402,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     buttonByLabel(host, "Next: Inference").click();
+    buttonByLabel(host, "Fetch inference models from OpenAI").click();
     await waitFor(() => !!host.querySelector(".onboarding__notice[role=status]"));
     expect(labeledControl(host, "Inference model ID").getAttribute("role")).toBe("combobox");
     const notice = host.querySelector(".onboarding__notice[role=status]")!.textContent;

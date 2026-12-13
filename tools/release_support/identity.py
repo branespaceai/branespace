@@ -54,6 +54,11 @@ CORE_DATABASE_PROFILE_FILES: Final = frozenset(
         "branespace/data_layer/postgresql/database/archive_profile.json",
     }
 )
+CORE_ONBOARDING_POLICY_FILES: Final = frozenset(
+    {
+        "branespace/app/services/onboarding/provider_policy.json",
+    }
+)
 CORE_SOURCE_ONLY_DOCUMENTS: Final = frozenset(
     {
         "branespace/data_layer/postgresql/database/README.md",

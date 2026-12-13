@@ -115,14 +115,31 @@ model plugin IDs, static model tables, tokenizers, or wire protocols; concrete a
   `ReasoningEffort` uses the closed 8-value enum `default | none | minimal | low | medium | high |
   xhigh | max`, where Profile overrides (`scope_type = "agent.run.profile"`, `key =
   "reasoning_effort"`) supersede connection settings and `default` sends no vendor override.
-- **Application onboarding seams:** Only `branespace/app/` (and thin onboarding HTTP status DTOs
-  exposing `ollama_cli_available` / `ollama_download_url`) names first-party provider plugin IDs
-  across three bounded onboarding seams (`ADR-018`): the 15-provider onboarding catalog,
-  `ONBOARDING_RUNTIME_PLUGIN_IDS` runtime expansion, and the job-backed 15-minute
-  `onboarding.ollama.{inspect,setup}` host bridge (`ollama.runtime.inspect.v1` `LOW` risk;
-  `ollama.runtime.setup.v1` `HIGH` risk, rejecting `:cloud` tags, admitting only the newest
-  unexpired review, committing `RUNNING` before provider entry, and requiring explicit
-  `acknowledge_interrupted = true` after an interrupted run).
+- **Model provider selection:** The host distribution policy defined by `ADR-018` owns each stable
+  onboarding `provider_key`, approved plugin release, tier, role bindings, and initial preferences.
+  Each key identifies one `connection_type_id`, and each supported role binds an explicit
+  `provider_id`. Core rejects duplicate keys and ambiguous role bindings, verifies
+  `connection_type_id` and capability declarations against the verified manifest, and before use
+  matches the exact `provider_id`, owning `plugin_id`, and role against the active runtime
+  registration (`model.infer` for inference; independently `model.embed` for embedding, allowing an
+  inference-only provider to pair with a different embedding provider). Connection aliases, naming
+  conventions, and advertised connection roles never establish a model binding. Core and the Web
+  Shell consume the same projected choices, using verified inert metadata for connection settings
+  and credential requirements while preserving public keys, saved labels, preset identities, and
+  explicit defaults across upgrades. First-use preferences apply only to roles with no saved
+  selection. Existing choices resolve by role, stable `provider_key`, `provider_id`, and
+  `plugin_id`, retaining the saved model on an exact match and showing missing or ambiguous
+  selections as unavailable—blocking catalog lookup, connection preparation, setup, and apply for
+  that role until the user deliberately chooses a replacement. Refresh rechecks availability and
+  reopening discards stale automatic suggestions while preserving deliberate, still-valid
+  multi-provider choices within the current visit; suggestions alone never authorize external
+  requests, and the current default account remains governed by §5.
+- **Optional local setup:** The job-backed 15-minute `onboarding.ollama.{inspect,setup}` bridge and
+  its status fields (`ollama_cli_available`, `ollama_download_url`) remain a separate host
+  integration (`ollama.runtime.inspect.v1` at `LOW` risk; `ollama.runtime.setup.v1` at `HIGH` risk,
+  rejecting `:cloud` tags, admitting only the newest unexpired review, committing `RUNNING` before
+  provider entry, and requiring `acknowledge_interrupted = true` after an interrupted run). Setup
+  confers no provider eligibility, activation, or permission.
 
 ### 4. Single-Hop Dual-Subject Composite `model.infer` Delegation
 

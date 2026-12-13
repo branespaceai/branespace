@@ -88,6 +88,7 @@ version = {attr = "branespace.release_identity.__version__"}
 include = ["branespace*"]
 
 [tool.setuptools.package-data]
+"branespace.app.services.onboarding" = ["provider_policy.json"]
 "branespace.data_layer.sqlite.migrations" = ["**/*.sql"]
 "branespace.data_layer.postgresql.migrations" = ["**/*.sql"]
 "branespace.data_layer.postgresql.database" = ["*.json"]

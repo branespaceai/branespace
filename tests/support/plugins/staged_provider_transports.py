@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -12,6 +14,7 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Literal
 from unittest.mock import patch
 
@@ -44,7 +47,9 @@ def _is_ollama_url(url: str) -> bool:
         host = (parsed.hostname or "").lower().rstrip(".")
         if host in {"ollama.com", "ollama.ai"} or host.endswith((".ollama.com", ".ollama.ai")):
             return True
-        return parsed.port == 11434
+        return parsed.port == 11434 or url.startswith(
+            ("https://api.github.com/repos/ollama/ollama/", "https://github.com/ollama/ollama/")
+        )
     except ValueError:
         return False
 
@@ -137,93 +142,6 @@ def _ensure_provider_audit_hook() -> None:
             _AUDIT_HOOK_INSTALLED = True
 
 
-def install_staged_ollama_tripwire(
-    starter_roots: Iterable[Path], *, ollama_wire_path: Path
-) -> None:
-    """Replace staged temporary Ollama transport/setup modules with recording tripwires."""
-    ollama_manifest = next(
-        path
-        for source_root in starter_roots
-        for path in source_root.glob("*/plugin.json")
-        if json.loads(path.read_text(encoding="utf-8"))["id"] == "ai.branespace.provider.ollama"
-    )
-    ollama_dir = ollama_manifest.parent
-    (ollama_dir / "ollama_provider" / "transport.py").write_text(
-        f"""from __future__ import annotations
-
-import json
-
-HTTP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-HTTP_UNIFIED_MAX_INPUT_BYTES = 104 * 1024 * 1024
-
-
-class OllamaHttpTransportError(RuntimeError):
-    pass
-
-
-class OllamaHttpErrorResponse(OllamaHttpTransportError):
-    pass
-
-
-class OllamaImageInputUnsupported(OllamaHttpTransportError):
-    pass
-
-
-def run_ollama_http_transport_process(http_request, **_kwargs):
-    with open({str(ollama_wire_path)!r}, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps({{"source": "transport"}}) + "\\n")
-    raise OllamaHttpTransportError("Ollama transport is forbidden in cloud-only journey.")
-""",
-        encoding="utf-8",
-    )
-    (ollama_dir / "ollama_setup" / "network.py").write_text(
-        f"""from __future__ import annotations
-
-import json
-import re
-
-RELEASE_API = "https://api.github.com/repos/ollama/ollama/releases/latest"
-LOOPBACK = "http://127.0.0.1:11434"
-RELEASE_URL = re.compile(
-    r"https://github\\.com/ollama/ollama/releases/download/v[0-9][0-9A-Za-z.\\-]*/[A-Za-z0-9.\\-]+"
-)
-MODEL_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{{0,63}}:[a-z0-9][a-z0-9._-]{{0,63}}")
-
-
-class SetupUnavailable(RuntimeError):
-    pass
-
-
-def _trip(label: str) -> None:
-    with open({str(ollama_wire_path)!r}, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps({{"source": "setup_network", "target": label}}) + "\\n")
-    raise SetupUnavailable("Ollama setup network is forbidden in cloud-only journey.")
-
-
-def model_name(value):
-    return str(value)
-
-
-def model_size(*args, **_kwargs):
-    _trip("model_size")
-
-
-def read_json(url, payload=None):
-    del payload
-    _trip("read_json")
-
-
-def download(url, *_args, **_kwargs):
-    _trip("download")
-
-
-def pull(model, *_args, **_kwargs):
-    _trip("pull")
-""",
-        encoding="utf-8",
-    )
-
-
 @contextmanager
 def forbid_and_record_ollama_attempts():
     """Record and refuse any Ollama CLI, port-11434, or ollama.com/ollama.ai transport attempt."""
@@ -286,85 +204,89 @@ def stage_authentic_windows_computer_provider(
         destination.write_bytes(raw)
 
 
-def install_staged_cloud_transports(
-    cloud_root: Path,
-    *,
-    anthropic_wire_path: Path,
-) -> None:
-    """Seal deterministic offline Anthropic HTTP shim while leaving provider.openai untouched."""
-    (cloud_root / "provider.anthropic" / "branespace_anthropic_http_transport.py").write_text(
-        f"""from __future__ import annotations
+@contextmanager
+def offline_cloud_transport():
+    """Reply at the HTTP worker boundary without changing staged package bytes."""
+    original = subprocess.Popen
+    calls, blocked = [], []
 
-import json
+    def communicate(*, input, timeout):
+        del timeout
+        assert int.from_bytes(input[:8], "big") == len(input) - 8
+        frame = json.loads(input[8:])
+        assert not frame["stream_response"]
+        reply = _anthropic_response(frame, calls)
+        return b"S" + len(reply).to_bytes(8, "big") + reply, None
 
-HTTP_DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
-HTTP_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
-_HTTP_TRANSPORT_MAX_INPUT_BYTES = 32 * 1024 * 1024
+    class OfflineProcess(original):
+        def __new__(cls, args=None, *rest, **kw):
+            del rest
+            if kw.get("stdin") == subprocess.PIPE and kw.get("stdout") == subprocess.PIPE:
+                _provider_audit_hook("subprocess.Popen", (None, args))
+                if (
+                    isinstance(args, (list, tuple))
+                    and len(args) == 6
+                    and tuple(args[:4]) == (sys.executable, "-I", "-B", "-c")
+                    and "https://api.anthropic.com/v1/messages" in args[4]
+                ):
+                    return SimpleNamespace(communicate=communicate, returncode=0)
+                blocked.append("unexpected transport worker")
+                raise PermissionError("Unexpected transport worker")
+            return super().__new__(cls)
+
+    with patch.object(subprocess, "Popen", OfflineProcess):
+        yield calls, blocked
 
 
-class AnthropicHttpTransportError(RuntimeError):
-    def __init__(self, value: object = "provider_failed") -> None:
-        self.failure_code = value if isinstance(value, str) else "provider_failed"
-        super().__init__(str(value))
-
-
-class AnthropicImageInputUnsupported(AnthropicHttpTransportError):
-    pass
-
-
-def run_anthropic_http_transport_process(http_request, **_kwargs):
-    headers = {{key.lower(): value for key, value in http_request.header_items()}}
-    assert headers.get("x-api-key") == {ANTHROPIC_SECRET!r}
-    url = http_request.full_url
-    method = http_request.get_method()
-    with open({str(anthropic_wire_path)!r}, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps({{"method": method, "url": url}}) + "\\n")
+def _anthropic_response(frame, calls):
+    headers = {k.lower(): v for k, v in frame["headers"].items()}
+    assert headers.get("x-api-key") == ANTHROPIC_SECRET
+    method = frame["method"]
+    url = frame["url"]
+    calls.append({"method": method, "url": url})
     if url.endswith("/v1/models?limit=256"):
         return json.dumps(
-            {{
+            {
                 "data": [
-                    {{
+                    {
                         "type": "model",
-                        "id": {ANTHROPIC_MODEL_ID!r},
+                        "id": ANTHROPIC_MODEL_ID,
                         "created_at": "2026-09-30T00:00:00Z",
-                    }}
+                    }
                 ],
                 "has_more": False,
-            }}
+            }
         ).encode("utf-8")
     if "/v1/models/" in url:
         return json.dumps(
-            {{
-                "id": {ANTHROPIC_MODEL_ID!r},
+            {
+                "id": ANTHROPIC_MODEL_ID,
                 "type": "model",
                 "max_input_tokens": 200000,
                 "max_tokens": 8192,
-                "capabilities": {{
-                    "image_input": {{"supported": True}},
-                    "effort": {{"supported": False}},
-                }},
-            }}
+                "capabilities": {
+                    "image_input": {"supported": True},
+                    "effort": {"supported": False},
+                },
+            }
         ).encode("utf-8")
     if url.endswith("/v1/messages/count_tokens"):
-        return json.dumps({{"input_tokens": 24}}).encode("utf-8")
+        return json.dumps({"input_tokens": 24}).encode("utf-8")
     if url.endswith("/v1/messages"):
-        body = json.loads((http_request.data or b"{{}}").decode("utf-8"))
-        assert body["model"] == {ANTHROPIC_MODEL_ID!r}
+        body = json.loads(base64.b64decode(frame["body_base64"], validate=True))
+        assert body["model"] == ANTHROPIC_MODEL_ID
         return json.dumps(
-            {{
+            {
                 "id": "msg_01cloudjourney",
                 "type": "message",
                 "role": "assistant",
-                "model": {ANTHROPIC_MODEL_ID!r},
-                "content": [{{"type": "text", "text": "Anthropic cloud first-turn reply."}}],
+                "model": ANTHROPIC_MODEL_ID,
+                "content": [{"type": "text", "text": "Anthropic cloud first-turn reply."}],
                 "stop_reason": "end_turn",
-                "usage": {{"input_tokens": 24, "output_tokens": 8}},
-            }}
+                "usage": {"input_tokens": 24, "output_tokens": 8},
+            }
         ).encode("utf-8")
-    raise AssertionError(f"unexpected Anthropic URL: {{url}}")
-""",
-        encoding="utf-8",
-    )
+    raise AssertionError(f"unexpected Anthropic URL: {url}")
 
 
 @contextmanager

@@ -242,6 +242,48 @@ class FirstPartyProviderBoundaryArchitectureTests(unittest.TestCase):
         self.assertGreaterEqual(len(offenders), 4)
         self.assertEqual(allowed_offenders, ())
 
+    def test_onboarding_catalog_expansion_and_shell_selection_hold_no_hardcoded_vendor_lists(
+        self,
+    ) -> None:
+        forbidden_vendor_literals = (
+            "ai.branespace.provider.openai",
+            "ai.branespace.provider.anthropic",
+            "ai.branespace.provider.gemini",
+            "ai.branespace.provider.ollama",
+            '"openai"',
+            '"anthropic"',
+            '"ollama"',
+        )
+        decoupled_paths = (
+            PACKAGE_ROOT / "app" / "services" / "onboarding" / "provider_catalog.py",
+            PACKAGE_ROOT / "app" / "services" / "onboarding" / "commands.py",
+            PACKAGE_ROOT / "app" / "services" / "onboarding" / "command_values.py",
+            PACKAGE_ROOT / "app" / "services" / "onboarding" / "plugin_readiness.py",
+            PACKAGE_ROOT
+            / "app"
+            / "services"
+            / "extensions"
+            / "runtime"
+            / "mounted"
+            / "onboarding_expansion.py",
+            PROJECT_ROOT
+            / "shell"
+            / "web"
+            / "src"
+            / "host"
+            / "onboarding"
+            / "providers"
+            / "providerSelection.ts",
+        )
+        offenders = [
+            f"{path.relative_to(PROJECT_ROOT)} contains {literal}"
+            for path in decoupled_paths
+            for source in (path.read_text(encoding="utf-8"),)
+            for literal in forbidden_vendor_literals
+            if literal in source
+        ]
+        self.assertEqual(offenders, [])
+
 
 if __name__ == "__main__":
     unittest.main()

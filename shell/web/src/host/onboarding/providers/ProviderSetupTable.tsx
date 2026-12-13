@@ -4,6 +4,7 @@ import { For, Show, createUniqueId, createSignal, onMount, onCleanup } from "sol
 import type { OnboardingProviderStatus, OnboardingSnapshot } from "../../../contracts/onboarding/onboarding";
 import type { ProviderField as ProviderFieldName, ProviderSelection } from "./providerSelection";
 import { SchemaFields, jsonObject, schemaFields } from "../../ui/SchemaFields";
+import { UiAlert } from "../../ui/UiPrimitives";
 import { ProviderModelCombobox } from "./ProviderModelCombobox";
 
 export function ProviderSetupTable(props: {
@@ -23,6 +24,16 @@ export function ProviderSetupTable(props: {
   const selectionLocked = () => props.selectionLocked ?? props.busy;
   return (
     <div class="onboarding__provider-table-wrap">
+      <Show when={selection.unresolvedSaved()}>
+        {(saved) => (
+          <UiAlert severity="warning" class="onboarding__notice" title={`Saved ${selection.role} provider is unavailable`}>
+            <span>
+              Saved provider <code>{saved().providerId}</code> (<code>{saved().providerPluginId}</code>) · {selection.label} model ID: <code>{saved().modelId}</code>.{" "}
+              Select an available replacement {selection.role} provider below before continuing.
+            </span>
+          </UiAlert>
+        )}
+      </Show>
       <table class="onboarding__provider-table">
         <caption class="br-sr-only">{selection.label} providers</caption>
         <thead><tr><th scope="col">Provider</th><th scope="col">Connection</th><Show when={!props.single}><th scope="col">Initial default</th></Show><th scope="col"><span class="br-sr-only">Options</span></th></tr></thead>

@@ -227,20 +227,16 @@ class RuntimeStorageContract:
             mount_plugin_runtime,
         )
 
-        root = self.fixture()
-        manifest = root / "fixture" / "plugin.json"
-        document = json.loads(manifest.read_text())
-        document["id"] = MODEL_PLUGIN_ID
-        manifest.write_text(json.dumps(document))
+        roots = PLUGIN_SOURCE_ROOTS
         initial = load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=(root,), storage_provider=self.provider
+            home=self.home, plugin_source_roots=roots, storage_provider=self.provider
         )
-        mounted = mount_plugin_runtime(home=self.home, loading_result=initial, source_roots=(root,))
+        mounted = mount_plugin_runtime(home=self.home, loading_result=initial, source_roots=roots)
         try:
-            self.assertTrue(self.activate(MODEL_PLUGIN_ID, (root,)).activated)
+            self.assertTrue(self.activate(MODEL_PLUGIN_ID, roots).activated)
             expanded = expand_mounted_onboarding_runtime(
                 home=self.home,
-                plugin_source_roots=(root,),
+                plugin_source_roots=roots,
                 mounted_runtime=mounted,
                 required_plugin_ids=(MODEL_PLUGIN_ID,),
             )
@@ -251,7 +247,7 @@ class RuntimeStorageContract:
             self.assertEqual(publication.history, initial._publication_metadata.history)
             repeated = expand_mounted_onboarding_runtime(
                 home=self.home,
-                plugin_source_roots=(root,),
+                plugin_source_roots=roots,
                 mounted_runtime=mounted,
                 required_plugin_ids=(MODEL_PLUGIN_ID,),
             )
@@ -259,7 +255,7 @@ class RuntimeStorageContract:
             self.assertIs(repeated.loading_result, expanded.loading_result)
             ephemeral = load_ephemeral_onboarding_runtime(
                 home=self.home,
-                plugin_source_roots=(root,),
+                plugin_source_roots=roots,
                 required_plugin_ids=(MODEL_PLUGIN_ID,),
                 storage_provider=self.provider,
             )

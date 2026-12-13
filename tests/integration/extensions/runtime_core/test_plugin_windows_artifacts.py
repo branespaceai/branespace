@@ -236,12 +236,21 @@ class WindowsArtifactProtocolTests(unittest.TestCase):
             patch.object(windows, "WindowsArtifactApi", return_value=api),
             patch.object(artifacts.sys, "platform", "win32"),
         ):
+            with patch.object(api, "descriptor", side_effect=AssertionError("unexpected write")):
+                revision = artifacts.plugin_runtime_source_revision(
+                    plugin_id=PLUGIN_ID,
+                    source_root=Path("/source"),
+                    artifact_paths=("pkg/runtime.py", "helper.CMD"),
+                )
+            self.assertFalse(api.handles)
+            self.assertFalse(api.home.children)
             first = artifacts.stage_plugin_runtime_artifacts(
                 app_home=Path("/home"),
                 plugin_id=PLUGIN_ID,
                 source_root=Path("/source"),
                 artifact_paths=("pkg/runtime.py", "helper.CMD"),
             )
+            self.assertEqual(first.runtime_artifact_revision, revision)
             self.assertEqual(
                 artifacts.verify_plugin_runtime_artifact_stage(
                     app_home=Path("/home"),
@@ -310,6 +319,16 @@ class WindowsArtifactProtocolTests(unittest.TestCase):
     def test_source_mutation_cleans_owned_temporary_handles_without_unsealing(self):
         api = _ProtocolApi()
         api.mutate_read = "bytes"
+        with (
+            patch.object(windows, "WindowsArtifactApi", return_value=api),
+            patch.object(artifacts.sys, "platform", "win32"),
+            self.assertRaises(PluginRuntimeArtifactError),
+        ):
+            artifacts.plugin_runtime_source_revision(
+                plugin_id=PLUGIN_ID, source_root=Path("/source"), artifact_paths=("helper.CMD",)
+            )
+        self.assertFalse(api.handles)
+        self.assertFalse(api.home.children)
         with (
             patch.object(windows, "WindowsArtifactApi", return_value=api),
             self.assertRaises(PluginRuntimeArtifactError),
@@ -596,6 +615,9 @@ class NativeWindowsArtifactTests(unittest.TestCase):
             source.mkdir()
             (source / "runtime.py").write_bytes(b"def register(): return 7\n")
             (source / "helper.CMD").write_bytes(b"echo fixture\n")
+            revision = artifacts.plugin_runtime_source_revision(
+                plugin_id=PLUGIN_ID, source_root=source, artifact_paths=("runtime.py", "helper.CMD")
+            )
             try:
                 first = artifacts.stage_plugin_runtime_artifacts(
                     app_home=home,
@@ -603,6 +625,7 @@ class NativeWindowsArtifactTests(unittest.TestCase):
                     source_root=source,
                     artifact_paths=("runtime.py", "helper.CMD"),
                 )
+                self.assertEqual(first.runtime_artifact_revision, revision)
                 self.assertEqual(
                     artifacts.verify_plugin_runtime_artifact_stage(
                         app_home=home,

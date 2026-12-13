@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
@@ -58,7 +58,10 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import (
+    SourcePluginDiscovery,
+    SourcePluginRecord,
+)
 
 from ..facets.computer_facets import ComputerProviderRuntimeFacet
 from ..facets.model_embedding_artifact_facets import (
@@ -120,11 +123,15 @@ def inspect_plugin_runtime_loading(
         return runtime_inspection_from_loading_result(runtime, source_roots=source_roots)
 
 
+_ReviewSelection = Callable[[SourcePluginDiscovery, tuple[ActivatedPluginManifest, ...]], None]
+
+
 def load_plugin_runtime_providers(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     included_plugin_ids: Iterable[str] | None = None,
+    review_selection: _ReviewSelection | None = None,
     storage_provider: PluginRuntimeStorageProvider | None = None,
     expected_history: CoreHistoryAdmission | None = None,
     native_stats_repository: NativeStatsRepository | None = None,
@@ -145,6 +152,7 @@ def load_plugin_runtime_providers(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             included_plugin_ids=included_plugin_ids,
+            review_selection=review_selection,
             storage_provider=storage_provider,
             expected_history=expected_history,
             native_stats_repository=native_stats_repository,
@@ -162,6 +170,7 @@ def _load_plugin_runtime_providers(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     included_plugin_ids: Iterable[str] | None = None,
+    review_selection: _ReviewSelection | None = None,
     storage_provider: PluginRuntimeStorageProvider | None = None,
     expected_history: CoreHistoryAdmission | None = None,
     native_stats_repository: NativeStatsRepository | None = None,
@@ -193,6 +202,8 @@ def _load_plugin_runtime_providers(
         activated_plugins = tuple(
             activated for activated in activated_plugins if activated.plugin_id in included
         )
+    if review_selection is not None:
+        review_selection(discovery, activated_plugins)
     require_prepared_record_schemas(
         storage_provider, activated_plugins, expected_history=publication_history
     )

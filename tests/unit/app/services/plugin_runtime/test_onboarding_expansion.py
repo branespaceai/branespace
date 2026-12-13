@@ -35,11 +35,13 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
     OnboardingRuntimeRestartRequired,
     _host_onboarding_plugin_ids,
+    _require_approved_pre_import_releases,
     current_onboarding_runtime_plugin_ids,
 )
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
+from branespace.app.services.onboarding.provider_catalog import onboarding_provider_policy
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStoreIdentity
@@ -57,6 +59,7 @@ from branespace.kernel.services.capabilities.registry import (
 
 EXPANSION = "branespace.app.services.extensions.runtime.mounted.onboarding_expansion"
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
+SCHEDULER_PLUGIN_ID = "ai.branespace.scheduler.local"
 AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
 INDEPENDENT_TOOL_PLUGIN_ID = "ai.branespace.search.fixture"
 UNRELATED_BROKEN_PLUGIN_ID = "ai.branespace.unrelated.broken"
@@ -123,7 +126,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home, loading_result=current, source_roots=roots
                 )
                 candidate = replace(
-                    runtime_with_loaded_plugin(OPENAI_PLUGIN_ID),
+                    runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID),
                     _publication_metadata=replace(_PUBLICATION, **{field: value}),
                 )
                 with (
@@ -134,7 +137,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                         home=home,
                         plugin_source_roots=roots,
                         mounted_runtime=mounted,
-                        required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                        required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                     )
                 self.assertIs(mounted.loading_result, current)
                 asyncio.run(mounted.stop())
@@ -149,7 +152,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     load_ephemeral_onboarding_runtime(
                         home=Path("unused"),
                         plugin_source_roots=(),
-                        required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                        required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                         **arguments,
                     )
                 loader.assert_not_called()
@@ -158,7 +161,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID)
+            current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
             mounted = mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
             self.currentness.side_effect = _MountedRuntimeParticipantChanged
             with patch(f"{EXPANSION}.load_plugin_runtime_providers") as load:
@@ -167,7 +170,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                         home=home,
                         plugin_source_roots=roots,
                         mounted_runtime=mounted,
-                        required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                        required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                     )
                 self.assertEqual(
                     current_onboarding_runtime_plugin_ids(
@@ -184,7 +187,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID)
+            current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
             mounted = mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
             self.currentness.side_effect = ValueError("canonical read unavailable")
             with self.assertRaises(OnboardingRuntimeExpansionError) as raised:
@@ -192,7 +195,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
             self.assertNotIsInstance(raised.exception, OnboardingRuntimeRestartRequired)
             with self.assertRaises(OnboardingRuntimeExpansionError):
@@ -213,7 +216,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 loading_result=current,
                 source_roots=roots,
             )
-            candidate = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID)
+            candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
 
             with patch(
                 f"{EXPANSION}.load_plugin_runtime_providers",
@@ -223,24 +226,25 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
                 second = expand_mounted_onboarding_runtime(
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertTrue(first.changed)
-            self.assertEqual(first.expanded_plugin_ids, (OPENAI_PLUGIN_ID,))
+            self.assertEqual(first.expanded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
             self.assertFalse(second.changed)
             self.assertIs(mounted.loading_result, candidate)
             self.assertEqual(mounted.runtime_inspection.loaded_plugin_count, 1)
             load.assert_called_once_with(
+                review_selection=_require_approved_pre_import_releases,
                 home=home,
                 plugin_source_roots=roots,
-                included_plugin_ids=frozenset({OPENAI_PLUGIN_ID}),
+                included_plugin_ids=frozenset({SCHEDULER_PLUGIN_ID}),
                 storage_provider=sentinel.storage,
                 native_stats_repository=sentinel.statistics,
                 memory_native_vector_layouts=sentinel.memory_vector_layouts,
@@ -252,7 +256,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
             current = runtime_with_loaded_and_failed_plugin(
-                loaded_plugin_id=OPENAI_PLUGIN_ID,
+                loaded_plugin_id=SCHEDULER_PLUGIN_ID,
                 failed_plugin_id=AGENT_PLUGIN_ID,
             )
             mounted = mount_plugin_runtime(
@@ -266,11 +270,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertFalse(result.changed)
-            self.assertEqual(result.loaded_plugin_ids, (OPENAI_PLUGIN_ID,))
+            self.assertEqual(result.loaded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
             self.assertEqual(result.expanded_plugin_ids, ())
             self.assertIs(mounted.loading_result, current)
             load.assert_not_called()
@@ -280,7 +284,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
             candidate = runtime_with_loaded_and_failed_plugin(
-                loaded_plugin_id=OPENAI_PLUGIN_ID,
+                loaded_plugin_id=SCHEDULER_PLUGIN_ID,
                 failed_plugin_id=AGENT_PLUGIN_ID,
             )
 
@@ -292,13 +296,14 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     storage_provider=sentinel.storage,
                     home=home,
                     plugin_source_roots=roots,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertTrue(result.changed)
-            self.assertEqual(result.loaded_plugin_ids, (OPENAI_PLUGIN_ID,))
-            self.assertEqual(result.expanded_plugin_ids, (OPENAI_PLUGIN_ID,))
+            self.assertEqual(result.loaded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
+            self.assertEqual(result.expanded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
             load.assert_called_once_with(
+                review_selection=_require_approved_pre_import_releases,
                 home=home,
                 plugin_source_roots=roots,
                 included_plugin_ids=_host_onboarding_plugin_ids(),
@@ -311,7 +316,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             roots = (Path(directory) / "plugins",)
             candidate = runtime_with_loaded_and_failed_plugin(
                 loaded_plugin_id=AGENT_PLUGIN_ID,
-                failed_plugin_id=OPENAI_PLUGIN_ID,
+                failed_plugin_id=SCHEDULER_PLUGIN_ID,
             )
 
             with (
@@ -325,7 +330,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     storage_provider=sentinel.storage,
                     home=home,
                     plugin_source_roots=roots,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
     def test_concurrent_identical_expansions_publish_once_and_both_succeed(self) -> None:
@@ -337,7 +342,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 loading_result=runtime_with_loaded_plugins((), digest_character="a"),
                 source_roots=roots,
             )
-            candidate = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID)
+            candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
             both_candidates_ready = Barrier(2)
 
             def load_candidate(**_kwargs: object) -> PluginRuntimeLoadingResult:
@@ -349,7 +354,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             with (
@@ -363,7 +368,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
             self.assertEqual(sorted(result.changed for result in results), [False, True])
             self.assertTrue(
-                all(result.loaded_plugin_ids == (OPENAI_PLUGIN_ID,) for result in results)
+                all(result.loaded_plugin_ids == (SCHEDULER_PLUGIN_ID,) for result in results)
             )
             self.assertIs(mounted.loading_result, candidate)
 
@@ -381,7 +386,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 source_roots=roots,
             )
             loaded_candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="a",
             )
             candidate = replace(
@@ -406,7 +411,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             with (
@@ -422,7 +427,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertTrue(
                 all(
                     result.loaded_plugin_ids
-                    == tuple(sorted((INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID)))
+                    == tuple(sorted((INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID)))
                     for result in results
                 )
             )
@@ -439,11 +444,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 source_roots=roots,
             )
             candidate = runtime_with_loaded_plugin(
-                OPENAI_PLUGIN_ID,
+                SCHEDULER_PLUGIN_ID,
                 app_lifecycle_hooks=(
                     AppLifecycleHookDescriptor(
                         hook_id="not-admitted",
-                        hook_plugin_id=OPENAI_PLUGIN_ID,
+                        hook_plugin_id=SCHEDULER_PLUGIN_ID,
                         signal_name=APP_LIFECYCLE_READY_SIGNAL,
                     ),
                 ),
@@ -460,7 +465,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertIs(mounted.loading_result, current)
@@ -470,14 +475,14 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID, digest_character="a")
+            current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID, digest_character="a")
             mounted = mount_plugin_runtime(
                 home=home,
                 loading_result=current,
                 source_roots=roots,
             )
             candidate = runtime_with_loaded_plugins(
-                (OPENAI_PLUGIN_ID, AGENT_PLUGIN_ID),
+                (SCHEDULER_PLUGIN_ID, AGENT_PLUGIN_ID),
                 digest_character="b",
             )
 
@@ -508,7 +513,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 source_roots=roots,
             )
             candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="a",
             )
 
@@ -520,11 +525,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertTrue(result.changed)
-            self.assertEqual(result.expanded_plugin_ids, (OPENAI_PLUGIN_ID,))
+            self.assertEqual(result.expanded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
             self.assertIs(mounted.loading_result, candidate)
             retained = next(
                 identity
@@ -533,9 +538,10 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             )
             self.assertEqual(retained, current.activated_manifest_digests[0])
             load.assert_called_once_with(
+                review_selection=_require_approved_pre_import_releases,
                 home=home,
                 plugin_source_roots=roots,
-                included_plugin_ids=frozenset({INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID}),
+                included_plugin_ids=frozenset({INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID}),
                 storage_provider=sentinel.storage,
                 native_stats_repository=sentinel.statistics,
                 memory_native_vector_layouts=sentinel.memory_vector_layouts,
@@ -556,7 +562,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 source_roots=roots,
             )
             loaded_candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="a",
             )
             candidate = replace(
@@ -579,11 +585,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertTrue(result.changed)
-            self.assertEqual(result.expanded_plugin_ids, (OPENAI_PLUGIN_ID,))
+            self.assertEqual(result.expanded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
             self.assertIs(mounted.loading_result, candidate)
 
     def test_rejects_unrequested_runtime_addition(self) -> None:
@@ -597,7 +603,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 source_roots=roots,
             )
             candidate = runtime_with_loaded_plugins(
-                (OPENAI_PLUGIN_ID, INDEPENDENT_TOOL_PLUGIN_ID),
+                (SCHEDULER_PLUGIN_ID, INDEPENDENT_TOOL_PLUGIN_ID),
                 digest_character="a",
             )
 
@@ -612,7 +618,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertIs(mounted.loading_result, current)
@@ -631,7 +637,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 source_roots=roots,
             )
             candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="b",
             )
 
@@ -646,7 +652,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertIs(mounted.loading_result, current)
@@ -671,7 +677,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 source_roots=roots,
             )
             candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="a",
             )
 
@@ -686,7 +692,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertIs(mounted.loading_result, current)
@@ -721,7 +727,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                         source_roots=roots,
                     )
                     candidate = runtime_with_agent_tool_route(
-                        (INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID),
+                        (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                         **overrides,
                     )
 
@@ -736,7 +742,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                             home=home,
                             plugin_source_roots=roots,
                             mounted_runtime=mounted,
-                            required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                            required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                         )
 
                     self.assertIs(mounted.loading_result, current)
@@ -751,7 +757,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 loading_result=current,
                 source_roots=roots,
             )
-            candidate = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID)
+            candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
 
             def stop_before_returning_candidate(**_kwargs: object):
                 asyncio.run(mounted.stop())
@@ -768,10 +774,57 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     home=home,
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
-                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
             self.assertIs(mounted.loading_result, current)
+
+    def test_rejects_policy_provider_with_mismatched_loaded_model_registration(self) -> None:
+        approved = onboarding_provider_policy().by_plugin_id[OPENAI_PLUGIN_ID]
+        invalid = replace(
+            runtime_with_loaded_plugin(OPENAI_PLUGIN_ID),
+            activated_manifest_digests=(
+                ActivatedPluginManifestDigest(
+                    plugin_id=OPENAI_PLUGIN_ID,
+                    manifest_digest=approved.manifest_contract_digest,
+                    runtime_artifact_revision=approved.runtime_artifact_revision,
+                ),
+            ),
+        )
+        with TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            roots = (Path(directory) / "plugins",)
+            empty_mounted = mount_plugin_runtime(
+                home=home,
+                loading_result=runtime_with_loaded_plugins((), digest_character="a"),
+                source_roots=roots,
+            )
+            with (
+                patch(f"{EXPANSION}.load_plugin_runtime_providers", return_value=invalid),
+                self.assertRaises(OnboardingRuntimeExpansionError),
+            ):
+                expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=empty_mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
+            warm_mounted = mount_plugin_runtime(
+                home=home, loading_result=invalid, source_roots=roots
+            )
+            self.assertEqual(
+                current_onboarding_runtime_plugin_ids(
+                    home=home, plugin_source_roots=roots, mounted_runtime=warm_mounted
+                ),
+                (),
+            )
+            with self.assertRaises(OnboardingRuntimeExpansionError):
+                expand_mounted_onboarding_runtime(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=warm_mounted,
+                    required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                )
 
 
 def runtime_with_loaded_plugin(

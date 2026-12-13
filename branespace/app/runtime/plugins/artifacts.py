@@ -88,6 +88,22 @@ class _TreeScanState:
     identities: set[tuple[int, int]] = field(default_factory=set)
 
 
+def plugin_runtime_source_revision(
+    *, plugin_id: str, source_root: Path, artifact_paths: Sequence[str]
+) -> str:
+    """Measure declared source files with the staging rules, without publishing a stage."""
+    plugin_id = validate_runtime_artifact_plugin_id(plugin_id)
+    paths = validate_runtime_artifact_paths(artifact_paths)
+    root = _absolute_path(source_root)
+    if sys.platform == "win32":
+        from branespace.app.runtime.plugins.artifact_windows import source_files
+
+        files = source_files(root, paths)
+    else:
+        files, _, _ = _capture_verified_source_files(source_root=root, artifact_paths=paths)
+    return derive_runtime_artifact_revision(plugin_id=plugin_id, artifacts=files)
+
+
 def stage_plugin_runtime_artifacts(
     *,
     app_home: Path,

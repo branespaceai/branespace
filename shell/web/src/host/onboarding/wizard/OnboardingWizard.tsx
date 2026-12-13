@@ -53,8 +53,13 @@ interface OnboardingWizardProps {
   onOpenPluginRepair?: (pluginId: string) => void;
 }
 
+const LOADING_ONBOARDING_MESSAGE = "Core onboarding state is still loading.";
+
 export function OnboardingWizard(props: OnboardingWizardProps) {
   const [snapshot, setSnapshot] = createSignal<OnboardingSnapshot>();
+  const [inspecting, setInspecting] = createSignal(false);
+  const [snapshotFresh, setSnapshotFresh] = createSignal(false);
+  const freshSnapshotReady = () => !inspecting() && snapshotFresh() && snapshot() !== undefined;
   const inference = createProviderSelection(snapshot, "inference");
   const embedding = createProviderSelection(snapshot, "embedding", inference);
   createEffect(() => {
@@ -140,6 +145,26 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     );
   });
 
+  function clearAutomaticDiscoveryKeys(): void {
+    for (const key of Object.keys(automaticDiscoveryKeys)) {
+      delete automaticDiscoveryKeys[key];
+    }
+  }
+
+  function resetVisitState(): void {
+    setSnapshotFresh(false);
+    controller?.abort();
+    inspectionController?.abort();
+    discoveryController?.abort();
+    clearAutomaticDiscoveryKeys();
+    inference.reset();
+    embedding.reset();
+    setSnapshot(undefined);
+    setInspecting(false);
+    setRepairPluginIds([]);
+    setUnconfirmedChat(false);
+  }
+
   onMount(() => { if (props.openRequest === undefined) void refresh(); });
   onCleanup(() => {
     controller?.abort();
@@ -150,7 +175,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   createEffect(() => {
     if (props.openRequest !== undefined) {
-      untrack(clearSecretDrafts);
+      untrack(resetVisitState);
       setSetupChoice(undefined);
       setCloseRequested(false);
       setActiveStep(0);
@@ -167,6 +192,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       role === undefined ||
       !expanded() ||
       !registryStepReady() ||
+      !freshSnapshotReady() ||
       busy() ||
       props.agenticHost === undefined
     ) {
@@ -174,6 +200,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }
     const selection = role === "inference" ? inference : embedding;
     const provider = selection.providers().find((item) =>
+      selection.mayAutoDiscover(item.providerKey) &&
       selection.draft(item.providerKey).expanded && item.defaultConnectionAvailable && item.runtimeLoaded &&
       !automaticDiscoveryKeys[`${role}:${item.providerKey}`]);
     const providerId =
@@ -211,6 +238,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     inspectionController?.abort();
     const current = new AbortController();
     inspectionController = current;
+    setInspecting(true);
+    if (!options.preserveSelections) setSnapshotFresh(false);
     setError(undefined);
     const inspectionActivity: OnboardingActivity | undefined =
       (snapshot() === undefined && activity() === undefined) || activity()?.kind === "inspecting_onboarding"
@@ -242,25 +271,50 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           setSetupChoice(undefined);
         }
         if (!options.preserveSelections) {
+          clearAutomaticDiscoveryKeys();
           hydrateSelections(next);
           if (unconfirmedChat()) {
             setUnconfirmedChat(false);
             if (next.chatOnlyState !== "profile_configured") { setSetupChoice(undefined); setActiveStep(0); }
           }
         } else {
-          inference.reconcileConnections(next);
-          embedding.reconcileConnections(next);
+          inference.reconcileSnapshot(next);
+          embedding.reconcileSnapshot(next);
+          for (const key of Object.keys(automaticDiscoveryKeys)) {
+            const [role, providerKey] = key.split(":", 2);
+            const stillSelected =
+              role === "inference"
+                ? inference.selected(providerKey ?? "")
+                : embedding.selected(providerKey ?? "");
+            if (!stillSelected) delete automaticDiscoveryKeys[key];
+          }
         }
+        if (error() === LOADING_ONBOARDING_MESSAGE) setError(undefined);
         setSnapshot(next);
+        setSnapshotFresh(true);
+        setInspecting(false);
         setRepairPluginIds([]);
       });
       return next;
     } catch (caught) {
       if (current.signal.aborted || inspectionController !== current) return undefined;
-      setError(message(caught));
+      batch(() => {
+        setSnapshotFresh(false);
+        setInspecting(false);
+        if (!options.preserveSelections) {
+          clearAutomaticDiscoveryKeys();
+          inference.reset();
+          embedding.reset();
+          setSnapshot(undefined);
+        }
+        setError(message(caught));
+      });
       return undefined;
     } finally {
-      if (inspectionController === current && activity() === inspectionActivity) setActivity(undefined);
+      if (inspectionController === current) {
+        setInspecting(false);
+        if (activity() === inspectionActivity) setActivity(undefined);
+      }
     }
   }
 
@@ -271,7 +325,14 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   async function discoverAvailableModels(roles: readonly DiscoveryRole[], selectedKey: string) {
     const host = props.agenticHost;
-    if (host === undefined || busy()) return;
+    if (
+      host === undefined ||
+      busy() ||
+      !freshSnapshotReady() ||
+      !roles.every((role) => (role === "inference" ? inference : embedding).selected(selectedKey))
+    ) {
+      return;
+    }
     discoveryController?.abort();
     discoveryController = new AbortController();
     setBusy(true);
@@ -408,6 +469,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   }
 
   async function configureAndDiscover(role: DiscoveryRole, selectedKey: string): Promise<void> {
+    if (!freshSnapshotReady()) return;
     const selection = role === "inference" ? inference : embedding;
     const provider = selection.provider(selectedKey);
     const operations = props.operations;
@@ -450,8 +512,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         });
         acknowledgeConnection(provider.providerKey, draft.settings, draft.hasChanges);
         automaticDiscoveryKeys[`${role}:${provider.providerKey}`] = "explicit";
-        await refresh({ preserveExpanded: true, preserveSelections: true });
-        shouldDiscover = !result.restartRequired;
+        const refreshed = await refresh({ preserveExpanded: true, preserveSelections: true });
+        shouldDiscover = refreshed !== undefined && !result.restartRequired;
         if (result.restartRequired) {
           setProgress(
             `${provider.label} is saved, but could not be loaded. Restart Branespace, then review setup before continuing.`,
@@ -537,12 +599,16 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   function stepIssue(step: OnboardingStepIndex): string | undefined {
     if (step === 0) {
       if (needsChatChoice()) return "Choose Chat only to continue with the current setup.";
-      return registryStepReady()
-        ? undefined
-        : "Choose and enable a checked registry, or explicitly continue with local plugin sources only.";
+      if (!registryStepReady()) {
+        return "Choose and enable a checked registry, or explicitly continue with local plugin sources only.";
+      }
+      if (!freshSnapshotReady()) {
+        return error() ?? LOADING_ONBOARDING_MESSAGE;
+      }
+      return undefined;
     }
-    if (snapshot() === undefined) {
-      return "Core onboarding state is still loading.";
+    if (!freshSnapshotReady()) {
+      return error() ?? LOADING_ONBOARDING_MESSAGE;
     }
     if (missingSource().length > 0) {
       return `Add the missing plugin source before continuing: ${missingSource()
@@ -566,6 +632,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   async function goNext(): Promise<void> {
     if (busy() || registryAction()?.busy) return;
+    if (!freshSnapshotReady()) {
+      setError(error() ?? LOADING_ONBOARDING_MESSAGE);
+      return;
+    }
     const current = activeStep();
     if (current === 0 && needsChatChoice()) {
       setError(stepIssue(0)); return;
@@ -594,7 +664,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
 
   function confirmCloseWizard(): void {
     if (busy() || registryAction()?.busy) return;
-    clearSecretDrafts();
+    resetVisitState();
     setSetupChoice(undefined);
     setCloseRequested(false);
     setExpanded(false);
@@ -623,6 +693,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     const provider = inference.provider(inference.defaultKey());
     const embeddingProvider = embedding.provider(embedding.defaultKey());
     if (
+      !freshSnapshotReady() ||
       operations === undefined ||
       current === undefined ||
       provider === undefined ||
@@ -770,7 +841,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   }
 
   const viewModel = {
-    snapshot, chatOnly, chooseChatOnly, chooseStandard, unconfirmedChat, checkChatSetup,
+    snapshot, snapshotFresh: () => snapshotFresh() && snapshot() !== undefined, chatOnly, chooseChatOnly, chooseStandard, unconfirmedChat, checkChatSetup,
     operationsAvailable: () => props.operations !== undefined,
     get runtimeSetup() { return chatOnly() ? undefined : props.operations?.runtimeSetup; },
     prepareOllamaSetup: async () => {

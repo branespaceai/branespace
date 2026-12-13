@@ -30,6 +30,7 @@ from tools.release_support.identity import (
     CORE_DATABASE_PROFILE_FILES,
     CORE_LEGAL_SOURCE_FILES,
     CORE_MIGRATION_ROOTS,
+    CORE_ONBOARDING_POLICY_FILES,
     CORE_OPTIONAL_REQUIREMENTS,
     CORE_SOURCE_ONLY_DOCUMENTS,
     CORE_VERSION,
@@ -593,7 +594,12 @@ def _validate_release_source_name(relative: str) -> None:
     is_migration = path.suffix == ".sql" and any(
         path.is_relative_to(root) for root in CORE_MIGRATION_ROOTS
     )
-    if path.suffix != ".py" and not is_migration and relative not in CORE_DATABASE_PROFILE_FILES:
+    if (
+        path.suffix != ".py"
+        and not is_migration
+        and relative not in CORE_DATABASE_PROFILE_FILES
+        and relative not in CORE_ONBOARDING_POLICY_FILES
+    ):
         raise ReleaseValidationError(f"unclassified package data in release source: {relative}")
 
 

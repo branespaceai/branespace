@@ -18,7 +18,7 @@ from branespace.app.services.onboarding import (
     prepare_onboarding_provider,
 )
 from branespace.app.services.onboarding import commands as onboarding_commands
-from branespace.app.services.onboarding.provider_catalog import ONBOARDING_PROVIDERS
+from branespace.app.services.onboarding.provider_catalog import onboarding_providers
 from branespace.app.services.onboarding.storage import OnboardingStorage
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
@@ -49,8 +49,9 @@ class OnboardingCommandTests(unittest.TestCase):
             "ai.branespace.relevance.local_vector",
         )
 
-        by_key = {p.provider_key: p for p in ONBOARDING_PROVIDERS}
-        self.assertEqual(len(by_key), len(ONBOARDING_PROVIDERS))
+        providers = onboarding_providers()
+        by_key = {p.provider_key: p for p in providers}
+        self.assertEqual(len(by_key), len(providers))
         for key, name in (("google", "gemini"), ("openai", "openai"), ("anthropic", "anthropic")):
             self.assertEqual(
                 by_key[key].model_provider_id, f"ai.branespace.provider.{name}.default"
@@ -75,7 +76,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 k: f"fixture-{provider.provider_key}-{k}" for k in provider.required_secret_names
             }
 
-        for inf, emb in product(ONBOARDING_PROVIDERS, repeat=2):
+        for inf, emb in product(providers, repeat=2):
             with self.subTest(inference=inf.provider_key, embedding=emb.provider_key):
                 inputs = dict(
                     inference_provider_key=inf.provider_key,

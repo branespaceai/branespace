@@ -7,7 +7,7 @@ Date: 2026-12-09
 Accepted
 
 Consolidates outer-supervisor child runtime generation rollover (`exit 75 / 76 / 77 / 78`),
-post-drain exclusive storage maintenance handover, host-code-owned closed onboarding runtime
+post-drain exclusive storage maintenance handover, host-controlled closed onboarding runtime
 expansion and deterministic starter Saved Profiles, and cross-OS desktop installer, code-signing,
 execution-lease, and per-user login service custody across macOS, Windows, and Linux.
 Cross-references refer to the consolidated `ADR-001` through `ADR-020` decision corpus.
@@ -83,21 +83,39 @@ arbitrary Python, or running background user workspaces as root or privileged Wi
   `was_running = true` (Open/Start never clears an update attention hold, and restored binaries
   never imply database rollback).
 
-### 3. Host-Code-Owned Onboarding Runtime Expansion and Starter Profiles (Zero Restart)
+### 3. Host-Controlled Onboarding Runtime Expansion and Starter Profiles (Zero Restart)
 
-- **Closed host-code expansion set (additive, non-widening):** `ONBOARDING_RUNTIME_PLUGIN_IDS` (`23`
-  static IDs narrowed per host OS to `21` runtime plugins: `5` foundations
-  `ai.branespace.core.agentic_engine`, `ai.branespace.context.compaction`,
+- **Distribution and change:** The trusted host distribution ships a single reviewed provider policy
+  data resource consumed identically across desktop, standalone CLI, and development entry points.
+  A verified desktop installation binds the policy to the approved Core wheel and its package
+  `RECORD`; a standalone CLI relies on a trusted host installation; and development relies on the
+  deliberately reviewed Core checkout (a file path or installed `RECORD` alone never establishes
+  that trust). If the host cannot establish policy provenance, Core refuses new expansion and never
+  searches the working directory, user home, or plugin source roots for substitute authority. Core
+  selects the policy once per host generation so a different approved release takes effect through
+  updated host data in a new trusted generation, and adding a new eligible provider requires no
+  selection-logic edits in Core or the Web Shell while keeping discovery, ordinary activation,
+  runtime registration, and permissions separate.
+- **Closed expansion set (additive, non-widening):** One verified host policy bounds the eligible
+  model providers for a host generation (`ADR-009`), binding each `plugin_id` and `version` to its
+  approved manifest contract digest and runtime artifact revision (`ADR-006`). Both mounted and CLI
+  onboarding expansion (as well as first-use preflight, warm reuse, and retained mounted onboarding
+  participants) verify the approved release before importing its code, including in development,
+  independently of the plugin sources being evaluated. A source root (including an explicit
+  `--plugin-source-root`) only identifies discovery inputs; an inventory file, plugin declaration,
+  installed row, setting, or client request alone never widens eligibility, and policy membership
+  confers zero implicit installation, activation, registration, permission, or execution. The policy
+  distinguishes bundled `starter` providers from `optional` catalog entries (shown only when
+  discovered or installed), while the host retains its fixed non-model set: `5` foundations
+  (`ai.branespace.core.agentic_engine`, `ai.branespace.context.compaction`,
   `ai.branespace.scheduler.local`, `ai.branespace.relevance.local_vector`, and
-  `ai.branespace.memory.local_vector` [restricted to its `3` `observe/recall/revectorize` resolvers
-  and verified for settings digest currentness]; `15` model providers across `9`
-  `STARTER_ONBOARDING_PROVIDERS` and `6` `CATALOG_ONBOARDING_PROVIDERS` [`ADR-009`]; plus `1`
-  OS-matched `ai.branespace.provider.computer.local_{macos,windows,linux}` [`ADR-015`], while
-  reconciling the `10` `ONBOARDING_SOURCE_ONLY_PLUGIN_IDS` contract stewards to `disabled` and
-  keeping `ai.branespace.core.conversations` activation-only) is fixed in host Python. Closed HTTP
-  DTOs (`extra = "forbid"`, `strict = true`, accepting bounded `provider_key`, `<= 16` `settings`,
-  and `<= 16` `secret_values` or `inference`/`embedding` roles while rejecting plugin IDs, paths,
-  and entrypoints), settings, and installed third-party database rows **cannot** widen
+  `ai.branespace.memory.local_vector` restricted to its `3` `observe/recall/revectorize` resolvers
+  and verified for settings digest currentness), `1` OS-matched
+  `ai.branespace.provider.computer.local_{macos,windows,linux}` (`ADR-015`), `10`
+  `ONBOARDING_SOURCE_ONLY_PLUGIN_IDS` contract stewards reconciled to `disabled`, and
+  `ai.branespace.core.conversations` kept activation-only. Closed HTTP DTOs (`extra = "forbid"`,
+  `strict = true`, bounded `provider_key`, `<= 16` `settings`, and `<= 16` `secret_values` across
+  `inference` and `embedding` roles while rejecting plugin IDs, paths, and entrypoints) cannot widen
   `included_plugin_ids`.
 - **Additive `0 -> 1` in-process swap and non-authorizing starter presets:** Candidate loading is
   strictly additive (`0 -> 1` per newly activated onboarding plugin, raising
@@ -128,7 +146,9 @@ arbitrary Python, or running background user workspaces as root or privileged Wi
 (`branespace.desktop_app.v1`) -> `shell-compatibility.json` -> `compatibility-lock.json`
 (`branespace.desktop_release_inputs.v1`) -> `shell.tar.gz` -> `integration-contract.md` -> every
 `branespace/*` file against `core.whl` `.dist-info/RECORD` (`O_NOFOLLOW`, link-count `1`, rejecting
-`.pyc`/editable installs) -> `desktop-runtime.json` -> `starter-plugins.json`, pinning TLS CA roots
+`.pyc`/editable installs) -> `desktop-runtime.json` -> `starter-plugins.json` (a verified packaging
+output derived from the host policy's `starter` subset whose contents cannot authorize `optional`
+providers), pinning TLS CA roots
 (`branespace-ca.pem`). Native entrypoints acquire shared execution leases
 (`BRANESPACE_APPLICATION_LEASE` `flock(LOCK_SH)` on POSIX;
 `BRANESPACE_WINDOWS_APPLICATION_LEASE` `ReOpenFile` without write/delete share on Windows) before

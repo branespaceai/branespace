@@ -15,6 +15,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.computer import platforms, windows_host
+from branespace.app.runtime.plugins.artifacts import plugin_runtime_source_revision
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
@@ -22,7 +23,11 @@ from branespace.app.services.agents.chat_onboarding.profile import WINDOWS_COMPU
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
-from branespace.app.services.onboarding.provider_catalog import ONBOARDING_PROVIDERS
+from branespace.app.services.onboarding.provider_catalog import (
+    onboarding_provider_policy,
+    onboarding_providers,
+    verify_approved_onboarding_manifest,
+)
 from branespace.app.services.onboarding.queries import inspect_onboarding
 from branespace.bootstrap.adapters.secrets import registry as secret_registry
 from branespace.bootstrap.adapters.secrets import windows_vault as windows_secret_vault
@@ -56,8 +61,7 @@ from tests.support.plugins.staged_provider_transports import (
     OPENAI_SECRET,
     forbid_and_record_ollama_attempts,
     forbid_and_record_openai_transport_attempts,
-    install_staged_cloud_transports,
-    install_staged_ollama_tripwire,
+    offline_cloud_transport,
     ollama_turn_fixture,
     stage_authentic_windows_computer_provider,
     stub_openai_account_catalog,
@@ -269,14 +273,27 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
     def test_all_15_pinned_provider_manifests_match_dynamic_onboarding_matrix(self) -> None:
         if not EXTERNAL_PLUGIN_SOURCE_ROOT.is_dir():
             self.skipTest(f"external plugin source root unavailable: {EXTERNAL_PLUGIN_SOURCE_ROOT}")
+        policy = onboarding_provider_policy()
+        providers = onboarding_providers()
         rows = []
-        for path in EXTERNAL_PLUGIN_SOURCE_ROOT.glob("provider.*/plugin.json"):
+        for path in sorted(EXTERNAL_PLUGIN_SOURCE_ROOT.glob("provider.*/plugin.json")):
             manifest = load_plugin_manifest(path, phase=ManifestValidationPhase.SOURCE)
             provided = {item.name for item in manifest.capabilities.provides}
-            if "model.infer" in provided:
-                (conn,) = manifest.connection_types
-                required = sorted(k for k, v in conn.secret_requirements.items() if v.required)
-                rows.append((manifest.id, conn.id, required, "model.embed" in provided))
+            if "model.infer" not in provided:
+                continue
+            (conn,) = manifest.connection_types
+            required = tuple(k for k, v in conn.secret_requirements.items() if v.required)
+            revision = plugin_runtime_source_revision(
+                plugin_id=manifest.id,
+                source_root=path.parent,
+                artifact_paths=manifest.runtime_artifacts,
+            )
+            verify_approved_onboarding_manifest(
+                manifest,
+                runtime_artifact_revision=revision,
+                approved=policy.by_plugin_id[manifest.id],
+            )
+            rows.append((manifest.id, conn.id, required, "model.embed" in provided))
         self.assertEqual(len({row[0] for row in rows}), len(rows))
         self.assertEqual(
             sorted(rows),
@@ -284,13 +301,39 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                 (
                     p.plugin_id,
                     p.connection_type_id,
-                    sorted(p.required_secret_names),
+                    p.required_secret_names,
                     p.embedding_provider_id is not None,
                 )
-                for p in ONBOARDING_PROVIDERS
+                for p in providers
             ),
         )
         self.assertEqual((len(rows), sum(row[3] for row in rows)), (15, 6))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = ensure_home(root / ".branespace")
+            initialize_selected_core(home)
+            unlisted_dir = root / "unlisted" / "provider.unlisted_fixture"
+            stage_manifest_plugin(EXTERNAL_PLUGIN_SOURCE_ROOT / "provider.openai", unlisted_dir)
+            unlisted_manifest = json.loads((unlisted_dir / "plugin.json").read_text())
+            unlisted_manifest["id"] = "ai.branespace.provider.unlisted_fixture"
+            unlisted_manifest["connection_types"][0]["id"] = (
+                "ai.branespace.provider.unlisted_fixture.connection.account"
+            )
+            (unlisted_dir / "plugin.json").write_text(json.dumps(unlisted_manifest))
+            projected = inspect_onboarding(
+                home=home,
+                plugin_source_roots=(root / "unlisted", EXTERNAL_PLUGIN_SOURCE_ROOT),
+                executable_lookup=lambda _: None,
+            )
+            self.assertEqual(
+                tuple(item.provider_key for item in projected.providers),
+                tuple(item.provider_key for item in providers),
+            )
+            self.assertNotIn(
+                "ai.branespace.provider.unlisted_fixture",
+                {item.plugin_id for item in projected.providers},
+            )
 
     def test_cloud_only_anthropic_openai_reselection_completes_first_conversation_turn(
         self,
@@ -307,18 +350,12 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                     EXTERNAL_PLUGIN_SOURCE_ROOT / plugin_dir,
                     cloud_root / plugin_dir,
                 )
-            anthropic_wire_path = root / "anthropic-wire.jsonl"
-            ollama_wire_path = root / "ollama-wire.jsonl"
-            install_staged_ollama_tripwire(starter_roots, ollama_wire_path=ollama_wire_path)
-            install_staged_cloud_transports(
-                cloud_root,
-                anthropic_wire_path=anthropic_wire_path,
-            )
             source_roots = (*starter_roots, cloud_root)
             vault = RecordingReadWriteVault()
 
             with (
                 _shared_recording_os_vault(vault),
+                offline_cloud_transport() as (anthropic_calls, blocked),
                 forbid_and_record_ollama_attempts() as ollama_attempts,
                 forbid_and_record_openai_transport_attempts() as openai_attempts,
                 stub_openai_account_catalog(
@@ -413,10 +450,6 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                         ["Anthropic cloud first-turn reply."],
                     )
 
-                    anthropic_calls = [
-                        json.loads(line)
-                        for line in anthropic_wire_path.read_text(encoding="utf-8").splitlines()
-                    ]
                     inference_posts = [
                         item["url"]
                         for item in anthropic_calls
@@ -444,7 +477,7 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
 
             self.assertEqual(ollama_attempts, [])
             self.assertEqual(openai_attempts, [])
-            self.assertFalse(ollama_wire_path.exists())
+            self.assertEqual(blocked, [])
 
             turn_events, model_events = _turn_events(home)
             self.assertEqual(len(model_events), 1, model_events)

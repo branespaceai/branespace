@@ -1,6 +1,6 @@
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import type { ModelOption } from "../../../contracts/agents/agentic";
-import type { OnboardingSnapshot } from "../../../contracts/onboarding/onboarding";
+import type { OnboardingDefaultSelection, OnboardingSnapshot } from "../../../contracts/onboarding/onboarding";
 import type { JsonValue } from "../../../contracts/plugins/pluginSettings";
 import { schemaDefaults, schemaValuesIssue } from "../../ui/SchemaFields";
 
@@ -20,21 +20,22 @@ export interface ProviderDraft {
   manualModel: boolean;
   options: readonly ProviderModelOption[];
   expanded: boolean;
+  explicitlySelected: boolean;
   checkedFields: readonly ProviderField[];
 }
 
 const emptyDraft = (): ProviderDraft => ({
   settings: {}, savedSettings: {}, settingsEdited: false, secrets: {}, modelId: "", modelEdited: false, manualModel: false, options: [],
-  expanded: true, checkedFields: [],
+  expanded: true, explicitlySelected: false, checkedFields: [],
 });
 
 /** Transient form state only; connections and profiles are persisted by Core. */
 export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | undefined>, role: ProviderRole,
   sharedConnections?: { selected: (key: string) => boolean }) {
-  const preferred = role === "inference" ? "openai" : "ollama";
   const label = role === "inference" ? "Inference" : "Embedding";
-  const [selectedKeys, setSelectedKeys] = createSignal<readonly string[]>([preferred]);
-  const [defaultKey, setDefaultKey] = createSignal(preferred);
+  const [selectedKeys, setSelectedKeys] = createSignal<readonly string[]>([]);
+  const [defaultKey, setDefaultKey] = createSignal("");
+  const [unresolvedSaved, setUnresolvedSaved] = createSignal<OnboardingDefaultSelection | null>(null);
   let hydrated = false;
   const [drafts, setDrafts] = createSignal<Record<string, ProviderDraft>>({});
   const providers = createMemo(() => (snapshot()?.providers ?? [])
@@ -65,65 +66,114 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
   const requiresConnection = (key: string) => !provider(key)?.defaultConnectionAvailable ||
     Object.keys(secretValues(key)).length > 0 || Object.keys(pendingSettings(key)).length > 0;
 
-  function reconcileConnections(next: OnboardingSnapshot) {
-    for (const item of next.providers) {
-      const key = item.providerKey;
-      const row = draft(key);
-      if (
-        item.defaultConnectionAvailable &&
-        !row.settingsEdited &&
-        !Object.keys(row.savedSettings).length &&
-        Object.keys(row.settings).length > 0
-      ) {
-        patch(key, { settings: {}, settingsEdited: false });
-      }
-    }
+  function isSupportedProvider(item: OnboardingSnapshot["providers"][number]): boolean {
+    return item.supportState === "supported" && providerId(item) !== null;
   }
 
-  function hydrate(next: OnboardingSnapshot) {
-    const saved = role === "inference" ? next.defaultInference : next.defaultEmbedding;
-    const savedProvider = next.providers.find((item) => item.supportState === "supported" && providerId(item) !== null && item.providerKey === saved?.providerKey &&
-      providerId(item) === saved.providerId && item.pluginId === saved.providerPluginId);
-    if (savedProvider && saved) {
-      setDefaultKey(savedProvider.providerKey);
-      if (!selected(savedProvider.providerKey)) setSelectedKeys((keys) => [...keys, savedProvider.providerKey]);
+  function resolveSavedProvider(
+    next: OnboardingSnapshot,
+    saved: OnboardingDefaultSelection | null,
+  ): OnboardingSnapshot["providers"][number] | undefined {
+    if (saved === null || saved.providerKey === null) return undefined;
+    return next.providers.find(
+      (item) =>
+        isSupportedProvider(item) &&
+        item.providerKey === saved.providerKey &&
+        providerId(item) === saved.providerId &&
+        item.pluginId === saved.providerPluginId,
+    );
+  }
+
+  function localEmbeddingReady(
+    next: OnboardingSnapshot,
+    item: OnboardingSnapshot["providers"][number],
+  ): boolean {
+    return (
+      next.ollamaCliAvailable ||
+      item.defaultConnectionAvailable ||
+      item.suggestedEmbeddingModelIds.length > 0
+    );
+  }
+
+  function firstVisitChoice(
+    next: OnboardingSnapshot,
+  ): OnboardingSnapshot["providers"][number] | undefined {
+    const available = next.providers.filter(isSupportedProvider);
+    const policyKey =
+      role === "inference"
+        ? next.suggestedInferenceProviderKey
+        : next.suggestedEmbeddingProviderKey;
+    if (policyKey !== undefined) return available.find((item) => item.providerKey === policyKey);
+    if (role === "embedding") {
+      return (
+        available.find((item) => item.kind === "local" && localEmbeddingReady(next, item)) ??
+        available.find((item) => item.kind !== "local") ??
+        available[0]
+      );
     }
+    return available.find((item) => item.kind === "cloud") ?? available[0];
+  }
+
+  function reset() {
+    hydrated = false;
+    setDrafts({});
+    setSelectedKeys([]);
+    setDefaultKey("");
+    setUnresolvedSaved(null);
+  }
+
+  function hydrate(next: OnboardingSnapshot, preserveSelection = false) {
+    const saved = role === "inference" ? next.defaultInference : next.defaultEmbedding;
+    const savedProvider = resolveSavedProvider(next, saved);
+    const unavailable = saved !== null && savedProvider === undefined;
+    setUnresolvedSaved(unavailable ? saved : null);
+
+    // Rebuild only from bindings that still exist. A key alone cannot carry draft
+    // credentials, account options or consent across a change of provider.
+    const rows: Record<string, ProviderDraft> = {};
+    const retained = new Set<string>();
     for (const item of next.providers) {
       const key = item.providerKey;
-      const row = draft(key);
-      const resetUntouchedDefaults =
-        item.defaultConnectionAvailable && !row.settingsEdited && !Object.keys(row.savedSettings).length;
-      patch(key, {
-        modelId: savedProvider?.providerKey === key ? saved!.modelId :
-          row.modelId || suggestions(item)[0] || "",
-        settings: !resetUntouchedDefaults && Object.keys(row.settings).length ? row.settings :
+      const prior = provider(key);
+      const previous = drafts()[key];
+      const same = previous && prior && isSupportedProvider(item) &&
+        prior.pluginId === item.pluginId && prior.connectionTypeId === item.connectionTypeId &&
+        providerId(prior) === providerId(item);
+      const keep = same && (!unavailable || previous.explicitlySelected);
+      if (keep && selected(key)) retained.add(key);
+      const row = keep ? previous : emptyDraft();
+      const useSavedSettings = item.defaultConnectionAvailable &&
+        !row.settingsEdited && !Object.keys(row.savedSettings).length;
+      rows[key] = {
+        ...row,
+        modelId: savedProvider === item && (!preserveSelection || !keep || !row.modelEdited)
+          ? saved!.modelId : row.modelId || suggestions(item)[0] || "",
+        settings: useSavedSettings ? {} : Object.keys(row.settings).length ? row.settings :
           item.defaultConnectionAvailable ? {} : schemaDefaults(item.connectionSettingsSchema),
-        settingsEdited: row.settingsEdited,
-      });
+      };
     }
-    // The initial selection follows the durable default, not an unavailable local suggestion.
-    if (!hydrated) {
-      const available = next.providers.filter((item) => item.supportState === "supported" && providerId(item) !== null);
-      const localReady = role === "embedding" && (next.ollamaCliAvailable || available.some((item) =>
-        item.providerKey === "ollama" && (item.defaultConnectionAvailable || item.suggestedEmbeddingModelIds.length > 0)));
-      const initialKey = role === "embedding" && !localReady ? "openai" : preferred;
-      const initial = savedProvider ?? available.find((item) => item.providerKey === initialKey) ?? available[0];
-      setSelectedKeys(initial ? [initial.providerKey] : []);
-      setDefaultKey(initial?.providerKey ?? "");
-    }
+    setDrafts(rows);
+    const keys = selectedKeys().filter((key) => retained.has(key));
+    const choice = !hydrated && saved === null ? firstVisitChoice(next) :
+      preserveSelection ? undefined : savedProvider;
+    if (choice && !keys.includes(choice.providerKey)) keys.push(choice.providerKey);
+    setSelectedKeys(keys);
+    setDefaultKey(choice?.providerKey ?? (keys.includes(defaultKey()) ? defaultKey() : keys[0] ?? ""));
     hydrated = true;
   }
-
   function toggle(key: string, checked: boolean) {
     const item = provider(key);
     if (!item || item.supportState !== "supported" || !providerId(item)) return;
     if (checked) {
-      if (!selected(key)) setSelectedKeys((keys) => [...keys, key]);
+      if (!selected(key)) {
+        patch(key, { explicitlySelected: true });
+        setSelectedKeys((keys) => [...keys, key]);
+      }
       patch(key, { expanded: true });
       if (!selected(defaultKey())) setDefaultKey(key);
     } else {
       setSelectedKeys((keys) => keys.filter((candidate) => candidate !== key));
-      patch(key, { secrets: {}, checkedFields: [] });
+      patch(key, { explicitlySelected: false, secrets: {}, checkedFields: [] });
       if (defaultKey() === key) setDefaultKey(selectedKeys()[0] ?? "");
     }
   }
@@ -187,7 +237,11 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
   }
 
   function issue(): string | undefined {
-    if (!providers().length) return `Select at least one ${role} provider.`;
+    if (!providers().length) {
+      return unresolvedSaved()
+        ? `Saved ${role} selection is unavailable. Select at least one ${role} provider.`
+        : `Select at least one ${role} provider.`;
+    }
     if (providers().some((item) => item.supportState !== "supported" || providerId(item) === null)) {
       return `Choose a shipped ${role} provider.`;
     }
@@ -219,7 +273,19 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
 
   return {
     role, label, providerId, suggestions, sharesConnection, requiresConnection,
-    selectedKeys, defaultKey, providers, provider, selected, draft, settings, pendingSettings, secretValues, hydrate, reconcileConnections, toggle, chooseOne, patch,
+    mayAutoDiscover(key: string) {
+      const current = snapshot();
+      return (
+        draft(key).explicitlySelected ||
+        (current !== undefined &&
+          resolveSavedProvider(
+            current,
+            role === "inference" ? current.defaultInference : current.defaultEmbedding,
+          )?.providerKey === key)
+      );
+    },
+    selectedKeys, defaultKey, unresolvedSaved, providers, provider, selected, draft, settings, pendingSettings, secretValues,
+    reset, hydrate, reconcileSnapshot: (next: OnboardingSnapshot) => hydrate(next, true), toggle, chooseOne, patch,
     setDefault: (key: string) => { if (selected(key)) setDefaultKey(key); },
     setField: (key: string, field: ProviderField, value: string) => field.startsWith("secret:")
       ? patch(key, { secrets: { ...draft(key).secrets, [field.slice(7)]: value } })

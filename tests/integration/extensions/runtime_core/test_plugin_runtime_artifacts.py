@@ -361,6 +361,12 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             write_source_file(source, "pkg/__init__.py", b"")
             runtime_path = write_source_file(source, "pkg/runtime.py", b"print(42)\n")
             runtime_path.chmod(0o754)
+            revision = artifact_runtime.plugin_runtime_source_revision(
+                plugin_id=PLUGIN_ID,
+                source_root=source,
+                artifact_paths=["pkg/runtime.py", "pkg/__init__.py"],
+            )
+            self.assertFalse((home / "runtime_artifacts").exists())
 
             result = stage_plugin_runtime_artifacts(
                 app_home=home,
@@ -369,6 +375,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 artifact_paths=["pkg/runtime.py", "pkg/__init__.py"],
             )
 
+            self.assertEqual(result.runtime_artifact_revision, revision)
             self.assertEqual(result.root_path.parent, home / "runtime_artifacts")
             self.assertEqual(result.root_path.name, result.runtime_artifact_revision[7:])
             self.assertEqual(

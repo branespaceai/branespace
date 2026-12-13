@@ -112,8 +112,10 @@ def _decode_and_validate_manifest(
     return validate_plugin_manifest(value, phase=phase)
 
 
-def _read_bounded_regular_manifest(manifest_path: Path) -> bytes:
-    before = os.stat(manifest_path, follow_symlinks=False)
+def _read_bounded_regular_manifest(
+    manifest_path: Path, *, inspected: os.stat_result | None = None
+) -> bytes:
+    before = inspected if inspected is not None else os.stat(manifest_path, follow_symlinks=False)
     if not stat.S_ISREG(before.st_mode):
         raise PluginManifestValidationError("plugin manifest must be a regular file.")
 
@@ -123,6 +125,8 @@ def _read_bounded_regular_manifest(manifest_path: Path) -> bytes:
     descriptor = os.open(manifest_path, flags)
     try:
         opened = os.fstat(descriptor)
+        if inspected is not None and opened.st_nlink != inspected.st_nlink:
+            raise PluginManifestValidationError("plugin manifest link count changed.")
         if not stat.S_ISREG(opened.st_mode) or _manifest_file_fingerprint(
             opened, compare_path=True
         ) != _manifest_file_fingerprint(before, compare_path=True):

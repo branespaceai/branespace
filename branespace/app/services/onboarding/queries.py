@@ -78,14 +78,15 @@ from .observation import OnboardingObservation, acquire_onboarding_observation
 from .provider_catalog import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
-    CATALOG_ONBOARDING_PROVIDERS,
     COMPUTER_RESOURCES_STEWARD_PLUGIN_ID,
     LOCAL_MEMORY_PLUGIN_ID,
     ONBOARDING_COMMON_FOUNDATIONS,
-    ONBOARDING_PROVIDERS,
     RUNTIME_READINESS,
     OnboardingFoundationDefinition,
+    catalog_onboarding_providers,
     onboarding_foundations,
+    onboarding_provider_policy,
+    onboarding_providers,
 )
 from .standard_memory_settings import (
     StandardMemorySettingsState,
@@ -209,7 +210,7 @@ def project_onboarding_observation(
     records = {record.connection_id: record for record in observation.connections}
     defaults = {default.connection_type_id: default for default in observation.connection_defaults}
     default_connections = {}
-    for provider in ONBOARDING_PROVIDERS:
+    for provider in onboarding_providers():
         type_id = provider.connection_type_id
         default = defaults.get(type_id)
         if default is None:
@@ -290,14 +291,21 @@ def _project_onboarding_status(
     connection_types = {
         (item.plugin_id, item.connection_type_id): item for item in declared.connection_types()
     }
+    policy = onboarding_provider_policy()
+    catalog_keys = {item.provider_key for item in policy.catalog_providers}
     providers: list[OnboardingProviderResult] = []
-    for provider in ONBOARDING_PROVIDERS:
+    for provider in policy.providers:
         plugin = by_plugin_id.get(provider.plugin_id)
-        if provider in CATALOG_ONBOARDING_PROVIDERS and not (
+        if provider.provider_key in catalog_keys and not (
             plugin and (plugin.source_discovered or plugin.installed)
         ):
             continue
-        connection_type = connection_types.get((provider.plugin_id, provider.connection_type_id))
+        approved = policy.by_plugin_id[provider.plugin_id]
+        connection_type = (
+            connection_types.get((provider.plugin_id, provider.connection_type_id))
+            if plugin and plugin.source_manifest_digest == approved.manifest_contract_digest
+            else None
+        )
         default_available = default_connections[provider.connection_type_id]
         providers.append(
             OnboardingProviderResult(
@@ -361,10 +369,41 @@ def _project_onboarding_status(
         foundations=foundation_definitions,
         platform_supported=platform_supported,
     )
+    ollama_cli_available = executable_lookup("ollama") is not None
+    prefs = policy.initial_preferences
+    projected_by_key = {item.provider_key: item for item in providers}
+    suggested_inference = (
+        prefs.inference_provider_key
+        if (inf_item := projected_by_key.get(prefs.inference_provider_key)) is not None
+        and inf_item.support_state == "supported"
+        and inf_item.model_provider_id is not None
+        else None
+    )
+    suggested_embedding = next(
+        (
+            candidate_key
+            for candidate_key in (
+                prefs.embedding_provider_key,
+                prefs.embedding_fallback_provider_key,
+            )
+            if (emb_item := projected_by_key.get(candidate_key)) is not None
+            and emb_item.support_state == "supported"
+            and emb_item.embedding_provider_id is not None
+            and (
+                emb_item.kind != "local"
+                or ollama_cli_available
+                or emb_item.default_connection_available
+                or bool(emb_item.suggested_embedding_model_ids)
+            )
+        ),
+        None,
+    )
     return OnboardingResult(
         schema_version=7,
         chat_only_state=chat_only_state,
         windows_setup_choice=windows_setup_choice,
+        suggested_inference_provider_key=suggested_inference,
+        suggested_embedding_provider_key=suggested_embedding,
         contribution_id=ONBOARDING_CONTRIBUTION_ID,
         state="configured" if has_default and has_embedding_default else "needs_setup",
         has_default_preset=has_default,
@@ -376,7 +415,7 @@ def _project_onboarding_status(
         restart_required=restart_required,
         agent_plugin_id=AGENT_PLUGIN_ID,
         agent_provider_id=AGENT_PROVIDER_ID,
-        ollama_cli_available=executable_lookup("ollama") is not None,
+        ollama_cli_available=ollama_cli_available,
         ollama_download_url=OLLAMA_DOWNLOAD_URL,
         foundations=foundations,
         providers=tuple(providers),
@@ -559,7 +598,7 @@ def _provider_key(
     provider_plugin_id: str,
     role: Literal["inference", "embedding"],
 ) -> str | None:
-    for provider in ONBOARDING_PROVIDERS:
+    for provider in onboarding_providers():
         expected_provider_id = (
             provider.model_provider_id if role == "inference" else provider.embedding_provider_id
         )
@@ -583,3 +622,11 @@ def _plugin_result(
         activated=bool(entry and entry.activated),
         runtime_loaded=bool(entry and entry.runtime_loaded),
     )
+
+
+def __getattr__(name: str):
+    if name == "ONBOARDING_PROVIDERS":
+        return onboarding_providers()
+    if name == "CATALOG_ONBOARDING_PROVIDERS":
+        return catalog_onboarding_providers()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

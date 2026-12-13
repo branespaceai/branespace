@@ -78,8 +78,10 @@ describe("inference provider table", () => {
         { modelId: "fixture-chat", classification: "account_available", ownedBy: null, createdAt: null },
       ],
     });
-    const { host } = await mount({ ...snapshot, providers: [provider, snapshot.providers[1]!] }, {},
+    const { host } = await mount({ ...snapshot, suggestedInferenceProviderKey: provider.providerKey, providers: [provider, snapshot.providers[1]!] }, {},
       agenticHost({ listProviderAccountModels: account }));
+    expect(account).not.toHaveBeenCalled();
+    buttonByLabel(host, "Fetch inference models from xAI").click();
     await waitFor(() => account.mock.calls.length === 1 && !buttonByLabel(host, "Fetch inference models from xAI").disabled);
     expect(labeledControl(host, "Inference model ID").value).toBe("");
     buttonByLabel(host, "Show inference models").click();
@@ -506,11 +508,11 @@ describe("inference provider table", () => {
     expect(prepareProvider).toHaveBeenCalledOnce();
   });
 
-  test("uses a shipped provider as the initial selection when OpenAI is absent", async () => {
-    const snapshot = state();
-    const { host } = await mount({ ...snapshot, providers: snapshot.providers.filter((item) => item.providerKey === "ollama") });
-    expect(choice(host, "ollama").checked).toBe(true);
-    expect(document.body.querySelector<HTMLInputElement>('input[name="inference-default"]:checked')?.value).toBe("ollama");
+  test.each([undefined, null, "missing"])("uses a shipped fallback only for legacy snapshots (%s)", async (suggestedInferenceProviderKey) => {
+    const snapshot = state(), local = snapshot.providers.find((item) => item.kind === "local")!;
+    const { host } = await mount({ ...snapshot, suggestedInferenceProviderKey, providers: [local] });
+    expect(choice(host, local.providerKey).checked).toBe(suggestedInferenceProviderKey === undefined);
+    expect(host.querySelector<HTMLInputElement>('input[name="inference-default"]:checked')?.value).toBe(suggestedInferenceProviderKey === undefined ? local.providerKey : undefined);
   });
 });
 
@@ -792,6 +794,8 @@ describe("embedding model discovery", () => {
     const { host } = await mount(state(), {}, agenticHost({ listEmbeddingModelOptions }));
     await waitFor(() => !buttonByLabel(document.body, "Next: Embeddings").disabled);
     buttonByLabel(document.body, "Next: Embeddings").click();
+    expect(listEmbeddingModelOptions).not.toHaveBeenCalled();
+    buttonByLabel(host, "Fetch embedding models from Ollama").click();
     await waitFor(() => listEmbeddingModelOptions.mock.calls.length === 1);
     const localButton = buttonByLabel(document.body, "Fetch embedding models from Ollama");
     expect(localButton.getAttribute("aria-busy")).toBe("true");
@@ -831,6 +835,7 @@ describe("embedding model discovery", () => {
     const { host } = await mount(state(), {}, agenticHost({ listEmbeddingModelOptions }));
     await waitFor(() => !buttonByLabel(document.body, "Next: Embeddings").disabled);
     buttonByLabel(document.body, "Next: Embeddings").click();
+    buttonByLabel(host, "Fetch embedding models from Ollama").click();
     await waitFor(() => !buttonByLabel(document.body, "Next: Review").disabled);
     expect(document.body.textContent).toContain("Install an embedding model, then fetch models again.");
     buttonByLabel(document.body, "Next: Review").click();
@@ -854,8 +859,7 @@ describe("embedding model discovery", () => {
     const currentSnapshot = (): OnboardingSnapshot => {
       const base = onboardingSnapshot({ openAiDefaultConnectionAvailable: openAiSaved, ollamaDefaultConnectionAvailable: false });
       return {
-        ...base,
-        ollamaCliAvailable: false,
+        ...base, ollamaCliAvailable: false, suggestedEmbeddingProviderKey: base.suggestedInferenceProviderKey,
         providers: base.providers.map((item) => item.providerKey === "openai"
           ? { ...item, connectionSettingsSchema: openAiSchema, runtimeLoaded: openAiSaved, suggestedModelIds: ["gpt-5.6", "gpt-5.5"], suggestedEmbeddingModelIds: ["text-embedding-3-small"] }
           : { ...item, runtimeLoaded: false, suggestedModelIds: [], suggestedEmbeddingModelIds: [] }),
@@ -897,6 +901,8 @@ describe("embedding model discovery", () => {
     expect(row(host, "OpenAI").textContent).not.toContain("API key is required");
 
     buttonByLabel(host, "Next: Embeddings").click();
+    expect(listEmbeddingModelOptions).not.toHaveBeenCalled();
+    buttonByLabel(host, "Fetch embedding models from OpenAI").click();
     await waitFor(() => listEmbeddingModelOptions.mock.calls.length === 1);
     expect(embeddingChoice(host, "openai").checked).toBe(true);
     expect(embeddingChoice(host, "ollama").checked).toBe(false);
@@ -925,8 +931,7 @@ describe("embedding model discovery", () => {
     const currentSnapshot = (): OnboardingSnapshot => {
       const base = onboardingSnapshot({ openAiDefaultConnectionAvailable: openAiSaved, ollamaDefaultConnectionAvailable: false });
       return {
-        ...base,
-        ollamaCliAvailable: false,
+        ...base, ollamaCliAvailable: false, suggestedEmbeddingProviderKey: base.suggestedInferenceProviderKey,
         providers: base.providers.map((item) => item.providerKey === "openai"
           ? { ...item, connectionSettingsSchema: openAiSchema }
           : { ...item, suggestedModelIds: [], suggestedEmbeddingModelIds: [] }),

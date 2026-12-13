@@ -4,8 +4,8 @@ from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.onboarding.provider_catalog import (
-    STARTER_ONBOARDING_PROVIDERS,
     onboarding_foundations,
+    starter_onboarding_providers,
 )
 
 from . import inputs
@@ -17,7 +17,7 @@ CATALOG_DIRECTORY = "plugins"
 def starter_plugin_ids() -> frozenset[str]:
     """Select the bundled foundations and providers, including the current host provider."""
     return frozenset(
-        item.plugin_id for item in (*onboarding_foundations(), *STARTER_ONBOARDING_PROVIDERS)
+        item.plugin_id for item in (*onboarding_foundations(), *starter_onboarding_providers())
     )
 
 

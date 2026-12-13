@@ -97,6 +97,8 @@ class OnboardingProjection:
     providers: tuple[OnboardingProviderProjection, ...]
     chat_only_state: str = "unavailable"
     windows_setup_choice: bool = False
+    suggested_inference_provider_key: str | None = None
+    suggested_embedding_provider_key: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

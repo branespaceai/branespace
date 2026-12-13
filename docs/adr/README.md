@@ -109,7 +109,7 @@ files remain preserved in Git at annotated tag `adr-baseline-2026-12-post-0.1.0`
 | [ADR-006](decisions/extensions/ADR-006-plugin-supply-chain-staging-and-activation.md) | `extensions` | Plugin Supply Chain, Registry Acquisition, Staging, and Activation Lifecycle | `007, 008, 012, 013, 118, 129, 130, 165, 176` |
 | [ADR-007](decisions/artifacts/ADR-007-artifacts-import-attachments-and-generated-outputs.md) | `artifacts` | Content-Addressed Artifacts, Import, Turn Attachments, and Generated Outputs | `065, 132, 136, 144, 145` |
 | [ADR-008](decisions/domain_records/ADR-008-domain-records-authority-modes-and-presentations.md) | `domain_records` | Plugin Domain Records, Dataset Authority Modes, and Host Presentations | `150, 151, 152, 154, 158` |
-| [ADR-009](decisions/models/ADR-009-model-capabilities-providers-catalogs-and-embeddings.md) | `models` | Model Capabilities, Provider Adapters, Account Catalogs, and Embedding Targets | `071, 081, 115, 128, 131` |
+| [ADR-009](decisions/models/ADR-009-model-capabilities-providers-catalogs-and-embeddings.md) | `models` | Model Capabilities, Provider Adapters, Host-Policy Selection, Account Catalogs, and Embedding Targets | `071, 081, 115, 128, 131` |
 | [ADR-010](decisions/conversations/ADR-010-conversations-turns-compaction-provenance-and-activity.md) | `conversations` | Conversations, Durable Turns, Context Compaction, Provenance, and Live Activity | `088, 095, 103, 105, 134, 137, 138, 143` |
 | [ADR-011](decisions/memory/ADR-011-plugin-owned-memory-recall-observation-and-forget.md) | `memory` | Plugin-Owned Memory: Recall, Observation, Revectorization, and Logical Forget | `120 (Rejected), 121, 149` |
 | [ADR-012](decisions/relevance/ADR-012-federated-relevance-spatial-projections-and-indexing.md) | `relevance` | Federated Semantic Relevance, Spatial Projections, Feedback, and Indexing | `140, 155, 156, 157, 161, 166` |
@@ -118,7 +118,7 @@ files remain preserved in Git at annotated tag `adr-baseline-2026-12-post-0.1.0`
 | [ADR-015](decisions/computer/ADR-015-supervised-computer-execution-and-selection.md) | `computer` | Supervised Computer Execution, Trusted-Host Authority, and Profile Selection | `122, 163` |
 | [ADR-016](decisions/surfaces/ADR-016-inbound-surfaces-http-managed-and-channels.md) | `surfaces` | Inbound Network and Messaging Surfaces: Local HTTP, Managed Service, and Channels | `005, 040, 170, 174` |
 | [ADR-017](decisions/surfaces/ADR-017-web-shell-topology-proxy-and-browser-binding.md) | `surfaces` | Web Shell Topology, Loopback Proxy, and Browser-Profile Cryptographic Binding *(desktop packaging in `ADR-018`)* | `006, 042, 126, 162` |
-| [ADR-018](decisions/surfaces/ADR-018-supervised-runtime-generations-onboarding-and-packaging.md) | `surfaces` | Supervised Runtime Generations, Onboarding Expansion, and Desktop Package Custody | `133, 142 (Proposed, retired), 146, 164` |
+| [ADR-018](decisions/surfaces/ADR-018-supervised-runtime-generations-onboarding-and-packaging.md) | `surfaces` | Supervised Runtime Generations, Host-Policy Onboarding Expansion, and Desktop Package Custody | `133, 142 (Proposed, retired), 146, 164` |
 | [ADR-019](decisions/surfaces/ADR-019-sandboxed-plugin-views-and-workspace-bridge.md) | `surfaces` | Sandboxed Plugin Application Views and Host-Mediated Workspace Bridge | `153` |
 | [ADR-020](decisions/agents/ADR-020-profile-routing-schedules-and-response-gates.md) | `agents` | Pre-Execution Profile Routing, Plugin Schedules, and Response Construction Gates | `125, 171, 172` |
 

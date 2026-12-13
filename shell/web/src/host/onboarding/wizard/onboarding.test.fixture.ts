@@ -137,6 +137,8 @@ export function onboardingSnapshot(
   return {
     state: "needs_setup",
     chatOnlyState: "unavailable",
+    suggestedInferenceProviderKey: "openai",
+    suggestedEmbeddingProviderKey: "ollama",
     hasDefaultPreset: false,
     hasDefaultEmbeddingPreset: false,
     defaultInference: null,

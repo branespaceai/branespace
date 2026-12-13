@@ -151,10 +151,23 @@ def _read(api, handle: int, facts, state: _Scan, *, staged: bool) -> tuple[bytes
     return content, access == "execute"
 
 
+def source_files(
+    source_root: Path, artifact_paths: tuple[str, ...]
+) -> tuple[RuntimeArtifactFile, ...]:
+    tree = _paths(artifact_paths)
+    api = WindowsArtifactApi()
+    state = _Scan(capture_contents=False)
+    with api.root(source_root) as source, ExitStack() as stack:
+        identity = api.facts(source).identity
+        _capture(api, source, None, tree, (), {}, stack, state)
+        _current_root(api, source_root, source, identity)
+    return tuple(state.files)
+
+
 def _capture(
     api,
     source: int,
-    destination: int,
+    destination: int | None,
     tree: dict,
     prefix: tuple[str, ...],
     held: dict,
@@ -174,12 +187,14 @@ def _capture(
             facts = api.facts(selected)
             if facts.identifier != entry.identifier or facts.volume != before.volume:
                 raise PluginRuntimeArtifactIntegrityError(_ERROR)
-            with api.security.descriptor("mutable") as descriptor:
-                copied = api.open(
-                    destination, name, directory=directory, create=True, descriptor=descriptor
-                )
-            held[key] = copied
-            stack.callback(_close_owned, api, held, key)
+            copied = None
+            if destination is not None:
+                with api.security.descriptor("mutable") as descriptor:
+                    copied = api.open(
+                        destination, name, directory=directory, create=True, descriptor=descriptor
+                    )
+                held[key] = copied
+                stack.callback(_close_owned, api, held, key)
             if directory:
                 _capture(api, selected, copied, subtree, key, held, stack, state)
                 access = "execute"
@@ -187,12 +202,14 @@ def _capture(
                 content, _ = _read(api, selected, facts, state, staged=False)
                 executable = _executable(name)
                 state.add("/".join(key), facts, executable, content)
-                api.write(copied, content)
+                if copied is not None:
+                    api.write(copied, content)
                 access = "execute" if executable else "read"
             _same_entry(api, source, name, directory, facts)
-            api.security.seal(copied, access)
-            if not directory:
-                api.flush(copied)
+            if copied is not None:
+                api.security.seal(copied, access)
+                if not directory:
+                    api.flush(copied)
     if api.facts(source) != before:
         raise PluginRuntimeArtifactIntegrityError(_ERROR)
     api.no_named_streams(source, before)

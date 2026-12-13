@@ -40,11 +40,11 @@ from branespace.app.services.extensions.runtime.mounted.mount import (
     mount_plugin_runtime,
 )
 from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
-    ONBOARDING_RUNTIME_PLUGIN_IDS,
     OnboardingRuntimeExpansionError,
     OnboardingRuntimeRestartRequired,
     expand_mounted_onboarding_runtime,
     load_ephemeral_onboarding_runtime,
+    onboarding_runtime_plugin_ids,
 )
 from branespace.app.services.governance.connections import (
     ConnectionCommandError,
@@ -234,10 +234,9 @@ def apply_onboarding(
             for plugin_id in prepared.plan.required_plugin_ids
             if plugin_id not in ONBOARDING_SOURCE_ONLY_PLUGIN_IDS
         )
+        allowed_runtime_ids = onboarding_runtime_plugin_ids()
         expandable_plugin_ids = tuple(
-            plugin_id
-            for plugin_id in runtime_plugin_ids
-            if plugin_id in ONBOARDING_RUNTIME_PLUGIN_IDS
+            plugin_id for plugin_id in runtime_plugin_ids if plugin_id in allowed_runtime_ids
         )
         for plugin_id in runtime_plugin_ids:
             changed = _ensure_plugin_enabled(

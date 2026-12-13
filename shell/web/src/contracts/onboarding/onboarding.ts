@@ -40,6 +40,8 @@ export interface OnboardingSnapshot {
   readonly state: "needs_setup" | "configured";
   readonly chatOnlyState: "unavailable" | "available" | "profile_configured";
   readonly windowsSetupChoice?: boolean;
+  readonly suggestedInferenceProviderKey?: string | null;
+  readonly suggestedEmbeddingProviderKey?: string | null;
   readonly hasDefaultPreset: boolean;
   readonly hasDefaultEmbeddingPreset: boolean;
   readonly defaultInference: OnboardingDefaultSelection | null;

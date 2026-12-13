@@ -31,7 +31,7 @@ from branespace.kernel.ports.extensions.configuration import PluginConfiguration
 from branespace.kernel.ports.extensions.plugins import PluginActivationCurrentFacts
 from branespace.kernel.ports.substrate.transactions import TransactionError, TransactionScopeError
 
-from .provider_catalog import LOCAL_MEMORY_PLUGIN_ID, ONBOARDING_PROVIDERS
+from .provider_catalog import LOCAL_MEMORY_PLUGIN_ID, onboarding_providers
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +77,7 @@ def acquire_onboarding_observation(provider: ConversationStorageProvider) -> Onb
         connections = session.connections.list_records()
         defaults = tuple(
             value
-            for type_id in dict.fromkeys(item.connection_type_id for item in ONBOARDING_PROVIDERS)
+            for type_id in dict.fromkeys(item.connection_type_id for item in onboarding_providers())
             if (value := session.connections.get_global_default(type_id)) is not None
         )
         inference_default = session.presets.get_default()

@@ -78,6 +78,9 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                 "branespace/data_layer/mysql/database/credentials.json",
                 "branespace/data_layer/mysql/database/nested/fingerprint_profile.json",
                 "branespace/kernel/fingerprint_profile.json",
+                "branespace/app/services/onboarding/other.json",
+                "branespace/app/services/onboarding/provider_policy.toml",
+                "branespace/app/services/onboarding/nested/provider_policy.json",
             ):
                 with self.subTest(path=relative), self.assertRaises(ReleaseValidationError):
                     archives.stage_release_source(
@@ -102,6 +105,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             for relative in (
                 *identity.CORE_LEGAL_SOURCE_FILES,
                 *identity.CORE_DATABASE_PROFILE_FILES,
+                *identity.CORE_ONBOARDING_POLICY_FILES,
             ):
                 self.assertEqual(
                     (destination / relative).read_bytes(),

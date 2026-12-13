@@ -87,11 +87,11 @@ from branespace.app.services.extensions.runtime.mounted.mount import (
 )
 from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
     ONBOARDING_RUNTIME_EXPANSION_UNAVAILABLE,
-    ONBOARDING_RUNTIME_PLUGIN_IDS,
     OnboardingRuntimeExpansionError,
     OnboardingRuntimeExpansionResult,
     expand_mounted_onboarding_runtime,
     load_ephemeral_onboarding_runtime,
+    onboarding_runtime_plugin_ids,
 )
 from branespace.app.services.extensions.runtime.mounted.scopes import (
     PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON,
@@ -185,6 +185,7 @@ __all__ = [
     "current_runtime_loading_result",
     "expand_mounted_onboarding_runtime",
     "load_ephemeral_onboarding_runtime",
+    "onboarding_runtime_plugin_ids",
     "handler_ready_active_capabilities",
     "inspect_plugin_runtime_loading",
     "load_and_mount_plugin_runtime",
@@ -195,3 +196,9 @@ __all__ = [
     "runtime_inspection_from_loading_result",
     "runtime_admission_unavailable_reason",
 ]
+
+
+def __getattr__(name: str):
+    if name == "ONBOARDING_RUNTIME_PLUGIN_IDS":
+        return onboarding_runtime_plugin_ids()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

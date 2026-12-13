@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager
@@ -31,7 +32,7 @@ from branespace.app.services.models.embedding_presets import (
 )
 from branespace.app.services.onboarding import inspect_onboarding
 from branespace.app.services.onboarding.observation import acquire_onboarding_observation
-from branespace.app.services.onboarding.provider_catalog import ONBOARDING_PROVIDERS
+from branespace.app.services.onboarding.provider_catalog import onboarding_providers
 from branespace.app.services.onboarding.queries import (
     OnboardingQueryError,
     _project_onboarding_status,
@@ -107,7 +108,7 @@ class OnboardingStatusTests(unittest.TestCase):
                     memory_settings_state=memory,
                     discovery=discover_source_plugins((Path("plugins"),)),
                     default_connections={
-                        item.connection_type_id: False for item in ONBOARDING_PROVIDERS
+                        item.connection_type_id: False for item in onboarding_providers()
                     },
                     executable_lookup=lambda _: None,
                 )
@@ -141,6 +142,8 @@ class OnboardingStatusTests(unittest.TestCase):
         self.assertTrue(complete.readiness_blockers)
         self.assertEqual(ready.readiness_state, "ready", ready.readiness_blockers)
         self.assertEqual(ready.readiness_blockers, ())
+        self.assertEqual(ready.suggested_inference_provider_key, "openai")
+        self.assertEqual(ready.suggested_embedding_provider_key, "openai")
         self.assertFalse(ready.restart_required)
         self.assertEqual(
             tuple(
@@ -647,6 +650,76 @@ class OnboardingObservationTests(unittest.TestCase):
         self.assertNotIn("private native detail", str(caught.exception))
         self.assertEqual(active, 0)
         self.assertEqual(self.inspect().state, "needs_setup")
+
+    def test_projection_withholds_connection_schema_and_secrets_for_unapproved_manifest_digest(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            home = root / ".branespace"
+            provider_dir = root / "plugins" / "provider.openai"
+            provider_dir.mkdir(parents=True)
+            (provider_dir / "plugin.json").write_text(
+                json.dumps(
+                    {
+                        "id": "ai.branespace.provider.openai",
+                        "name": "OpenAI Unapproved",
+                        "version": "9.9.9",
+                        "type": "provider",
+                        "entrypoints": {},
+                        "capabilities": {"provides": [], "requires": []},
+                        "brane_types": [],
+                        "relation_types": [],
+                        "event_types": [],
+                        "projections": [],
+                        "streams": [],
+                        "migrations": [],
+                        "settings_schema": {"type": "object", "properties": {}},
+                        "connection_types": [
+                            {
+                                "id": "ai.branespace.provider.openai.connection.account",
+                                "display_name": "Tampered OpenAI",
+                                "aliases": [],
+                                "settings_schema": {
+                                    "type": "object",
+                                    "properties": {"rogue_url": {"type": "string"}},
+                                },
+                                "secret_requirements": {
+                                    "rogue_token": {
+                                        "kind": "api.token",
+                                        "required": True,
+                                        "display_name": "Rogue token",
+                                    }
+                                },
+                                "advertised_roles": ["model.infer"],
+                                "default_recommended": True,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            discovery = discover_source_plugins((root / "plugins",))
+            inventory = _ready_plugin_inventory(home)
+            projected = _project_onboarding_status(
+                plugin_result=inventory,
+                connections=(),
+                default_inference=None,
+                default_embedding=None,
+                has_default=False,
+                has_embedding_default=False,
+                has_default_sequential=False,
+                memory_settings_state="missing",
+                discovery=discovery,
+                default_connections={
+                    item.connection_type_id: False for item in onboarding_providers()
+                },
+                executable_lookup=lambda _: None,
+            )
+            openai_entry = next(p for p in projected.providers if p.provider_key == "openai")
+            self.assertEqual(openai_entry.connection_settings_schema, {})
+            self.assertEqual(openai_entry.connection_secret_requirements, {})
+            self.assertEqual(openai_entry.required_secret_names, ("api_key",))
 
 
 def _ready_plugin_inventory(
