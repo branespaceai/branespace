@@ -16,6 +16,7 @@ from branespace.kernel.domain.governance.permissions import (
 from tests.support.substrate.cli import (
     LocalCliTestCase,
     grant_permission,
+    permission_change_args,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -24,7 +25,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_permission_grants_list_reports_bounded_filtered_grants(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.run_cli(["init", "--home", str(app_home)])
+            self.init_cli_home(app_home)
             expected = grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -79,36 +80,20 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_permission_grants_list_reports_revoked_lifecycle_fields(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.run_cli(["init", "--home", str(app_home)])
+            self.init_cli_home(app_home)
             self.run_cli(
-                [
-                    "permission-grants",
-                    "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    "core.chat",
-                    "--capability-name",
-                    "filesystem.write",
-                    "--risk-class",
-                    "high",
-                ]
+                permission_change_args(app_home, "grant", "core.chat", "filesystem.write", "high")
             )
             self.run_cli(
-                [
-                    "permission-grants",
+                permission_change_args(
+                    app_home,
                     "revoke",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
                     "core.chat",
-                    "--capability-name",
                     "filesystem.write",
-                    "--risk-class",
                     "high",
                     "--actor-id",
                     "local-user",
-                ]
+                )
             )
 
             code, stdout, stderr = self.run_cli(
@@ -156,65 +141,43 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             self.run_cli(
-                [
-                    "permission-grants",
+                permission_change_args(
+                    app_home,
                     "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
                     "core.chat",
-                    "--capability-name",
                     "filesystem.write",
-                    "--risk-class",
                     "high",
                     "--actor-id",
                     "grant-user",
-                ]
+                )
             )
             self.run_cli(
-                [
-                    "permission-grants",
+                permission_change_args(
+                    app_home,
                     "revoke",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
                     "core.chat",
-                    "--capability-name",
                     "filesystem.write",
-                    "--risk-class",
                     "high",
                     "--actor-id",
                     "revoke-user",
-                ]
+                )
             )
             self.run_cli(
-                [
-                    "permission-grants",
+                permission_change_args(
+                    app_home,
                     "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
                     "core.chat",
-                    "--capability-name",
                     "filesystem.write",
-                    "--risk-class",
                     "high",
                     "--actor-id",
                     "grant-user-2",
-                ]
+                )
             )
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "permission-grants",
-                    "audit",
-                    "--home",
-                    str(app_home),
-                ]
+                ["permission-grants", "audit", "--home", str(app_home)]
             )
 
         self.assertEqual(code, 0, stdout + stderr)
@@ -235,36 +198,12 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_permission_grants_audit_filters_and_paginates(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             self.run_cli(
-                [
-                    "permission-grants",
-                    "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    "core.chat",
-                    "--capability-name",
-                    "filesystem.write",
-                    "--risk-class",
-                    "high",
-                ]
+                permission_change_args(app_home, "grant", "core.chat", "filesystem.write", "high")
             )
             self.run_cli(
-                [
-                    "permission-grants",
-                    "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    "core.mail",
-                    "--capability-name",
-                    "network.send",
-                    "--risk-class",
-                    "high",
-                ]
+                permission_change_args(app_home, "grant", "core.mail", "network.send", "high")
             )
 
             code, stdout, stderr = self.run_cli(
@@ -297,12 +236,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "permission-grants",
-                    "audit",
-                    "--home",
-                    str(app_home),
-                ]
+                ["permission-grants", "audit", "--home", str(app_home)]
             )
 
             self.assertEqual(code, 0, stdout + stderr)
@@ -316,9 +250,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -353,9 +285,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 SQLiteEventStore(connection).append(
                     event_type=PERMISSION_GRANTED_EVENT_TYPE,
@@ -370,12 +300,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 )
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "permission-grants",
-                    "audit",
-                    "--home",
-                    str(app_home),
-                ]
+                ["permission-grants", "audit", "--home", str(app_home)]
             )
 
         self.assertEqual(code, 0, stdout + stderr)

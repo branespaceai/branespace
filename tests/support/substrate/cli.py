@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import unittest
 from contextlib import closing
-from json import dumps
+from json import dumps, loads
 from pathlib import Path
 from unittest.mock import patch
 
@@ -30,6 +30,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import PermissionGrantRecord, RiskClass
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe"
 PERMISSION_GATE_PROVIDER_ID = "ai.branespace.system.permission_gate_probe.default"
@@ -46,52 +47,98 @@ def expected_migration_status_line() -> str:
     return f"migrations: pass ({len(migrations)} applied, latest {migrations[-1].version})"
 
 
+def permission_change_args(
+    home: Path, action: str, caller: str, capability: str, risk: str, *options: str
+) -> list[str]:
+    return [
+        "permission-grants",
+        action,
+        "--home",
+        str(home),
+        "--caller-plugin-id",
+        caller,
+        "--capability-name",
+        capability,
+        "--risk-class",
+        risk,
+        *options,
+    ]
+
+
+def probe_args(command: str, action: str, home: Path, source: Path) -> list[str]:
+    return [
+        command,
+        action,
+        "--home",
+        str(home),
+        "--caller-plugin-id",
+        "ai.branespace.system.caller_probe",
+        "--capability-name",
+        "system.provider_probe.observe",
+        "--plugin-source-root",
+        str(source),
+    ]
+
+
+def plugin_source_args(
+    action: str, home: Path, source: Path, plugin_id: str | None = None
+) -> list[str]:
+    target = [] if plugin_id is None else [plugin_id]
+    return ["plugins", action, *target, "--home", str(home), "--plugin-source-root", str(source)]
+
+
 class LocalCliTestCase(unittest.TestCase):
+    def assert_cli_success(self, args: list[str]) -> None:
+        code, stdout, stderr = self.run_cli(args)
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+
+    def init_cli_home(self, home: Path) -> None:
+        self.assert_cli_success(["init", "--home", str(home)])
+
+    def create_cli_text(self, home: Path, text: str):
+        code, stdout, stderr = self.run_cli(
+            [
+                "conversations",
+                "create-text-message",
+                "--home",
+                str(home),
+                "--plugin-source-root",
+                str(PROJECT_ROOT / "plugins"),
+                "--text",
+                text,
+            ]
+        )
+        self.assertEqual(code, 0, stdout + stderr)
+        return loads(stdout)
+
+    def append_cli_text(self, home: Path, conversation_id: str, text: str) -> None:
+        self.assert_cli_success(
+            [
+                "conversations",
+                "append-text-message",
+                conversation_id,
+                "--home",
+                str(home),
+                "--plugin-source-root",
+                str(PROJECT_ROOT / "plugins"),
+                "--text",
+                text,
+            ]
+        )
+
     def install_enable_activate(
-        self,
-        app_home: Path,
-        plugin_id: str,
-        plugin_source_root: Path,
+        self, app_home: Path, plugin_id: str, plugin_source_root: Path
     ) -> None:
-        install_code, install_stdout, install_stderr = self.run_cli(
-            [
-                "plugins",
-                "install",
-                plugin_id,
-                "--home",
-                str(app_home),
-                "--plugin-source-root",
-                str(plugin_source_root),
-            ]
-        )
-        self.assertEqual(install_code, 0, install_stdout + install_stderr)
-        self.assertEqual(install_stderr, "")
+        target = [plugin_id, "--home", str(app_home)]
+        source = ["--plugin-source-root", str(plugin_source_root)]
+        self.assert_cli_success(["plugins", "install", *target, *source])
+        self.assert_cli_success(["plugins", "enable", *target])
+        self.assert_cli_success(["plugins", "activate", *target, *source])
 
-        enable_code, enable_stdout, enable_stderr = self.run_cli(
-            [
-                "plugins",
-                "enable",
-                plugin_id,
-                "--home",
-                str(app_home),
-            ]
-        )
-        self.assertEqual(enable_code, 0, enable_stdout + enable_stderr)
-        self.assertEqual(enable_stderr, "")
-
-        activate_code, activate_stdout, activate_stderr = self.run_cli(
-            [
-                "plugins",
-                "activate",
-                plugin_id,
-                "--home",
-                str(app_home),
-                "--plugin-source-root",
-                str(plugin_source_root),
-            ]
-        )
-        self.assertEqual(activate_code, 0, activate_stdout + activate_stderr)
-        self.assertEqual(activate_stderr, "")
+    def install_probe_plugins(self, home: Path, source: Path) -> None:
+        self.install_enable_activate(home, "ai.branespace.system.provider_probe", source)
+        self.install_enable_activate(home, "ai.branespace.system.caller_probe", source)
 
     def install_enable_activate_permission_gate_plugins(
         self,

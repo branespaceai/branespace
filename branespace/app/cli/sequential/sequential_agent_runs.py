@@ -52,7 +52,6 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
-CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
 
 
@@ -124,9 +123,6 @@ def register_sequential_agent_run_parsers(
     *,
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
-    run_agent_runs_sequential_invoke: CommandHandler,
-    run_agent_runs_sequential_approve: CommandHandler,
-    run_agent_runs_inspect: CommandHandler,
 ) -> None:
     sequential_invoke_description = (
         "Invoke one foreground sequential trusted-host agent Run with the text "

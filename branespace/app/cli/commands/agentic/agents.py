@@ -61,7 +61,6 @@ from branespace.app.services.models.inference import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
-CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
 
 
@@ -73,22 +72,6 @@ def register_agent_run_parsers(
     add_agent_run_authority_arguments: ParserArgumentAdder,
     add_memory_aware_agent_run_profile_arguments: ParserArgumentAdder,
     add_memory_aware_agent_run_authority_arguments: ParserArgumentAdder,
-    run_agent_runs_invoke: CommandHandler,
-    run_agent_runs_sequential_invoke: CommandHandler,
-    run_agent_runs_sequential_approve: CommandHandler,
-    run_agent_runs_inspect: CommandHandler,
-    run_agent_runs_authority_grant: CommandHandler,
-    run_agent_runs_authority_revoke: CommandHandler,
-    run_memory_aware_agent_run_invoke: CommandHandler,
-    run_memory_aware_agent_run_authority_grant: CommandHandler,
-    run_memory_aware_agent_run_authority_revoke: CommandHandler,
-    run_agent_run_presets_list: CommandHandler,
-    run_agent_run_presets_show: CommandHandler,
-    run_agent_run_presets_create: CommandHandler,
-    run_agent_run_presets_replace: CommandHandler,
-    run_agent_run_presets_delete: CommandHandler,
-    run_agent_run_presets_set_default: CommandHandler,
-    run_agent_run_presets_clear_default: CommandHandler,
 ) -> None:
     agent_runs_parser = subcommands.add_parser(
         "agent-runs",
@@ -139,13 +122,6 @@ def register_agent_run_parsers(
     register_agent_run_composition_preset_parsers(
         agent_runs_subcommands,
         add_home_argument=add_home_argument,
-        run_list=run_agent_run_presets_list,
-        run_show=run_agent_run_presets_show,
-        run_create=run_agent_run_presets_create,
-        run_replace=run_agent_run_presets_replace,
-        run_delete=run_agent_run_presets_delete,
-        run_set_default=run_agent_run_presets_set_default,
-        run_clear_default=run_agent_run_presets_clear_default,
     )
 
     sequential_agent_run_presets.register_sequential_agent_run_preset_parsers(
@@ -157,9 +133,6 @@ def register_agent_run_parsers(
         agent_runs_subcommands,
         add_home_argument=add_home_argument,
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-        run_agent_runs_sequential_invoke=run_agent_runs_sequential_invoke,
-        run_agent_runs_sequential_approve=run_agent_runs_sequential_approve,
-        run_agent_runs_inspect=run_agent_runs_inspect,
     )
 
     agent_runs_authority_parser = agent_runs_subcommands.add_parser(
@@ -221,13 +194,6 @@ def register_agent_run_composition_preset_parsers(
     agent_runs_subcommands: Any,
     *,
     add_home_argument: ParserArgumentAdder,
-    run_list: CommandHandler,
-    run_show: CommandHandler,
-    run_create: CommandHandler,
-    run_replace: CommandHandler,
-    run_delete: CommandHandler,
-    run_set_default: CommandHandler,
-    run_clear_default: CommandHandler,
 ) -> None:
     presets_parser = agent_runs_subcommands.add_parser(
         "presets",
@@ -249,7 +215,7 @@ def register_agent_run_composition_preset_parsers(
         default=None,
         help="Optional exclusive preset id cursor.",
     )
-    list_parser.set_defaults(func=run_list)
+    list_parser.set_defaults(func=run_agent_run_presets_list)
 
     show_parser = preset_subcommands.add_parser(
         "show",
@@ -257,7 +223,7 @@ def register_agent_run_composition_preset_parsers(
     )
     show_parser.add_argument("preset_id", help="Opaque composition preset id.")
     add_home_argument(show_parser)
-    show_parser.set_defaults(func=run_show)
+    show_parser.set_defaults(func=run_agent_run_presets_show)
 
     create_parser = preset_subcommands.add_parser(
         "create",
@@ -266,7 +232,7 @@ def register_agent_run_composition_preset_parsers(
     add_home_argument(create_parser)
     add_agent_run_composition_preset_document_arguments(create_parser)
     add_agent_run_composition_preset_actor_argument(create_parser)
-    create_parser.set_defaults(func=run_create)
+    create_parser.set_defaults(func=run_agent_run_presets_create)
 
     replace_parser = preset_subcommands.add_parser(
         "replace",
@@ -281,7 +247,7 @@ def register_agent_run_composition_preset_parsers(
     add_home_argument(replace_parser)
     add_agent_run_composition_preset_document_arguments(replace_parser)
     add_agent_run_composition_preset_actor_argument(replace_parser)
-    replace_parser.set_defaults(func=run_replace)
+    replace_parser.set_defaults(func=run_agent_run_presets_replace)
 
     delete_parser = preset_subcommands.add_parser(
         "delete",
@@ -295,7 +261,7 @@ def register_agent_run_composition_preset_parsers(
     )
     add_home_argument(delete_parser)
     add_agent_run_composition_preset_actor_argument(delete_parser)
-    delete_parser.set_defaults(func=run_delete)
+    delete_parser.set_defaults(func=run_agent_run_presets_delete)
 
     set_default_parser = preset_subcommands.add_parser(
         "set-default",
@@ -309,7 +275,7 @@ def register_agent_run_composition_preset_parsers(
     )
     add_home_argument(set_default_parser)
     add_agent_run_composition_preset_actor_argument(set_default_parser)
-    set_default_parser.set_defaults(func=run_set_default)
+    set_default_parser.set_defaults(func=run_agent_run_presets_set_default)
 
     clear_default_parser = preset_subcommands.add_parser(
         "clear-default",
@@ -327,7 +293,7 @@ def register_agent_run_composition_preset_parsers(
     )
     add_home_argument(clear_default_parser)
     add_agent_run_composition_preset_actor_argument(clear_default_parser)
-    clear_default_parser.set_defaults(func=run_clear_default)
+    clear_default_parser.set_defaults(func=run_agent_run_presets_clear_default)
 
 
 def add_agent_run_composition_preset_document_arguments(
@@ -373,13 +339,6 @@ def register_model_parsers(
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
     add_model_embedding_authority_arguments: ParserArgumentAdder,
-    run_model_provider_options_list: CommandHandler,
-    run_model_provider_account_catalog_list: CommandHandler,
-    run_model_inference_invoke: CommandHandler,
-    run_model_inference_authority_grant: CommandHandler,
-    run_model_inference_authority_revoke: CommandHandler,
-    run_model_embedding_authority_grant: CommandHandler,
-    run_model_embedding_authority_revoke: CommandHandler,
 ) -> None:
     model_provider_options_parser = subcommands.add_parser(
         "model-provider-options",

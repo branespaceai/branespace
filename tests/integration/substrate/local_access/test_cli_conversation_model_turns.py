@@ -6,7 +6,7 @@ from json import loads
 from pathlib import Path
 
 from tests.support.models.scoped_authority import (
-    SCOPED_MODEL_CALLER_PLUGIN_ID,
+    ECHO_MODEL_ARGS,
     SCOPED_MODEL_PROVIDER_ID,
     grant_scoped_model_infer,
     scoped_fixture,
@@ -18,51 +18,31 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class BranespaceCliTests(LocalCliTestCase):
+    def _seeded_target(self, root: Path, text: str, *, grant: bool = True):
+        home, source, _ = scoped_fixture(root)
+        if grant:
+            grant_scoped_model_infer(home, model_id="deterministic.echo")
+        location = [
+            "--home",
+            str(home),
+            "--plugin-source-root",
+            str(source),
+            "--plugin-source-root",
+            str(PROJECT_ROOT / "plugins"),
+        ]
+        code, stdout, stderr = self.run_cli(
+            ["conversations", "create-text-message", *location, "--text", text]
+        )
+        self.assertEqual(code, 0, stdout + stderr)
+        return home, [loads(stdout)["conversation_id"], *location, *ECHO_MODEL_ARGS]
+
     def test_conversations_model_turn_reports_metadata_without_revealing_output_by_default(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            core_plugin_source_root = PROJECT_ROOT / "plugins"
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--text",
-                    "seed cli message",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
-
+            _, target = self._seeded_target(Path(tmpdir), "seed cli message")
             code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "model-turn",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--text",
-                    "hello cli turn",
-                ]
+                ["conversations", "model-turn", *target, "--text", "hello cli turn"]
             )
 
             self.assertEqual(code, 0, stdout + stderr)
@@ -103,44 +83,12 @@ class BranespaceCliTests(LocalCliTestCase):
 
     def test_conversations_model_turn_reveals_output_only_with_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            core_plugin_source_root = PROJECT_ROOT / "plugins"
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--text",
-                    "seed cli message",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
-
+            _, target = self._seeded_target(Path(tmpdir), "seed cli message")
             code, stdout, stderr = self.run_cli(
                 [
                     "conversations",
                     "model-turn",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
+                    *target,
                     "--text",
                     "hello reveal",
                     "--reveal-output",
@@ -157,44 +105,12 @@ class BranespaceCliTests(LocalCliTestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            core_plugin_source_root = PROJECT_ROOT / "plugins"
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--text",
-                    "cli prior context",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
-
+            _, target = self._seeded_target(Path(tmpdir), "cli prior context")
             code, stdout, stderr = self.run_cli(
                 [
                     "conversations",
                     "context-model-turn",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
+                    *target,
                     "--message-limit",
                     "5",
                     "--text-character-budget",
@@ -218,44 +134,12 @@ class BranespaceCliTests(LocalCliTestCase):
 
     def test_conversations_context_model_turn_reveals_output_only_with_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            core_plugin_source_root = PROJECT_ROOT / "plugins"
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--text",
-                    "visible only through output composition",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
-
+            _, target = self._seeded_target(Path(tmpdir), "visible only through output composition")
             code, stdout, stderr = self.run_cli(
                 [
                     "conversations",
                     "context-model-turn",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
+                    *target,
                     "--text",
                     "reveal current",
                     "--reveal-output",
@@ -274,44 +158,12 @@ class BranespaceCliTests(LocalCliTestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            core_plugin_source_root = PROJECT_ROOT / "plugins"
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--text",
-                    "too large",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
-
+            _, target = self._seeded_target(Path(tmpdir), "too large")
             code, stdout, stderr = self.run_cli(
                 [
                     "conversations",
                     "context-model-turn",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
+                    *target,
                     "--text-character-budget",
                     "1",
                     "--text",
@@ -332,46 +184,9 @@ class BranespaceCliTests(LocalCliTestCase):
 
     def test_conversations_provenance_message_reports_metadata_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            core_plugin_source_root = PROJECT_ROOT / "plugins"
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--text",
-                    "seed cli provenance",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
+            app_home, target = self._seeded_target(Path(tmpdir), "seed cli provenance")
             turn_code, turn_stdout, turn_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "model-turn",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--text",
-                    "private cli provenance",
-                ]
+                ["conversations", "model-turn", *target, "--text", "private cli provenance"]
             )
             self.assertEqual(turn_code, 0, turn_stdout + turn_stderr)
             turn = loads(turn_stdout)
@@ -405,46 +220,9 @@ class BranespaceCliTests(LocalCliTestCase):
 
     def test_conversations_provenance_invocation_reports_linked_messages(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            core_plugin_source_root = PROJECT_ROOT / "plugins"
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--text",
-                    "seed cli invocation",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
+            app_home, target = self._seeded_target(Path(tmpdir), "seed cli invocation")
             turn_code, turn_stdout, turn_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "model-turn",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--text",
-                    "private cli invocation",
-                ]
+                ["conversations", "model-turn", *target, "--text", "private cli invocation"]
             )
             self.assertEqual(turn_code, 0, turn_stdout + turn_stderr)
             turn = loads(turn_stdout)
@@ -476,46 +254,9 @@ class BranespaceCliTests(LocalCliTestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            core_plugin_source_root = PROJECT_ROOT / "plugins"
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--text",
-                    "seed cli message",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
-
+            _, target = self._seeded_target(Path(tmpdir), "seed cli message", grant=False)
             code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "model-turn",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--plugin-source-root",
-                    str(core_plugin_source_root),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--text",
-                    "blocked secret text",
-                ]
+                ["conversations", "model-turn", *target, "--text", "blocked secret text"]
             )
 
             self.assertEqual(code, 1)

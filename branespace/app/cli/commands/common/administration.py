@@ -58,7 +58,6 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
 )
 
-CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
 _PLUGIN_STORAGE_ERRORS = (
     ConversationStorageError,
@@ -72,27 +71,6 @@ def register_admin_parsers(
     *,
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
-    run_plugins_list: CommandHandler,
-    run_plugins_preflight: CommandHandler,
-    run_plugins_activate: CommandHandler,
-    run_plugins_install: CommandHandler,
-    run_plugins_enable: CommandHandler,
-    run_plugins_disable: CommandHandler,
-    run_plugin_settings_list: CommandHandler,
-    run_plugin_settings_read: CommandHandler,
-    run_plugin_settings_replace: CommandHandler,
-    run_plugin_settings_schemas: CommandHandler,
-    run_secrets_store: CommandHandler,
-    run_secrets_update: CommandHandler,
-    run_secrets_delete: CommandHandler,
-    run_connections_create: CommandHandler,
-    run_connections_onboard: CommandHandler,
-    run_connections_update: CommandHandler,
-    run_connections_disable: CommandHandler,
-    run_connections_delete: CommandHandler,
-    run_connections_default_set: CommandHandler,
-    run_connections_list: CommandHandler,
-    run_connections_inspect: CommandHandler,
 ) -> None:
     plugins_parser = subcommands.add_parser(
         "plugins",

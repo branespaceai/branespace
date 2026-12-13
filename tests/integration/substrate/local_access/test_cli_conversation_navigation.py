@@ -12,6 +12,22 @@ from tests.support.substrate.cli import (
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
+def _ensure_main_args(home: Path) -> list[str]:
+    return [
+        "conversations",
+        "main",
+        "ensure",
+        "--home",
+        str(home),
+        "--plugin-source-root",
+        str(PROJECT_ROOT / "plugins"),
+    ]
+
+
+def _main_window_args(home: Path, *options: str) -> list[str]:
+    return ["conversations", "main", "window", *options, "--home", str(home)]
+
+
 class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_help_describes_trusted_local_graph_inspect_and_create(self) -> None:
         code, stdout, stderr = self.run_cli(["conversations", "--help"])
@@ -46,36 +62,10 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.run_cli(["init", "--home", str(app_home)])
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                    "--text",
-                    "m0",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
+            self.init_cli_home(app_home)
+            created = self.create_cli_text(app_home, "m0")
             for text in ("m1", "m2", "m3"):
-                append_code, append_stdout, append_stderr = self.run_cli(
-                    [
-                        "conversations",
-                        "append-text-message",
-                        created["conversation_id"],
-                        "--home",
-                        str(app_home),
-                        "--plugin-source-root",
-                        str(PROJECT_ROOT / "plugins"),
-                        "--text",
-                        text,
-                    ]
-                )
-                self.assertEqual(append_code, 0, append_stdout + append_stderr)
+                self.append_cli_text(app_home, created["conversation_id"], text)
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -116,36 +106,10 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.run_cli(["init", "--home", str(app_home)])
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                    "--text",
-                    "m0",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
+            self.init_cli_home(app_home)
+            created = self.create_cli_text(app_home, "m0")
             for text in ("m1", "m2", "m3"):
-                append_code, append_stdout, append_stderr = self.run_cli(
-                    [
-                        "conversations",
-                        "append-text-message",
-                        created["conversation_id"],
-                        "--home",
-                        str(app_home),
-                        "--plugin-source-root",
-                        str(PROJECT_ROOT / "plugins"),
-                        "--text",
-                        text,
-                    ]
-                )
-                self.assertEqual(append_code, 0, append_stdout + append_stderr)
+                self.append_cli_text(app_home, created["conversation_id"], text)
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -203,30 +167,10 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_main_ensure_creates_and_reuses_main(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.run_cli(["init", "--home", str(app_home)])
+            self.init_cli_home(app_home)
 
-            created_code, created_stdout, created_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "main",
-                    "ensure",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                ]
-            )
-            reused_code, reused_stdout, reused_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "main",
-                    "ensure",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                ]
-            )
+            created_code, created_stdout, created_stderr = self.run_cli(_ensure_main_args(app_home))
+            reused_code, reused_stdout, reused_stderr = self.run_cli(_ensure_main_args(app_home))
 
         self.assertEqual(created_code, 0, created_stdout + created_stderr)
         self.assertEqual(reused_code, 0, reused_stdout + reused_stderr)
@@ -243,56 +187,20 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_main_window_latest_and_older_before(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.run_cli(["init", "--home", str(app_home)])
-            ensured_code, ensured_stdout, ensured_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "main",
-                    "ensure",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                ]
-            )
+            self.init_cli_home(app_home)
+            ensured_code, ensured_stdout, ensured_stderr = self.run_cli(_ensure_main_args(app_home))
             self.assertEqual(ensured_code, 0, ensured_stdout + ensured_stderr)
             conversation_id = loads(ensured_stdout)["conversation_id"]
             for index in range(4):
-                append_code, append_stdout, append_stderr = self.run_cli(
-                    [
-                        "conversations",
-                        "append-text-message",
-                        conversation_id,
-                        "--home",
-                        str(app_home),
-                        "--plugin-source-root",
-                        str(PROJECT_ROOT / "plugins"),
-                        "--text",
-                        f"message {index}",
-                    ]
-                )
-                self.assertEqual(append_code, 0, append_stdout + append_stderr)
+                self.append_cli_text(app_home, conversation_id, f"message {index}")
 
             latest_code, latest_stdout, latest_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "main",
-                    "window",
-                    "--mode",
-                    "latest",
-                    "--limit",
-                    "2",
-                    "--include-content",
-                    "--home",
-                    str(app_home),
-                ]
+                _main_window_args(app_home, "--mode", "latest", "--limit", "2", "--include-content")
             )
             latest_payload = loads(latest_stdout)
             older_code, older_stdout, older_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "main",
-                    "window",
+                _main_window_args(
+                    app_home,
                     "--mode",
                     "older-before",
                     "--before-cursor",
@@ -300,9 +208,7 @@ class BranespaceCliTests(LocalCliTestCase):
                     "--limit",
                     "2",
                     "--include-content",
-                    "--home",
-                    str(app_home),
-                ]
+                )
             )
 
         self.assertEqual(latest_code, 0, latest_stdout + latest_stderr)
@@ -341,17 +247,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "main",
-                    "window",
-                    "--mode",
-                    "older-before",
-                    "--before-cursor",
-                    "0",
-                    "--home",
-                    str(app_home),
-                ]
+                _main_window_args(app_home, "--mode", "older-before", "--before-cursor", "0")
             )
 
         self.assertNotEqual(code, 0)
@@ -366,17 +262,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = Path(tmpdir) / ".branespace"
             bad_mode = f"{app_home}/older-before"
 
-            code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "main",
-                    "window",
-                    "--mode",
-                    bad_mode,
-                    "--home",
-                    str(app_home),
-                ]
-            )
+            code, stdout, stderr = self.run_cli(_main_window_args(app_home, "--mode", bad_mode))
 
         self.assertNotEqual(code, 0)
         self.assertEqual(stdout, "")
@@ -394,17 +280,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 "branespace.app.cli.main.conversation_commands.services.read_local_main_conversation_latest_window",
                 side_effect=ValueError("limit must not exceed 100."),
             ) as read_latest_window:
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "conversations",
-                        "main",
-                        "window",
-                        "--limit",
-                        "101",
-                        "--home",
-                        str(app_home),
-                    ]
-                )
+                code, stdout, stderr = self.run_cli(_main_window_args(app_home, "--limit", "101"))
 
         self.assertNotEqual(code, 0)
         self.assertEqual(stdout, "")

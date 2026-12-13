@@ -4,12 +4,12 @@ import argparse
 from collections.abc import Callable
 from typing import Any
 
+from branespace.app.cli.commands.agentic import conversations
 from branespace.app.services.agents.conversations import (
     DEFAULT_CONTEXT_MESSAGE_LIMIT,
     DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
 )
 
-CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
 
 
@@ -18,27 +18,6 @@ def register_conversation_parsers(
     *,
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
-    run_conversations_list: CommandHandler,
-    run_conversations_inspect: CommandHandler,
-    run_conversations_message_inspect: CommandHandler,
-    run_conversations_provenance_message: CommandHandler,
-    run_conversations_provenance_invocation: CommandHandler,
-    run_conversations_provenance_capability_result_message: CommandHandler,
-    run_conversations_provenance_capability_invocation: CommandHandler,
-    run_conversations_causality_model_request: CommandHandler,
-    run_conversations_causality_capability_request: CommandHandler,
-    run_conversations_turn_step_inspect: CommandHandler,
-    run_conversations_main_ensure: CommandHandler,
-    run_conversations_main_inspect: CommandHandler,
-    run_conversations_main_window: CommandHandler,
-    run_conversations_context_preview: CommandHandler,
-    run_conversations_create_text_message: CommandHandler,
-    run_conversations_append_text_message: CommandHandler,
-    run_conversations_append_capability_result_message: CommandHandler,
-    run_conversations_record_model_capability_request: CommandHandler,
-    run_conversations_model_turn: CommandHandler,
-    run_conversations_context_model_turn: CommandHandler,
-    run_conversations_window: CommandHandler,
 ) -> None:
     conversations_parser = subcommands.add_parser(
         "conversations",
@@ -59,7 +38,7 @@ def register_conversation_parsers(
         default="50",
         help="Maximum conversations to return. Defaults to 50.",
     )
-    conversations_list_parser.set_defaults(func=run_conversations_list)
+    conversations_list_parser.set_defaults(func=conversations.run_conversations_list)
 
     conversations_inspect_parser = conversation_subcommands.add_parser(
         "inspect",
@@ -70,7 +49,7 @@ def register_conversation_parsers(
         help="Conversation brane id to inspect.",
     )
     add_home_argument(conversations_inspect_parser)
-    conversations_inspect_parser.set_defaults(func=run_conversations_inspect)
+    conversations_inspect_parser.set_defaults(func=conversations.run_conversations_inspect)
 
     conversations_messages_parser = conversation_subcommands.add_parser(
         "messages",
@@ -94,7 +73,9 @@ def register_conversation_parsers(
         action="store_true",
         help="Reveal valid text blocks from referenced message content objects.",
     )
-    conversations_messages_inspect_parser.set_defaults(func=run_conversations_message_inspect)
+    conversations_messages_inspect_parser.set_defaults(
+        func=conversations.run_conversations_message_inspect
+    )
 
     conversations_provenance_parser = conversation_subcommands.add_parser(
         "provenance",
@@ -113,7 +94,9 @@ def register_conversation_parsers(
         help="Message brane id to inspect.",
     )
     add_home_argument(conversations_provenance_message_parser)
-    conversations_provenance_message_parser.set_defaults(func=run_conversations_provenance_message)
+    conversations_provenance_message_parser.set_defaults(
+        func=conversations.run_conversations_provenance_message
+    )
     conversations_provenance_invocation_parser = conversations_provenance_subcommands.add_parser(
         "invocation",
         help="Inspect linked messages for one terminal model invocation event.",
@@ -124,7 +107,7 @@ def register_conversation_parsers(
     )
     add_home_argument(conversations_provenance_invocation_parser)
     conversations_provenance_invocation_parser.set_defaults(
-        func=run_conversations_provenance_invocation
+        func=conversations.run_conversations_provenance_invocation
     )
     conversations_provenance_capability_message_parser = (
         conversations_provenance_subcommands.add_parser(
@@ -138,7 +121,7 @@ def register_conversation_parsers(
     )
     add_home_argument(conversations_provenance_capability_message_parser)
     conversations_provenance_capability_message_parser.set_defaults(
-        func=run_conversations_provenance_capability_result_message
+        func=conversations.run_conversations_provenance_capability_result_message
     )
     conversations_provenance_capability_invocation_parser = (
         conversations_provenance_subcommands.add_parser(
@@ -152,7 +135,7 @@ def register_conversation_parsers(
     )
     add_home_argument(conversations_provenance_capability_invocation_parser)
     conversations_provenance_capability_invocation_parser.set_defaults(
-        func=run_conversations_provenance_capability_invocation
+        func=conversations.run_conversations_provenance_capability_invocation
     )
 
     conversations_causality_parser = conversation_subcommands.add_parser(
@@ -173,7 +156,7 @@ def register_conversation_parsers(
     )
     add_home_argument(conversations_causality_model_request_parser)
     conversations_causality_model_request_parser.set_defaults(
-        func=run_conversations_causality_model_request
+        func=conversations.run_conversations_causality_model_request
     )
     conversations_causality_capability_request_parser = (
         conversations_causality_subcommands.add_parser(
@@ -187,7 +170,7 @@ def register_conversation_parsers(
     )
     add_home_argument(conversations_causality_capability_request_parser)
     conversations_causality_capability_request_parser.set_defaults(
-        func=run_conversations_causality_capability_request
+        func=conversations.run_conversations_causality_capability_request
     )
 
     conversations_turn_step_parser = conversation_subcommands.add_parser(
@@ -223,7 +206,9 @@ def register_conversation_parsers(
         default=None,
         help="Optional follow-up terminal model invocation event id to inspect.",
     )
-    conversations_turn_step_inspect_parser.set_defaults(func=run_conversations_turn_step_inspect)
+    conversations_turn_step_inspect_parser.set_defaults(
+        func=conversations.run_conversations_turn_step_inspect
+    )
 
     conversations_main_parser = conversation_subcommands.add_parser(
         "main",
@@ -244,14 +229,16 @@ def register_conversation_parsers(
         default=None,
         help="Optional local actor id recording who ensured the main conversation.",
     )
-    conversations_main_ensure_parser.set_defaults(func=run_conversations_main_ensure)
+    conversations_main_ensure_parser.set_defaults(func=conversations.run_conversations_main_ensure)
 
     conversations_main_inspect_parser = conversations_main_subcommands.add_parser(
         "inspect",
         help="Inspect the local main conversation designation.",
     )
     add_home_argument(conversations_main_inspect_parser)
-    conversations_main_inspect_parser.set_defaults(func=run_conversations_main_inspect)
+    conversations_main_inspect_parser.set_defaults(
+        func=conversations.run_conversations_main_inspect
+    )
 
     conversations_main_window_parser = conversations_main_subcommands.add_parser(
         "window",
@@ -278,7 +265,7 @@ def register_conversation_parsers(
         action="store_true",
         help="Reveal valid text blocks from referenced message content objects.",
     )
-    conversations_main_window_parser.set_defaults(func=run_conversations_main_window)
+    conversations_main_window_parser.set_defaults(func=conversations.run_conversations_main_window)
 
     conversations_context_parser = conversation_subcommands.add_parser(
         "context",
@@ -316,7 +303,7 @@ def register_conversation_parsers(
         help="Reveal selected text blocks in trusted local CLI JSON.",
     )
     conversations_context_preview_parser.set_defaults(
-        func=run_conversations_context_preview,
+        func=conversations.run_conversations_context_preview,
     )
 
     conversations_create_text_parser = conversation_subcommands.add_parser(
@@ -335,7 +322,9 @@ def register_conversation_parsers(
         default=None,
         help="Optional local actor id recording who created the message.",
     )
-    conversations_create_text_parser.set_defaults(func=run_conversations_create_text_message)
+    conversations_create_text_parser.set_defaults(
+        func=conversations.run_conversations_create_text_message
+    )
 
     conversations_append_text_parser = conversation_subcommands.add_parser(
         "append-text-message",
@@ -357,7 +346,9 @@ def register_conversation_parsers(
         default=None,
         help="Optional local actor id recording who appended the message.",
     )
-    conversations_append_text_parser.set_defaults(func=run_conversations_append_text_message)
+    conversations_append_text_parser.set_defaults(
+        func=conversations.run_conversations_append_text_message
+    )
 
     conversations_append_capability_result_parser = conversation_subcommands.add_parser(
         "append-capability-result-message",
@@ -385,7 +376,7 @@ def register_conversation_parsers(
         help="Optional local actor id recording who appended the message.",
     )
     conversations_append_capability_result_parser.set_defaults(
-        func=run_conversations_append_capability_result_message
+        func=conversations.run_conversations_append_capability_result_message
     )
 
     conversations_model_capability_request_parser = conversation_subcommands.add_parser(
@@ -410,7 +401,7 @@ def register_conversation_parsers(
         help="Optional local actor id recording who asserted the causality relation.",
     )
     conversations_model_capability_request_parser.set_defaults(
-        func=run_conversations_record_model_capability_request
+        func=conversations.run_conversations_record_model_capability_request
     )
 
     conversations_model_turn_parser = conversation_subcommands.add_parser(
@@ -453,7 +444,7 @@ def register_conversation_parsers(
         action="store_true",
         help="Reveal model output text blocks in trusted local CLI JSON.",
     )
-    conversations_model_turn_parser.set_defaults(func=run_conversations_model_turn)
+    conversations_model_turn_parser.set_defaults(func=conversations.run_conversations_model_turn)
 
     conversations_context_model_turn_parser = conversation_subcommands.add_parser(
         "context-model-turn",
@@ -505,7 +496,9 @@ def register_conversation_parsers(
         action="store_true",
         help="Reveal model output text blocks in trusted local CLI JSON.",
     )
-    conversations_context_model_turn_parser.set_defaults(func=run_conversations_context_model_turn)
+    conversations_context_model_turn_parser.set_defaults(
+        func=conversations.run_conversations_context_model_turn
+    )
 
     conversations_window_parser = conversation_subcommands.add_parser(
         "window",
@@ -531,4 +524,4 @@ def register_conversation_parsers(
         action="store_true",
         help="Reveal valid text blocks from referenced message content objects.",
     )
-    conversations_window_parser.set_defaults(func=run_conversations_window)
+    conversations_window_parser.set_defaults(func=conversations.run_conversations_window)

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from branespace.app.services.models.inference import LocalModelInferenceInvocationResult
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from tests.support.models.scoped_authority import (
+    ECHO_MODEL_ARGS,
     SCOPED_MODEL_CALLER_PLUGIN_ID,
     SCOPED_MODEL_CONNECTION_TYPE_ID,
     SCOPED_MODEL_DATA_EGRESS_CLASS,
@@ -21,6 +22,33 @@ from tests.support.models.scoped_authority import (
 from tests.support.substrate.cli import (
     LocalCliTestCase,
 )
+
+
+def _invoke_args(home: Path, source: Path, *inputs: str) -> list[str]:
+    return [
+        "model-inference",
+        "invoke",
+        "--home",
+        str(home),
+        *ECHO_MODEL_ARGS,
+        *inputs,
+        "--plugin-source-root",
+        str(source),
+    ]
+
+
+def _authority_args(action: str, home: Path, source: Path, *options: str) -> list[str]:
+    return [
+        "model-inference",
+        "authority",
+        action,
+        "--home",
+        str(home),
+        *ECHO_MODEL_ARGS,
+        "--plugin-source-root",
+        str(source),
+        *options,
+    ]
 
 
 class BranespaceCliTests(LocalCliTestCase):
@@ -56,23 +84,7 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
             grant_code, grant_stdout, grant_stderr = self.run_cli(
-                [
-                    "model-inference",
-                    "authority",
-                    "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--actor-id",
-                    "local-user",
-                ]
+                _authority_args("grant", app_home, plugin_source_root, "--actor-id", "local-user")
             )
 
             self.assertEqual(grant_code, 0, grant_stdout + grant_stderr)
@@ -112,22 +124,9 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertFalse(call_log_path.exists())
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "model-inference",
-                    "invoke",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--input-text",
-                    "authorized by cli authority",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                _invoke_args(
+                    app_home, plugin_source_root, "--input-text", "authorized by cli authority"
+                )
             )
 
             self.assertEqual(code, 0, stdout + stderr)
@@ -152,21 +151,7 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home, plugin_source_root, _ = scoped_fixture(root)
-            base_args = [
-                "model-inference",
-                "authority",
-                "grant",
-                "--home",
-                str(app_home),
-                "--caller-plugin-id",
-                SCOPED_MODEL_CALLER_PLUGIN_ID,
-                "--provider-id",
-                SCOPED_MODEL_PROVIDER_ID,
-                "--model-id",
-                "deterministic.echo",
-                "--plugin-source-root",
-                str(plugin_source_root),
-            ]
+            base_args = _authority_args("grant", app_home, plugin_source_root)
 
             first_code, first_stdout, first_stderr = self.run_cli(base_args)
             second_code, second_stdout, second_stderr = self.run_cli(base_args)
@@ -191,42 +176,14 @@ class BranespaceCliTests(LocalCliTestCase):
             root = Path(tmpdir)
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
             grant_code, grant_stdout, grant_stderr = self.run_cli(
-                [
-                    "model-inference",
-                    "authority",
-                    "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                _authority_args("grant", app_home, plugin_source_root)
             )
             self.assertEqual(grant_code, 0, grant_stdout + grant_stderr)
             self.assertEqual(grant_stderr, "")
 
-            revoke_args = [
-                "model-inference",
-                "authority",
-                "revoke",
-                "--home",
-                str(app_home),
-                "--caller-plugin-id",
-                SCOPED_MODEL_CALLER_PLUGIN_ID,
-                "--provider-id",
-                SCOPED_MODEL_PROVIDER_ID,
-                "--model-id",
-                "deterministic.echo",
-                "--plugin-source-root",
-                str(plugin_source_root),
-                "--actor-id",
-                "local-user",
-            ]
+            revoke_args = _authority_args(
+                "revoke", app_home, plugin_source_root, "--actor-id", "local-user"
+            )
             revoke_code, revoke_stdout, revoke_stderr = self.run_cli(revoke_args)
             second_revoke_code, second_revoke_stdout, second_revoke_stderr = self.run_cli(
                 revoke_args
@@ -283,22 +240,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertFalse(call_log_path.exists())
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "model-inference",
-                    "invoke",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--input-text",
-                    "blocked after revoke",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                _invoke_args(app_home, plugin_source_root, "--input-text", "blocked after revoke")
             )
 
             self.assertEqual(code, 1)
@@ -347,21 +289,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home, plugin_source_root, _ = scoped_fixture(root)
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "model-inference",
-                    "authority",
-                    "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                _authority_args("grant", app_home, plugin_source_root)
             )
 
             self.assertEqual(code, 0, stdout + stderr)
@@ -397,12 +325,7 @@ class BranespaceCliTests(LocalCliTestCase):
                         "model-inference",
                         "authority",
                         subcommand,
-                        "--caller-plugin-id",
-                        SCOPED_MODEL_CALLER_PLUGIN_ID,
-                        "--provider-id",
-                        SCOPED_MODEL_PROVIDER_ID,
-                        "--model-id",
-                        "deterministic.echo",
+                        *ECHO_MODEL_ARGS,
                         "--authority-scope-json",
                         sensitive_values[0],
                         "--prompt-text",
@@ -450,17 +373,7 @@ class BranespaceCliTests(LocalCliTestCase):
         for name, prefix_args, sensitive_values in cases:
             with self.subTest(name=name):
                 code, stdout, stderr = self.run_cli(
-                    [
-                        "model-inference",
-                        "authority",
-                        *prefix_args,
-                        "--caller-plugin-id",
-                        SCOPED_MODEL_CALLER_PLUGIN_ID,
-                        "--provider-id",
-                        SCOPED_MODEL_PROVIDER_ID,
-                        "--model-id",
-                        "deterministic.echo",
-                    ]
+                    ["model-inference", "authority", *prefix_args, *ECHO_MODEL_ARGS]
                 )
 
                 self.assertEqual(code, 2)
@@ -476,22 +389,7 @@ class BranespaceCliTests(LocalCliTestCase):
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "model-inference",
-                    "invoke",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--input-text",
-                    "hello cli",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                _invoke_args(app_home, plugin_source_root, "--input-text", "hello cli")
             )
 
             self.assertEqual(code, 0, stdout + stderr)
@@ -514,22 +412,7 @@ class BranespaceCliTests(LocalCliTestCase):
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
 
             with patch("sys.stdin", io.StringIO("hello stdin")):
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "model-inference",
-                        "invoke",
-                        "--home",
-                        str(app_home),
-                        "--caller-plugin-id",
-                        SCOPED_MODEL_CALLER_PLUGIN_ID,
-                        "--provider-id",
-                        SCOPED_MODEL_PROVIDER_ID,
-                        "--model-id",
-                        "deterministic.echo",
-                        "--plugin-source-root",
-                        str(plugin_source_root),
-                    ]
-                )
+                code, stdout, stderr = self.run_cli(_invoke_args(app_home, plugin_source_root))
 
             self.assertEqual(code, 0, stdout + stderr)
             self.assertEqual(stderr, "")
@@ -542,22 +425,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home, plugin_source_root, _ = scoped_fixture(root)
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "model-inference",
-                    "invoke",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--input-text",
-                    "blocked cli",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                _invoke_args(app_home, plugin_source_root, "--input-text", "blocked cli")
             )
 
             self.assertEqual(code, 1)
@@ -577,12 +445,7 @@ class BranespaceCliTests(LocalCliTestCase):
                     "invoke",
                     "--home",
                     str(app_home),
-                    "--caller-plugin-id",
-                    SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
+                    *ECHO_MODEL_ARGS,
                     "--input-text",
                     "",
                 ]
@@ -625,12 +488,7 @@ class BranespaceCliTests(LocalCliTestCase):
                         "invoke",
                         "--home",
                         str(app_home),
-                        "--caller-plugin-id",
-                        SCOPED_MODEL_CALLER_PLUGIN_ID,
-                        "--provider-id",
-                        SCOPED_MODEL_PROVIDER_ID,
-                        "--model-id",
-                        "deterministic.echo",
+                        *ECHO_MODEL_ARGS,
                         "--input-text",
                         "trace failure",
                     ]

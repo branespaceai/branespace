@@ -28,6 +28,15 @@ SCOPED_MODEL_CONNECTION_TYPE_ID = "ai.branespace.fixture.scoped_cloud_connection
 SCOPED_MODEL_PROVIDER_CLASS = "cloud_api"
 SCOPED_MODEL_DATA_EGRESS_CLASS = "external_provider"
 
+ECHO_MODEL_ARGS = (
+    "--caller-plugin-id",
+    SCOPED_MODEL_CALLER_PLUGIN_ID,
+    "--provider-id",
+    SCOPED_MODEL_PROVIDER_ID,
+    "--model-id",
+    "deterministic.echo",
+)
+
 
 def scoped_fixture(
     root: Path,

@@ -62,7 +62,6 @@ from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
 )
 
-CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
 
 
@@ -71,15 +70,6 @@ def register_permission_and_capability_parsers(
     *,
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
-    run_permission_grants_list: CommandHandler,
-    run_permission_grants_audit: CommandHandler,
-    run_permission_grants_grant: CommandHandler,
-    run_permission_grants_revoke: CommandHandler,
-    run_permission_decisions_inspect: CommandHandler,
-    run_permission_prompts_inspect_system_gate: CommandHandler,
-    run_permission_prompts_recover_system_gate: CommandHandler,
-    run_capability_admissions_inspect: CommandHandler,
-    run_capability_bindings_inspect: CommandHandler,
 ) -> None:
     permission_grants_parser = subcommands.add_parser(
         "permission-grants",
@@ -327,9 +317,6 @@ def register_capability_invocation_parsers(
     *,
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
-    run_capability_invocations_preflight: CommandHandler,
-    run_capability_invocations_invoke: CommandHandler,
-    run_capability_invocations_traces: CommandHandler,
 ) -> None:
     capability_invocations_parser = subcommands.add_parser(
         "capability-invocations",
@@ -416,7 +403,6 @@ def register_capability_route_parsers(
     *,
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
-    run_capability_routes_inspect: CommandHandler,
 ) -> None:
     capability_routes_parser = subcommands.add_parser(
         "capability-routes",

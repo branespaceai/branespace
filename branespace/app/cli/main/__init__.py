@@ -47,7 +47,6 @@ from branespace.app.cli.main.storage import (
 )
 from branespace.app.cli.sequential import (
     function_tool_presets,
-    sequential_agent_runs,
 )
 from branespace.app.runtime.inspection.environment import tls_trust_store_status
 from branespace.app.runtime.storage.selection import SelectedCoreStorage, select_core_storage
@@ -125,10 +124,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     subcommands = parser.add_subparsers(dest="command", required=True)
 
-    node.register_node_parsers(
-        subcommands,
+    shared_arguments = dict(
         add_home_argument=add_home_argument,
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
+    node.register_node_parsers(
+        subcommands,
+        **shared_arguments,
         run_init=run_init,
         run_dev=run_dev,
         run_doctor=run_doctor,
@@ -140,227 +142,42 @@ def build_parser() -> argparse.ArgumentParser:
     managed_contexts.register_managed_context_parsers(
         subcommands, add_home_argument=add_home_argument
     )
-    managed_service.register_managed_service_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    channels.register_channel_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    agent_tools.register_agent_tool_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    artifacts.register_artifact_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    agent_sessions.register_agent_session_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
+    managed_service.register_managed_service_parsers(subcommands, **shared_arguments)
+    channels.register_channel_parsers(subcommands, **shared_arguments)
+    agent_tools.register_agent_tool_parsers(subcommands, **shared_arguments)
+    artifacts.register_artifact_parsers(subcommands, **shared_arguments)
+    agent_sessions.register_agent_session_parsers(subcommands, **shared_arguments)
     plugin_registries.register_plugin_registry_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
+        subcommands, add_home_argument=add_home_argument
     )
-
-    onboarding.register_onboarding_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    spatial.register_spatial_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    web_shell.register_web_shell_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    administration.register_admin_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-        run_plugins_list=administration.run_plugins_list,
-        run_plugins_preflight=administration.run_plugins_preflight,
-        run_plugins_activate=administration.run_plugins_activate,
-        run_plugins_install=administration.run_plugins_install,
-        run_plugins_enable=administration.run_plugins_enable,
-        run_plugins_disable=administration.run_plugins_disable,
-        run_plugin_settings_list=administration.run_plugin_settings_list,
-        run_plugin_settings_read=administration.run_plugin_settings_read,
-        run_plugin_settings_replace=administration.run_plugin_settings_replace,
-        run_plugin_settings_schemas=administration.run_plugin_settings_schemas,
-        run_secrets_store=administration.run_secrets_store,
-        run_secrets_update=administration.run_secrets_update,
-        run_secrets_delete=administration.run_secrets_delete,
-        run_connections_create=administration.run_connections_create,
-        run_connections_onboard=administration.run_connections_onboard,
-        run_connections_update=administration.run_connections_update,
-        run_connections_disable=administration.run_connections_disable,
-        run_connections_delete=administration.run_connections_delete,
-        run_connections_default_set=administration.run_connections_default_set,
-        run_connections_list=administration.run_connections_list,
-        run_connections_inspect=administration.run_connections_inspect,
-    )
-
-    capabilities.register_permission_and_capability_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-        run_permission_grants_list=capabilities.run_permission_grants_list,
-        run_permission_grants_audit=capabilities.run_permission_grants_audit,
-        run_permission_grants_grant=capabilities.run_permission_grants_grant,
-        run_permission_grants_revoke=capabilities.run_permission_grants_revoke,
-        run_permission_decisions_inspect=capabilities.run_permission_decisions_inspect,
-        run_permission_prompts_inspect_system_gate=(
-            capabilities.run_permission_prompts_inspect_system_gate
-        ),
-        run_permission_prompts_recover_system_gate=(
-            capabilities.run_permission_prompts_recover_system_gate
-        ),
-        run_capability_admissions_inspect=capabilities.run_capability_admissions_inspect,
-        run_capability_bindings_inspect=capabilities.run_capability_bindings_inspect,
-    )
-
-    construction.register_construction_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    conversation_parsers.register_conversation_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-        run_conversations_list=conversations.run_conversations_list,
-        run_conversations_inspect=conversations.run_conversations_inspect,
-        run_conversations_message_inspect=conversations.run_conversations_message_inspect,
-        run_conversations_provenance_message=conversations.run_conversations_provenance_message,
-        run_conversations_provenance_invocation=(
-            conversations.run_conversations_provenance_invocation
-        ),
-        run_conversations_provenance_capability_result_message=(
-            conversations.run_conversations_provenance_capability_result_message
-        ),
-        run_conversations_provenance_capability_invocation=(
-            conversations.run_conversations_provenance_capability_invocation
-        ),
-        run_conversations_causality_model_request=(
-            conversations.run_conversations_causality_model_request
-        ),
-        run_conversations_causality_capability_request=(
-            conversations.run_conversations_causality_capability_request
-        ),
-        run_conversations_turn_step_inspect=conversations.run_conversations_turn_step_inspect,
-        run_conversations_main_ensure=conversations.run_conversations_main_ensure,
-        run_conversations_main_inspect=conversations.run_conversations_main_inspect,
-        run_conversations_main_window=conversations.run_conversations_main_window,
-        run_conversations_context_preview=conversations.run_conversations_context_preview,
-        run_conversations_create_text_message=conversations.run_conversations_create_text_message,
-        run_conversations_append_text_message=conversations.run_conversations_append_text_message,
-        run_conversations_append_capability_result_message=(
-            conversations.run_conversations_append_capability_result_message
-        ),
-        run_conversations_record_model_capability_request=(
-            conversations.run_conversations_record_model_capability_request
-        ),
-        run_conversations_model_turn=conversations.run_conversations_model_turn,
-        run_conversations_context_model_turn=conversations.run_conversations_context_model_turn,
-        run_conversations_window=conversations.run_conversations_window,
-    )
-
-    computer_executions.register_computer_execution_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-    )
-
-    memory.register_memory_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-        run_memory_revectorize_start=memory.run_memory_revectorize_start,
-        run_memory_revectorize_cancel=memory.run_memory_revectorize_cancel,
-        run_memory_revectorize_status=memory.run_memory_revectorize_status,
-    )
+    onboarding.register_onboarding_parsers(subcommands, **shared_arguments)
+    spatial.register_spatial_parsers(subcommands, **shared_arguments)
+    web_shell.register_web_shell_parsers(subcommands, **shared_arguments)
+    administration.register_admin_parsers(subcommands, **shared_arguments)
+    capabilities.register_permission_and_capability_parsers(subcommands, **shared_arguments)
+    construction.register_construction_parsers(subcommands, **shared_arguments)
+    conversation_parsers.register_conversation_parsers(subcommands, **shared_arguments)
+    computer_executions.register_computer_execution_parsers(subcommands, **shared_arguments)
+    memory.register_memory_parsers(subcommands, **shared_arguments)
 
     agents.register_agent_run_parsers(
         subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+        **shared_arguments,
         add_agent_run_authority_arguments=add_agent_run_authority_arguments,
         add_memory_aware_agent_run_profile_arguments=add_memory_aware_agent_run_profile_arguments,
         add_memory_aware_agent_run_authority_arguments=(
             add_memory_aware_agent_run_authority_arguments
         ),
-        run_agent_runs_invoke=agents.run_agent_runs_invoke,
-        run_agent_runs_sequential_invoke=sequential_agent_runs.run_agent_runs_sequential_invoke,
-        run_agent_runs_sequential_approve=sequential_agent_runs.run_agent_runs_sequential_approve,
-        run_agent_runs_inspect=sequential_agent_runs.run_agent_runs_inspect,
-        run_agent_runs_authority_grant=agents.run_agent_runs_authority_grant,
-        run_agent_runs_authority_revoke=agents.run_agent_runs_authority_revoke,
-        run_memory_aware_agent_run_invoke=agents.run_memory_aware_agent_run_invoke,
-        run_memory_aware_agent_run_authority_grant=(
-            agents.run_memory_aware_agent_run_authority_grant
-        ),
-        run_memory_aware_agent_run_authority_revoke=(
-            agents.run_memory_aware_agent_run_authority_revoke
-        ),
-        run_agent_run_presets_list=agents.run_agent_run_presets_list,
-        run_agent_run_presets_show=agents.run_agent_run_presets_show,
-        run_agent_run_presets_create=agents.run_agent_run_presets_create,
-        run_agent_run_presets_replace=agents.run_agent_run_presets_replace,
-        run_agent_run_presets_delete=agents.run_agent_run_presets_delete,
-        run_agent_run_presets_set_default=agents.run_agent_run_presets_set_default,
-        run_agent_run_presets_clear_default=agents.run_agent_run_presets_clear_default,
     )
 
     agents.register_model_parsers(
         subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+        **shared_arguments,
         add_model_embedding_authority_arguments=add_model_embedding_authority_arguments,
-        run_model_provider_options_list=agents.run_model_provider_options_list,
-        run_model_provider_account_catalog_list=agents.run_model_provider_account_catalog_list,
-        run_model_inference_invoke=agents.run_model_inference_invoke,
-        run_model_inference_authority_grant=agents.run_model_inference_authority_grant,
-        run_model_inference_authority_revoke=agents.run_model_inference_authority_revoke,
-        run_model_embedding_authority_grant=agents.run_model_embedding_authority_grant,
-        run_model_embedding_authority_revoke=agents.run_model_embedding_authority_revoke,
     )
 
-    capabilities.register_capability_invocation_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-        run_capability_invocations_preflight=capabilities.run_capability_invocations_preflight,
-        run_capability_invocations_invoke=capabilities.run_capability_invocations_invoke,
-        run_capability_invocations_traces=capabilities.run_capability_invocations_traces,
-    )
-
-    capabilities.register_capability_route_parsers(
-        subcommands,
-        add_home_argument=add_home_argument,
-        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-        run_capability_routes_inspect=capabilities.run_capability_routes_inspect,
-    )
+    capabilities.register_capability_invocation_parsers(subcommands, **shared_arguments)
+    capabilities.register_capability_route_parsers(subcommands, **shared_arguments)
 
     return parser
 

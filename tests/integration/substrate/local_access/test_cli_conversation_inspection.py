@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.presenters.rendering_conversations import print_text_message_creation_result
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.agents.conversations import TextMessageCreationResult
 from tests.integration.substrate.runtime.test_managed_storage_bootstrap import PostgreSQLTLSFixture
 from tests.support.substrate.cli import (
@@ -23,35 +24,9 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_window_pages_without_content_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                    "--text",
-                    "first cli message",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
-            append_code, append_stdout, append_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "append-text-message",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                    "--text",
-                    "second cli message",
-                ]
-            )
-            self.assertEqual(append_code, 0, append_stdout + append_stderr)
+            self.init_cli_home(app_home)
+            created = self.create_cli_text(app_home, "first cli message")
+            self.append_cli_text(app_home, created["conversation_id"], "second cli message")
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -121,21 +96,8 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_list_reports_metadata_without_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                    "--text",
-                    "cli list hidden text",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            self.init_cli_home(app_home)
+            self.create_cli_text(app_home, "cli list hidden text")
 
             code, stdout, stderr = self.run_cli(["conversations", "list", "--home", str(app_home)])
 
@@ -164,21 +126,8 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_inspect_reports_message_link_without_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                    "--text",
-                    "cli inspect hidden text",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
+            self.init_cli_home(app_home)
+            created = self.create_cli_text(app_home, "cli inspect hidden text")
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -201,21 +150,8 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_message_inspect_requires_explicit_content_reveal(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
-                    "--text",
-                    "cli reveal text",
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            created = loads(create_stdout)
+            self.init_cli_home(app_home)
+            created = self.create_cli_text(app_home, "cli reveal text")
 
             metadata_code, metadata_stdout, metadata_stderr = self.run_cli(
                 [
@@ -352,9 +288,7 @@ class SelectedConversationCliContract:
         self.assertEqual(message["content_objects"][0]["text_blocks"], ["private first text"])
 
     def selected_provider(self):
-        from branespace.app.runtime.storage.selection import select_core_storage
-
-        return select_core_storage(self.home).conversation_storage()
+        return self.enterContext(conversation_storage_scope(self.home))
 
     def test_main_latest_older_and_context_preview_preserve_private_history(self):
         main = self.conversation_command(
@@ -542,7 +476,6 @@ class SelectedConversationCliContract:
 
     def interrupted_creation(self, *, unknown):
         from contextlib import contextmanager
-        from types import SimpleNamespace
 
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
         from branespace.kernel.ports.substrate.transactions import (
@@ -573,8 +506,8 @@ class SelectedConversationCliContract:
                     yield session
 
         with patch(
-            "branespace.app.cli.main.select_core_storage",
-            return_value=SimpleNamespace(conversation_storage=lambda: InterruptedProvider()),
+            "branespace.app.cli.main.conversation_commands.conversation_storage",
+            return_value=InterruptedProvider(),
         ):
             code, output, error = LocalCliTestCase.run_cli(
                 self,
@@ -617,12 +550,13 @@ class SelectedConversationCliContract:
         )
 
         def ensure(_):
-            return ensure_local_main_conversation(
-                home=self.home,
-                storage_provider=self.selected_provider(),
-                plugin_source_roots=(PROJECT_ROOT / "plugins",),
-                command_origin="local.cli",
-            )
+            with conversation_storage_scope(self.home) as provider:
+                return ensure_local_main_conversation(
+                    home=self.home,
+                    storage_provider=provider,
+                    plugin_source_roots=(PROJECT_ROOT / "plugins",),
+                    command_origin="local.cli",
+                )
 
         with ThreadPoolExecutor(max_workers=2) as workers:
             results = list(workers.map(ensure, range(2)))
@@ -753,7 +687,6 @@ class SelectedConversationCliContract:
     def test_main_designation_projection_cannot_replace_its_canonical_target(self):
         from contextlib import contextmanager
         from dataclasses import replace
-        from types import SimpleNamespace
 
         main = self.conversation_command(
             "main", "ensure", "--plugin-source-root", str(PROJECT_ROOT / "plugins")
@@ -799,13 +732,14 @@ class SelectedConversationCliContract:
                     yield session
 
         with patch(
-            "branespace.app.cli.main.select_core_storage",
-            return_value=SimpleNamespace(conversation_storage=lambda: ChangedProjection()),
+            "branespace.app.cli.main.conversation_commands.conversation_storage",
+            return_value=ChangedProjection(),
         ):
             code, output, error = LocalCliTestCase.run_cli(
                 self, ["conversations", "main", "inspect", "--home", str(self.home)]
             )
         self.assertEqual(code, 0, output + error)
+        self.assertEqual(error, "")
         result = loads(output)
         self.assertEqual(result["state"], "designation_invalid")
         self.assertIsNone(result["conversation_id"])

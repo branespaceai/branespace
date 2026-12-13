@@ -24,7 +24,6 @@ from branespace.app.services.memory.revectorizations import (
     start_and_drive_memory_revectorization_from_local_operator,
 )
 
-CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
 
 
@@ -33,9 +32,6 @@ def register_memory_parsers(
     *,
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
-    run_memory_revectorize_start: CommandHandler,
-    run_memory_revectorize_cancel: CommandHandler,
-    run_memory_revectorize_status: CommandHandler,
 ) -> None:
     memory_parser = subcommands.add_parser(
         "memory",

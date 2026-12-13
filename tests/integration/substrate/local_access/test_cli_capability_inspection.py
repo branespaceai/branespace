@@ -25,6 +25,18 @@ from tests.support.substrate.cli import (
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
+def _binding_args(home: Path, source: Path, *selection: str) -> list[str]:
+    return [
+        "capability-bindings",
+        "inspect",
+        "--home",
+        str(home),
+        *selection,
+        "--plugin-source-root",
+        str(source),
+    ]
+
+
 class BranespaceCliTests(LocalCliTestCase):
     def test_capability_invocations_traces_lists_typed_trace_without_payload_data(
         self,
@@ -32,19 +44,8 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
-            self.install_enable_activate(
-                app_home,
-                "ai.branespace.system.provider_probe",
-                plugin_source_root,
-            )
-            self.install_enable_activate(
-                app_home,
-                "ai.branespace.system.caller_probe",
-                plugin_source_root,
-            )
+            self.init_cli_home(app_home)
+            self.install_probe_plugins(app_home, plugin_source_root)
             invoke_code, invoke_stdout, invoke_stderr = self.run_cli(
                 [
                     "capability-invocations",
@@ -64,12 +65,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(invoke_code, 0, invoke_stdout + invoke_stderr)
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "capability-invocations",
-                    "traces",
-                    "--home",
-                    str(app_home),
-                ]
+                ["capability-invocations", "traces", "--home", str(app_home)]
             )
 
         self.assertEqual(code, 0, stdout + stderr)
@@ -95,12 +91,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "capability-invocations",
-                    "traces",
-                    "--home",
-                    str(app_home),
-                ]
+                ["capability-invocations", "traces", "--home", str(app_home)]
             )
 
             self.assertEqual(code, 1, stdout + stderr)
@@ -114,9 +105,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -151,9 +140,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 SQLiteEventStore(connection).append(
                     event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -163,12 +150,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 )
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "capability-invocations",
-                    "traces",
-                    "--home",
-                    str(app_home),
-                ]
+                ["capability-invocations", "traces", "--home", str(app_home)]
             )
 
         self.assertEqual(code, 0, stdout + stderr)
@@ -185,9 +167,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             event_id = "row-level-invalid-trace-event"
             raw_payload_json = (
                 '{"token":"never-print-this","response":"provider-response-should-not-print"}'
@@ -217,12 +197,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 ).fetchone()
 
             corrupt_code, corrupt_stdout, corrupt_stderr = self.run_cli(
-                [
-                    "capability-invocations",
-                    "traces",
-                    "--home",
-                    str(app_home),
-                ]
+                ["capability-invocations", "traces", "--home", str(app_home)]
             )
             self.assertEqual(corrupt_code, 1, corrupt_stdout + corrupt_stderr)
             self.assertEqual(corrupt_stdout, "")
@@ -239,12 +214,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 )
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "capability-invocations",
-                    "traces",
-                    "--home",
-                    str(app_home),
-                ]
+                ["capability-invocations", "traces", "--home", str(app_home)]
             )
 
         self.assertEqual(code, 0, stdout + stderr)
@@ -269,9 +239,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = root / ".branespace"
             plugin_source_root = root / "plugins"
             write_cli_binding_provider_fixture(plugin_source_root)
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             self.install_enable_activate(
                 app_home,
                 CLI_BINDING_PROVIDER_PLUGIN_ID,
@@ -279,18 +247,14 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "capability-bindings",
-                    "inspect",
-                    "--home",
-                    str(app_home),
+                _binding_args(
+                    app_home,
+                    plugin_source_root,
                     "--capability-name",
                     CLI_BINDING_CAPABILITY_NAME,
                     "--provider-id",
                     CLI_BINDING_PROVIDER_ID,
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                )
             )
 
             self.assertEqual(code, 0)
@@ -318,9 +282,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = root / ".branespace"
             plugin_source_root = root / "plugins"
             write_cli_binding_provider_fixture(plugin_source_root)
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             self.install_enable_activate(
                 app_home,
                 CLI_BINDING_PROVIDER_PLUGIN_ID,
@@ -328,16 +290,9 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "capability-bindings",
-                    "inspect",
-                    "--home",
-                    str(app_home),
-                    "--capability-name",
-                    CLI_BINDING_CAPABILITY_NAME,
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                _binding_args(
+                    app_home, plugin_source_root, "--capability-name", CLI_BINDING_CAPABILITY_NAME
+                )
             )
 
             self.assertEqual(code, 0)
@@ -357,9 +312,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = root / ".branespace"
             plugin_source_root = root / "plugins"
             write_cli_binding_provider_fixture(plugin_source_root)
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             self.install_enable_activate(
                 app_home,
                 CLI_BINDING_PROVIDER_PLUGIN_ID,
@@ -379,16 +332,9 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "capability-bindings",
-                    "inspect",
-                    "--home",
-                    str(app_home),
-                    "--requirements-json",
-                    requirements_json,
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                _binding_args(
+                    app_home, plugin_source_root, "--requirements-json", requirements_json
+                )
             )
 
             self.assertEqual(code, 0)
@@ -411,18 +357,14 @@ class BranespaceCliTests(LocalCliTestCase):
             plugin_source_root = PROJECT_ROOT / "plugins"
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "capability-bindings",
-                    "inspect",
-                    "--home",
-                    str(app_home),
+                _binding_args(
+                    app_home,
+                    plugin_source_root,
                     "--capability-name",
                     CLI_BINDING_CAPABILITY_NAME,
                     "--provider-id",
                     CLI_BINDING_PROVIDER_ID,
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                )
             )
 
             self.assertEqual(code, 1)
@@ -517,9 +459,7 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
             self.install_enable_activate(
                 app_home,
                 "ai.branespace.system.provider_probe",
@@ -560,9 +500,7 @@ class BranespaceCliTests(LocalCliTestCase):
             manifest_path = plugin_source_root / "broken" / "plugin.json"
             manifest_path.parent.mkdir(parents=True, exist_ok=True)
             manifest_path.write_text("[]\n", encoding="utf-8")
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
 
             code, stdout, stderr = self.run_cli(
                 [

@@ -9,6 +9,7 @@ from tests.support.substrate.cli import (
     LocalCliTestCase,
     install_lifecycle_record,
     lifecycle_records_and_event_types,
+    plugin_source_args,
     write_manifest,
 )
 
@@ -26,7 +27,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 name="Fixture Provider",
                 entrypoints={"python": "fixture_runtime:Plugin"},
             )
-            self.run_cli(["init", "--home", str(app_home)])
+            self.init_cli_home(app_home)
             install_lifecycle_record(
                 app_home,
                 plugin_id="ai.branespace.fixture.provider",
@@ -37,26 +38,14 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
             first_code, _, first_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    "ai.branespace.fixture.provider",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                plugin_source_args(
+                    "activate", app_home, plugin_source_root, "ai.branespace.fixture.provider"
+                )
             )
             second_code, second_stdout, second_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    "ai.branespace.fixture.provider",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                plugin_source_args(
+                    "activate", app_home, plugin_source_root, "ai.branespace.fixture.provider"
+                )
             )
 
             self.assertEqual(first_code, 0)
@@ -82,7 +71,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 name="Blocked Plugin",
                 entrypoints={},
             )
-            self.run_cli(["init", "--home", str(app_home)])
+            self.init_cli_home(app_home)
             install_lifecycle_record(
                 app_home,
                 plugin_id="ai.branespace.fixture.blocked",
@@ -93,15 +82,9 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    "ai.branespace.fixture.blocked",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                plugin_source_args(
+                    "activate", app_home, plugin_source_root, "ai.branespace.fixture.blocked"
+                )
             )
 
             self.assertEqual(code, 1)
