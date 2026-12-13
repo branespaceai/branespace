@@ -36,9 +36,11 @@ function fixture(options: { records?: ConnectionRecord[]; request?: () => Connec
   };
   const onReviewClose = vi.fn();
   const [revision, setRevision] = createSignal(0);
+  const catalog = options.catalog ?? (() => declaration);
+  const review = options.request ?? (() => request);
   disposers.push(render(() => <SystemConnectionsPanel authorityAvailable={options.authority?.() ?? true} operations={operations}
-    catalog={options.catalog ? options.catalog() : declaration} catalogError={undefined} catalogLoading={false} refreshRevision={revision()}
-    reviewRequest={options.request ? options.request() : request} onReviewClose={onReviewClose} />, document.body));
+    catalog={catalog()} catalogError={undefined} catalogLoading={false} refreshRevision={revision()}
+    reviewRequest={review()} onReviewClose={onReviewClose} />, document.body));
   return { operations, onReviewClose, setRevision };
 }
 function button(label: string): HTMLButtonElement {

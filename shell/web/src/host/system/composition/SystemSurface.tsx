@@ -167,6 +167,7 @@ interface SystemSurfaceProps {
 export function SystemSurface(props: SystemSurfaceProps) {
   const [section, setSection] = createSignal<SystemSection>("overview");
   const [connectionSetupRequest, setConnectionSetupRequest] = createSignal<ConnectionToolsSetupRequest>();
+  const activeConnectionSetup = () => section() === "connections" ? connectionSetupRequest() : undefined;
   const [connectionProfileRequest, setConnectionProfileRequest] = createSignal<SetupProfileRequest>();
   let connectionSetupRequestId = 0;
   const [consumedProfileDetailsRequest, setConsumedProfileDetailsRequest] = createSignal<number>();
@@ -871,7 +872,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           catalogError={settingsCatalogError()}
           catalogLoading={systemLoading()}
           refreshRevision={props.coreConfigurationRevision ?? 0}
-          setupRequest={section() === "connections" ? connectionSetupRequest() : undefined}
+          setupRequest={activeConnectionSetup()}
           reviewRequest={props.visible !== false && section() === "connections" ? props.sectionRequest?.connectionReviewRequest : undefined}
           onReviewClose={props.onClose}
           profileOperations={props.functionToolProfiles}

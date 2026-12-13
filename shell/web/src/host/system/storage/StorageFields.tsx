@@ -22,6 +22,7 @@ export function StorageFields(props: {
   disabled: boolean;
   onChange: (key: string, value: string | number) => void;
 }) {
+  const bound = (field: StorageSetupField, key: "minimum" | "maximum") => field.kind === "integer" ? field[key] : 0;
   const fieldsFor = (section: string) => props.fields.filter(field => (field.section ?? "connection") === section && (!field.when || props.destination[field.when.key] === field.when.value));
   const help = (field: StorageSetupField) => field.help || `Enter ${field.label.toLowerCase()} from the connection details supplied for this database adapter.`;
   return <div class="storage-setup__connection">
@@ -32,7 +33,7 @@ export function StorageFields(props: {
           <For each={fieldsFor(section.id)}>{field => <Show when={field.kind === "choice" || field.kind === "certificate"} fallback={<Show when={field.kind === "text"} fallback={
             <NumberField class="br-field br-number" value={String(props.destination[field.key] ?? "")}
               onChange={value => props.onChange(field.key, Number(value))}
-              minValue={field.kind === "integer" ? field.minimum : 0} maxValue={field.kind === "integer" ? field.maximum : 0}
+              minValue={bound(field, "minimum")} maxValue={bound(field, "maximum")}
               step={1} format={false} disabled={props.disabled}>
               <div class="storage-setup__label"><NumberField.Label class="br-label">{field.label}</NumberField.Label><StorageFieldHelp label={field.label} help={help(field)} /></div>
               <div class="br-number__control"><NumberField.DecrementTrigger class="br-number__step" aria-label={`Decrease ${field.label}`}><Icon name="minus" /></NumberField.DecrementTrigger>

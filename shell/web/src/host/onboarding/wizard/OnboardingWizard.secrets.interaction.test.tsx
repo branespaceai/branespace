@@ -1,6 +1,6 @@
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 
 import type { OnboardingOperations, OnboardingSnapshot } from "../../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
@@ -11,6 +11,15 @@ import { createProviderSelection } from "../providers/providerSelection";
 import { agenticHost, labeledControl, setLabeledInput } from "./onboarding.test.fixture";
 
 const SECRET = "qualification-secret-canary";
+
+function inferenceSelection(value: OnboardingSnapshot) {
+  return createRoot(dispose => {
+    onTestFinished(dispose);
+    const selection = createProviderSelection(() => value, "inference");
+    selection.hydrate(value);
+    return selection;
+  });
+}
 
 describe("OnboardingWizard transient secret custody", () => {
   beforeEach(() => {
@@ -226,8 +235,7 @@ describe("OnboardingWizard transient secret custody", () => {
 
   test("tracks acknowledged settings separately from newer edits, including nested and false values", () => {
     const value = snapshot(true);
-    const selection = createProviderSelection(() => value, "inference");
-    selection.hydrate(value);
+    const selection = inferenceSelection(value);
     expect(selection.settings("openai")).toEqual({}); // Existing saved values are unknown to this form.
     const submitted = { zero: 0, enabled: false, nested: { targets: ["a", "b"], label: "first" } };
     selection.patch("openai", { settings: submitted });
@@ -288,8 +296,7 @@ describe("OnboardingWizard transient secret custody", () => {
     const value = { ...base, providers: [{ ...base.providers[0]!, connectionSecretRequirements: {
       api_key: { displayName: "API key", required: true }, client_secret: { displayName: "Client secret", required: true },
     } }] };
-    const selection = createProviderSelection(() => value, "inference");
-    selection.hydrate(value);
+    const selection = inferenceSelection(value);
     selection.setField("openai", "secret:api_key", SECRET);
     expect(selection.validate("openai", true)).toContain("Client secret is required");
   });
@@ -371,8 +378,7 @@ describe("OnboardingWizard transient secret custody", () => {
   test.each(["cloud", "local"] as const)("manual %s model entry works without a catalogue and preserves explicit unavailable facts", async (kind) => {
     const base = snapshot(true);
     const value: OnboardingSnapshot = { ...base, providers: [{ ...base.providers[0]!, kind, suggestedModelIds: [] }] };
-    const selection = createProviderSelection(() => value, "inference");
-    selection.hydrate(value);
+    const selection = inferenceSelection(value);
     const dispose = render(() => <ProviderSetupTable selection={selection} snapshot={value}
       busy={false} discoveryDisabled={() => false} discover={() => undefined} />, document.body);
     try {

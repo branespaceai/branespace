@@ -75,6 +75,7 @@ export function SystemProfilesPanel(
   }
   const [query, setQuery] = createSignal("");
   const [inspectingSavedRequest, setInspectingSavedRequest] = createSignal<number>();
+  const pendingDetails = () => props.profileDetailsRequest?.id === inspectingSavedRequest() ? undefined : props.profileDetailsRequest;
   createEffect(() => {
     if (props.profileDetailsRequest || props.setupProfileRequest) controller.setAgenda("run");
   });
@@ -246,7 +247,7 @@ export function SystemProfilesPanel(
     <Tabs class="br-tabs profiles-agenda" value={agenda()} onChange={selectAgenda} aria-busy={loadingLabel() !== undefined}>
       <FunctionToolProfileDetailsNavigation
         providerUpdateFor={providerUpdateFor}
-        request={props.profileDetailsRequest?.id === inspectingSavedRequest() ? undefined : props.profileDetailsRequest}
+        request={pendingDetails()}
         operations={props.functionTools?.profiles}
         services={props.functionTools}
         nativeToolOperations={props.operations}

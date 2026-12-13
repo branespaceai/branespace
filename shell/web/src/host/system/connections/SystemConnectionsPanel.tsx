@@ -88,6 +88,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   let signInRequest: { connectionId: string; sourceId: string } | undefined;
   let read: AbortController | undefined;
   let command: AbortController | undefined;
+  const editorRemoteTools = () => sourceError() ? undefined : props.remoteTools;
   const declarations = () => props.catalog?.connectionTypes ?? [];
   const declarationFor = (record: ConnectionRecord) =>
     declarations().find(
@@ -531,7 +532,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
           declarations={declarations()}
           sources={sources()}
           operations={props.operations!}
-          remoteTools={sourceError() ? undefined : props.remoteTools}
+          remoteTools={editorRemoteTools()}
           onClose={closeEditor}
           onSaved={(record, source) => batch(() => {
             setProjection((previous) =>

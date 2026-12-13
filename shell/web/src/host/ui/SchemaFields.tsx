@@ -91,6 +91,9 @@ export function schemaValuesIssue(
   }
 }
 
+const numericBound = (value: JsonValue | undefined) => typeof value === "number" ? value : undefined;
+const objectValues = (value: JsonValue | undefined) => jsonObject(value) ? value : {};
+
 /** Renders supplied declarations; inherited text defaults remain absent from the document. */
 export function SchemaFields(props: {
   schema: JsonValue;
@@ -144,7 +147,7 @@ export function SchemaFields(props: {
           <Show when={description()}>{text => <p class="schema-field__description">{text()}</p>}</Show>
           <Index each={rows()}>{(row, index) => <fieldset class="schema-model-selector">
             <legend class="br-label">Entry {index + 1}</legend>
-            <SchemaFields schema={itemSchema} values={jsonObject(row()) ? row() as Record<string, JsonValue> : {}}
+            <SchemaFields schema={itemSchema} values={objectValues(row())}
               modelOptions={props.modelOptions} disabled={props.disabled} showDefaultHints={props.showDefaultHints}
               onChange={value => change(name, rows().map((item, position) => position === index ? value : item))} />
             <Button variant="quiet" size="small" type="button" disabled={props.disabled || (typeof field.minItems === "number" && rows().length <= field.minItems)}
@@ -159,7 +162,7 @@ export function SchemaFields(props: {
       if (field.type === "object") return <fieldset class="schema-model-selector" disabled={props.disabled}>
         <legend class="br-label">{label}{required() ? " *" : ""}</legend>
         <Show when={description()}>{text => <p class="schema-field__description">{text()}</p>}</Show>
-        <SchemaFields schema={field} values={jsonObject(props.values[name]) ? props.values[name] as Record<string, JsonValue> : {}}
+        <SchemaFields schema={field} values={objectValues(props.values[name])}
           modelOptions={props.modelOptions} disabled={props.disabled} showDefaultHints={props.showDefaultHints} onChange={value => change(name, value)} />
       </fieldset>;
       return <Show when={Array.isArray(field.enum)} fallback={
@@ -196,8 +199,7 @@ export function SchemaFields(props: {
           </TextField> :
           <NumberField class="br-field br-number" value={String(props.values[name] ?? "")} format={false}
             required={required()} disabled={props.disabled} validationState={invalid() ? "invalid" : "valid"}
-            minValue={typeof field.minimum === "number" ? field.minimum : undefined}
-            maxValue={typeof field.maximum === "number" ? field.maximum : undefined}
+            minValue={numericBound(field.minimum)} maxValue={numericBound(field.maximum)}
             step={field.type === "integer" ? 1 : undefined}
             onChange={value => change(name, value === "" ? undefined : Number(value))}>
             <NumberField.Label class="br-label">{label}{required() ? " *" : ""}</NumberField.Label>

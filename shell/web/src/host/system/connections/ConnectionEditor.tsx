@@ -139,6 +139,7 @@ export function ConnectionEditor(props: {
         return `${requirement.displayName} is required.`;
     }
   };
+  const canFinish = () => !typeIssue() && !detailsIssue() && !unknownConnection() && !sourceRetry();
   const steps = (): ConnectionWizardStep[] => [
     ...(original ? [] : [{
       id: "type",
@@ -291,12 +292,7 @@ export function ConnectionEditor(props: {
       editing={!!original}
       finishLabel={!original && mcp() && auth() === "oauth_bearer" ? "Save and set up sign-in" : undefined}
       busy={busy()}
-      canFinish={
-        !typeIssue() &&
-        !detailsIssue() &&
-        !unknownConnection() &&
-        !sourceRetry()
-      }
+      canFinish={canFinish()}
       onFinish={() => void save()}
       onClose={props.onClose}
       notices={
