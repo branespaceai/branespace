@@ -4,13 +4,13 @@ from contextlib import contextmanager
 
 from psycopg import Error
 
-from branespace.data_layer.common.transactions.phase import repository_write
-from branespace.data_layer.postgresql.computer.operation_rules import (
+from branespace.data_layer.common.agent_custody.computer.operation_rules import (
     require_live_parents,
     reservation_for,
     revalidate,
     unavailable,
 )
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.computer.records import (
     _RUN_OPERATION_COLUMNS,
     _RUN_OPERATION_COLUMNS_SQL,

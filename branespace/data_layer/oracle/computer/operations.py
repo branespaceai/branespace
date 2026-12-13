@@ -4,13 +4,13 @@ from contextlib import contextmanager
 
 from oracledb import Error
 
-from branespace.data_layer.common.transactions.phase import repository_write
-from branespace.data_layer.oracle.computer.operation_rules import (
+from branespace.data_layer.common.agent_custody.computer.operation_rules import (
     require_live_parents,
     reservation_for,
     revalidate,
     unavailable,
 )
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.computer.records import _RUN_OPERATION_COLUMNS
 from branespace.data_layer.oracle.computer.terminal_reads import (
     OracleSequentialComputerOperationReader,

@@ -4,14 +4,14 @@ from contextlib import contextmanager
 
 from psycopg import Error
 
-from branespace.data_layer.common.transactions.phase import repository_write
-from branespace.data_layer.postgresql.computer.approval_rules import (
+from branespace.data_layer.common.agent_custody.computer.approval_rules import (
     require_live_delegation,
     require_transition,
     revalidate,
     timestamp,
     unavailable,
 )
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.computer.terminal_reads import (
     _APPROVAL_COLUMNS,
     _APPROVAL_FIELDS,
