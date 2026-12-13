@@ -51,10 +51,10 @@ from branespace.surfaces.http.features.extensions.plugin_management.routes impor
 )
 from tests.support.extensions.lifecycle_commands import (
     BlockingRejectedEnableCommand,
-    FakeAuthorityVerifier,
     PostcommitBlockingEnableCommand,
     RecordingLifecycleCommand,
 )
+from tests.support.http.fakes import SimpleAuthorityVerifier as FakeAuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 
 PLUGIN_ID = "ai.branespace.fixture.http_lifecycle"

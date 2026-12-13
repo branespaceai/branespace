@@ -19,15 +19,13 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.model_embedding_target_presets.schemas import (
     ModelEmbeddingTargetPresetDocumentRequest,
 )
+from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 from tests.support.substrate.home import initialized_home
 
@@ -223,22 +221,6 @@ def route_app(endpoint: object, *, allowed: bool = True) -> object:
             model_embedding_target_preset_endpoint=endpoint,
         )
     )
-
-
-class _AuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
 
 
 class _RecordingEndpoint:

@@ -63,3 +63,19 @@ class FakeAuthorityVerifier:
     ) -> bool:
         del idempotency_key
         return False
+
+
+class SimpleAuthorityVerifier:
+    def __init__(self, allowed: bool) -> None:
+        self._allowed = allowed
+
+    def verify(
+        self,
+        *,
+        authorization_header: str | None,
+    ) -> LocalHttpCommandAuthorityDecision:
+        return LocalHttpCommandAuthorityDecision(
+            allowed=self._allowed,
+            reason="allowed" if self._allowed else "authority rejected",
+            authority_scope="local-node:test" if self._allowed else None,
+        )

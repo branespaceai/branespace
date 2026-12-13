@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,15 +28,13 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
 )
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agents.agent_run_composition_presets.schemas import (
     AgentRunCompositionPresetDocumentRequest,
 )
+from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 from tests.support.models.provider_options import (
     PROVIDER_ID,
@@ -65,7 +63,7 @@ class HttpAgentRunCompositionPresetSchemaTests(unittest.TestCase):
 
 class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_review_lists_image_input_from_the_exact_provider_option(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             fixture = _build_fixture(
                 Path(tmpdir),
                 capability_name="model.infer",
@@ -80,11 +78,11 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             endpoint = AppAgentRunCompositionPresetEndpoint(
                 app_home=fixture.app_home,
                 plugin_source_roots=roots,
-                runtime_snapshot=load_plugin_runtime_providers(
-                    home=fixture.app_home, plugin_source_roots=roots
+                runtime_snapshot=stack.enter_context(
+                    load_plugin_runtime_providers(home=fixture.app_home, plugin_source_roots=roots)
                 ),
             )
-            client = TestClient(route_app(endpoint=endpoint))
+            client = stack.enter_context(TestClient(route_app(endpoint=endpoint)))
             document = document_body(model_id="gemma4:latest") | {
                 "model_provider_id": PROVIDER_ID,
                 "model_provider_plugin_id": PROVIDER_PLUGIN_ID,
@@ -401,22 +399,6 @@ def route_app(
             agent_run_composition_preset_endpoint=endpoint,
         )
     )
-
-
-class _FakeAuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
 
 
 class _RecordingEndpoint:

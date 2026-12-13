@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import unittest
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.settings import (
     Setting,
     SettingsValidationError,
 )
 from branespace.kernel.services.substrate.settings.service import SettingsService
+from tests.support.substrate.event_appender import RecordingEventAppender
+
+
+class FakeEventAppender(RecordingEventAppender):
+    created_at = "2026-06-06T00:00:00.000Z"
 
 
 class SettingsServiceTests(unittest.TestCase):
@@ -110,37 +114,6 @@ class FakeSettingsStore:
             value=value,
             created_at="2026-06-06T00:00:00.000Z",
             updated_at="2026-06-06T00:00:00.000Z",
-        )
-
-
-class FakeEventAppender:
-    def __init__(self) -> None:
-        self.appended: list[dict[str, Any]] = []
-
-    def append(
-        self,
-        *,
-        event_type: str,
-        actor_id: str | None,
-        source: str,
-        payload: Mapping[str, Any],
-    ) -> Event:
-        self.appended.append(
-            {
-                "event_type": event_type,
-                "actor_id": actor_id,
-                "source": source,
-                "payload": dict(payload),
-            }
-        )
-        return Event(
-            sequence=len(self.appended),
-            id=f"event-{len(self.appended)}",
-            event_type=event_type,
-            actor_id=actor_id,
-            source=source,
-            payload=dict(payload),
-            created_at="2026-06-06T00:00:00.000Z",
         )
 
 

@@ -42,7 +42,6 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from tests.support.models.inference_provider import (
     DOWNSTREAM_MODEL_PROVIDER_ID,
-    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
     FIXTURE_MODEL_CONNECTION_TYPE_ID,
     FIXTURE_MODEL_DATA_EGRESS_CLASS,
     FIXTURE_MODEL_PROVIDER_CLASS,
@@ -50,15 +49,15 @@ from tests.support.models.inference_provider import (
     MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     grant_model_infer,
+    install_delegation_fixtures,
     model_request,
-    write_model_caller_fixture,
     write_model_provider_fixture,
 )
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
     SCOPED_MODEL_PROVIDER_ID,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
+from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
@@ -118,21 +117,7 @@ def delegated_model_relation_fixture(
         requires_model_infer=True,
         declares_model_authority=True,
     )
-    write_model_provider_fixture(
-        plugin_source_root,
-        plugin_dir_name="downstream_model_provider",
-        plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-        provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-        call_log_path=downstream_call_log_path,
-    )
-    write_model_caller_fixture(plugin_source_root)
-    install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-    install_enable_activate_plugin(
-        app_home,
-        DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-        plugin_source_root,
-    )
-    install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+    install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
     grant_model_infer(app_home)
     grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 

@@ -21,7 +21,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.support.plugins.lifecycle import write_manifest
+from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
 
 MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.model_provider"
 MODEL_PROVIDER_ID = "ai.branespace.fixture.model_provider.default"
@@ -442,3 +442,23 @@ def write_model_caller_fixture(source_root: Path) -> Path:
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
+
+
+def install_delegation_fixtures(
+    app_home: Path, plugin_source_root: Path, downstream_call_log_path: Path
+) -> None:
+    write_model_provider_fixture(
+        plugin_source_root,
+        plugin_dir_name="downstream_model_provider",
+        plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+        provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+        call_log_path=downstream_call_log_path,
+    )
+    write_model_caller_fixture(plugin_source_root)
+    install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+    install_enable_activate_plugin(
+        app_home,
+        DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+        plugin_source_root,
+    )
+    install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)

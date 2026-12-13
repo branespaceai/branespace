@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import unittest
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
 
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrantRecord,
@@ -11,8 +10,12 @@ from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
     RiskClass,
 )
-from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tests.support.substrate.event_appender import RecordingEventAppender
+
+
+class FakeEventAppender(RecordingEventAppender):
+    created_at = "2026-06-16T00:00:00.000Z"
 
 
 class PermissionGrantRecordDomainTests(unittest.TestCase):
@@ -318,37 +321,6 @@ class FakePermissionGrantStore:
         value = self.clock[self.clock_index]
         self.clock_index += 1
         return value
-
-
-class FakeEventAppender:
-    def __init__(self) -> None:
-        self.appended: list[dict[str, Any]] = []
-
-    def append(
-        self,
-        *,
-        event_type: str,
-        actor_id: str | None,
-        source: str,
-        payload: Mapping[str, Any],
-    ) -> Event:
-        self.appended.append(
-            {
-                "event_type": event_type,
-                "actor_id": actor_id,
-                "source": source,
-                "payload": dict(payload),
-            }
-        )
-        return Event(
-            sequence=len(self.appended),
-            id=f"event-{len(self.appended)}",
-            event_type=event_type,
-            actor_id=actor_id,
-            source=source,
-            payload=dict(payload),
-            created_at="2026-06-16T00:00:00.000Z",
-        )
 
 
 class FakeTransactionManager:

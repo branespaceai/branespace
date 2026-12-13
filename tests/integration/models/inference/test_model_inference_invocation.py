@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
@@ -51,12 +51,12 @@ from tests.support.models.inference_invocations import (
 )
 from tests.support.models.inference_provider import (
     DOWNSTREAM_MODEL_PROVIDER_ID,
-    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
     MODEL_CALLER_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     grant_model_infer,
     grant_scoped_model_infer,
+    install_delegation_fixtures,
     model_request,
     write_model_caller_fixture,
     write_model_provider_fixture,
@@ -69,7 +69,7 @@ DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model
 
 class ModelInferenceInvocationTests(unittest.TestCase):
     def test_model_binding_uses_complete_registry_beyond_diagnostic_limit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as runtimes:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -103,6 +103,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 provider_id=selected_provider_id,
                 plugin_source_roots=(plugin_source_root,),
             )
+            runtimes.enter_context(prepared.runtime_loading_result)
             self.assertEqual(prepared.preparation.preparation_state, "ready")
             assert prepared.preparation.preflight is not None
             self.assertEqual(prepared.preparation.preflight.provider_count, 51)
@@ -122,7 +123,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
     def test_prepared_model_invocation_loads_and_retains_one_default_runtime_generation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as runtimes:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -165,6 +166,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     provider_id=MODEL_PROVIDER_ID,
                     plugin_source_roots=(plugin_source_root,),
                 )
+                runtimes.enter_context(prepared.runtime_loading_result)
                 result = invoke_prepared_model_inference_provider(prepared)
             self.assertEqual(load_count, 1)
             self.assertIsNotNone(prepared.runtime_loading_result)
@@ -172,7 +174,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
 
     def test_prepared_model_invocation_uses_one_supplied_runtime_generation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as runtimes:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -182,9 +184,11 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
-            runtime_generation = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+            runtime_generation = runtimes.enter_context(
+                load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
             )
             prepared = prepare_model_inference_provider_invocation(
                 home=app_home,
@@ -375,21 +379,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 context_aware_binding_context=True,
                 requires_model_infer=True,
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
@@ -423,7 +413,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
     def test_context_aware_provider_invokes_bound_downstream_model_inference(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as runtimes:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -435,26 +425,14 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 delegate_to_bound_model=True,
                 requires_model_infer=True,
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
-            runtime_generation = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+            runtime_generation = runtimes.enter_context(
+                load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
             )
             runtime_arguments = []
             actual_invoke_model_inference = model_inference_commands.invoke_model_inference
@@ -606,7 +584,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertEqual(callback_payloads, [{"scope": "in-handler"}])
 
     def test_bound_model_invoker_sanitizes_host_callback_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as runtimes:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -618,21 +596,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 delegate_to_bound_model=True,
                 requires_model_infer=True,
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
             prepared = prepare_model_inference_provider_invocation(
@@ -644,6 +608,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
             )
+            runtimes.enter_context(prepared.runtime_loading_result)
             invoker = model_inference_commands.bound_model_inference_invoker_from_prepared(prepared)
             assert invoker is not None
 
@@ -700,29 +665,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     requires_model_infer=True,
                     declares_model_authority=True,
                 )
-                write_model_provider_fixture(
-                    plugin_source_root,
-                    plugin_dir_name="downstream_model_provider",
-                    plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                    call_log_path=downstream_call_log_path,
-                )
-                write_model_caller_fixture(plugin_source_root)
-                install_enable_activate_plugin(
-                    app_home,
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-                install_enable_activate_plugin(
-                    app_home,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-                install_enable_activate_plugin(
-                    app_home,
-                    MODEL_CALLER_PLUGIN_ID,
-                    plugin_source_root,
-                )
+                install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
                 grant_model_infer(app_home)
                 grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
@@ -787,29 +730,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     requires_model_infer=True,
                     **primary_options,
                 )
-                write_model_provider_fixture(
-                    plugin_source_root,
-                    plugin_dir_name="downstream_model_provider",
-                    plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                    call_log_path=downstream_call_log_path,
-                )
-                write_model_caller_fixture(plugin_source_root)
-                install_enable_activate_plugin(
-                    app_home,
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-                install_enable_activate_plugin(
-                    app_home,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-                install_enable_activate_plugin(
-                    app_home,
-                    MODEL_CALLER_PLUGIN_ID,
-                    plugin_source_root,
-                )
+                install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
                 grant_model_infer(app_home)
                 grant_model_infer(
                     app_home,

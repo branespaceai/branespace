@@ -23,6 +23,7 @@ from tests.support.models.inference_provider import (
     MODEL_PROVIDER_PLUGIN_ID,
     grant_model_infer,
     grant_scoped_model_infer,
+    install_delegation_fixtures,
     model_request,
     write_model_caller_fixture,
     write_model_provider_fixture,
@@ -47,21 +48,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 delegate_to_bound_model=True,
                 requires_model_infer=True,
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
@@ -99,21 +86,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 delegate_with_provider_override=True,
                 requires_model_infer=True,
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
@@ -146,29 +119,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 delegate_with_model_override=True,
                 requires_model_infer=True,
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_model_infer(app_home)
             grant_model_infer(
                 app_home,
@@ -205,29 +156,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 delegate_to_bound_model=True,
                 requires_model_infer=True,
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_permission(
                 home=app_home,
                 caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
@@ -282,21 +211,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 delegate_to_bound_model=True,
                 requires_model_infer=True,
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_model_infer(app_home)
 
             traced = invoke_model_inference_with_trace(

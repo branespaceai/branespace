@@ -43,9 +43,6 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -59,6 +56,7 @@ from tests.integration.agents.runs.composition.sequential_revision_fixtures impo
     _seed_preset,
 )
 from tests.support.http.agent_presets import COMPUTER_RESOURCE, document_body
+from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 from tests.support.substrate.home import initialized_home
 
@@ -761,22 +759,6 @@ def route_app(*, endpoint: object, verifier: object | None = None) -> object:
             sequential_agent_run_composition_preset_endpoint=endpoint,
         )
     )
-
-
-class _FakeAuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
 
 
 class _RecordingEndpoint:

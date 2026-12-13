@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from contextlib import closing
@@ -24,6 +23,7 @@ from branespace.kernel.domain.capabilities.capability_routing import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
@@ -557,39 +557,6 @@ def write_broken_runtime_fixture(source_root: Path) -> Path:
 def write_malformed_manifest(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("[]\n", encoding="utf-8")
-
-
-def write_manifest(
-    plugin_dir: Path,
-    *,
-    plugin_id: str,
-    entrypoint: str,
-    provides: list[dict[str, str]],
-    requires: list[str],
-) -> None:
-    manifest = {
-        "id": plugin_id,
-        "name": plugin_id.rsplit(".", 1)[-1].replace("_", " ").title(),
-        "version": "0.1.0",
-        "type": "feature",
-        "entrypoints": {"python": entrypoint},
-        "capabilities": {
-            "provides": provides,
-            "requires": requires,
-        },
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-    plugin_dir.mkdir(parents=True, exist_ok=True)
-    (plugin_dir / "plugin.json").write_text(
-        json.dumps(manifest, indent=2) + "\n",
-        encoding="utf-8",
-    )
 
 
 def event_types(app_home: Path) -> tuple[str, ...]:

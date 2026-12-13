@@ -15,9 +15,6 @@ from branespace.app.services.relevance.query.federation import (
     include_relevance_discovery_failures,
 )
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.relevance.query_v1 import RelevanceQueryResponse
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
@@ -41,6 +38,7 @@ from branespace.surfaces.http.features.relevance.relevance_federation.routes imp
     MAX_RELEVANCE_FEDERATION_QUERY_REQUEST_BYTES,
 )
 from tests.contract.relevance._query_v1_test_support import _response
+from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 
 PATH = "/api/v1/relevance-federations/query"
@@ -795,22 +793,6 @@ def _route_app(endpoint: object, *, allowed: bool = True) -> object:
             relevance_federation_endpoint=endpoint,
         )
     )
-
-
-class _AuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
 
 
 class _Endpoint:

@@ -7,9 +7,6 @@ from typing import Any
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -31,6 +28,7 @@ from branespace.surfaces.http.features.extensions.plugin_registry_sources.contra
 from branespace.surfaces.http.features.extensions.plugin_registry_sources.schemas import (
     PluginRegistrySourceCreateRequest,
 )
+from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 
 PATH = "/api/v1/plugin-registries"
@@ -360,22 +358,6 @@ def route_app(endpoint: object, *, allowed: bool = True) -> object:
             plugin_registry_source_endpoint=endpoint,
         )
     )
-
-
-class _AuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
 
 
 class _RecordingEndpoint:

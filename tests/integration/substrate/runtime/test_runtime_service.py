@@ -21,7 +21,6 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
     RuntimeValidationError,
 )
-from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.extensions.runtime import RuntimeAllocation, read_job_and_run
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
@@ -29,7 +28,12 @@ from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixtur
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.event_appender import RecordingEventAppender
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+
+
+class FakeEventAppender(RecordingEventAppender):
+    created_at = "2026-06-09T00:00:00.000Z"
 
 
 class RuntimeServiceTests(unittest.TestCase):
@@ -200,37 +204,6 @@ class FakeRuntimeStore:
         )
         self.jobs[job_id] = updated
         return updated
-
-
-class FakeEventAppender:
-    def __init__(self) -> None:
-        self.appended: list[dict[str, Any]] = []
-
-    def append(
-        self,
-        *,
-        event_type: str,
-        actor_id: str | None,
-        source: str,
-        payload: Mapping[str, Any],
-    ) -> Event:
-        self.appended.append(
-            {
-                "event_type": event_type,
-                "actor_id": actor_id,
-                "source": source,
-                "payload": dict(payload),
-            }
-        )
-        return Event(
-            sequence=len(self.appended),
-            id=f"event-{len(self.appended)}",
-            event_type=event_type,
-            actor_id=actor_id,
-            source=source,
-            payload=dict(payload),
-            created_at="2026-06-09T00:00:00.000Z",
-        )
 
 
 class FakeTransactionManager:

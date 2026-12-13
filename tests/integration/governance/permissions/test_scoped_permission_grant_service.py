@@ -16,14 +16,18 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionValidationError,
     scoped_authority_scope_digest,
 )
-from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
 )
+from tests.support.substrate.event_appender import RecordingEventAppender
 
 SCOPE = {"schema_version": 1}
+
+
+class FakeEventAppender(RecordingEventAppender):
+    created_at = "2026-07-03T00:00:00.000Z"
 
 
 class ScopedPermissionGrantRecordDomainTests(unittest.TestCase):
@@ -560,37 +564,6 @@ class FakeScopedPermissionGrantStore:
         value = self.clock[self.clock_index]
         self.clock_index += 1
         return value
-
-
-class FakeEventAppender:
-    def __init__(self) -> None:
-        self.appended: list[dict[str, Any]] = []
-
-    def append(
-        self,
-        *,
-        event_type: str,
-        actor_id: str | None,
-        source: str,
-        payload: Mapping[str, Any],
-    ) -> Event:
-        self.appended.append(
-            {
-                "event_type": event_type,
-                "actor_id": actor_id,
-                "source": source,
-                "payload": dict(payload),
-            }
-        )
-        return Event(
-            sequence=len(self.appended),
-            id=f"event-{len(self.appended)}",
-            event_type=event_type,
-            actor_id=actor_id,
-            source=source,
-            payload=dict(payload),
-            created_at="2026-07-03T00:00:00.000Z",
-        )
 
 
 class FakeTransactionManager:

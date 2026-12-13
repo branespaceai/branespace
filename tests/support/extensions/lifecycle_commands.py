@@ -8,29 +8,10 @@ from typing import Any
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginLifecycleCommand,
 )
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     PluginLifecycleChangeProjection,
     PluginLifecycleCommandRejected,
 )
-
-
-class FakeAuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
 
 
 class RecordingLifecycleCommand:

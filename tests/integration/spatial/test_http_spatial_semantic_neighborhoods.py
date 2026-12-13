@@ -13,9 +13,6 @@ from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodProvider,
     SpatialSemanticNeighborhoodResult,
 )
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -26,6 +23,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
     SpatialSemanticNeighborhoodProjection,
 )
 from tests.integration.spatial.spatial_adversarial_fixtures import _spatial_storage
+from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 
 PATH = "/api/v1/spatial-semantic-neighborhoods/query"
@@ -204,22 +202,6 @@ def _route_app(endpoint: object, *, allowed: bool = True) -> object:
             spatial_semantic_neighborhood_endpoint=endpoint,
         )
     )
-
-
-class _AuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
 
 
 class _Endpoint:

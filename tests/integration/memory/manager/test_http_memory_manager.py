@@ -7,9 +7,6 @@ import uuid
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.memory.memory_management import (
     MEMORY_MANAGEMENT_MAX_SAFE_INTEGER,
 )
@@ -27,6 +24,7 @@ from branespace.surfaces.http.features.memory.manager_schemas import (
     MemoryManagerForgetResponse,
     MemoryManagerItemResponse,
 )
+from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 
 QUERY_PATH = "/api/v1/memory/items/query"
@@ -270,22 +268,6 @@ def _route_app(endpoint: object, *, allowed: bool = True) -> object:
             memory_manager_endpoint=endpoint,
         )
     )
-
-
-class _AuthorityVerifier:
-    def __init__(self, allowed: bool) -> None:
-        self._allowed = allowed
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "authority rejected",
-            authority_scope="local-node:test" if self._allowed else None,
-        )
 
 
 class _Endpoint:
