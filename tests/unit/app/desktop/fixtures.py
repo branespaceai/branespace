@@ -371,12 +371,14 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
             env={"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
         )
         self.addCleanup(self.stop_real_service)
-        deadline = time.monotonic() + 15
-        while not management._origin(self.paths):
-            if self.service.poll() is not None or time.monotonic() >= deadline:
-                self.service_log.seek(0)
-                self.fail(self.service_log.read().decode(errors="replace")[-3000:])
+        deadline = time.monotonic() + 95  # Match desktop.management._wait_ready.
+        while not (origin := management._origin(self.paths)):
+            if (code := self.service.poll()) is not None or time.monotonic() >= deadline:
+                state = runner.read_state(self.paths)
+                failure = "timeout" if code is None else f"exit {code}"
+                self.fail(f"Service startup {failure}: {state['state']} ({state['reason']})")
             time.sleep(0.05)
+        self.assertEqual(origin, self.metadata.shell_origin)
         self.assertTrue(management._runner_active(self.paths))
 
     def stop_real_service(self):
