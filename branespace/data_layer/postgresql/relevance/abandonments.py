@@ -2,6 +2,11 @@
 
 from psycopg import Connection
 
+from branespace.data_layer.common.relevance.current.projection_checks import (
+    ABANDONED,
+    SOURCE,
+    abandonment_from_rows,
+)
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
@@ -13,9 +18,6 @@ from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-
-ABANDONED = "kernel.relevance.projection.abandoned"
-SOURCE = "kernel.relevance.projection_maintenance"
 
 
 def read_abandonment(
@@ -50,46 +52,6 @@ def read_abandonment(
                 include_promotion=True,
             )
         return abandonment_from_rows(row, event, record, claim, promotion)
-
-
-def abandonment_from_rows(row, event, record, automatic_claim=None, promotion_proof=None):
-    if row is None:
-        if event is not None:
-            raise ValueError("index retirement projection is unavailable")
-        return None
-    if (
-        event is None
-        or event.event_type != ABANDONED
-        or event.source != SOURCE
-        or record.inflight_operation is None
-        or event.payload["job_id"] != record.job_id
-        or event.payload["authorization_digest"] != record.authorization_digest
-        or event.payload["operation_digest"] != record.inflight_operation.digest
-        or event.payload["target_generation_digest"] != record.target_generation_digest
-        or tuple(
-            event.payload[key]
-            for key in (
-                "request_digest",
-                "provider_receipt_digest",
-                "provider_runtime_artifact_digest",
-            )
-        )
-        != tuple(
-            row[key]
-            for key in (
-                "request_digest",
-                "provider_receipt_digest",
-                "provider_runtime_artifact_digest",
-            )
-        )
-    ):
-        raise ValueError("index retirement proof is unavailable")
-    from branespace.data_layer.common.relevance.commands.automatic_recovery import (
-        validate_abandonment_claim,
-    )
-
-    validate_abandonment_claim(event, record, automatic_claim, promotion_proof)
-    return event
 
 
 def append_abandonment(

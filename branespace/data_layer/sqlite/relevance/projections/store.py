@@ -3,11 +3,7 @@ from __future__ import annotations
 import sqlite3
 
 from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
-from branespace.data_layer.sqlite.relevance.projections import _bases, _operations
-from branespace.data_layer.sqlite.relevance.projections._records import (
-    COLUMN_NAMES,
-    COLUMNS,
-    QUALIFIED_COLUMNS,
+from branespace.data_layer.common.relevance.current.projection_checks import (
     _authorization,
     _digest,
     _positive_revision,
@@ -15,11 +11,17 @@ from branespace.data_layer.sqlite.relevance.projections._records import (
     _revision,
     _text,
     _timestamp,
+)
+from branespace.data_layer.common.relevance.current.projection_checks import (
+    promotion_fences_match as _promotion_fences_match,
+)
+from branespace.data_layer.sqlite.relevance.projections import _bases, _operations
+from branespace.data_layer.sqlite.relevance.projections._records import (
+    COLUMN_NAMES,
+    COLUMNS,
+    QUALIFIED_COLUMNS,
     list_unresolved_operational_records,
     record_from_row,
-)
-from branespace.data_layer.sqlite.relevance.projections._records import (
-    promotion_fences_match as _promotion_fences_match,
 )
 from branespace.data_layer.sqlite.relevance.projections._writes import queued_coordination_write
 from branespace.data_layer.sqlite.relevance.projections.source_settings import (

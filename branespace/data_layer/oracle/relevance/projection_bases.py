@@ -2,13 +2,10 @@
 
 from oracledb import Connection
 
+from branespace.data_layer.common.relevance.current.projection_checks import _text
 from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.oracle.database.statements import row as native_row
-from branespace.data_layer.oracle.relevance.projection_operations import (
-    _SOURCE_SELECT,
-    _long_clobs,
-    _text,
-)
+from branespace.data_layer.oracle.relevance.projection_operations import _SOURCE_SELECT, _long_clobs
 from branespace.data_layer.oracle.relevance.projection_records import COLUMNS, record_from_row
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,

@@ -1,0 +1,200 @@
+"""Common host projection value, replay and retirement checks for all five stores."""
+
+import re
+
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    MAX_RELEVANCE_HOST_PROJECTION_REVISION,
+    RelevanceHostProjectionCoverageState,
+    RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionOperation,
+    RelevanceHostProjectionOperationKind,
+    RelevanceHostProjectionPromotionMetadata,
+    RelevanceHostProjectionRankingDescriptor,
+    RelevanceHostProjectionValidationError,
+)
+from branespace.kernel.ports.relevance.relevance_projections import (
+    RelevanceHostProjectionCoordinationRecord,
+)
+
+ABANDONED = "kernel.relevance.projection.abandoned"
+MAX_RELEVANCE_HOST_PROJECTION_RECOVERY_ITEMS = 256
+SOURCE = "kernel.relevance.projection_maintenance"
+_DIGEST_PATTERN = re.compile("^sha256:[0-9a-f]{64}$")
+
+
+def _text(field_name: str, value: object) -> str:
+    if type(value) is not str or not value or value != value.strip():
+        raise RelevanceHostProjectionValidationError(
+            f"{field_name} must be a non-empty unpadded string."
+        )
+    return value
+
+
+def _digest(field_name: str, value: object) -> str:
+    exact = _text(field_name, value)
+    if _DIGEST_PATTERN.fullmatch(exact) is None:
+        raise RelevanceHostProjectionValidationError(f"{field_name} is invalid.")
+    return exact
+
+
+def _timestamp(field_name: str, value: object) -> str:
+    return _text(field_name, value)
+
+
+def _revision(field_name: str, value: object) -> int:
+    if type(value) is not int or value < 0 or value > MAX_RELEVANCE_HOST_PROJECTION_REVISION:
+        raise RelevanceHostProjectionValidationError(
+            f"{field_name} must be a nonnegative JSON-safe integer."
+        )
+    return value
+
+
+def _positive_revision(field_name: str, value: object) -> int:
+    exact = _revision(field_name, value)
+    if exact == 0:
+        raise RelevanceHostProjectionValidationError(f"{field_name} must be positive.")
+    return exact
+
+
+def _recovery_limit(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= MAX_RELEVANCE_HOST_PROJECTION_RECOVERY_ITEMS:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection recovery limit is invalid."
+        )
+    return value
+
+
+def _authorization(value: object) -> RelevanceHostProjectionJobAuthorization:
+    if type(value) is not RelevanceHostProjectionJobAuthorization:
+        raise RelevanceHostProjectionValidationError(
+            "authorization must be a RelevanceHostProjectionJobAuthorization."
+        )
+    return value
+
+
+def _ranking_descriptor(value: object) -> RelevanceHostProjectionRankingDescriptor:
+    if type(value) is not RelevanceHostProjectionRankingDescriptor:
+        raise RelevanceHostProjectionValidationError(
+            "ranking_descriptor must be a RelevanceHostProjectionRankingDescriptor."
+        )
+    return value
+
+
+def _same_operation_request(
+    operation: RelevanceHostProjectionOperation,
+    *,
+    expected_checkpoint_revision: int,
+    expected_target_revision: int,
+    operation_id: str,
+    operation_kind: RelevanceHostProjectionOperationKind,
+    from_revision: int,
+    through_revision: int,
+    batch_digest: str | None,
+) -> bool:
+    return (
+        operation.operation_id == operation_id
+        and operation.opening_checkpoint_revision == expected_checkpoint_revision
+        and (operation.opening_target_revision == expected_target_revision)
+        and (operation.operation_kind is operation_kind)
+        and (operation.from_revision == from_revision)
+        and (operation.through_revision == through_revision)
+        and (operation.batch_digest == batch_digest)
+    )
+
+
+def _same_settlement(
+    current: RelevanceHostProjectionCoordinationRecord,
+    *,
+    expected_acquisition_generation: int,
+    expected_checkpoint_revision: int,
+    expected_target_revision: int,
+    operation_id: str,
+    operation_kind: RelevanceHostProjectionOperationKind,
+    batch_digest: str | None,
+    indexed_through_revision: int,
+    coverage: RelevanceHostProjectionCoverageState,
+    ranking_descriptor: RelevanceHostProjectionRankingDescriptor,
+    provider_receipt_digest: str,
+) -> bool:
+    checkpoint = current.checkpoint
+    return (
+        checkpoint.settled_operation_id == operation_id
+        and checkpoint.settled_operation_kind is operation_kind
+        and (checkpoint.settled_batch_digest == batch_digest)
+        and (checkpoint.indexed_through_revision == indexed_through_revision)
+        and (checkpoint.coverage is coverage)
+        and (checkpoint.provider_receipt_digest == provider_receipt_digest)
+        and (current.acquisition_generation == expected_acquisition_generation)
+        and (checkpoint.revision == expected_checkpoint_revision + 1)
+        and (checkpoint.target_revision == expected_target_revision)
+        and (current.ranking_descriptor == ranking_descriptor)
+    )
+
+
+def promotion_fences_match(
+    record: RelevanceHostProjectionCoordinationRecord,
+    *,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> bool:
+    promotion = record.promotion
+    return (
+        record.acquisition_generation == acquisition
+        and record.checkpoint.revision == checkpoint
+        and (record.checkpoint.target_revision == target)
+        and (promotion is not None)
+        and (
+            promotion
+            == RelevanceHostProjectionPromotionMetadata(
+                target_generation_digest=record.target_generation_digest,
+                ranking_descriptor_digest=record.ranking_descriptor.digest,
+                checkpoint_digest=record.checkpoint.digest,
+                corpus_revision=record.checkpoint.target_corpus_revision,
+                reserved_at=promotion.reserved_at,
+                promoted_at=promotion.promoted_at,
+            )
+        )
+    )
+
+
+def abandonment_from_rows(row, event, record, automatic_claim=None, promotion_proof=None):
+    if row is None:
+        if event is not None:
+            raise ValueError("index retirement projection is unavailable")
+        return None
+    if (
+        event is None
+        or event.event_type != ABANDONED
+        or event.source != SOURCE
+        or (record.inflight_operation is None)
+        or (event.payload["job_id"] != record.job_id)
+        or (event.payload["authorization_digest"] != record.authorization_digest)
+        or (event.payload["operation_digest"] != record.inflight_operation.digest)
+        or (event.payload["target_generation_digest"] != record.target_generation_digest)
+        or (
+            tuple(
+                event.payload[key]
+                for key in (
+                    "request_digest",
+                    "provider_receipt_digest",
+                    "provider_runtime_artifact_digest",
+                )
+            )
+            != tuple(
+                row[key]
+                for key in (
+                    "request_digest",
+                    "provider_receipt_digest",
+                    "provider_runtime_artifact_digest",
+                )
+            )
+        )
+    ):
+        raise ValueError("index retirement proof is unavailable")
+    from branespace.data_layer.common.relevance.commands.automatic_recovery import (
+        validate_abandonment_claim,
+    )
+
+    validate_abandonment_claim(event, record, automatic_claim, promotion_proof)
+    return event

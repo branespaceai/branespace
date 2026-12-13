@@ -4,6 +4,7 @@ from branespace.data_layer.common.relevance.current.abandonment import (
     decode_promotion_parts,
     promotion_query_parts,
 )
+from branespace.data_layer.common.relevance.current.projection_checks import abandonment_from_rows
 from branespace.data_layer.sqlite.extensions.runtime.store import job_from_row
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     current_grant_query_parts,
@@ -12,9 +13,6 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
 from branespace.data_layer.sqlite.relevance.projections._records import (
     COLUMN_NAMES,
     record_from_row,
-)
-from branespace.data_layer.sqlite.relevance.projections.abandonments import (
-    abandonment_from_rows,
 )
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantRecord

@@ -2,7 +2,7 @@
 
 from psycopg import Connection
 
-from branespace.data_layer.postgresql.relevance.projection_operations import _text
+from branespace.data_layer.common.relevance.current.projection_checks import _text
 from branespace.data_layer.postgresql.relevance.projection_records import (
     COLUMNS,
     JsonCodecError,

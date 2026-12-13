@@ -3,13 +3,7 @@ from __future__ import annotations
 from psycopg import Connection, IntegrityError
 
 from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
-from branespace.data_layer.postgresql.relevance import projection_bases as _bases
-from branespace.data_layer.postgresql.relevance import projection_operations as _operations
-from branespace.data_layer.postgresql.relevance.projection_records import (
-    COLUMN_NAMES,
-    COLUMNS,
-    QUALIFIED_COLUMNS,
-    JsonCodecError,
+from branespace.data_layer.common.relevance.current.projection_checks import (
     _authorization,
     _digest,
     _positive_revision,
@@ -17,12 +11,20 @@ from branespace.data_layer.postgresql.relevance.projection_records import (
     _revision,
     _text,
     _timestamp,
+)
+from branespace.data_layer.common.relevance.current.projection_checks import (
+    promotion_fences_match as _promotion_fences_match,
+)
+from branespace.data_layer.postgresql.relevance import projection_bases as _bases
+from branespace.data_layer.postgresql.relevance import projection_operations as _operations
+from branespace.data_layer.postgresql.relevance.projection_records import (
+    COLUMN_NAMES,
+    COLUMNS,
+    QUALIFIED_COLUMNS,
+    JsonCodecError,
     encode_canonical_json,
     list_unresolved_operational_records,
     record_from_row,
-)
-from branespace.data_layer.postgresql.relevance.projection_records import (
-    promotion_fences_match as _promotion_fences_match,
 )
 from branespace.data_layer.postgresql.relevance.projection_writes import projection_write
 from branespace.data_layer.postgresql.relevance.source_settings import read_source_settings_at_job

@@ -2,9 +2,9 @@
 
 from pymysql import Connection
 
+from branespace.data_layer.common.relevance.current.projection_checks import _text
 from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.mysql.database.statements import row as native_row
-from branespace.data_layer.mysql.relevance.projection_operations import _text
 from branespace.data_layer.mysql.relevance.projection_records import COLUMNS, record_from_row
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,

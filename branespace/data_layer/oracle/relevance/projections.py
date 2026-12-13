@@ -4,6 +4,18 @@ from contextlib import closing
 from oracledb import Connection, IntegrityError
 
 from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
+from branespace.data_layer.common.relevance.current.projection_checks import (
+    _authorization,
+    _digest,
+    _positive_revision,
+    _recovery_limit,
+    _revision,
+    _text,
+    _timestamp,
+)
+from branespace.data_layer.common.relevance.current.projection_checks import (
+    promotion_fences_match as _promotion_fences_match,
+)
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import iter_rows
@@ -15,20 +27,10 @@ from branespace.data_layer.oracle.relevance.projection_records import (
     COLUMNS,
     QUALIFIED_COLUMNS,
     JsonCodecError,
-    _authorization,
-    _digest,
-    _positive_revision,
-    _recovery_limit,
-    _revision,
-    _text,
-    _timestamp,
     decode_json,
     encode_canonical_json,
     list_unresolved_operational_records,
     record_from_row,
-)
-from branespace.data_layer.oracle.relevance.projection_records import (
-    promotion_fences_match as _promotion_fences_match,
 )
 from branespace.data_layer.oracle.relevance.projection_writes import (
     insert_projection,

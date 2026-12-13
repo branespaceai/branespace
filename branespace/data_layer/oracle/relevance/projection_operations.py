@@ -1,7 +1,15 @@
-import re
-
 from oracledb import Connection
 
+from branespace.data_layer.common.relevance.current.projection_checks import (
+    _digest,
+    _positive_revision,
+    _ranking_descriptor,
+    _revision,
+    _same_operation_request,
+    _same_settlement,
+    _text,
+    _timestamp,
+)
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.oracle.database.statements import row as native_row
@@ -12,7 +20,6 @@ from branespace.data_layer.oracle.relevance.projection_records import (
     record_from_row,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
-    MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionCheckpoint,
     RelevanceHostProjectionCoverageState,
@@ -30,7 +37,6 @@ from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 
-_DIGEST_PATTERN = re.compile("^sha256:[0-9a-f]{64}$")
 # Native plans compiled against an empty store otherwise choose the lifecycle
 # index and later scan every unrelated frozen source. This exact owned index
 # always narrows the complete three-field source before full CLOB comparisons.
@@ -633,28 +639,6 @@ def record_terminal_provider_recovery_outcome(
     return record_from_row(row)
 
 
-def _same_operation_request(
-    operation: RelevanceHostProjectionOperation,
-    *,
-    expected_checkpoint_revision: int,
-    expected_target_revision: int,
-    operation_id: str,
-    operation_kind: RelevanceHostProjectionOperationKind,
-    from_revision: int,
-    through_revision: int,
-    batch_digest: str | None,
-) -> bool:
-    return (
-        operation.operation_id == operation_id
-        and operation.opening_checkpoint_revision == expected_checkpoint_revision
-        and (operation.opening_target_revision == expected_target_revision)
-        and (operation.operation_kind is operation_kind)
-        and (operation.from_revision == from_revision)
-        and (operation.through_revision == through_revision)
-        and (operation.batch_digest == batch_digest)
-    )
-
-
 def _require_live_active(
     connection: Connection,
     current: RelevanceHostProjectionCoordinationRecord,
@@ -685,74 +669,3 @@ def _require_live_active(
         raise RelevanceHostProjectionValidationError(
             "host relevance projection Job is no longer live."
         )
-
-
-def _same_settlement(
-    current: RelevanceHostProjectionCoordinationRecord,
-    *,
-    expected_acquisition_generation: int,
-    expected_checkpoint_revision: int,
-    expected_target_revision: int,
-    operation_id: str,
-    operation_kind: RelevanceHostProjectionOperationKind,
-    batch_digest: str | None,
-    indexed_through_revision: int,
-    coverage: RelevanceHostProjectionCoverageState,
-    ranking_descriptor: RelevanceHostProjectionRankingDescriptor,
-    provider_receipt_digest: str,
-) -> bool:
-    checkpoint = current.checkpoint
-    return (
-        checkpoint.settled_operation_id == operation_id
-        and checkpoint.settled_operation_kind is operation_kind
-        and (checkpoint.settled_batch_digest == batch_digest)
-        and (checkpoint.indexed_through_revision == indexed_through_revision)
-        and (checkpoint.coverage is coverage)
-        and (checkpoint.provider_receipt_digest == provider_receipt_digest)
-        and (current.acquisition_generation == expected_acquisition_generation)
-        and (checkpoint.revision == expected_checkpoint_revision + 1)
-        and (checkpoint.target_revision == expected_target_revision)
-        and (current.ranking_descriptor == ranking_descriptor)
-    )
-
-
-def _ranking_descriptor(value: object) -> RelevanceHostProjectionRankingDescriptor:
-    if type(value) is not RelevanceHostProjectionRankingDescriptor:
-        raise RelevanceHostProjectionValidationError(
-            "ranking_descriptor must be a RelevanceHostProjectionRankingDescriptor."
-        )
-    return value
-
-
-def _text(field_name: str, value: object) -> str:
-    if type(value) is not str or not value or value != value.strip():
-        raise RelevanceHostProjectionValidationError(
-            f"{field_name} must be a non-empty unpadded string."
-        )
-    return value
-
-
-def _digest(field_name: str, value: object) -> str:
-    exact = _text(field_name, value)
-    if _DIGEST_PATTERN.fullmatch(exact) is None:
-        raise RelevanceHostProjectionValidationError(f"{field_name} is invalid.")
-    return exact
-
-
-def _timestamp(field_name: str, value: object) -> str:
-    return _text(field_name, value)
-
-
-def _revision(field_name: str, value: object) -> int:
-    if type(value) is not int or value < 0 or value > MAX_RELEVANCE_HOST_PROJECTION_REVISION:
-        raise RelevanceHostProjectionValidationError(
-            f"{field_name} must be a nonnegative JSON-safe integer."
-        )
-    return value
-
-
-def _positive_revision(field_name: str, value: object) -> int:
-    exact = _revision(field_name, value)
-    if exact == 0:
-        raise RelevanceHostProjectionValidationError(f"{field_name} must be positive.")
-    return exact

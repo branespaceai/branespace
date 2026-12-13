@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from branespace.data_layer.sqlite.relevance.projections._operations import _text
+from branespace.data_layer.common.relevance.current.projection_checks import _text
 from branespace.data_layer.sqlite.relevance.projections._records import COLUMNS, record_from_row
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,

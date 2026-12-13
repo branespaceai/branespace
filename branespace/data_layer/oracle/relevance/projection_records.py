@@ -1,5 +1,4 @@
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -9,6 +8,7 @@ from branespace.data_layer.common.relevance.current.abandonment import (
     decode_promotion_parts,
     promotion_query_parts,
 )
+from branespace.data_layer.common.relevance.current.projection_checks import abandonment_from_rows
 from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.data_layer.oracle.extensions.runtime import _job as job_from_row
@@ -17,15 +17,11 @@ from branespace.data_layer.oracle.governance.permissions.scoped import (
     current_grant_query_parts,
     decode_current_grant_records,
 )
-from branespace.data_layer.oracle.relevance.abandonments import (
-    abandonment_from_rows,
-)
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
-    MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RelevanceHostProjectionCheckpoint,
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionOperation,
@@ -57,33 +53,6 @@ def decode_json(value):
 def encode_canonical_json(value):
     return json.dumps(
         to_json_compatible(value), sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
-
-
-def promotion_fences_match(
-    record: RelevanceHostProjectionCoordinationRecord,
-    *,
-    acquisition: int,
-    checkpoint: int,
-    target: int,
-) -> bool:
-    promotion = record.promotion
-    return (
-        record.acquisition_generation == acquisition
-        and record.checkpoint.revision == checkpoint
-        and (record.checkpoint.target_revision == target)
-        and (promotion is not None)
-        and (
-            promotion
-            == RelevanceHostProjectionPromotionMetadata(
-                target_generation_digest=record.target_generation_digest,
-                ranking_descriptor_digest=record.ranking_descriptor.digest,
-                checkpoint_digest=record.checkpoint.digest,
-                corpus_revision=record.checkpoint.target_corpus_revision,
-                reserved_at=promotion.reserved_at,
-                promoted_at=promotion.promoted_at,
-            )
-        )
     )
 
 
@@ -287,60 +256,6 @@ def list_unresolved_operational_records(
         clob_parameters=(),
     )
     return tuple(record_from_row(row) for row in rows)
-
-
-MAX_RELEVANCE_HOST_PROJECTION_RECOVERY_ITEMS = 256
-_DIGEST_PATTERN = re.compile("^sha256:[0-9a-f]{64}$")
-
-
-def _authorization(value: object) -> RelevanceHostProjectionJobAuthorization:
-    if type(value) is not RelevanceHostProjectionJobAuthorization:
-        raise RelevanceHostProjectionValidationError(
-            "authorization must be a RelevanceHostProjectionJobAuthorization."
-        )
-    return value
-
-
-def _text(field_name: str, value: object) -> str:
-    if type(value) is not str or not value or value != value.strip():
-        raise RelevanceHostProjectionValidationError(
-            f"{field_name} must be a non-empty unpadded string."
-        )
-    return value
-
-
-def _digest(field_name: str, value: object) -> str:
-    exact = _text(field_name, value)
-    if _DIGEST_PATTERN.fullmatch(exact) is None:
-        raise RelevanceHostProjectionValidationError(f"{field_name} is invalid.")
-    return exact
-
-
-def _timestamp(field_name: str, value: object) -> str:
-    return _text(field_name, value)
-
-
-def _revision(field_name: str, value: object) -> int:
-    if type(value) is not int or value < 0 or value > MAX_RELEVANCE_HOST_PROJECTION_REVISION:
-        raise RelevanceHostProjectionValidationError(
-            f"{field_name} must be a nonnegative JSON-safe integer."
-        )
-    return value
-
-
-def _positive_revision(field_name: str, value: object) -> int:
-    exact = _revision(field_name, value)
-    if exact == 0:
-        raise RelevanceHostProjectionValidationError(f"{field_name} must be positive.")
-    return exact
-
-
-def _recovery_limit(value: object) -> int:
-    if type(value) is not int or not 1 <= value <= MAX_RELEVANCE_HOST_PROJECTION_RECOVERY_ITEMS:
-        raise RelevanceHostProjectionValidationError(
-            "host relevance projection recovery limit is invalid."
-        )
-    return value
 
 
 # Closed current-operation acquisition; existing pure record decoders remain authoritative.
