@@ -82,38 +82,56 @@ from tests.support.agents.storage_inspection.construction import (
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
+def _reserve_start(temporary, challenge, command, plan, key):
+    home = initialized_home(Path(temporary))
+    _persist(home, challenge)
+    metadata = SQLiteSequentialHttpResponseConstructionMetadataAdapter(
+        app_home=home,
+        timestamp_now=lambda: _BEFORE_EXPIRY,
+    )
+    value = metadata.preflight_construction_start(
+        command,
+        verified_authority_scope=plan.payload["authority_scope"],
+        idempotency_key=key,
+    )
+    idempotency = SequentialHttpIdempotencyCoordinator(
+        storage_provider=sqlite_storage_provider(home)
+    )
+    idempotency.reserve_construction_start(
+        value=value,
+        idempotency_key=key,
+        now=_BEFORE_EXPIRY,
+    )
+    custody = object.__new__(SequentialHttpChallengeCustodyManager)
+    coordinator = SequentialHttpResponseConstructionCommandCoordinator(
+        custody_manager=custody,
+        idempotency_coordinator=idempotency,
+        metadata_reader=metadata,
+        timestamp_now=lambda: _BEFORE_EXPIRY,
+    )
+    return home, custody, coordinator
+
+
+def _bind_destination(coordinator, prepared):
+    command_input = coordinator.command_input_for_response_destination(prepared)
+    destination = _open_sequential_http_response_construction_response_destination(
+        command_input=command_input
+    )
+    producer = _claim_sequential_http_response_construction_lane_producer(destination)
+    coordinator.bind_response_destination(
+        prepared,
+        response_producer=producer,
+    )
+    return command_input, destination, producer
+
+
 class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
     def test_duplicate_is_metadata_only_and_never_enters_live_owner(self) -> None:
         packet, plan, _result, challenge = _http_fixture()
         command = SequentialHttpResponseConstructionStartCommand(packet)
         key = "selected-v2-duplicate-command"
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            _persist(home, challenge)
-            metadata = SQLiteSequentialHttpResponseConstructionMetadataAdapter(
-                app_home=home,
-                timestamp_now=lambda: _BEFORE_EXPIRY,
-            )
-            value = metadata.preflight_construction_start(
-                command,
-                verified_authority_scope=plan.payload["authority_scope"],
-                idempotency_key=key,
-            )
-            idempotency = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
-            )
-            idempotency.reserve_construction_start(
-                value=value,
-                idempotency_key=key,
-                now=_BEFORE_EXPIRY,
-            )
-            custody = object.__new__(SequentialHttpChallengeCustodyManager)
-            coordinator = SequentialHttpResponseConstructionCommandCoordinator(
-                custody_manager=custody,
-                idempotency_coordinator=idempotency,
-                metadata_reader=metadata,
-                timestamp_now=lambda: _BEFORE_EXPIRY,
-            )
+            home, custody, coordinator = _reserve_start(temporary, challenge, command, plan, key)
 
             with (
                 patch.object(
@@ -130,15 +148,7 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                     verified_authority_scope=plan.payload["authority_scope"],
                     idempotency_key=key,
                 )
-                command_input = coordinator.command_input_for_response_destination(prepared)
-                destination = _open_sequential_http_response_construction_response_destination(
-                    command_input=command_input
-                )
-                producer = _claim_sequential_http_response_construction_lane_producer(destination)
-                coordinator.bind_response_destination(
-                    prepared,
-                    response_producer=producer,
-                )
+                command_input, destination, producer = _bind_destination(coordinator, prepared)
                 foreign_destination = (
                     _open_sequential_http_response_construction_response_destination(
                         command_input=command_input
@@ -194,31 +204,8 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
         lanes = SequentialHttpServerExecutionLanes(start_max_workers=1)
         try:
             with tempfile.TemporaryDirectory() as temporary:
-                home = initialized_home(Path(temporary))
-                _persist(home, challenge)
-                metadata = SQLiteSequentialHttpResponseConstructionMetadataAdapter(
-                    app_home=home,
-                    timestamp_now=lambda: _BEFORE_EXPIRY,
-                )
-                value = metadata.preflight_construction_start(
-                    command,
-                    verified_authority_scope=plan.payload["authority_scope"],
-                    idempotency_key=key,
-                )
-                idempotency = SequentialHttpIdempotencyCoordinator(
-                    storage_provider=sqlite_storage_provider(home)
-                )
-                idempotency.reserve_construction_start(
-                    value=value,
-                    idempotency_key=key,
-                    now=_BEFORE_EXPIRY,
-                )
-                custody = object.__new__(SequentialHttpChallengeCustodyManager)
-                coordinator = SequentialHttpResponseConstructionCommandCoordinator(
-                    custody_manager=custody,
-                    idempotency_coordinator=idempotency,
-                    metadata_reader=metadata,
-                    timestamp_now=lambda: _BEFORE_EXPIRY,
+                home, custody, coordinator = _reserve_start(
+                    temporary, challenge, command, plan, key
                 )
                 endpoint = AppSequentialAgentRunsHttpEndpoint(
                     app_home=home,
@@ -303,45 +290,15 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                 packet, plan, _result, challenge = _http_fixture()
                 command = SequentialHttpResponseConstructionStartCommand(packet)
                 key = f"selected-v2-{method_name}-return-loss"
-                home = initialized_home(Path(temporary))
-                _persist(home, challenge)
-                metadata = SQLiteSequentialHttpResponseConstructionMetadataAdapter(
-                    app_home=home,
-                    timestamp_now=lambda: _BEFORE_EXPIRY,
-                )
-                value = metadata.preflight_construction_start(
-                    command,
-                    verified_authority_scope=plan.payload["authority_scope"],
-                    idempotency_key=key,
-                )
-                idempotency = SequentialHttpIdempotencyCoordinator(
-                    storage_provider=sqlite_storage_provider(home)
-                )
-                idempotency.reserve_construction_start(
-                    value=value,
-                    idempotency_key=key,
-                    now=_BEFORE_EXPIRY,
-                )
-                coordinator = SequentialHttpResponseConstructionCommandCoordinator(
-                    custody_manager=object.__new__(SequentialHttpChallengeCustodyManager),
-                    idempotency_coordinator=idempotency,
-                    metadata_reader=metadata,
-                    timestamp_now=lambda: _BEFORE_EXPIRY,
+                home, custody, coordinator = _reserve_start(
+                    temporary, challenge, command, plan, key
                 )
                 prepared = coordinator.prepare_start(
                     command=command,
                     verified_authority_scope=plan.payload["authority_scope"],
                     idempotency_key=key,
                 )
-                command_input = coordinator.command_input_for_response_destination(prepared)
-                destination = _open_sequential_http_response_construction_response_destination(
-                    command_input=command_input
-                )
-                producer = _claim_sequential_http_response_construction_lane_producer(destination)
-                coordinator.bind_response_destination(
-                    prepared,
-                    response_producer=producer,
-                )
+                command_input, destination, producer = _bind_destination(coordinator, prepared)
                 exact_method = getattr(
                     _SequentialHttpResponseConstructionResponseDestination,
                     method_name,
@@ -378,46 +335,13 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
         command = SequentialHttpResponseConstructionStartCommand(packet)
         key = "selected-v2-fork-held-command"
         with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            _persist(home, challenge)
-            metadata = SQLiteSequentialHttpResponseConstructionMetadataAdapter(
-                app_home=home,
-                timestamp_now=lambda: _BEFORE_EXPIRY,
-            )
-            value = metadata.preflight_construction_start(
-                command,
-                verified_authority_scope=plan.payload["authority_scope"],
-                idempotency_key=key,
-            )
-            idempotency = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
-            )
-            idempotency.reserve_construction_start(
-                value=value,
-                idempotency_key=key,
-                now=_BEFORE_EXPIRY,
-            )
-            custody = object.__new__(SequentialHttpChallengeCustodyManager)
-            coordinator = SequentialHttpResponseConstructionCommandCoordinator(
-                custody_manager=custody,
-                idempotency_coordinator=idempotency,
-                metadata_reader=metadata,
-                timestamp_now=lambda: _BEFORE_EXPIRY,
-            )
+            home, custody, coordinator = _reserve_start(temporary, challenge, command, plan, key)
             prepared = coordinator.prepare_start(
                 command=command,
                 verified_authority_scope=plan.payload["authority_scope"],
                 idempotency_key=key,
             )
-            command_input = coordinator.command_input_for_response_destination(prepared)
-            destination = _open_sequential_http_response_construction_response_destination(
-                command_input=command_input
-            )
-            producer = _claim_sequential_http_response_construction_lane_producer(destination)
-            coordinator.bind_response_destination(
-                prepared,
-                response_producer=producer,
-            )
+            command_input, destination, producer = _bind_destination(coordinator, prepared)
             with prepared._lock:
                 child = os.fork()
                 if child == 0:

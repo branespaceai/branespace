@@ -56,6 +56,7 @@ from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.computer_executions.custody.gates import ComputerExecutionProcessGates
+from branespace.app.services.computer_executions.direct import queries
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -408,6 +409,14 @@ class SelectedStandardAgentFixture:
         document = self.standard.document
         custody, _ = self.compose_commands()
         client = self.computer_client(custody)
+        resources = self.mounted.computer_resources
+        quarantine_ids = queries.durable_quarantined_computer_resource_lock_ids(
+            home=self.home, storage_provider=self.provider
+        )
+        resource_reference = resources.resolve_current_resource_reference_for_selection(
+            selection_id=document.computer_selection_id,
+            durable_quarantined_physical_resource_lock_ids=quarantine_ids,
+        )
         headers = {"Authorization": "Bearer fixture", "Origin": SHELL_ORIGIN}
         response = client.post(
             "/api/v1/agent-runs/sequential/challenges",
@@ -423,9 +432,7 @@ class SelectedStandardAgentFixture:
                 "memory_recall_provider_id": document.memory_recall_provider_id,
                 "memory_observe_provider_id": document.memory_observe_provider_id,
                 "memory_scope_id": document.memory_scope_id,
-                "resource_reference": self.runner._resolve_computer_resource_reference(
-                    self.standard
-                ),
+                "resource_reference": resource_reference,
                 "computer_cwd": str(self.workspace.work),
                 "computer_predicates": [
                     {
