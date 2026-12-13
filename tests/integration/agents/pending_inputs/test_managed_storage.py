@@ -158,9 +158,10 @@ class ManagedQueueStorageContract:
         record, capture = self.record()
         with (
             self.provider.session() as session,
-            self.provider.session() as other,
+            replace(self.provider, connection_owner=None).session() as other,
             other.transactions.transaction() as foreign,
         ):
+            other.require_active(foreign)
             for scope in (None, foreign):
                 operations = (
                     lambda scope=scope: session.pending_inputs.inspect(

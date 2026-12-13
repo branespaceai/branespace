@@ -53,24 +53,6 @@ def service(session):
     )
 
 
-def fault_session(connection, *, postgresql):
-    session = origin_fixture.fault_participants(connection, postgresql=postgresql)
-    if postgresql:
-        from branespace.data_layer.postgresql.agents.inputs.origin import (
-            PostgreSQLOriginAttemptStore,
-        )
-
-        adapter = PostgreSQLOriginAttemptStore
-    else:
-        from branespace.data_layer.sqlite.agents.origin_custody.store import (
-            SQLiteOriginAttemptStore,
-        )
-
-        adapter = SQLiteOriginAttemptStore
-    session.origin_attempts = adapter(connection, transactions=session.transactions)
-    return session
-
-
 class OriginAttemptContract:
     initialize_origin = origin_fixture.OriginStoreContract.initialize_origin
     join = origin_fixture.OriginStoreContract.join
@@ -406,21 +388,18 @@ class OriginAttemptContract:
 
     def test_committed_engine_entry_with_lost_ack_is_retained_and_not_repeated(self):
         self.call("assign", self.assignment)
-        with self.storage.session() as session:
-            connection = origin_fixture.LostAcknowledgementConnection(session._connection, "COMMIT")
-            native = fault_session(connection, postgresql=self.placeholder == "%s")
-            with (
-                self.assertRaises(TransactionCommitOutcomeUnknownError),
-                native.transactions.transaction() as scope,
-            ):
-                entered = service(native).mark_engine_entered(
-                    self.custody.custody_id,
-                    local_principal_id=self.owner,
-                    expected_revision=self.custody.revision,
-                    actor_id=LOCAL_OPERATOR_BINDING,
-                    scope=scope,
-                )
-            self.assertEqual(connection.dispatches, 1)
+        with (
+            origin_fixture.lost_acknowledgement(self, "COMMIT") as native,
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
+            native.transactions.transaction() as scope,
+        ):
+            entered = service(native).mark_engine_entered(
+                self.custody.custody_id,
+                local_principal_id=self.owner,
+                expected_revision=self.custody.revision,
+                actor_id=LOCAL_OPERATOR_BINDING,
+                scope=scope,
+            )
         self.custody = self.read()
         self.assertEqual(self.custody, entered)
         with self.assertRaises(OriginCustodyError):
@@ -431,25 +410,20 @@ class OriginAttemptContract:
             )
 
     def test_rollback_ack_loss_keeps_uncertainty_and_does_not_repeat_mutation(self):
-        with self.storage.session() as session:
-            connection = origin_fixture.LostAcknowledgementConnection(
-                session._connection, "ROLLBACK"
+        with (
+            origin_fixture.lost_acknowledgement(self, "ROLLBACK") as native,
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            native.transactions.transaction() as scope,
+        ):
+            service(native).observe_unknown(
+                self.custody.custody_id,
+                "submission",
+                local_principal_id=self.owner,
+                expected_revision=self.custody.revision,
+                actor_id=LOCAL_OPERATOR_BINDING,
+                scope=scope,
             )
-            native = fault_session(connection, postgresql=self.placeholder == "%s")
-            with (
-                self.assertRaises(TransactionRollbackOutcomeUnknownError),
-                native.transactions.transaction() as scope,
-            ):
-                service(native).observe_unknown(
-                    self.custody.custody_id,
-                    "submission",
-                    local_principal_id=self.owner,
-                    expected_revision=self.custody.revision,
-                    actor_id=LOCAL_OPERATOR_BINDING,
-                    scope=scope,
-                )
-                raise ValueError("Synthetic owner failure")
-            self.assertEqual(connection.dispatches, 1)
+            raise ValueError("Synthetic owner failure")
         self.assertEqual(self.read(), self.custody)
 
     def test_failed_projection_rolls_back_canonical_append(self):
@@ -485,7 +459,7 @@ class SQLiteOriginAttemptTests(OriginAttemptContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize_attempt()
 
 

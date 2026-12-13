@@ -4,6 +4,7 @@ import hashlib
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
@@ -114,44 +115,57 @@ class LostAcknowledgementConnection:
         return result
 
 
-def fault_participants(connection, *, postgresql):
-    # The wrapper preserves real native effects and loses only their acknowledgement.
-    if postgresql:
-        from branespace.data_layer.postgresql.governance.identity.contexts import (
-            PostgreSQLManagedContextStore,
-        )
-        from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
-        from branespace.data_layer.postgresql.substrate.graph import (
-            PostgreSQLBraneStore,
-            PostgreSQLRelationStore,
-        )
-        from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+def postgresql_fault_participants(connection):
+    from branespace.data_layer.postgresql.agents.inputs.origin import PostgreSQLOriginAttemptStore
+    from branespace.data_layer.postgresql.governance.identity.contexts import (
+        PostgreSQLManagedContextStore,
+    )
+    from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
+    from branespace.data_layer.postgresql.substrate.graph import (
+        PostgreSQLBraneStore,
+        PostgreSQLRelationStore,
+    )
+    from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 
-        transactions = PostgreSQLUnitOfWork(connection)
-        events = PostgreSQLEventStore(connection, transactions)
-        branes = PostgreSQLBraneStore(connection, transactions)
-        relations = PostgreSQLRelationStore(connection, transactions)
-        store = PostgreSQLManagedContextStore(connection, transactions=transactions)
-    else:
-        from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-        from branespace.data_layer.sqlite.substrate.identity.contexts import (
-            SQLiteManagedContextStore,
-        )
-        from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-
-        transactions = SQLiteUnitOfWork(connection)
-        events = SQLiteEventStore(connection)
-        branes, relations = SQLiteBraneStore(connection), SQLiteRelationStore(connection)
-        store = SQLiteManagedContextStore(connection, transactions=transactions)
+    transactions = PostgreSQLUnitOfWork(connection)
+    events = PostgreSQLEventStore(connection, transactions)
+    branes = PostgreSQLBraneStore(connection, transactions)
+    relations = PostgreSQLRelationStore(connection, transactions)
+    store = PostgreSQLManagedContextStore(connection, transactions=transactions)
     return SimpleNamespace(
         transactions=transactions,
         events=events,
         branes=branes,
         relations=relations,
         managed_contexts=store,
+        origin_attempts=PostgreSQLOriginAttemptStore(connection, transactions=transactions),
     )
+
+
+@contextmanager
+def lost_acknowledgement(test, statement):
+    """Run the native boundary once, then lose only its acknowledgement."""
+    with test.storage.session() as session:
+        if test.placeholder == "%s":
+            connection = LostAcknowledgementConnection(session._connection, statement)
+            yield postgresql_fault_participants(connection)
+            test.assertEqual(connection.dispatches, 1)
+            return
+
+        # The selected SQLite session alone owns its transaction authorizer.
+        execute = session.transactions._execute_owned_transaction
+        dispatched = []
+
+        def lose_ack(query):
+            result = execute(query)
+            if query == statement:
+                dispatched.append(query)
+                raise OSError("Synthetic transaction acknowledgement loss")
+            return result
+
+        with patch.object(session.transactions, "_execute_owned_transaction", lose_ack):
+            yield session
+        test.assertEqual(dispatched, [statement])
 
 
 class OriginStoreContract:
@@ -336,7 +350,8 @@ class OriginStoreContract:
                     actor_id=self.actor,
                     scope=scope,
                 )
-            with self.storage.session() as foreign:
+            with replace(self.storage, connection_owner=None).session() as foreign:
+                session.require_active(scope)
                 with self.assertRaises(TransactionScopeError):
                     foreign.managed_contexts.create(context, scope=scope)
                 with self.assertRaises(TransactionScopeError):
@@ -452,17 +467,14 @@ class OriginStoreContract:
         self.assertEqual(records[0], records[1])
 
     def test_committed_join_with_lost_acknowledgement_is_not_replayed(self):
-        with self.storage.session() as session:
-            connection = LostAcknowledgementConnection(session._connection, "COMMIT")
-            native = fault_participants(connection, postgresql=self.placeholder == "%s")
-            with (
-                self.assertRaises(TransactionCommitOutcomeUnknownError),
-                native.transactions.transaction() as scope,
-            ):
-                context = contexts(native).join(
-                    self.actor, self.configuration, self.remote, actor_id=self.actor, scope=scope
-                )
-            self.assertEqual(connection.dispatches, 1)
+        with (
+            lost_acknowledgement(self, "COMMIT") as native,
+            self.assertRaises(TransactionCommitOutcomeUnknownError),
+            native.transactions.transaction() as scope,
+        ):
+            context = contexts(native).join(
+                self.actor, self.configuration, self.remote, actor_id=self.actor, scope=scope
+            )
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.managed_contexts.list(self.actor), (context,))
             self.assertEqual(
@@ -470,18 +482,15 @@ class OriginStoreContract:
             )
 
     def test_rollback_acknowledgement_loss_is_unknown_without_retry(self):
-        with self.storage.session() as session:
-            connection = LostAcknowledgementConnection(session._connection, "ROLLBACK")
-            native = fault_participants(connection, postgresql=self.placeholder == "%s")
-            with (
-                self.assertRaises(TransactionRollbackOutcomeUnknownError),
-                native.transactions.transaction() as scope,
-            ):
-                contexts(native).join(
-                    self.actor, self.configuration, self.remote, actor_id=self.actor, scope=scope
-                )
-                raise ValueError("Synthetic mutation owner failure")
-            self.assertEqual(connection.dispatches, 1)
+        with (
+            lost_acknowledgement(self, "ROLLBACK") as native,
+            self.assertRaises(TransactionRollbackOutcomeUnknownError),
+            native.transactions.transaction() as scope,
+        ):
+            contexts(native).join(
+                self.actor, self.configuration, self.remote, actor_id=self.actor, scope=scope
+            )
+            raise ValueError("Synthetic mutation owner failure")
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.managed_contexts.list(self.actor), ())
 
@@ -492,7 +501,7 @@ class SQLiteOriginStoreTests(OriginStoreContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize_origin()
 
 
