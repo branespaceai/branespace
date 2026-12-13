@@ -70,6 +70,13 @@ from tests.support.plugins.lifecycle import write_manifest as _write_manifest
 from tests.support.substrate.home import initialized_home
 
 
+def _inspect(**kwargs):
+    result = inspect_capability_admission(**kwargs)
+    if result.runtime_loading_result is not None:
+        result.runtime_loading_result.close()
+    return result
+
+
 class CapabilityAdmissionInspectionTests(unittest.TestCase):
     def test_unissued_supplied_facts_cannot_trigger_fallback_reads_or_runtime_loading(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -132,7 +139,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 PermissionValidationError,
                 "caller_plugin_id must not be empty or padded.",
             ):
-                inspect_capability_admission(
+                _inspect(
                     home=app_home,
                     caller_plugin_id=" padded ",
                     capability_name=CAPABILITY_NAME,
@@ -149,7 +156,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 CapabilityRouteValidationError,
                 "provider_id must not be empty or padded.",
             ):
-                inspect_capability_admission(
+                _inspect(
                     home=app_home,
                     caller_plugin_id=CALLER_PLUGIN_ID,
                     capability_name=CAPABILITY_NAME,
@@ -163,7 +170,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -197,7 +204,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -234,10 +241,13 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
 
-            with patch(
-                "branespace.app.services.governance.capabilities.admissions.queries."
-                "load_plugin_runtime_providers",
-                side_effect=AssertionError("runtime loader must not be called"),
+            with (
+                runtime_snapshot,
+                patch(
+                    "branespace.app.services.governance.capabilities.admissions.queries."
+                    "load_plugin_runtime_providers",
+                    side_effect=AssertionError("runtime loader must not be called"),
+                ),
             ):
                 result = inspect_capability_admission(
                     home=app_home,
@@ -258,7 +268,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
 
-            denied = inspect_capability_admission(
+            denied = _inspect(
                 home=app_home,
                 caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
                 capability_name=PERMISSION_GATE_CAPABILITY_NAME,
@@ -291,7 +301,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            admitted = inspect_capability_admission(
+            admitted = _inspect(
                 home=app_home,
                 caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
                 capability_name=PERMISSION_GATE_CAPABILITY_NAME,
@@ -320,7 +330,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
             grant_and_revoke_permission_gate(app_home)
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
                 capability_name=PERMISSION_GATE_CAPABILITY_NAME,
@@ -365,7 +375,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             )
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -413,7 +423,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             )
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
 
-            denied = inspect_capability_admission(
+            denied = _inspect(
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -443,7 +453,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            admitted = inspect_capability_admission(
+            admitted = _inspect(
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -468,7 +478,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -505,7 +515,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, BROWSER_PROVIDER_PLUGIN_ID, plugin_source_root)
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -535,7 +545,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             missing_source_root = root / "missing-plugins"
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -574,7 +584,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 requires=[],
             )
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -603,7 +613,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 plugin_source_root,
             )
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -632,7 +642,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 risk_class="low",
             )
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -669,7 +679,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 )
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
 
-            result = inspect_capability_admission(
+            result = _inspect(
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -698,7 +708,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             before_lifecycle = lifecycle_states(app_home)
             before_grants = grant_keys(app_home)
 
-            inspect_capability_admission(
+            _inspect(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -714,7 +724,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
-            inspect_capability_admission(
+            _inspect(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,

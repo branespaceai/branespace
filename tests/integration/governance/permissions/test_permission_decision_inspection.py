@@ -210,10 +210,13 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
 
-            with patch(
-                "branespace.app.services.governance.permissions.decision_queries."
-                "load_plugin_runtime_providers",
-                side_effect=AssertionError("runtime loader must not be called"),
+            with (
+                runtime_snapshot,
+                patch(
+                    "branespace.app.services.governance.permissions.decision_queries."
+                    "load_plugin_runtime_providers",
+                    side_effect=AssertionError("runtime loader must not be called"),
+                ),
             ):
                 result = inspect_permission_decision(
                     home=app_home,
