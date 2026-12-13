@@ -111,16 +111,15 @@ def _read_stable_regular_file(
             maximum_bytes=read_limit,
             operation_limit_message=read_limit_message,
         )
-        after_descriptor = os.fstat(descriptor)
-        try:
-            after_path = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
-        except OSError as exc:
-            raise error_type(message) from exc
-        if (
-            _file_fingerprint(opened) != _file_fingerprint(after_descriptor)
-            or _file_fingerprint(opened) != _file_fingerprint(after_path)
-            or len(content) != opened.st_size
-        ):
+        _assert_path_stable(
+            name,
+            descriptor,
+            opened,
+            parent_descriptor=parent_descriptor,
+            error_type=error_type,
+            message=message,
+        )
+        if len(content) != opened.st_size:
             raise error_type(message)
         return content, opened
     finally:
@@ -161,50 +160,25 @@ def _open_directory_chain(
     opened_links: list[tuple[str, os.stat_result]] = []
     try:
         for component in components:
-            parent_descriptor = descriptors[-1]
-            try:
-                before = os.stat(
-                    component,
-                    dir_fd=parent_descriptor,
-                    follow_symlinks=False,
-                )
-            except OSError as exc:
-                raise error_type(message) from exc
-            if not stat.S_ISDIR(before.st_mode):
-                raise error_type(message)
-            child_descriptor = _open_directory_component(
-                parent_descriptor=parent_descriptor,
-                name=component,
+            child_descriptor, opened = _open_stable_directory(
+                component,
+                parent_descriptor=descriptors[-1],
                 error_type=error_type,
                 message=message,
             )
-            try:
-                opened = os.fstat(child_descriptor)
-            except OSError as exc:
-                os.close(child_descriptor)
-                raise error_type(message) from exc
-            if _file_fingerprint(before) != _file_fingerprint(opened):
-                os.close(child_descriptor)
-                raise error_type(message)
             descriptors.append(child_descriptor)
             opened_links.append((component, opened))
         yield descriptors[-1]
-        for index, (component, opened) in enumerate(opened_links if verify_after else ()):
-            parent_descriptor = descriptors[index]
-            child_descriptor = descriptors[index + 1]
-            after_descriptor = os.fstat(child_descriptor)
-            try:
-                after_path = os.stat(
+        if verify_after:
+            for index, (component, opened) in enumerate(opened_links):
+                _assert_path_stable(
                     component,
-                    dir_fd=parent_descriptor,
-                    follow_symlinks=False,
+                    descriptors[index + 1],
+                    opened,
+                    parent_descriptor=descriptors[index],
+                    error_type=error_type,
+                    message=message,
                 )
-            except OSError as exc:
-                raise error_type(message) from exc
-            if _file_fingerprint(opened) != _file_fingerprint(
-                after_descriptor
-            ) or _file_fingerprint(opened) != _file_fingerprint(after_path):
-                raise error_type(message)
     finally:
         for descriptor in reversed(descriptors):
             with suppress(OSError):
@@ -241,8 +215,9 @@ def _open_directory_component(
 
 
 def _open_stable_directory(
-    path: Path,
+    path: Path | str,
     *,
+    parent_descriptor: int | None = None,
     error_type: type[PluginRuntimeArtifactError],
     message: str,
     stable_fingerprint: bool = True,
@@ -250,13 +225,13 @@ def _open_stable_directory(
 ) -> tuple[int, os.stat_result]:
     current_uid = os.geteuid() if require_current_uid else -1
     try:
-        before = os.stat(path, follow_symlinks=False)
+        before = os.stat(path, dir_fd=parent_descriptor, follow_symlinks=False)
     except OSError as exc:
         raise error_type(message) from exc
     if not stat.S_ISDIR(before.st_mode) or (require_current_uid and before.st_uid != current_uid):
         raise error_type(message)
     try:
-        descriptor = os.open(path, _directory_open_flags())
+        descriptor = os.open(path, _directory_open_flags(), dir_fd=parent_descriptor)
     except OSError as exc:
         raise error_type(message) from exc
     try:
@@ -279,17 +254,18 @@ def _open_stable_directory(
     return descriptor, opened
 
 
-def _assert_directory_path_stable(
-    path: Path,
+def _assert_path_stable(
+    path: Path | str,
     descriptor: int,
     opened: os.stat_result,
     *,
+    parent_descriptor: int | None = None,
     error_type: type[PluginRuntimeArtifactError],
     message: str,
 ) -> None:
     after_descriptor = os.fstat(descriptor)
     try:
-        after_path = os.stat(path, follow_symlinks=False)
+        after_path = os.stat(path, dir_fd=parent_descriptor, follow_symlinks=False)
     except OSError as exc:
         raise error_type(message) from exc
     if _file_fingerprint(opened) != _file_fingerprint(after_descriptor) or _file_fingerprint(

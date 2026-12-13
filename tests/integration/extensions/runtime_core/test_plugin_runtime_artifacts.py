@@ -670,7 +670,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 artifact_paths=["runtime.py"],
             )
             original_inode = first.root_path.stat().st_ino
-            real_verify = artifact_runtime._verify_stage_by_name
+            real_verify = artifact_runtime._inspect_stage_by_name
             skipped_precheck = False
 
             def hide_existing_once(**kwargs):
@@ -682,7 +682,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
 
             with patch.object(
                 artifact_runtime,
-                "_verify_stage_by_name",
+                "_inspect_stage_by_name",
                 side_effect=hide_existing_once,
             ):
                 repeated = stage_plugin_runtime_artifacts(

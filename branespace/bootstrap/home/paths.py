@@ -295,24 +295,16 @@ def _directory_identity(status: os.stat_result) -> tuple[int, int]:
 
 
 def _fsync_directory_descriptor(descriptor: int) -> None:
+    """Ignore only explicit lack of directory sync support. File sync stays strict."""
     try:
         os.fsync(descriptor)
     except OSError as error:
-        if not _directory_fsync_is_unsupported(error):
-            raise
-
-
-def _directory_fsync_is_unsupported(error: OSError) -> bool:
-    unsupported_errnos = frozenset(
-        value
-        for value in (
+        if error.errno is None or error.errno not in {
             errno.EINVAL,
             getattr(errno, "ENOTSUP", None),
             getattr(errno, "EOPNOTSUPP", None),
-        )
-        if value is not None
-    )
-    return error.errno in unsupported_errnos
+        }:
+            raise
 
 
 def _required_open_flag(name: str) -> int:

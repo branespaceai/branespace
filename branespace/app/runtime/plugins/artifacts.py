@@ -16,7 +16,7 @@ from branespace.app.runtime.plugins.artifact_filesystem import (
     PluginRuntimeArtifactError,
     PluginRuntimeArtifactIntegrityError,
     PluginRuntimeArtifactSourceError,
-    _assert_directory_path_stable,
+    _assert_path_stable,
     _assert_runtime_root_bound_to_maintenance,
     _assert_runtime_root_identity,
     _canonical_owned_directory,
@@ -162,12 +162,13 @@ def stage_plugin_runtime_artifacts(
                     "temporary runtime artifact stage does not match captured source."
                 )
 
-            existing = _verify_stage_by_name(
+            existing = _inspect_stage_by_name(
                 runtime_root=runtime_root,
                 stage_name=destination_name,
                 plugin_id=normalized_plugin_id,
                 expected_revision=revision,
                 expected_artifacts=artifacts,
+                capture_contents=False,
                 missing_is_none=True,
             )
             if existing is not None:
@@ -176,7 +177,7 @@ def stage_plugin_runtime_artifacts(
                     runtime_root=runtime_root,
                     plugin_id=normalized_plugin_id,
                     revision=revision,
-                    artifacts=existing,
+                    artifacts=existing.artifacts,
                 )
 
             published = rename_directory_no_replace(
@@ -199,12 +200,13 @@ def stage_plugin_runtime_artifacts(
                         "sealing or fsync failed; verify or recover before use."
                     ) from exc
 
-            verified = _verify_stage_by_name(
+            verified = _inspect_stage_by_name(
                 runtime_root=runtime_root,
                 stage_name=destination_name,
                 plugin_id=normalized_plugin_id,
                 expected_revision=revision,
                 expected_artifacts=artifacts,
+                capture_contents=False,
                 missing_is_none=False,
             )
             if verified is None:
@@ -226,7 +228,7 @@ def stage_plugin_runtime_artifacts(
                 runtime_root=runtime_root,
                 plugin_id=normalized_plugin_id,
                 revision=revision,
-                artifacts=verified,
+                artifacts=verified.artifacts,
             )
         except RuntimeArtifactValidationError, PluginRuntimeArtifactError:
             raise
@@ -514,7 +516,7 @@ def _capture_verified_source_files(
                 contents.append((artifact_path, content))
             artifacts.append(artifact)
 
-        _assert_directory_path_stable(
+        _assert_path_stable(
             source_root,
             source_descriptor,
             source_fingerprint,
@@ -602,27 +604,6 @@ def _seal_stage(
     if seal_root:
         os.fchmod(stage_descriptor, _DIRECTORY_MODE)
     os.fsync(stage_descriptor)
-
-
-def _verify_stage_by_name(
-    *,
-    runtime_root: _RuntimeRootHandle,
-    stage_name: str,
-    plugin_id: str,
-    expected_revision: str,
-    expected_artifacts: tuple[RuntimeArtifactFile, ...] | None,
-    missing_is_none: bool,
-) -> tuple[RuntimeArtifactFile, ...] | None:
-    inspected = _inspect_stage_by_name(
-        runtime_root=runtime_root,
-        stage_name=stage_name,
-        plugin_id=plugin_id,
-        expected_revision=expected_revision,
-        expected_artifacts=expected_artifacts,
-        missing_is_none=missing_is_none,
-        capture_contents=False,
-    )
-    return None if inspected is None else inspected.artifacts
 
 
 def _inspect_stage_by_name(

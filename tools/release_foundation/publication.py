@@ -425,24 +425,17 @@ def _require_name_absent(parent_descriptor: int, name: str, path: Path) -> None:
     raise ReleaseValidationError(f"release output already exists: {path}")
 
 
-def _rename_directory_no_replace(
-    parent_descriptor: int,
-    source_name: str,
-    destination_name: str,
-    destination: Path,
-) -> None:
-    library = ctypes.CDLL(None, use_errno=True)
+def try_renameat_exclusive(parent: int, source: str, target: str) -> int | None:
+    """Rename siblings without replacement. Return None on success or the syscall errno."""
     if sys.platform == "darwin":
-        function = getattr(library, "renameatx_np", None)
-        flag = 0x00000004  # RENAME_EXCL
+        name, flag = "renameatx_np", 0x4  # RENAME_EXCL
     elif sys.platform.startswith("linux"):
-        function = getattr(library, "renameat2", None)
-        flag = 0x00000001  # RENAME_NOREPLACE
+        name, flag = "renameat2", 0x1  # RENAME_NOREPLACE
     else:
-        function = None
-        flag = 0
+        raise NotImplementedError
+    function = getattr(ctypes.CDLL(None, use_errno=True), name, None)
     if function is None:
-        raise ReleaseValidationError("atomic no-replace release publication is unavailable")
+        raise NotImplementedError
     function.argtypes = [
         ctypes.c_int,
         ctypes.c_char_p,
@@ -451,21 +444,29 @@ def _rename_directory_no_replace(
         ctypes.c_uint,
     ]
     function.restype = ctypes.c_int
-    result = function(
-        parent_descriptor,
-        os.fsencode(source_name),
-        parent_descriptor,
-        os.fsencode(destination_name),
-        flag,
-    )
-    if result == 0:
+    if function(parent, os.fsencode(source), parent, os.fsencode(target), flag) != 0:
+        return ctypes.get_errno()
+    return None
+
+
+def _rename_directory_no_replace(
+    parent_descriptor: int,
+    source_name: str,
+    destination_name: str,
+    destination: Path,
+) -> None:
+    try:
+        number = try_renameat_exclusive(parent_descriptor, source_name, destination_name)
+    except NotImplementedError:
+        raise ReleaseValidationError(
+            "atomic no-replace release publication is unavailable"
+        ) from None
+    if number is None:
         return
-    error_number = ctypes.get_errno()
-    if error_number == errno.EEXIST:
+    if number == errno.EEXIST:
         raise ReleaseValidationError(f"release output already exists: {destination}")
     raise ReleaseValidationError("atomic release publication failed closed") from OSError(
-        error_number,
-        os.strerror(error_number),
+        number, os.strerror(number)
     )
 
 

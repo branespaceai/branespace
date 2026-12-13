@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import ctypes
 import errno
 import hashlib
 import os
 import secrets
 import stat
-import sys
 import unicodedata
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from tools.release_foundation.publication import try_renameat_exclusive
 from tools.release_legal.model import CapturedFile, ReleaseLegalError
 
 MAX_INPUT_BYTES = 256 * 1024 * 1024
@@ -419,36 +418,12 @@ def _remove_output_directory(root: int, relative: PurePosixPath) -> None:
 
 
 def _rename_no_replace(parent: int, source: str, target: str) -> None:
-    libc = ctypes.CDLL(None, use_errno=True)
-    encoded_source = os.fsencode(source)
-    encoded_target = os.fsencode(target)
-    if sys.platform == "darwin":
-        rename = libc.renameatx_np
-        rename.argtypes = [
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_uint,
-        ]
-        rename.restype = ctypes.c_int
-        result = rename(parent, encoded_source, parent, encoded_target, 0x00000004)
-    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
-        rename = libc.renameat2
-        rename.argtypes = [
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_int,
-            ctypes.c_char_p,
-            ctypes.c_uint,
-        ]
-        rename.restype = ctypes.c_int
-        result = rename(parent, encoded_source, parent, encoded_target, 0x00000001)
-    else:
-        raise ReleaseLegalError("atomic no-replace directory publication is unsupported")
-    if result == 0:
+    try:
+        number = try_renameat_exclusive(parent, source, target)
+    except NotImplementedError:
+        raise ReleaseLegalError("atomic no-replace directory publication is unsupported") from None
+    if number is None:
         return
-    number = ctypes.get_errno()
     if number in {errno.EEXIST, errno.ENOTEMPTY}:
         raise ReleaseLegalError("release-legal output directory already exists")
     raise ReleaseLegalError("release-legal atomic publication failed") from OSError(

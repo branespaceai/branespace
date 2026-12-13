@@ -8,6 +8,7 @@ import hashlib
 import os
 from contextlib import contextmanager
 
+from branespace.bootstrap.home.paths import _fsync_directory_descriptor
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectStoreIntegrityError,
@@ -15,7 +16,6 @@ from branespace.kernel.domain.substrate.objects import (
 )
 
 from .store import (
-    _fsync_directory_descriptor,
     _open_object_file_at,
     _open_object_parent,
     _open_object_parent_for_read,

@@ -316,17 +316,22 @@ class LocalObjectStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             content = b"published but durability acknowledgement unavailable"
-            prepare_object_directory(root, content)
+            prefix = prepare_object_directory(root, content)
             store = LocalObjectStore(root=root)
+            real_fsync = os.fsync
+
+            def reject_prefix_sync(descriptor: int) -> None:
+                if os.path.samefile(descriptor, prefix):
+                    raise OSError("directory fsync failed")
+                real_fsync(descriptor)
 
             with (
-                patch(
-                    f"{STORE_MODULE}._fsync_directory_descriptor",
-                    side_effect=(None, None, OSError("directory fsync failed")),
-                ),
+                patch.object(errno, "ENOTSUP", None, create=True),
+                patch.object(os, "fsync", side_effect=reject_prefix_sync),
                 self.assertRaisesRegex(OSError, "directory fsync failed"),
             ):
                 store.put(content)
+            self.assertEqual(store.get(ObjectId.from_bytes(content)), content)
 
     def test_file_fsync_failure_removes_unpublished_temporary_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

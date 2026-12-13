@@ -9,6 +9,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.bootstrap.home.paths import _fsync_directory_descriptor
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectNotFoundError,
@@ -582,27 +583,6 @@ def _read_bounded(descriptor: int, *, maximum_bytes: int) -> bytes | None:
             return bytes(content)
         content.extend(chunk)
     return None
-
-
-def _fsync_directory_descriptor(descriptor: int) -> None:
-    try:
-        os.fsync(descriptor)
-    except OSError as error:
-        if not _directory_fsync_is_unsupported(error):
-            raise
-
-
-def _directory_fsync_is_unsupported(error: OSError) -> bool:
-    unsupported_errnos = frozenset(
-        value
-        for value in (
-            errno.EINVAL,
-            getattr(errno, "ENOTSUP", None),
-            getattr(errno, "EOPNOTSUPP", None),
-        )
-        if value is not None
-    )
-    return error.errno in unsupported_errnos
 
 
 def _required_open_flag(name: str) -> int:
