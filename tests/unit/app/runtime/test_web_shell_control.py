@@ -571,13 +571,35 @@ class WindowsNativeControlTests(unittest.TestCase):
             )
             return value.value
 
-        before = count()
-        for _ in range(8):
-            started = time.monotonic()
-            with self.assertRaises(TimeoutError):
-                self.listener.socket.accept()
-            self.assertLess(time.monotonic() - started, 1.5)
-        self.assertEqual(count(), before)
+        create, close = api.kernel.CreateEventW, api.kernel.CloseHandle
+        created, closed = [], []
+
+        def create_event(*args):
+            event = create(*args)
+            created.append(event)
+            return event
+
+        def close_event(handle):
+            result = close(handle)
+            if result:
+                closed.append(handle)
+            return result
+
+        with (
+            patch.object(api.kernel, "CreateEventW", create_event),
+            patch.object(api.kernel, "CloseHandle", close_event),
+        ):
+            counts = [count()]
+            for _ in range(8):
+                started = time.monotonic()
+                with self.assertRaises(TimeoutError):
+                    self.listener.socket.accept()
+                self.assertLess(time.monotonic() - started, 1.5)
+                counts.append(count())
+        api.custody.require_healthy()
+        self.assertEqual(len(created), 8)
+        self.assertTrue(closed == created, "The idle poll events did not all close in order")
+        self.assertEqual(counts[-1], counts[0], counts)
         self.exchange()
 
     def test_oversized_partial_and_abandoned_frames_leave_the_listener_usable(self):

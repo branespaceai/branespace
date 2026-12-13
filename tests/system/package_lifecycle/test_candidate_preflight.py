@@ -708,8 +708,8 @@ class PackageOwnerTransportTests(PackageCandidateFixture):
             process.kill()
         process.communicate(timeout=5)
 
-    def line(self, process):
-        if not select.select([process.stdout], [], [], 15)[0]:
+    def line(self, process, *, timeout=15):
+        if not select.select([process.stdout], [], [], timeout)[0]:
             traces = sorted(self.user.glob("candidate-owner-*.stack"))[-4:]
             diagnostic = "\n".join(
                 path.name + ":\n" + path.read_text(errors="backslashreplace")[-8000:]

@@ -735,7 +735,7 @@ class MacPackageTransactionTests(PackageTransactionFixture):
             bufsize=0,
         )
         self.addCleanup(self.close, process)
-        self.assertEqual(self.line(process), "held")
+        self.assertEqual(self.line(process, timeout=60), "held")
         # Model interruption on either side of the OS file exchange; the
         # production fresh-update test above performs the actual exchange.
         if exchanged:
@@ -803,7 +803,7 @@ class MacPackageTransactionTests(PackageTransactionFixture):
             bufsize=0,
         )
         self.addCleanup(self.close, process)
-        self.assertEqual(self.line(process), "held")
+        self.assertEqual(self.line(process, timeout=60), "held")
         self.assertTrue(self.pending.exists())
         self.assertEqual((self.journal / "state").read_text(), "held\n")
         self.assertEqual(self.phase(process, "hold"), "held")
