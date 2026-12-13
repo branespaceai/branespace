@@ -155,11 +155,17 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 "self",
                 "resource_reference",
                 "durable_quarantined_physical_resource_lock_ids",
+                "profile_only",
             },
         )
         self.assertTrue(
-            all(parameter.default is inspect.Parameter.empty for parameter in parameters.values())
+            all(
+                parameter.default is inspect.Parameter.empty
+                for name, parameter in parameters.items()
+                if name != "profile_only"
+            )
         )
+        self.assertIs(parameters["profile_only"].default, False)
 
     def test_challenge_preparation_is_redacted_process_local_and_nonserializable(
         self,

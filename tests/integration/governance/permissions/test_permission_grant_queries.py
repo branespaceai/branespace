@@ -5,6 +5,7 @@ import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
@@ -32,27 +33,32 @@ from tests.support.capabilities.admission import (
     PLUGIN_SOURCE_ROOT,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class PermissionGrantQueryTests(unittest.TestCase):
     def test_snapshot_close_uncertainty_returns_unavailable_without_partial_results(self):
+        read = Mock(return_value=(object(),))
+
         @contextmanager
-        def snapshot():
-            yield
+        def admitted_read():
+            yield (
+                SimpleNamespace(
+                    permissions=SimpleNamespace(list_filtered_grants=read),
+                ),
+                object(),
+            )
             raise TransactionRollbackOutcomeUnknownError("synthetic native detail")
 
         @contextmanager
-        def session(**_options):
-            yield SimpleNamespace(
-                read_snapshot=snapshot,
-                permissions=SimpleNamespace(list_filtered_grants=lambda **_filters: ()),
-            )
+        def phase_session(**_options):
+            yield SimpleNamespace(admitted_read=admitted_read)
 
         result = list_permission_grants(
             home=Path("/synthetic-unused-home"),
-            storage_provider=SimpleNamespace(session=session),
+            storage_provider=SimpleNamespace(phase_session=phase_session),
         )
+        read.assert_called_once()
         self.assertEqual(result.database_error, "Permission persistence is unavailable.")
         self.assertEqual(result.grants, ())
         self.assertEqual(result.returned_count, 0)
@@ -131,9 +137,16 @@ class PermissionGrantQueryTests(unittest.TestCase):
                 capability_name="filesystem.write",
                 risk_class=RiskClass.HIGH,
             )
+            base = sqlite_storage_provider(selected_home)
+            with base.session(readonly=True) as session, session.read_snapshot():
+                history = session.history.current()
             result = list_permission_grants(
                 home=local_home,
-                storage_provider=FalseyProvider(database_path(selected_home)),
+                storage_provider=FalseyProvider(
+                    database_path(selected_home),
+                    expected_identity=history.identity,
+                    expected_history=history,
+                ),
             )
             self.assertIsNone(result.database_error)
             self.assertEqual(result.returned_count, 1)
@@ -163,6 +176,8 @@ class PermissionGrantQueryTests(unittest.TestCase):
                 capability_name=PERMISSION_GATE_CAPABILITY_NAME,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
+            if result.runtime_loading_result is not None:
+                result.runtime_loading_result.close()
             self.assertEqual(result.admission_state, "admitted")
             self.assertEqual(result.permission_reason, "explicit grant matched.")
 
@@ -179,36 +194,41 @@ class PermissionGrantQueryTests(unittest.TestCase):
                 capability_name=PERMISSION_GATE_CAPABILITY_NAME,
                 risk_class=RiskClass.HIGH,
             )
-            runtime = load_plugin_runtime_providers(
+            with load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
-            )
-            result = inspect_capability_admission(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                runtime_loading_result=runtime,
-                storage_provider=SQLiteConversationStorageProvider(database_path(other_home)),
-            )
+            ) as runtime:
+
+                def inspect(provider=None):
+                    return inspect_capability_admission(
+                        home=app_home,
+                        caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                        capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                        runtime_loading_result=runtime,
+                        storage_provider=provider,
+                    )
+
+                self.assertEqual(inspect().admission_state, "admitted")
+                self.assertEqual(
+                    inspect(sqlite_storage_provider(app_home)).admission_state, "admitted"
+                )
+                result = inspect(sqlite_storage_provider(other_home))
+                self.assertFalse(result.admission_available)
+                self.assertIsNone(result.permission_allowed)
+                self.assertIsNotNone(result.grant_read_error)
+                disable_plugin(
+                    home=app_home,
+                    plugin_id=PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+                result = inspect()
             self.assertFalse(result.admission_available)
             self.assertIsNone(result.permission_allowed)
-            self.assertIsNotNone(result.grant_read_error)
-            disable_plugin(
-                home=app_home,
-                plugin_id=PERMISSION_GATE_PROVIDER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            self.assertEqual(
+                result.grant_read_error,
+                "Permission grants contradict canonical authority or are unavailable.",
             )
-            result = inspect_capability_admission(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                runtime_loading_result=runtime,
-            )
-            self.assertFalse(result.admission_available)
-            self.assertIsNone(result.permission_allowed)
-            self.assertEqual(result.grant_read_error, "Permission runtime publication changed.")
 
 
 def grant_permission(

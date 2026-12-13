@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
@@ -20,8 +21,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from tests.support.extensions.http_plugins import (
     read_plugin_runtime_observation_events,
@@ -35,18 +38,25 @@ from tests.support.plugins.lifecycle import install_lifecycle_record
 
 class HttpPluginSurfaceTests(unittest.TestCase):
     def test_server_composition_contains_sqlite_valid_oversized_activation_event(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_selected_core(app_home)
+            plugin_id = "ai.branespace.fixture.oversized"
+            manifest_path = app_home / "plugins" / "fixture.oversized" / "plugin.json"
+            write_manifest(manifest_path, plugin_id=plugin_id, name="Oversized", entrypoints={})
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Oversized",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(app_home / "plugins"),
+                manifest_path=str(manifest_path),
+            )
             payload_json = '{"n":' + ("9" * 5_000) + "}"
             with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute(
-                    """
-                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
+                cursor = connection.execute(
+                    "INSERT INTO events (id, event_type, actor_id, source, payload_json) "
+                    "VALUES (?, ?, ?, ?, ?)",
                     (
                         "oversized-activation-event",
                         "kernel.plugin.activation.succeeded",
@@ -54,6 +64,25 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "kernel.plugins",
                         payload_json,
                     ),
+                )
+                connection.execute(
+                    "UPDATE plugin_lifecycle SET activation_event_id = ?, "
+                    "activation_event_sequence = ? WHERE plugin_id = ?",
+                    ("oversized-activation-event", cursor.lastrowid, plugin_id),
+                )
+                connection.commit()
+
+            with self.assertRaisesRegex(
+                CoreStorageUnavailable, "Current storage admission is unavailable or changed"
+            ):
+                create_server_app(app_home=app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteEventStore(connection).append(
+                    event_type="fixture.head.settled",
+                    actor_id=None,
+                    source="fixture.head",
+                    payload={},
                 )
 
             with self.assertRaisesRegex(
@@ -70,8 +99,6 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 self.assertIs(command_origin.default, Parameter.empty)
 
     def test_plugins_endpoint_projects_source_and_durable_lifecycle_state(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -103,12 +130,13 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 manifest_path=str(enabled_manifest),
             )
 
-            response = TestClient(
+            with TestClient(
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
                 )
-            ).get("/api/v1/plugins")
+            ) as client:
+                response = client.get("/api/v1/plugins")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
@@ -176,8 +204,6 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             )
 
     def test_plugins_endpoint_reports_runtime_loaded_from_server_snapshot(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -233,9 +259,9 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 app_home=app_home,
                 plugin_source_roots=(plugin_source_root,),
             )
-            client = TestClient(app)
-            first_response = client.get("/api/v1/plugins")
-            second_response = client.get("/api/v1/plugins")
+            with TestClient(app) as client:
+                first_response = client.get("/api/v1/plugins")
+                second_response = client.get("/api/v1/plugins")
 
             self.assertEqual(first_response.status_code, 200)
             self.assertEqual(second_response.status_code, 200)
@@ -270,8 +296,6 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             )
 
     def test_plugin_runtime_endpoint_reports_server_snapshot(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -338,6 +362,8 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             client = TestClient(app)
             first_response = client.get("/api/v1/plugins/runtime")
             second_response = client.get("/api/v1/plugins/runtime")
+            with TestClient(app):
+                pass
 
             self.assertEqual(first_response.status_code, 200)
             self.assertEqual(second_response.status_code, 200)
@@ -489,10 +515,10 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertIn("app_lifecycle_ready_delivery", response.json())
             self.assertFalse(response.json()["started"])
             self.assertIsNone(response.json()["app_lifecycle_ready_delivery"])
+            with TestClient(app):
+                pass
 
     def test_server_lifespan_starts_mounted_plugin_runtime_once(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -685,8 +711,6 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             )
 
     def test_read_only_plugin_runtime_http_request_does_not_record_observation(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -744,6 +768,8 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertFalse(app.state.plugin_runtime.started)
             self.assertIsNone(response.json()["app_lifecycle_ready_delivery"])
             self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
+            with TestClient(app):
+                pass
 
     def test_malformed_plugin_runtime_observation_fails_hook_without_event(self) -> None:
         from branespace.app.server.application.main import create_server_app
@@ -906,8 +932,6 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertNotIn("fixture ready failure", response.text)
 
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -930,12 +954,13 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 manifest_path=str(manifest_path),
             )
 
-            response = TestClient(
+            with TestClient(
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
                 )
-            ).get("/api/v1/plugins/preflight")
+            ) as client:
+                response = client.get("/api/v1/plugins/preflight")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(

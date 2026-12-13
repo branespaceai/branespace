@@ -167,8 +167,19 @@ class ConversationRuntimeExpansionTests(unittest.TestCase):
                 current["preset_id"]
             )
         self.assertIsNotNone(preset)
-        reference = self.runner._resolve_computer_resource_reference(preset)
+        reference = (
+            self.mounted.computer_resources.resolve_current_resource_reference_for_selection(
+                selection_id=preset.document.computer_selection_id,
+                durable_quarantined_physical_resource_lock_ids=(),
+            )
+        )
         self.assertTrue(reference)
+        resources = self.client.get("/api/v1/computer-resources", headers=AUTHORIZATION)
+        self.assertEqual(resources.status_code, 200, resources.text)
+        self.assertIn(
+            reference,
+            {item["descriptor"]["resource_reference"] for item in resources.json()},
+        )
 
     def test_pre_onboarding_presenter_remains_valid_only_in_the_same_host_lifetime(self) -> None:
         surface = _local_http_surface(

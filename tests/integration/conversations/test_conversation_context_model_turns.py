@@ -421,22 +421,24 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 storage_provider=storage,
             )
-            original_record_relation = (
-                message_graph._record_message_model_invocation_relation_in_current_transaction
-            )
-            call_count = 0
+            original_write_links = message_graph._write_model_invocation_links
+            written_before_fail: list[str] = []
 
-            def fail_second_relation(*args, **kwargs):
-                nonlocal call_count
-                call_count += 1
-                if call_count == 2:
-                    raise BraneValidationError("forced second relation failure.")
-                return original_record_relation(*args, **kwargs)
+            def fail_after_first_link(
+                registry, scope, message_ids, terminal_event_id, relation_type, actor_id
+            ):
+                ids = tuple(message_ids)
+                self.assertEqual(len(ids), 2)
+                first = original_write_links(
+                    registry, scope, ids[:1], terminal_event_id, relation_type, actor_id
+                )
+                written_before_fail.extend(first)
+                raise BraneValidationError("forced second relation failure.")
 
             with patch.object(
                 message_graph,
-                "_record_message_model_invocation_relation_in_current_transaction",
-                side_effect=fail_second_relation,
+                "_write_model_invocation_links",
+                side_effect=fail_after_first_link,
             ):
                 result = run_context_bound_conversation_model_turn(
                     home=app_home,
@@ -466,6 +468,8 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 storage_provider=storage,
             )
 
+        self.assertEqual(len(written_before_fail), 1)
+        self.assertIsNotNone(result.terminal_event_id)
         self.assertEqual(result.state, "failed")
         self.assertEqual(
             result.reason,

@@ -74,7 +74,11 @@ from tests.support.capabilities.invocation import (
     write_invalid_return_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+    sqlite_storage_provider,
+)
 
 
 class CapabilityProviderInvocationTests(unittest.TestCase):
@@ -85,7 +89,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -132,7 +136,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             }
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
                 capability_name=CAPTURING_CAPABILITY_NAME,
@@ -178,7 +182,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -222,7 +226,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -291,7 +295,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 vault = InvocationRecordingVault({"env:OPENAI_API_KEY": canary})
                 emitted: list[tuple[str, dict[str, str]]] = []
                 prepared = prepare_capability_provider_invocation(
-                    storage_provider=sqlite_storage_provider(app_home),
+                    storage_provider=pinned_sqlite_provider(app_home),
                     home=app_home,
                     caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                     capability_name=CONTEXT_CAPABILITY_NAME,
@@ -303,13 +307,17 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 stdout = io.StringIO()
                 stderr = io.StringIO()
 
-                with redirect_stdout(stdout), redirect_stderr(stderr):
-                    result = invocation_queries._invoke_untyped_prepared_capability_provider(
-                        prepared,
-                        activity_sink=lambda kind, payload, emitted=emitted: emitted.append(
-                            (kind, dict(payload))
-                        ),
-                    )
+                try:
+                    with redirect_stdout(stdout), redirect_stderr(stderr):
+                        result = invocation_queries._invoke_untyped_prepared_capability_provider(
+                            prepared,
+                            activity_sink=lambda kind, payload, emitted=emitted: emitted.append(
+                                (kind, dict(payload))
+                            ),
+                        )
+                finally:
+                    if prepared.runtime_loading_result is not None:
+                        prepared.runtime_loading_result.close()
 
             self.assertEqual(result.invocation_state, expected_state)
             self.assertEqual(emitted, expected_activity)
@@ -345,7 +353,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -391,7 +399,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -439,7 +447,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             create_context_default_connection(app_home, plugin_source_root)
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -489,7 +497,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 )
 
                 result = invoke_capability_provider(
-                    storage_provider=sqlite_storage_provider(app_home),
+                    storage_provider=pinned_sqlite_provider(app_home),
                     home=app_home,
                     caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
                     capability_name=FAILING_CAPABILITY_NAME,
@@ -529,7 +537,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
                 capability_name=FAILING_CAPABILITY_NAME,
@@ -631,7 +639,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 plugin_source_root,
             )
             handler_missing = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=LOW_HANDLERLESS_CALLER_PLUGIN_ID,
                 capability_name=LOW_HANDLERLESS_CAPABILITY_NAME,
@@ -652,7 +660,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
 
             denied = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -665,7 +673,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertIsNone(denied.response_envelope)
 
             not_routed = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -690,7 +698,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, FAILING_CALLER_PLUGIN_ID, plugin_source_root)
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
                 capability_name=FAILING_CAPABILITY_NAME,
@@ -739,7 +747,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 )
 
                 result = invoke_capability_provider(
-                    storage_provider=sqlite_storage_provider(app_home),
+                    storage_provider=pinned_sqlite_provider(app_home),
                     home=app_home,
                     caller_plugin_id=INVALID_RETURN_CALLER_PLUGIN_ID,
                     capability_name=INVALID_RETURN_CAPABILITY_NAME,
@@ -773,7 +781,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
                 capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
@@ -798,7 +806,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             before_grants = grant_keys(app_home)
 
             result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -818,7 +826,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
             invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,

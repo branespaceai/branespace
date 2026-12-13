@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from branespace.app.services.governance.connections.catalog import discovery
+from branespace.app.services.governance.connections.catalog import discovery, runtime_observation
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 
@@ -83,7 +83,7 @@ class CatalogWriteLockingTests(TestCase):
                     errors.append(error)
 
             with (
-                patch.object(discovery, "_revalidate_exact_provider_runtime_route"),
+                patch.object(runtime_observation, "_revalidate_exact_provider_runtime_route"),
             ):
                 worker = Thread(target=settle, name="catalog-settlement")
                 try:

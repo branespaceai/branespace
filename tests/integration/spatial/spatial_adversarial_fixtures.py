@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import uuid
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -300,9 +301,8 @@ def _provider_returning(
     return invoke
 
 
-def _activated_local_lexical_runtime(
-    app_home: Path,
-) -> tuple[tuple[Path, ...], PluginRuntimeLoadingResult]:
+@contextmanager
+def _activated_local_lexical_runtime(app_home: Path):
     source_roots = (CORE_PLUGIN_SOURCE_ROOT, CONFORMANCE_PLUGIN_SOURCE_ROOT)
     initialize_selected_core(app_home)
     install_plugin(
@@ -324,10 +324,8 @@ def _activated_local_lexical_runtime(
     )
     if not activated.activated:
         raise AssertionError(activated.failure_detail)
-    return source_roots, load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=source_roots,
-    )
+    with load_plugin_runtime_providers(home=app_home, plugin_source_roots=source_roots) as runtime:
+        yield source_roots, runtime
 
 
 _ADMITTED_TEST_IDENTITY = ActivatedPluginManifestDigest(
@@ -449,6 +447,29 @@ def _run_branespace_cli(*arguments: str) -> subprocess.CompletedProcess[str]:
             f"stdout={completed.stdout!r}, stderr={completed.stderr!r}"
         )
     return completed
+
+
+@contextmanager
+def _projected_snapshot(service, snapshot, *updates):
+    """Provide synthetic conversation facts only. Keep the service's runtime storage."""
+    from unittest.mock import patch
+
+    from branespace.app.services.relevance.spatial_neighborhoods.candidates import (
+        SpatialCandidateAccess,
+    )
+    from tests.support.conversations.fixtures import ProjectionOnlyStorage
+
+    home = service._storage.home
+    records = (*snapshot.focus_records, *snapshot.candidate_records)
+    storage = ProjectionOnlyStorage({r.session_id for r in records}, home=home, records=records)
+    projection = SpatialCandidateAccess(home=home, provider=storage)
+    reads = {"side_effect": (snapshot, *updates)} if updates else {"return_value": snapshot}
+    with (
+        patch.object(service, "_read_snapshot", **reads),
+        patch.object(service._storage, "message_content", projection.message_content),
+        patch.object(service._storage, "require_disclosure", projection.require_disclosure),
+    ):
+        yield
 
 
 def _stored_record(

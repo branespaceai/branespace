@@ -554,11 +554,6 @@ def _write_success_terminal_for_profile_in_current_transaction(
     )
     service, registry = session.runtime_commands, session.brane_commands
     progress = AgentRunTerminalWriteProgress() if progress is None else progress
-    captured, relation_participants = (
-        _captured_relation(lifecycle, attempt)
-        if _captured_relation_facts is None
-        else _captured_relation_facts
-    )
     facts, eligibility = _require_closure_eligible_running_facts_for_terminalization_profile(
         profile=profile,
         runtime=runtime,
@@ -573,6 +568,11 @@ def _write_success_terminal_for_profile_in_current_transaction(
         raise _MemorySelectionProvenanceInvalid
     if eligibility.child_provenance_invalid:
         raise _BoundModelProvenanceInvalid
+    captured, relation_participants = (
+        _captured_relation(lifecycle, attempt)
+        if _captured_relation_facts is None
+        else _captured_relation_facts
+    )
     if not canonical_captured_child_facts_match(
         facts,
         captured,

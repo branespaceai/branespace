@@ -296,7 +296,10 @@ class NativeRecordSnapshotTests(unittest.TestCase):
                     **arguments, record_id=result.record_id, expected_revision=1
                 )
             exact = read_domain_record(**common, record_id=result.record_id)
-            with core_local_record_storage(self.home).snapshot() as session:
+            with (
+                core_local_record_storage(self.home) as storage,
+                storage.snapshot() as session,
+            ):
                 retained = session.domain_records.get(
                     declaring_plugin_id=self.request.plugin_id,
                     record_type_id=common["record_type_id"],
@@ -317,8 +320,8 @@ class NativeRecordSnapshotTests(unittest.TestCase):
         self.assertEqual([row.path for row in inspected.databases], ["data/branespace.sqlite3"])
         restored = self.root / "restored"
         restore_node_snapshot(snapshot_path=self.snapshot, app_home=restored)
-        storage = core_local_record_storage(restored)
         with (
+            core_local_record_storage(restored) as storage,
             storage.snapshot() as session,
             patch.object(
                 SQLiteStructuredContentStore,
@@ -345,33 +348,68 @@ class NativeRecordSnapshotTests(unittest.TestCase):
 
         from branespace.app.runtime.storage.selection import select_core_storage
         from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+        from branespace.data_layer.sqlite.extensions.domain_records.catalog import (
+            SchemaCatalog,
+            schema_plan,
+        )
         from branespace.data_layer.sqlite.extensions.domain_records.preparation import SchemaJournal
         from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
-        selected = select_core_storage(self.home)
         changed_release = replace(self.request, plugin_version="0.2.0")
         with (
+            select_core_storage(self.home) as selected,
             personal_storage_maintenance(self.home),
             patch.object(SchemaJournal, "settle", side_effect=RuntimeError("fixture-interrupted")),
             self.assertRaisesRegex(RuntimeError, "fixture-interrupted"),
         ):
             selected.record_schema_maintenance().prepare(changed_release)
+        with (
+            select_core_storage(self.home) as selected,
+            self.assertRaises(ConversationStorageError),
+            selected.conversation_storage().session(readonly=True),
+        ):
+            self.fail("Incomplete preparation admitted an ordinary session before snapshot.")
         create_node_snapshot(app_home=self.home, destination=self.snapshot, node_is_stopped=True)
         verify_node_snapshot(self.snapshot)
         restored = self.root / "restored"
         restore_node_snapshot(snapshot_path=self.snapshot, app_home=restored)
         with (
-            select_core_storage(restored).conversation_storage().session(readonly=True) as session,
+            select_core_storage(restored) as restored_selected,
+            self.assertRaises(ConversationStorageError),
+            restored_selected.conversation_storage().session(readonly=True),
+        ):
+            self.fail("Incomplete preparation admitted an ordinary session after restore.")
+        with closing(connect_readonly_database(database_path(restored))) as connection:
+            connection.execute("BEGIN")
+            catalog = SchemaCatalog(connection)
+            catalog.require_prepared(self.request)
+            with self.assertRaises(RecordSchemaUnavailable):
+                catalog.require_prepared(changed_release)
+            pending = connection.execute(
+                "SELECT request_digest FROM plugin_record_schema_preparations "
+                "WHERE completion_event_id IS NULL"
+            )
+            self.assertEqual([row[0] for row in pending], [schema_plan(changed_release).digest])
+        with (
+            select_core_storage(restored) as restored_selected,
+            personal_storage_maintenance(restored),
+        ):
+            restored_selected.record_schema_maintenance().prepare(changed_release)
+        with (
+            select_core_storage(restored) as restored_selected,
+            restored_selected.conversation_storage().session(readonly=True) as session,
             session.read_snapshot(),
         ):
             session.record_fields.require_prepared(self.request)
-            with self.assertRaises(RecordSchemaUnavailable):
-                session.record_fields.require_prepared(changed_release)
+            session.record_fields.require_prepared(changed_release)
             self.assertEqual(
                 session._connection.execute(
-                    "SELECT count(*) FROM plugin_record_schema_preparations WHERE completion_event_id IS NULL"
+                    "SELECT count(*) FROM plugin_record_schema_preparations "
+                    "WHERE completion_event_id IS NULL"
                 ).fetchone()[0],
-                1,
+                0,
             )
 
     def test_changed_native_catalog_is_rejected_even_with_updated_archive_hashes(self):

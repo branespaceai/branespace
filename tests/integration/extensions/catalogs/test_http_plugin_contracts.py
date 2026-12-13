@@ -8,6 +8,10 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.extensions.plugins.store import read_plugin_lifecycle_records
+from tests.support.substrate.home import initialized_home
+
 CAPABILITY_NAME = "fixture.execute"
 SCHEMA_LANGUAGE = "branespace.closed_json_schema.v1"
 SEMANTIC_MEDIA_TYPE = "text/markdown;charset=utf-8"
@@ -80,8 +84,8 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
+            root = Path(tmpdir).resolve()
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             write_manifest(
                 plugin_source_root / "fixture.first" / "plugin.json",
@@ -98,18 +102,19 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                 event_types=("fixture.message.created",),
             )
 
-            response = TestClient(
+            with TestClient(
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
                 )
-            ).get("/api/v1/plugin-contracts")
+            ) as client:
+                response = client.get("/api/v1/plugin-contracts")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
                 response.json(),
                 {
-                    "source_roots": [str(plugin_source_root)],
+                    "source_roots": [str(plugin_source_root), str(app_home / "plugins")],
                     "source_discovered_count": 2,
                     "source_error_count": 0,
                     "source_conflict_count": 0,
@@ -163,7 +168,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                     "capability_contract_all_references_resolved": True,
                 },
             )
-            self.assertFalse(app_home.exists())
+            self.assertEqual(read_plugin_lifecycle_records(database_path(app_home)), ())
 
     def test_plugin_contracts_endpoint_projects_packages_and_references_without_bodies(
         self,
@@ -171,8 +176,8 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
+            root = Path(tmpdir).resolve()
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             steward_path = plugin_source_root / "fixture.steward" / "plugin.json"
             provider_path = plugin_source_root / "fixture.provider" / "plugin.json"
@@ -184,51 +189,51 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                 contracts=(package,),
             )
 
-            client = TestClient(
+            with TestClient(
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
                 )
-            )
-            initial_response = client.get("/api/v1/plugin-contracts")
-            self.assertEqual(initial_response.status_code, 200)
-            contract_digest = initial_response.json()["capability_contract_packages"][0][
-                "contract_digest"
-            ]
+            ) as client:
+                initial_response = client.get("/api/v1/plugin-contracts")
+                self.assertEqual(initial_response.status_code, 200)
+                contract_digest = initial_response.json()["capability_contract_packages"][0][
+                    "contract_digest"
+                ]
 
-            resolved_reference = contract_reference(
-                contract_id="fixture.execute.stable.v1",
-                contract_digest=contract_digest,
-            )
-            missing_reference = contract_reference(
-                contract_id="fixture.execute.missing.v1",
-                contract_digest=ZERO_DIGEST,
-            )
-            write_manifest(
-                provider_path,
-                plugin_id="ai.branespace.fixture.provider",
-                provides=(
-                    {
-                        "name": CAPABILITY_NAME,
-                        "risk_class": "high",
-                        "contract_references": [resolved_reference],
-                    },
-                ),
-            )
-            write_manifest(
-                consumer_path,
-                plugin_id="ai.branespace.fixture.consumer",
-                requires=(CAPABILITY_NAME,),
-                contract_requirements=(
-                    {
-                        "name": CAPABILITY_NAME,
-                        "accepts": [missing_reference],
-                    },
-                ),
-            )
+                resolved_reference = contract_reference(
+                    contract_id="fixture.execute.stable.v1",
+                    contract_digest=contract_digest,
+                )
+                missing_reference = contract_reference(
+                    contract_id="fixture.execute.missing.v1",
+                    contract_digest=ZERO_DIGEST,
+                )
+                write_manifest(
+                    provider_path,
+                    plugin_id="ai.branespace.fixture.provider",
+                    provides=(
+                        {
+                            "name": CAPABILITY_NAME,
+                            "risk_class": "high",
+                            "contract_references": [resolved_reference],
+                        },
+                    ),
+                )
+                write_manifest(
+                    consumer_path,
+                    plugin_id="ai.branespace.fixture.consumer",
+                    requires=(CAPABILITY_NAME,),
+                    contract_requirements=(
+                        {
+                            "name": CAPABILITY_NAME,
+                            "accepts": [missing_reference],
+                        },
+                    ),
+                )
 
-            response = client.get("/api/v1/plugin-contracts")
-            repeated_response = client.get("/api/v1/plugin-contracts")
+                response = client.get("/api/v1/plugin-contracts")
+                repeated_response = client.get("/api/v1/plugin-contracts")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(repeated_response.status_code, 200)
@@ -305,7 +310,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                     },
                 ],
             )
-            self.assertFalse(app_home.exists())
+            self.assertEqual(read_plugin_lifecycle_records(database_path(app_home)), ())
 
     def test_plugin_contracts_endpoint_projects_structural_diagnostics_deterministically(
         self,
@@ -334,12 +339,14 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                 ),
             )
 
-            response = TestClient(
+            app_home = initialized_home(root)
+            with TestClient(
                 create_server_app(
-                    app_home=root / ".branespace",
+                    app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
                 )
-            ).get("/api/v1/plugin-contracts")
+            ) as client:
+                response = client.get("/api/v1/plugin-contracts")
 
             self.assertEqual(response.status_code, 200)
             body = response.json()
@@ -389,40 +396,42 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                 contracts=(package,),
                 event_types=tuple(f"fixture.event_{index:04d}" for index in range(4_095)),
             )
-            client = TestClient(
+            app_home = initialized_home(root)
+            with TestClient(
                 create_server_app(
-                    app_home=root / ".branespace",
+                    app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
                 )
-            )
+            ) as client:
+                exact_limit_response = client.get("/api/v1/plugin-contracts")
 
-            exact_limit_response = client.get("/api/v1/plugin-contracts")
+                self.assertEqual(exact_limit_response.status_code, 200)
+                self.assertEqual(exact_limit_response.json()["declared_count"], 4_095)
+                self.assertEqual(
+                    exact_limit_response.json()["capability_contract_package_count"], 1
+                )
 
-            self.assertEqual(exact_limit_response.status_code, 200)
-            self.assertEqual(exact_limit_response.json()["declared_count"], 4_095)
-            self.assertEqual(exact_limit_response.json()["capability_contract_package_count"], 1)
+                contract_digest = exact_limit_response.json()["capability_contract_packages"][0][
+                    "contract_digest"
+                ]
+                write_manifest(
+                    plugin_source_root / "fixture.provider" / "plugin.json",
+                    plugin_id="ai.branespace.fixture.provider",
+                    provides=(
+                        {
+                            "name": CAPABILITY_NAME,
+                            "risk_class": "high",
+                            "contract_references": [
+                                contract_reference(
+                                    contract_id="fixture.execute.budget.v1",
+                                    contract_digest=contract_digest,
+                                )
+                            ],
+                        },
+                    ),
+                )
 
-            contract_digest = exact_limit_response.json()["capability_contract_packages"][0][
-                "contract_digest"
-            ]
-            write_manifest(
-                plugin_source_root / "fixture.provider" / "plugin.json",
-                plugin_id="ai.branespace.fixture.provider",
-                provides=(
-                    {
-                        "name": CAPABILITY_NAME,
-                        "risk_class": "high",
-                        "contract_references": [
-                            contract_reference(
-                                contract_id="fixture.execute.budget.v1",
-                                contract_digest=contract_digest,
-                            )
-                        ],
-                    },
-                ),
-            )
-
-            overflow_response = client.get("/api/v1/plugin-contracts")
+                overflow_response = client.get("/api/v1/plugin-contracts")
 
             self.assertEqual(overflow_response.status_code, 422)
             self.assertEqual(

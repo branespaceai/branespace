@@ -193,15 +193,16 @@ class AgentRunPolicyHttpTests(unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected DNS")),
         ):
             app = create_server_app(app_home=self.home)
-            endpoint.assert_called_once_with(app_home=self.home)
-            client = TestClient(app)
-            self.addCleanup(client.close)
-            self.assertEqual(client.get(PATH).status_code, 401)
-            self.assertEqual(client.put(PATH, content="PRIVATE_NOT_JSON").status_code, 401)
-            response = client.get(PATH, headers=HEADERS)
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()["policy"], BASELINE)
-            self.assertIsNone(response.json()["revision"])
+            endpoint.assert_called_once()
+            self.assertEqual(endpoint.call_args.kwargs["app_home"], self.home)
+            self.assertIsNotNone(endpoint.call_args.kwargs["storage_provider"])
+            with TestClient(app) as client:
+                self.assertEqual(client.get(PATH).status_code, 401)
+                self.assertEqual(client.put(PATH, content="PRIVATE_NOT_JSON").status_code, 401)
+                response = client.get(PATH, headers=HEADERS)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["policy"], BASELINE)
+                self.assertIsNone(response.json()["revision"])
         self.assertEqual(self.events(), ())
 
     def test_closed_ranges_and_identifiers_reject_before_write(self):
@@ -254,8 +255,8 @@ class AgentRunPolicyHttpTests(unittest.TestCase):
         real_transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def uncertain(unit):
-            with real_transaction(unit) as scope:
+        def uncertain(unit, *, defer_unstarted: bool = False):
+            with real_transaction(unit, defer_unstarted=defer_unstarted) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("synthetic acknowledgement lost")
 

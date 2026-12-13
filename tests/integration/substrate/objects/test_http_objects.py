@@ -6,9 +6,14 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.server.features.substrate_inspection.composition import AppObjectStoreReader
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.status import KernelStatus
+from branespace.surfaces.http.application.asgi import create_asgi_app
+from branespace.surfaces.http.application.services import HttpServices
+from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 
 class HttpObjectSurfaceTests(unittest.TestCase):
@@ -16,13 +21,12 @@ class HttpObjectSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            app_home = initialized_home(Path(tmpdir))
             content = b"metadata only"
             stored_object = LocalObjectStore(root=app_home / "objects").put(content)
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                f"/api/v1/objects/{stored_object.object_id}"
-            )
+            with TestClient(create_server_app(app_home=app_home)) as client:
+                response = client.get(f"/api/v1/objects/{stored_object.object_id}")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
@@ -36,15 +40,18 @@ class HttpObjectSurfaceTests(unittest.TestCase):
             )
 
     def test_object_endpoint_reports_missing_object_without_creating_home(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             missing_object_id = ObjectId.from_bytes(b"missing object")
-
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                f"/api/v1/objects/{missing_object_id}"
+            app = create_asgi_app(
+                services=HttpServices(
+                    status_service=StaticStatusService(KernelStatus(checks=())),
+                    object_store_reader=AppObjectStoreReader(app_home=app_home),
+                )
             )
+
+            with TestClient(app) as client:
+                response = client.get(f"/api/v1/objects/{missing_object_id}")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
@@ -62,11 +69,10 @@ class HttpObjectSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
+            app_home = initialized_home(Path(tmpdir))
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/objects/not-a-sha256"
-            )
+            with TestClient(create_server_app(app_home=app_home)) as client:
+                response = client.get("/api/v1/objects/not-a-sha256")
 
             self.assertEqual(response.status_code, 422)
 

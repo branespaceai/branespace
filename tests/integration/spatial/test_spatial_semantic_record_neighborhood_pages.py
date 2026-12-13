@@ -430,7 +430,11 @@ def _service(
         return pages[0] if kwargs["cursor"] is None else pages[1]
 
     return SpatialSemanticRecordNeighborhoodV2Service(
-        storage_provider=ProjectionOnlyStorage((_id(1),)),
+        storage_provider=ProjectionOnlyStorage(
+            (_id(1),),
+            home=home,
+            records=(*pages[0].records, *pages[1].records),
+        ),
         app_home=home,
         plugin_source_roots=(),
         runtime_loading_result=_RUNTIME,

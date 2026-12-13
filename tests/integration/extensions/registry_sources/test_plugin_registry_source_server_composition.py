@@ -5,7 +5,6 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -43,23 +42,13 @@ class PluginRegistrySourceServerCompositionTests(unittest.TestCase):
     def test_production_server_composes_registry_source_endpoint_with_default_transport(
         self,
     ) -> None:
-        captured: dict[str, object] = {}
-
-        def capture_asgi_app(*, services: object) -> SimpleNamespace:
-            captured["services"] = services
-            return SimpleNamespace(state=SimpleNamespace())
-
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_selected_core(app_home)
-            with patch(
-                "branespace.surfaces.http.application.asgi.create_asgi_app",
-                side_effect=capture_asgi_app,
-            ):
-                create_server_app(app_home=app_home)
+            app = create_server_app(app_home=app_home)
+            with TestClient(app):
+                endpoint = app.state.services.plugin_registry_source_endpoint
 
-        services = captured["services"]
-        endpoint = services.plugin_registry_source_endpoint
         self.assertIsInstance(endpoint, AppPluginRegistrySourceEndpoint)
         self.assertIsNone(endpoint._transport)
 

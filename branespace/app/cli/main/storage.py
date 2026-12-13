@@ -36,6 +36,9 @@ class _UnavailableStorage:
     def runtime_session(self, *, readonly=False):
         raise PluginConfigurationStorageError("Core storage binding has not been initialized.")
 
+    def phase_session(self, *, readonly=False, wait_for_locks=True, expected_history=None):
+        raise ConversationStorageError("Core storage binding has not been initialized.")
+
     def session(self, *, readonly=False, wait_for_locks=True):
         raise ConversationStorageError("Core storage binding has not been initialized.")
 

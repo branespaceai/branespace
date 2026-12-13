@@ -152,9 +152,14 @@ class MemoryProfileExactLoadingGenerationTests(unittest.TestCase):
             *,
             selections: tuple[_MemoryRecallPrebindingSelection, ...]
             | tuple[_MemoryObservePrebindingSelection, ...],
+            runtime_observation: object = None,
         ) -> None:
             nonlocal armed
-            original_selection_revalidation(owner, selections=selections)
+            original_selection_revalidation(
+                owner,
+                selections=selections,
+                runtime_observation=runtime_observation,
+            )
             armed = True
 
         def transient_runtime_getter(owner: MountedPluginRuntime) -> PluginRuntimeLoadingResult:

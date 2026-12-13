@@ -65,20 +65,62 @@ class ProjectionOnlyStorage:
     selected spatial CLI contract, not by these synthetic ranking inputs.
     """
 
-    def __init__(self, session_ids=()):
+    def __init__(self, session_ids=(), *, home: Path | None = None, records=()):
         self.session_ids = frozenset(session_ids)
+        self.home = home
+        self.records = tuple(records)
         self.history = object()
 
     def session(self, *, readonly=False):
         from contextlib import nullcontext
         from types import SimpleNamespace
 
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
         from branespace.kernel.domain.governance.identity import PrincipalScope
+        from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
+        from branespace.kernel.domain.substrate.objects import ObjectNotFoundError
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         principal = PrincipalScope(
             "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
         )
+        events_by_seq: dict[int, SimpleNamespace] = {}
+        allowed_refs: set[tuple[str, str, str]] = set()
+        for record in self.records:
+            events_by_seq[record.accepted_event_sequence] = SimpleNamespace(
+                source="kernel.conversation.runtime",
+                event_type="kernel.conversation.turn.accepted",
+                payload={
+                    "conversation_id": record.session_id,
+                    "turn_id": record.turn_id,
+                    "submitted_message_id": record.submitted_message_id,
+                    "submitted_content_object_id": record.submitted_content_object_id,
+                },
+            )
+            events_by_seq[record.completed_event_sequence] = SimpleNamespace(
+                source="kernel.conversation.runtime",
+                event_type="kernel.conversation.turn.completed",
+                payload={
+                    "conversation_id": record.session_id,
+                    "turn_id": record.turn_id,
+                    "output_message_id": record.output_message_id,
+                    "output_content_object_id": record.output_content_object_id,
+                },
+            )
+            allowed_refs.add(
+                (
+                    record.submitted_message_id,
+                    MESSAGE_CONTENT_SCHEMA_ID,
+                    record.submitted_content_object_id,
+                )
+            )
+            allowed_refs.add(
+                (
+                    record.output_message_id,
+                    MESSAGE_CONTENT_SCHEMA_ID,
+                    record.output_content_object_id,
+                )
+            )
 
         def require_history(expected):
             if expected is not None and expected is not self.history:
@@ -90,6 +132,18 @@ class ProjectionOnlyStorage:
                 return None
             return SimpleNamespace(archived=False)
 
+        def read_content(*, brane_id, schema_id, object_id, max_bytes):
+            if self.home is None or (brane_id, schema_id, object_id.value) not in allowed_refs:
+                raise ObjectNotFoundError(object_id)
+            return LocalObjectStore(root=self.home / "objects").get_bounded(
+                object_id, max_bytes=max_bytes
+            )
+
+        def inspect_reference(*, brane_id, schema_id, object_id):
+            if self.home is None or (brane_id, schema_id, object_id.value) not in allowed_refs:
+                raise ObjectNotFoundError(object_id)
+            return LocalObjectStore(root=self.home / "objects").inspect(object_id)
+
         return nullcontext(
             SimpleNamespace(
                 read_snapshot=nullcontext,
@@ -98,5 +152,10 @@ class ProjectionOnlyStorage:
                 local_identity=SimpleNamespace(read=lambda: principal),
                 ownership=SimpleNamespace(require_private_scope=lambda scope: None),
                 conversations=SimpleNamespace(get_private_session=private),
+                events=SimpleNamespace(get_event_at_sequence=events_by_seq.get),
+                structured_content=SimpleNamespace(
+                    read=read_content,
+                    inspect_reference=inspect_reference,
+                ),
             )
         )

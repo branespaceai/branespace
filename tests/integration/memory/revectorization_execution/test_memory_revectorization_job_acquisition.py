@@ -16,14 +16,12 @@ from branespace.app.services.memory.revectorizations.execution.acquisition impor
     _MemoryRevectorizationJobAcquisitionLane,
     _MemoryRevectorizationJobAcquisitionResultState,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -51,6 +49,7 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.substrate.home import initialized_home
 
 FIXED_TIME = datetime(2026, 7, 18, 9, 30, tzinfo=UTC)
 LATER = "2026-07-18T09:30:00Z"
@@ -60,9 +59,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmpdir.cleanup)
-        self.home = Path(self._tmpdir.name) / ".branespace"
-        ensure_home(self.home)
-        initialize_database(self.home)
+        self.home = initialized_home(Path(self._tmpdir.name))
 
     def test_queued_job_acquisition_transitions_running_and_returns_exact_evidence(
         self,
@@ -380,8 +377,10 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
         original_transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def transaction_with_unknown_commit(self: SQLiteUnitOfWork):
-            with original_transaction(self) as scope:
+        def transaction_with_unknown_commit(
+            self: SQLiteUnitOfWork, *, defer_unstarted: bool = False
+        ):
+            with original_transaction(self, defer_unstarted=defer_unstarted) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("injected uncertainty")
 

@@ -6,6 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.services.relevance.persistence.projections import (
+    RelevanceProjectionStorage,
+)
 from branespace.app.services.relevance.query.preparation import (
     ProductionRelevanceQueryService,
     RelevanceLanePreparationState,
@@ -15,10 +18,8 @@ from branespace.app.services.relevance.runtime.context import (
     RelevanceQueryLocalExecutionBinding,
 )
 from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.relevance.projections.store import (
@@ -38,14 +39,19 @@ from tests.integration.relevance.maintenance._fixtures import (
     digest,
     metadata,
 )
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
-        self.home = Path(self.temporary_directory.name)
-        initialize_database(self.home)
+        self.addCleanup(self.temporary_directory.cleanup)
+        self.home = initialized_home(Path(self.temporary_directory.name))
+        provider = sqlite_storage_provider(self.home)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.history = session.history.current()
         self.connection = connect_database(database_path(self.home))
+        self.addCleanup(self.connection.close)
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.runtime = SQLiteRuntimeStore(self.connection)
         self.store = SQLiteRelevanceHostProjectionCoordinationStore(
@@ -54,16 +60,14 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
         )
         self.operation_ordinal = 300
 
-    def tearDown(self) -> None:
-        self.connection.close()
-        self.temporary_directory.cleanup()
-
-    def test_missing_index_needs_attention_without_starting_work_from_a_query(self) -> None:
+    def test_missing_index_makes_ranking_unavailable_without_starting_work_from_a_query(
+        self,
+    ) -> None:
         route = metadata(1).target_generation.maintenance_route_digest
         with self.assertRaises(_LaneUnavailable) as unavailable:
             self._resolve_projection(route)
         self.assertIs(
-            unavailable.exception.state, RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION
+            unavailable.exception.state, RelevanceLanePreparationState.RANKING_UNAVAILABLE
         )
         self.assertIsNone(self.store.get_build_for_route(route))
         self.assertIsNone(self.store.get_promoted_for_route(route))
@@ -88,7 +92,7 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
             self._resolve_projection(route_a)
         self.assertIs(
             unavailable.exception.state,
-            RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION,
+            RelevanceLanePreparationState.RANKING_UNAVAILABLE,
         )
 
         third_a = self._promote(metadata(3, privacy_character="3", runtime_character="2"))
@@ -166,7 +170,14 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
     def _resolve_projection(self, maintenance_route_digest: str):
         service = object.__new__(ProductionRelevanceQueryService)
         service._app_home = self.home
-        service._database_sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
+        provider = sqlite_storage_provider(self.home, expected_history=self.history)
+        service._projection_storage = RelevanceProjectionStorage(
+            self.home,
+            storage_provider=provider,
+            expected_history=self.history,
+        )
+        service._host_local_maintenance_pending = None
+        service._resolve_selected_query_binding = None
         binding = object.__new__(RelevanceQueryLocalExecutionBinding)
         selected_records = []
         selected_coordinates = []
@@ -200,11 +211,11 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.query.preparation.promoted_record_matches_route",
+                "branespace.app.services.relevance.query.local_execution.promoted_record_matches_route",
                 side_effect=matches_promoted_scope,
             ),
             patch(
-                "branespace.app.services.relevance.query.preparation.RelevanceHostLocalQueryProjection",
+                "branespace.app.services.relevance.query.local_execution.RelevanceHostLocalQueryProjection",
                 side_effect=lambda **values: values,
             ),
         ):

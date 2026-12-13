@@ -4,6 +4,9 @@ from inspect import getattr_static
 from types import FunctionType
 
 from branespace.data_layer.common.agent_custody.model_start.rowsets import ModelStartRows
+from branespace.data_layer.common.transactions.canonical_commands import (
+    capture_command_implementations,
+)
 from branespace.data_layer.common.transactions.observations import (
     detached,
     fixed_writer_reads_excluded,
@@ -40,12 +43,16 @@ class ModelClaimInputAdapter:
 
     def __init__(self, session_type, graph, *classes):
         self.session_type, self.graph = session_type, graph
-        self.session_programs = _programs(session_type)
+        # Dispatch sees the override. A super() call can still use the base method.
+        self.session_programs = tuple(dict(_programs(session_type)).items())
+        self.session_definitions = capture_command_implementations({"session": session_type})
         self.programs = tuple((cls, _programs(cls)) for cls in classes)
         self.model_start_rows = ModelStartRows(graph.dialect)
 
     def eligible(self, session):
         if not _original(session, self.session_type, self.session_programs):
+            return False
+        if not self.session_definitions.current():
             return False
         owners = (session.personal_inputs, session.runtime, session.sequential_delegations)
         if any(

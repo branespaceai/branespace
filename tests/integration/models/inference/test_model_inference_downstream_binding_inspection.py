@@ -29,7 +29,11 @@ from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLi
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+    sqlite_storage_provider,
+)
 
 COMPOSITE_PLUGIN_ID = "ai.branespace.fixture.agentic_engine_runtime"
 COMPOSITE_PROVIDER_ID = "ai.branespace.fixture.agentic_engine_runtime.model_infer"
@@ -80,7 +84,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(root / "missing-plugins",),
@@ -123,7 +127,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
@@ -187,7 +191,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=None,
                 plugin_source_roots=(plugin_source_root,),
@@ -236,7 +240,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 primary_provider_id=DOWNSTREAM_PROVIDER_ID,
                 downstream_provider_id=None,
                 plugin_source_roots=(plugin_source_root,),
@@ -287,7 +291,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 primary_provider_id=DOWNSTREAM_PROVIDER_ID,
                 downstream_provider_id=COMPOSITE_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
@@ -329,7 +333,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             inspect_model_inference_downstream_binding(
                 home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),

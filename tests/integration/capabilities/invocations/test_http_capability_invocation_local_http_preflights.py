@@ -7,6 +7,9 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.server.features.governance.capabilities.composition import (
+    AppLocalHttpCapabilityInvocationPreflightReader,
+)
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
@@ -33,17 +36,35 @@ from tests.support.capabilities.admission import (
 )
 from tests.support.capabilities.local_http_surface import command_idempotency_rows
 from tests.support.http.fakes import StaticStatusService
-from tests.support.http.local_server import (
-    create_permission_inspection_app as create_server_app_with_local_secret,
-)
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+)
 
 LOCAL_HTTP_PREFLIGHT_PATH = "/api/v1/capability-invocations/local-http-preflight"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 
 
 class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
+    def _preflight_app(self, *, app_home: Path, plugin_source_roots=(), storage_provider=None):
+        return create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(KernelStatus(checks=())),
+                local_http_capability_invocation_preflight_reader=(
+                    AppLocalHttpCapabilityInvocationPreflightReader(
+                        app_home=app_home,
+                        plugin_source_roots=plugin_source_roots,
+                        storage_provider=storage_provider,
+                    )
+                ),
+                local_http_command_authority_verifier=LocalHttpCommandAuthorityVerifier(
+                    expected_token="local-secret",
+                    authority_scope=f"app_home:{app_home}",
+                ),
+            )
+        )
+
     def test_model_infer_preflight_is_denied_before_runtime_or_storage_work(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -52,7 +73,7 @@ class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
                 "inspect_capability_admission"
             ) as inspect_admission:
                 response = TestClient(
-                    create_server_app_with_local_secret(
+                    self._preflight_app(
                         app_home=app_home,
                         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                     )
@@ -87,7 +108,7 @@ class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
                 app_home = Path(tmpdir) / ".branespace"
 
                 response = TestClient(
-                    create_server_app_with_local_secret(
+                    self._preflight_app(
                         app_home=app_home,
                         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                     )
@@ -112,7 +133,8 @@ class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
             response = TestClient(
-                create_server_app_with_local_secret(
+                self._preflight_app(
+                    storage_provider=pinned_sqlite_provider(app_home),
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 )
@@ -157,7 +179,8 @@ class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
                 app_home = initialized_home(Path(tmpdir))
 
                 response = TestClient(
-                    create_server_app_with_local_secret(
+                    self._preflight_app(
+                        storage_provider=pinned_sqlite_provider(app_home),
                         app_home=app_home,
                         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                     )
@@ -176,7 +199,8 @@ class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
             response = TestClient(
-                create_server_app_with_local_secret(
+                self._preflight_app(
+                    storage_provider=pinned_sqlite_provider(app_home),
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 )
@@ -208,7 +232,7 @@ class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             response = TestClient(
-                create_server_app_with_local_secret(
+                self._preflight_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 )

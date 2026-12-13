@@ -162,12 +162,18 @@ class SequentialResponseConstructionChallengePersistenceTests(unittest.TestCase)
             raw["response_construction_display_digest"],
             challenge.payload["response_construction_display_digest"],
         )
+        self.assertIsNone(raw["remote_channel_json"])
         self.assertNotIn("goal", raw["response_construction_json"])
         self.assertNotIn("blocks", raw["response_construction_json"])
         self.assertNotIn("challenge_token", raw["response_construction_json"])
+        self.assertEqual(columns, set(CHALLENGE_COLUMNS))
         self.assertEqual(
             columns - set(CHALLENGE_PAYLOAD_COLUMNS),
-            {"response_construction_json", "response_construction_display_digest"},
+            {
+                "response_construction_json",
+                "response_construction_display_digest",
+                "remote_channel_json",
+            },
         )
 
     def test_v2_store_accepts_exact_nonempty_stage_display(self) -> None:
@@ -352,10 +358,9 @@ class SequentialResponseConstructionChallengePersistenceTests(unittest.TestCase)
                     self.assertIsNone(error.__context__)
                     records_frames: list[tuple[str, dict[str, object]]] = []
                     traceback = error_traceback
+                    records_filename = challenge_from_row.__code__.co_filename
                     while traceback is not None:
-                        if traceback.tb_frame.f_code.co_filename.endswith(
-                            "/agent_run_challenges/records.py"
-                        ):
+                        if traceback.tb_frame.f_code.co_filename == records_filename:
                             records_frames.append(
                                 (
                                     traceback.tb_frame.f_code.co_name,
@@ -722,7 +727,7 @@ def _assert_no_sqlite_row_or_canary_in_data_layer_traceback(
     traceback = error.__traceback__
     inspected = 0
     while traceback is not None:
-        if "/branespace/data_layer/sqlite/" in traceback.tb_frame.f_code.co_filename:
+        if traceback.tb_frame.f_globals["__name__"].startswith("branespace.data_layer.sqlite."):
             inspected += 1
             for value in traceback.tb_frame.f_locals.values():
                 testcase.assertFalse(_contains_sqlite_row(value))

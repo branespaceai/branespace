@@ -7,14 +7,13 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient  # noqa: F401
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.governance.capabilities.composition import (
     AppCapabilityInvocationTraceReader,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
@@ -24,10 +23,15 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.status import KernelStatus
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.fakes import StaticStatusService
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+    sqlite_storage_provider,
+)
 
 CALLER_PLUGIN_ID = "ai.branespace.system.caller_probe"
 CAPABILITY_NAME = "system.provider_probe.observe"
@@ -87,6 +91,7 @@ def insert_malformed_trace_row(app_home: Path) -> tuple[int, str, str]:
                 raw_payload_json,
             ),
         )
+        connection.commit()
         row = connection.execute(
             """
             SELECT sequence, id, created_at
@@ -105,13 +110,24 @@ def event_ids(app_home: Path) -> tuple[str, ...]:
         return tuple(event.id for event in SQLiteEventStore(connection).list_events())
 
 
-def trace_surface(*, app_home):
+def settle_non_trace_head_event(app_home: Path) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        SQLiteEventStore(connection).append(
+            event_type="fixture.head.settled",
+            actor_id=CALLER_PLUGIN_ID,
+            source="fixture.head",
+            payload={},
+        )
+
+
+def trace_surface(*, app_home, storage_provider=None):
     """Compose the actual read surface without normal startup admission."""
+    provider = sqlite_storage_provider(app_home) if storage_provider is None else storage_provider
     return create_asgi_app(
         services=HttpServices(
             status_service=StaticStatusService(KernelStatus(checks=())),
             capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
-                app_home=app_home, storage_provider=sqlite_storage_provider(app_home)
+                app_home=app_home, storage_provider=provider
             ),
         )
     )
@@ -120,13 +136,12 @@ def trace_surface(*, app_home):
 class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
     def test_app_server_reader_projects_trace_query_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             event = append_trace_event(app_home)
 
             result = AppCapabilityInvocationTraceReader(
                 app_home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
             ).list_traces(
                 after_sequence=0,
                 limit=50,
@@ -157,13 +172,12 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
 
     def test_trace_endpoint_returns_typed_trace_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             event = append_trace_event(app_home)
 
-            response = TestClient(trace_surface(app_home=app_home)).get(
-                "/api/v1/capability-invocations/traces"
-            )
+            response = TestClient(
+                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
+            ).get("/api/v1/capability-invocations/traces")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
@@ -227,9 +241,10 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
 
     def test_trace_endpoint_rejects_invalid_pagination_parameters(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            client = TestClient(trace_surface(app_home=app_home))
+            app_home = initialized_home(Path(tmpdir))
+            client = TestClient(
+                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
+            )
 
             self.assertEqual(
                 client.get(
@@ -255,16 +270,15 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
 
     def test_trace_endpoint_reports_invalid_trace_payload_without_raw_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             event = append_trace_event(
                 app_home,
                 payload_overrides={"unexpected_field": "never-print-this"},
             )
 
-            response = TestClient(trace_surface(app_home=app_home)).get(
-                "/api/v1/capability-invocations/traces"
-            )
+            response = TestClient(
+                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
+            ).get("/api/v1/capability-invocations/traces")
 
             body = response.json()
 
@@ -288,13 +302,22 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
 
     def test_trace_endpoint_reports_malformed_trace_row_without_raw_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
+            storage = pinned_sqlite_provider(app_home)
             sequence, event_id, created_at = insert_malformed_trace_row(app_home)
-
-            response = TestClient(trace_surface(app_home=app_home)).get(
-                "/api/v1/capability-invocations/traces"
+            with self.assertRaises(CoreStorageUnavailable):
+                select_core_storage(app_home)
+            client = TestClient(trace_surface(app_home=app_home, storage_provider=storage))
+            corrupt_head = client.get("/api/v1/capability-invocations/traces").json()
+            self.assertEqual(
+                corrupt_head["database_error"], "selected Core event ledger could not be read."
             )
+            self.assertEqual(corrupt_head["returned_count"], 0)
+            self.assertNotIn("never-print-this", repr(corrupt_head))
+            self.assertNotIn("token", repr(corrupt_head))
+
+            settle_non_trace_head_event(app_home)
+            response = client.get("/api/v1/capability-invocations/traces")
 
             body = response.json()
 
@@ -315,26 +338,26 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
 
     def test_trace_endpoint_does_not_append_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             append_trace_event(app_home)
             before_event_ids = event_ids(app_home)
 
-            response = TestClient(trace_surface(app_home=app_home)).get(
-                "/api/v1/capability-invocations/traces"
-            )
+            response = TestClient(
+                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
+            ).get("/api/v1/capability-invocations/traces")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(event_ids(app_home), before_event_ids)
 
     def test_trace_endpoint_ignores_plugin_source_root_query_parameter(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             event = append_trace_event(app_home)
             before_event_ids = event_ids(app_home)
 
-            response = TestClient(trace_surface(app_home=app_home)).get(
+            response = TestClient(
+                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
+            ).get(
                 "/api/v1/capability-invocations/traces",
                 params={"plugin_source_root": "plugins"},
             )

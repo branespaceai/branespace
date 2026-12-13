@@ -18,14 +18,16 @@ from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelatio
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
+    RelationDraft,
     RelationParticipant,
     RelationTargetType,
 )
+from branespace.kernel.ports.substrate.relations import RelationProjection
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 class BraneSQLiteIntegrationTests(unittest.TestCase):
-    def test_created_rows_return_database_values_without_followup_selects(self):
+    def test_created_rows_match_database_with_only_one_verification_read_per_relation_batch(self):
         with tempfile.TemporaryDirectory() as folder:
             home = ensure_home(Path(folder) / ".branespace")
             initialize_database(home)
@@ -35,8 +37,13 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
                     SQLiteBraneStore(connection),
                     SQLiteRelationStore(connection),
                 )
-                statements = []
-                connection.set_trace_callback(statements.append)
+                reads = []
+
+                def trace(sql):
+                    if sql.lstrip().upper().startswith(("SELECT", "WITH")):
+                        reads.append(sql)
+
+                connection.set_trace_callback(trace)
                 try:
                     event = events.append(
                         event_type="fixture.created",
@@ -50,6 +57,8 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
                     second = branes.create_brane(
                         brane_id="second", brane_type="fixture", source_event_id=event.id
                     )
+                    self.assertEqual(len(reads), 0, reads)
+                    reads.clear()
                     relation = relations.create_relation(
                         relation_id="linked",
                         relation_type="fixture.linked",
@@ -59,12 +68,32 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
                             RelationParticipant("second", RelationTargetType.BRANE, second.id, 2),
                         ),
                     )
+                    self.assertEqual(len(reads), 1, reads)
+                    reads.clear()
+                    draft = RelationDraft(
+                        "fixture.batch",
+                        (
+                            RelationParticipant("first", RelationTargetType.BRANE, first.id, 1),
+                            RelationParticipant("second", RelationTargetType.BRANE, second.id, 2),
+                        ),
+                    )
+                    batch = relations.create_relations(
+                        tuple(
+                            RelationProjection(f"batch-{index}", event.id, draft)
+                            for index in range(100)
+                        )
+                    )
+                    self.assertEqual(len(reads), 1, reads)
                 finally:
                     connection.set_trace_callback(None)
-                reads = [
-                    sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
-                ]
-                self.assertEqual(reads, [])
+                self.assertEqual([item.id for item in batch], [f"batch-{i}" for i in range(100)])
+                with self.assertRaises(BraneValidationError):
+                    relations.create_relations(
+                        tuple(
+                            RelationProjection(f"over-limit-{index}", event.id, draft)
+                            for index in range(101)
+                        )
+                    )
                 self.assertEqual(events.get_event(event.id), event)
                 self.assertEqual(branes.get_brane(first.id), first)
                 self.assertEqual(relations.get_relation(relation.id), relation)

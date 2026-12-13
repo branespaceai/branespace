@@ -16,14 +16,12 @@ from branespace.app.services.agents.sequential_presets import (
 from branespace.app.services.agents.sequential_presets.commands import (
     replace_sequential_agent_run_composition_preset_family_v3,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.sequential_presets import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -38,6 +36,8 @@ from branespace.kernel.services.composition_presets.sequential_agent_run import 
     SequentialAgentRunCompositionPresetRevisionConflict,
     SequentialAgentRunCompositionPresetService,
 )
+from tests.integration.agents.runs.composition.sequential_revision_fixtures import _seed_preset
+from tests.support.substrate.home import initialized_home
 
 V2_PRESET_ID = "preset_22222222222222222222222222222222"
 INFERENCE_PRESET_ID = "preset_11111111111111111111111111111111"
@@ -57,6 +57,8 @@ class SequentialAgentRunCompositionPresetV2Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
             _seed_historical_v2(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                before_events = SQLiteEventStore(connection).list_events()
 
             reread = get_sequential_agent_run_composition_preset(
                 home=app_home,
@@ -85,7 +87,7 @@ class SequentialAgentRunCompositionPresetV2Tests(unittest.TestCase):
         )
         self.assertEqual(listing.presets, (reread,))
         self.assertIsNone(listing.default)
-        self.assertEqual(events, ())
+        self.assertEqual(events, before_events)
 
     def test_kernel_rejects_create_and_replace_for_every_historical_family(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -103,13 +105,14 @@ class SequentialAgentRunCompositionPresetV2Tests(unittest.TestCase):
                         existing_id = f"preset_{ordinal:032x}"
                         new_id = f"preset_{ordinal + 16:032x}"
                         revision = f"rev_{ordinal:032x}"
-                        existing = store.create(
+                        existing = _seed_preset(
+                            connection,
                             preset_id=existing_id,
                             document=document,
                             revision=revision,
                             timestamp="2026-08-30T10:00:00.000Z",
                         )
-                        connection.commit()
+                        before_events = events.list_events()
 
                         with self.assertRaisesRegex(
                             SequentialAgentRunCompositionPresetRevisionConflict,
@@ -137,7 +140,7 @@ class SequentialAgentRunCompositionPresetV2Tests(unittest.TestCase):
 
                         self.assertIsNone(store.get(new_id))
                         self.assertEqual(store.get(existing_id), existing)
-                self.assertEqual(events.list_events(), ())
+                        self.assertEqual(events.list_events(), before_events)
 
     def test_family_transition_rejects_arbitrary_identity(self) -> None:
         with self.assertRaisesRegex(
@@ -156,20 +159,18 @@ class SequentialAgentRunCompositionPresetV2Tests(unittest.TestCase):
 
 
 def _initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
-    return app_home
+    return initialized_home(root)
 
 
 def _seed_historical_v2(app_home: Path) -> None:
     with closing(connect_database(database_path(app_home))) as connection:
-        SQLiteSequentialAgentRunCompositionPresetStore(connection).create(
+        _seed_preset(
+            connection,
             preset_id=V2_PRESET_ID,
             document=_v2_document(),
             revision=V2_REVISION,
             timestamp="2026-08-30T10:00:00.000Z",
         )
-        connection.commit()
 
 
 def _v2_document() -> SequentialAgentRunCompositionPresetDocumentV2:

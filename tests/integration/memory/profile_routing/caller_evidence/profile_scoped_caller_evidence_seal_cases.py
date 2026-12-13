@@ -205,6 +205,15 @@ class MemoryProfileScopedCallerEvidenceSealCases:
         allowed_activation_type_imports = {
             node for imports in activation_type_imports_by_name.values() for node in imports
         }
+        allowed_runtime_observation_imports = {
+            node
+            for node in trees_by_name["caller_evidence.py"].body
+            if isinstance(node, ast.ImportFrom)
+            and node.module == "branespace.app.services.extensions.runtime.mounted.observations"
+            and tuple((alias.name, alias.asname) for alias in node.names)
+            == (("observe_runtime_publications", None),)
+        }
+        self.assertEqual(len(allowed_runtime_observation_imports), 1)
 
         functions = {
             node.name: (source_name, node)
@@ -294,17 +303,26 @@ class MemoryProfileScopedCallerEvidenceSealCases:
         expected_methods = {
             ("_MemoryRecallProfileCallerConstructionClaim", "_begin_plan_admission"): (
                 "caller_owners.py",
-                (("selections", "tuple[_MemoryRecallPrebindingSelection, ...]"),),
+                (
+                    ("selections", "tuple[_MemoryRecallPrebindingSelection, ...]"),
+                    ("runtime_observation", None),
+                ),
+                (None, "None"),
                 "_MemoryRecallProfilePlanAdmissionLease",
             ),
             ("_MemoryObserveProfileCallerConstructionClaim", "_begin_plan_admission"): (
                 "caller_owners.py",
-                (("selections", "tuple[_MemoryObservePrebindingSelection, ...]"),),
+                (
+                    ("selections", "tuple[_MemoryObservePrebindingSelection, ...]"),
+                    ("runtime_observation", None),
+                ),
+                (None, "None"),
                 "_MemoryObserveProfilePlanAdmissionLease",
             ),
             ("_ProfilePlanAdmissionLease", "_bind_caller_activation"): (
                 "caller_owners.py",
                 (("caller_activation", "ActivatedPluginManifestDigest"),),
+                (None,),
                 "None",
             ),
             ("_ProfilePlanAdmissionLease", "_bind_exact_mounted_runtime"): (
@@ -313,12 +331,15 @@ class MemoryProfileScopedCallerEvidenceSealCases:
                     ("mounted_runtime", "MountedPluginRuntime"),
                     ("app_home", "Path"),
                     ("source_roots", "tuple[Path, ...]"),
+                    ("runtime_observation", None),
                 ),
+                (None, None, None, "None"),
                 "ActivatedPluginManifestDigest",
             ),
             ("_ProfilePlanAdmissionLease", "_revalidate_bound_caller_activation"): (
                 "caller_owners.py",
                 (("caller_activation", "ActivatedPluginManifestDigest"),),
+                (None,),
                 "None",
             ),
             ("_ProfilePlanAdmissionLease", "_revalidate_exact_mounted_runtime"): (
@@ -327,7 +348,9 @@ class MemoryProfileScopedCallerEvidenceSealCases:
                     ("mounted_runtime", "MountedPluginRuntime"),
                     ("app_home", "Path"),
                     ("source_roots", "tuple[Path, ...]"),
+                    ("runtime_observation", None),
                 ),
+                (None, None, None, "None"),
                 "ActivatedPluginManifestDigest",
             ),
             ("_ProfilePlanAdmissionLease", "_revalidate_exact_selections"): (
@@ -338,38 +361,58 @@ class MemoryProfileScopedCallerEvidenceSealCases:
                         "tuple[_MemoryRecallPrebindingSelection, ...] | "
                         "tuple[_MemoryObservePrebindingSelection, ...]",
                     ),
+                    ("runtime_observation", None),
                 ),
+                (None, "None"),
                 "None",
             ),
             ("_ProfilePlanAdmissionLease", "_revoke"): (
                 "caller_owners.py",
                 (),
+                (),
                 "None",
             ),
             ("_MemoryRecallProfilePlanAdmissionLease", "_claim_selection_once"): (
                 "caller_owners.py",
-                (("selection", "_MemoryRecallPrebindingSelection"),),
+                (
+                    ("selection", "_MemoryRecallPrebindingSelection"),
+                    ("runtime_observation", None),
+                ),
+                (None, "None"),
                 "_MemoryRecallPrebindingSelection",
             ),
             ("_MemoryRecallProfilePlanAdmissionLease", "_complete"): (
                 "caller_owners.py",
-                (("plan", "PreparedMemoryRecallPlan"),),
+                (
+                    ("plan", "PreparedMemoryRecallPlan"),
+                    ("runtime_observation", None),
+                ),
+                (None, "None"),
                 "None",
             ),
             ("_MemoryObserveProfilePlanAdmissionLease", "_claim_selection_once"): (
                 "caller_owners.py",
-                (("selection", "_MemoryObservePrebindingSelection"),),
+                (
+                    ("selection", "_MemoryObservePrebindingSelection"),
+                    ("runtime_observation", None),
+                ),
+                (None, "None"),
                 "_MemoryObservePrebindingSelection",
             ),
             ("_MemoryObserveProfilePlanAdmissionLease", "_complete"): (
                 "caller_owners.py",
-                (("plan", "PreparedMemoryObservePlan"),),
+                (
+                    ("plan", "PreparedMemoryObservePlan"),
+                    ("runtime_observation", None),
+                ),
+                (None, "None"),
                 "None",
             ),
         }
         for (class_name, method_name), (
             expected_owner,
             expected_parameters,
+            expected_defaults,
             expected_return,
         ) in expected_methods.items():
             with self.subTest(class_name=class_name, method_name=method_name):
@@ -388,12 +431,23 @@ class MemoryProfileScopedCallerEvidenceSealCases:
                 self.assertIsNone(method.args.kwarg)
                 self.assertEqual(
                     tuple(
-                        (argument.arg, ast.unparse(argument.annotation))
+                        (
+                            argument.arg,
+                            None
+                            if argument.annotation is None
+                            else ast.unparse(argument.annotation),
+                        )
                         for argument in method.args.kwonlyargs
                     ),
                     expected_parameters,
                 )
-                self.assertEqual(method.args.kw_defaults, [None] * len(expected_parameters))
+                self.assertEqual(
+                    tuple(
+                        None if default is None else ast.unparse(default)
+                        for default in method.args.kw_defaults
+                    ),
+                    expected_defaults,
+                )
                 self.assertIsNotNone(method.returns)
                 assert method.returns is not None
                 self.assertEqual(ast.unparse(method.returns), expected_return)
@@ -451,8 +505,10 @@ class MemoryProfileScopedCallerEvidenceSealCases:
                 elif isinstance(node, ast.ImportFrom) and node.module is not None:
                     imported_names = (node.module, *(alias.name for alias in node.names))
                 for imported_name in imported_names:
-                    if node not in allowed_activation_type_imports and imported_name.startswith(
-                        forbidden_import_prefixes
+                    if (
+                        node not in allowed_activation_type_imports
+                        and node not in allowed_runtime_observation_imports
+                        and imported_name.startswith(forbidden_import_prefixes)
                     ):
                         offenders.append(
                             f"{source_name} imports {imported_name} on line {node.lineno}"

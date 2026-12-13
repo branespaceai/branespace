@@ -238,6 +238,14 @@ def sqlite_storage_provider(app_home: Path, *, expected_history=None):
     )
 
 
+def pinned_sqlite_provider(app_home: Path):
+    """Pin an initialized SQLite test home's history without keeping a session open."""
+    base = sqlite_storage_provider(app_home)
+    with base.session(readonly=True) as session, session.read_snapshot():
+        history = session.history.current()
+    return sqlite_storage_provider(app_home, expected_history=history)
+
+
 def sqlite_session(connection, transactions=None):
     """Explicit native test composition, preserving the caller's writer identity."""
     from branespace.data_layer.sqlite.agents.conversation_turns.composition import (

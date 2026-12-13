@@ -241,8 +241,8 @@ class LocalNodeBindingTests(unittest.TestCase):
         original = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def commit_then_lose_ack(transactions):
-            with original(transactions) as scope:
+        def commit_then_lose_ack(transactions, *, defer_unstarted: bool = False):
+            with original(transactions, defer_unstarted=defer_unstarted) as scope:
                 yield scope
                 prepared = transactions._connection.execute(
                     "SELECT 1 FROM events WHERE event_type = ?", (LOCAL_NODE_PREPARED,)

@@ -13,6 +13,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.cli import (
     CLI_BINDING_AUDITOR_CAPABILITY_NAME,
     CLI_BINDING_CAPABILITY_NAME,
@@ -30,7 +31,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -87,7 +88,7 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertNotIn("secret payload should not print", stdout)
         self.assertNotIn("response_data_json", stdout)
 
-    def test_capability_invocations_traces_missing_database_exits_zero_without_creating_database(
+    def test_capability_invocations_traces_missing_home_requires_recovery_without_creating_home(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -102,11 +103,11 @@ class BranespaceCliTests(LocalCliTestCase):
                 ]
             )
 
-            self.assertEqual(code, 0, stdout + stderr)
-            self.assertEqual(stderr, "")
-            self.assertIn("Capability invocation traces: 0", stdout)
-            self.assertIn("database_error: database does not exist.", stdout)
-            self.assertFalse(database_path(app_home).exists())
+            self.assertEqual(code, 1, stdout + stderr)
+            self.assertEqual(stdout, "")
+            self.assertIn("Branespace storage recovery required:", stderr)
+            self.assertIn("Core storage binding has not been initialized.", stderr)
+            self.assertFalse(app_home.exists())
 
     def test_capability_invocations_traces_rejects_invalid_limit_and_plugin_source_root(
         self,
@@ -205,6 +206,7 @@ class BranespaceCliTests(LocalCliTestCase):
                         raw_payload_json,
                     ),
                 )
+                connection.commit()
                 row = connection.execute(
                     """
                     SELECT sequence, created_at
@@ -213,6 +215,28 @@ class BranespaceCliTests(LocalCliTestCase):
                     """,
                     (event_id,),
                 ).fetchone()
+
+            corrupt_code, corrupt_stdout, corrupt_stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "traces",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+            self.assertEqual(corrupt_code, 1, corrupt_stdout + corrupt_stderr)
+            self.assertEqual(corrupt_stdout, "")
+            self.assertIn("Current storage admission is unavailable or changed.", corrupt_stderr)
+            self.assertNotIn("never-print-this", corrupt_stderr)
+            self.assertNotIn("token", corrupt_stderr)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteEventStore(connection).append(
+                    event_type="fixture.head.settled",
+                    actor_id="ai.branespace.system.caller_probe",
+                    source="fixture.head",
+                    payload={},
+                )
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -492,7 +516,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_capability_routes_inspect_reports_selected_probe_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -584,10 +608,10 @@ class BranespaceCliTests(LocalCliTestCase):
                 ]
             )
 
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Capability route: unavailable", stdout)
-            self.assertIn("reason: database unavailable (database missing)", stdout)
+            self.assertEqual(code, 1, stdout + stderr)
+            self.assertEqual(stdout, "")
+            self.assertIn("Branespace storage recovery required:", stderr)
+            self.assertIn("Core storage binding has not been initialized.", stderr)
             self.assertFalse(database_path(app_home).exists())
 
     def test_capability_routes_inspect_rejects_invalid_input(self) -> None:

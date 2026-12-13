@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import copy
 import json
 import pickle
@@ -151,4 +152,7 @@ class MemoryProfileScopedCallerEvidenceSupport:
 
     @classmethod
     def tearDownClass(cls) -> None:
-        cls._temporary_directory.cleanup()
+        try:
+            asyncio.run(cls.fixture.mounted_runtime.stop())
+        finally:
+            cls._temporary_directory.cleanup()

@@ -12,14 +12,12 @@ from branespace.app.services.memory.revectorizations.operator.cancel import (
     _cancel_memory_revectorization_from_local_http,
     cancel_memory_revectorization_from_local_operator,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -55,6 +53,7 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.substrate.home import initialized_home
 
 HTTP_AUTHORITY_SCOPE = "fixture.local.http.verified-authority.v1"
 HTTP_IDEMPOTENCY_KEY = "fixture-memory-revectorization-cancel"
@@ -64,9 +63,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
-        self.home = Path(temporary_directory.name) / ".branespace"
-        ensure_home(self.home)
-        initialize_database(self.home)
+        self.home = initialized_home(Path(temporary_directory.name))
 
     def test_cli_cancels_at_exact_acquisition_generation_without_side_effects(self) -> None:
         parts, job, authorization = self._create_job_authorization()
@@ -323,8 +320,10 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         original_transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def transaction_with_unknown_commit(self: SQLiteUnitOfWork):
-            with original_transaction(self) as scope:
+        def transaction_with_unknown_commit(
+            self: SQLiteUnitOfWork, *, defer_unstarted: bool = False
+        ):
+            with original_transaction(self, defer_unstarted=defer_unstarted) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("injected uncertainty")
 

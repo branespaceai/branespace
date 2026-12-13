@@ -80,11 +80,11 @@ class ArtifactImportTests(unittest.TestCase):
             original_transaction = SQLiteUnitOfWork.transaction
 
             @contextmanager
-            def lost_graph_acknowledgement(unit):
+            def lost_graph_acknowledgement(unit, *, defer_unstarted: bool = False):
                 before = unit._connection.execute(
                     "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"
                 ).fetchone()[0]
-                with original_transaction(unit) as scope:
+                with original_transaction(unit, defer_unstarted=defer_unstarted) as scope:
                     yield scope
                 after = unit._connection.execute(
                     "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"

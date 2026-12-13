@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
-from unittest.mock import patch
 
 from branespace.app.server.features.spatial_semantic_neighborhoods import (
     AppSpatialSemanticNeighborhoodEndpoint,
@@ -21,6 +20,7 @@ from tests.integration.spatial.spatial_adversarial_fixtures import (
     _all_mapping_keys,
     _id,
     _load_conformance_provider,
+    _projected_snapshot,
     _provider_invoking_runtime,
     _service_with_admitted_test_provider,
     _spatial_http_client,
@@ -49,16 +49,7 @@ class SpatialSemanticNeighborhoodHttpAdversarialTests(unittest.TestCase):
                 focus_records=(),
                 candidate_records=(),
             )
-            with (
-                patch.object(
-                    endpoint._service,
-                    "_read_snapshot",
-                    return_value=no_focus,
-                ),
-                patch(
-                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
-                ),
-            ):
+            with _projected_snapshot(endpoint._service, no_focus):
                 response = _spatial_http_client(endpoint).post(
                     SPATIAL_QUERY_PATH,
                     headers=AUTHORIZATION,
@@ -123,12 +114,7 @@ class SpatialSemanticNeighborhoodHttpAdversarialTests(unittest.TestCase):
             )
             endpoint._service = service
 
-            with (
-                patch.object(service, "_read_snapshot", return_value=snapshot),
-                patch(
-                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
-                ),
-            ):
+            with _projected_snapshot(service, snapshot):
                 response = _spatial_http_client(endpoint).post(
                     SPATIAL_QUERY_PATH,
                     headers=AUTHORIZATION,
@@ -203,12 +189,7 @@ class SpatialSemanticNeighborhoodHttpAdversarialTests(unittest.TestCase):
             endpoint._service = service
             client = _spatial_http_client(endpoint)
 
-            with (
-                patch.object(service, "_read_snapshot", return_value=snapshot),
-                patch(
-                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
-                ),
-            ):
+            with _projected_snapshot(service, snapshot):
                 response = client.post(
                     SPATIAL_QUERY_PATH,
                     headers=AUTHORIZATION,

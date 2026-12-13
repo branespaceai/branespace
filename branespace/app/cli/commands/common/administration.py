@@ -736,7 +736,7 @@ def run_plugin_settings_replace(args: argparse.Namespace, *, command: Callable) 
 
 def run_plugin_settings_schemas(args: argparse.Namespace) -> int:
     result = list_plugin_settings_schemas(
-        plugin_source_roots=plugin_source_roots_from_args(args),
+        plugin_source_roots=tuple(args.plugin_source_roots or ()),
     )
     print_plugin_settings_schema_catalog_result(result)
     return 0

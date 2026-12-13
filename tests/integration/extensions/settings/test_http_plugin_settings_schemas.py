@@ -7,6 +7,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.extensions.plugins.store import read_plugin_lifecycle_records
+from tests.support.substrate.home import initialized_home
+
 
 class HttpPluginSettingsSchemaSurfaceTests(unittest.TestCase):
     def test_plugin_settings_schemas_endpoint_projects_declared_catalog_without_activation(
@@ -16,7 +20,7 @@ class HttpPluginSettingsSchemaSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = root / ".branespace"
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             write_manifest(
                 plugin_source_root / "fixture.with-settings" / "plugin.json",
@@ -34,18 +38,19 @@ class HttpPluginSettingsSchemaSurfaceTests(unittest.TestCase):
                 settings_schema={},
             )
 
-            response = TestClient(
+            with TestClient(
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
                 )
-            ).get("/api/v1/plugin-settings-schemas")
+            ) as client:
+                response = client.get("/api/v1/plugin-settings-schemas")
 
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
                 response.json(),
                 {
-                    "source_roots": [str(plugin_source_root)],
+                    "source_roots": [str(plugin_source_root), str(app_home / "plugins")],
                     "source_discovered_count": 2,
                     "source_error_count": 0,
                     "source_conflict_count": 0,
@@ -67,7 +72,7 @@ class HttpPluginSettingsSchemaSurfaceTests(unittest.TestCase):
                     "settings_actions": [],
                 },
             )
-            self.assertFalse(app_home.exists())
+            self.assertEqual(read_plugin_lifecycle_records(database_path(app_home)), ())
 
 
 def write_manifest(

@@ -83,7 +83,11 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 return_value=record_snapshot,
             ) as reader:
                 service = SpatialSemanticRecordNeighborhoodService(
-                    storage_provider=ProjectionOnlyStorage((_id(1),)),
+                    storage_provider=ProjectionOnlyStorage(
+                        (_id(1),),
+                        home=home,
+                        records=focus.focus_records,
+                    ),
                     app_home=home,
                     plugin_source_roots=(),
                     runtime_loading_result=mounted_runtime,
@@ -242,7 +246,11 @@ def _service(
     activated_record_catalog_reader=None,
 ) -> SpatialSemanticRecordNeighborhoodService:
     return SpatialSemanticRecordNeighborhoodService(
-        storage_provider=ProjectionOnlyStorage((_id(1),)),
+        storage_provider=ProjectionOnlyStorage(
+            (_id(1),),
+            home=home,
+            records=focus.focus_records,
+        ),
         app_home=home,
         plugin_source_roots=(),
         runtime_loading_result=_RUNTIME,

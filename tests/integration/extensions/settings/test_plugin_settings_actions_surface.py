@@ -39,15 +39,17 @@ class PluginSettingsActionsSurfaceTests(unittest.TestCase):
             # Server composition also discovers this initialized home's plugin root.
             arguments.extend(("--plugin-source-root", str(app_home / "plugins")))
             code, stdout, stderr = run_cli(arguments)
-            provider = select_core_storage(app_home).conversation_storage()
-            with provider.session(readonly=True) as session, session.read_snapshot():
-                before = session.events.head_sequence()
-            response = TestClient(
+            with select_core_storage(app_home) as selected:
+                provider = selected.conversation_storage()
+                with provider.session(readonly=True) as session, session.read_snapshot():
+                    before = session.events.head_sequence()
+            with TestClient(
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(source_root,),
                 )
-            ).get("/api/v1/plugin-settings-schemas")
+            ) as client:
+                response = client.get("/api/v1/plugin-settings-schemas")
 
             self.assertEqual(code, 0)
             self.assertEqual(stderr, "")
@@ -73,8 +75,10 @@ class PluginSettingsActionsSurfaceTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(response.json()["settings_action_count"], 1)
-            with provider.session(readonly=True) as session, session.read_snapshot():
-                self.assertEqual(session.events.head_sequence(), before)
+            with select_core_storage(app_home) as selected:
+                provider = selected.conversation_storage()
+                with provider.session(readonly=True) as session, session.read_snapshot():
+                    self.assertEqual(session.events.head_sequence(), before)
 
     def test_settings_action_discovery_adds_no_generic_execution_surface(self) -> None:
         from branespace.app.server.application.main import create_server_app
@@ -83,7 +87,8 @@ class PluginSettingsActionsSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             self.assertEqual(run_cli(["init", "--home", str(app_home)])[0], 0)
-            openapi = TestClient(create_server_app(app_home=app_home)).get("/openapi.json").json()
+            with TestClient(create_server_app(app_home=app_home)) as client:
+                openapi = client.get("/openapi.json").json()
 
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")

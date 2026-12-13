@@ -733,3 +733,32 @@ class NativeOrdinaryAdmissionTests(unittest.TestCase):
                 repository._require_identity(self.connection, transactions=owner)
             audit.assert_called_once_with(self.connection, self.revision, transactions=owner)
             self.assertEqual(acquired, [])
+
+    def test_model_claim_requires_original_session_methods_and_current_history(self):
+        from branespace.data_layer.common.agent_custody.currentness.session_participants import (
+            ConversationSessionParticipants,
+        )
+
+        for dialect, _ in (*_ADAPTERS, ("sqlite", "SQLite")):
+            with self.subTest(dialect=dialect):
+                layer = (
+                    "conversation_turns.composition"
+                    if dialect == "sqlite"
+                    else "composition.session"
+                )
+                adapter = importlib.import_module(
+                    f"branespace.data_layer.{dialect}.agents.{layer}"
+                )._MODEL_CLAIM_INPUTS
+                connection = self.connection if dialect == "sqlite" else object()
+                session = adapter.session_type(connection, expected_history=self.history)
+                self.assertTrue(adapter.eligible(session))
+                self.assertFalse(adapter.eligible(adapter.session_type(connection)))
+                for name in (
+                    "_require_read_participants",
+                    "require_participants",
+                    "require_participant_lifetime",
+                ):
+                    for owner in (ConversationSessionParticipants, type(session), session):
+                        with self.subTest(method=name, owner=owner), patch.object(owner, name):
+                            self.assertFalse(adapter.eligible(session))
+                self.assertTrue(adapter.eligible(session))

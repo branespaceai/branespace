@@ -73,7 +73,11 @@ from tests.support.capabilities.invocation_traces import (
     read_events,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+    sqlite_storage_provider,
+)
 
 
 class CapabilityInvocationTraceCommandTests(unittest.TestCase):
@@ -110,7 +114,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
                             base, reservation=reservation, dispatch=marker, settlement=settlement
                         )
                     )
-            provider = sqlite_storage_provider(app_home)
+            provider = pinned_sqlite_provider(app_home)
             with provider.session(readonly=True) as storage, storage.read_snapshot():
                 history = storage.history.current()
             result = CapabilityProviderInvocationResult(
@@ -150,7 +154,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             before_event_types = event_types(app_home)
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -210,7 +214,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
             invocation_result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -243,7 +247,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, FAILING_CALLER_PLUGIN_ID, plugin_source_root)
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
                 capability_name=FAILING_CAPABILITY_NAME,
@@ -283,7 +287,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             create_context_default_connection(app_home, plugin_source_root)
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -326,7 +330,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -337,7 +341,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             )
             trace_event = read_events(app_home)[-1]
             traces = list_capability_invocation_traces(
-                storage_provider=sqlite_storage_provider(app_home), home=app_home
+                storage_provider=pinned_sqlite_provider(app_home), home=app_home
             )
 
         self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
@@ -369,7 +373,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             )
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
                 capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
@@ -451,7 +455,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             before_event_types = event_types(app_home)
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
                 capability_name=PERMISSION_GATE_CAPABILITY_NAME,
@@ -530,7 +534,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, broken_caller_plugin_id, plugin_source_root)
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=broken_caller_plugin_id,
                 capability_name=broken_capability_name,
@@ -550,7 +554,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             invocation_call_count = 0
 
-            provider = sqlite_storage_provider(app_home)
+            provider = pinned_sqlite_provider(app_home)
             with provider.session(readonly=True) as storage, storage.read_snapshot():
                 history = storage.history.current()
 
@@ -598,7 +602,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             ):
                 store_class.side_effect = RuntimeError("database /tmp/secret.sqlite3 failed")
                 result = invoke_capability_provider_with_trace(
-                    storage_provider=sqlite_storage_provider(app_home),
+                    storage_provider=pinned_sqlite_provider(app_home),
                     home=app_home,
                     caller_plugin_id=CALLER_PLUGIN_ID,
                     capability_name=CAPABILITY_NAME,
