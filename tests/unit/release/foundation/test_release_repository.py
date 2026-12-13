@@ -583,6 +583,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
 def _repository(path: Path) -> Path:
     path.mkdir(mode=0o700)
     _git(path, "init", "--initial-branch=main")
+    _git(path, "config", "maintenance.auto", "false")
     _git(path, "config", "user.name", "Release Test")
     _git(path, "config", "user.email", "release@example.invalid")
     (path / "tracked.txt").write_text("pinned\n", encoding="utf-8")
