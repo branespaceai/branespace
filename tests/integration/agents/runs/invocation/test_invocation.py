@@ -53,34 +53,27 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
+from tests.support.agents.runs.invocation_fixtures import (
+    authorized_caller,
+    direct_plugins,
+    invocation_home,
+)
 from tests.support.plugins.lifecycle import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     CALLER_PLUGIN_ID,
     MODEL_ID,
-    MODEL_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     activate_fixture_plugins,
     grant_composed_agent_authority,
-    grant_fixture_authority,
     grant_model_authority,
-    initialized_home,
-    install_enable_activate_plugin,
     invoke_fixture,
-    write_fixture_plugins,
 )
 
 
 class AgentRunInvocationTests(unittest.TestCase):
     def test_real_runtime_success_commits_exact_lifecycle_and_provenance(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with authorized_caller() as (app_home, source_root):
             result = invoke_agent_run(
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
@@ -172,13 +165,7 @@ class AgentRunInvocationTests(unittest.TestCase):
         self.assertNotIn("leaf model output", durable_text)
 
     def test_direct_local_operator_needs_no_caller_plugin_or_outer_agent_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
-                install_enable_activate_plugin(app_home, plugin_id, source_root)
+        with direct_plugins() as (app_home, source_root):
             grant_model_authority(app_home, source_root)
 
             result = invoke_agent_run_from_local_operator(
@@ -231,14 +218,7 @@ class AgentRunInvocationTests(unittest.TestCase):
         )
 
     def test_direct_local_operator_still_requires_agent_provider_model_authority(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
-                install_enable_activate_plugin(app_home, plugin_id, source_root)
-
+        with direct_plugins() as (app_home, source_root):
             result = invoke_agent_run_from_local_operator(
                 home=app_home,
                 request_payload={
@@ -274,13 +254,7 @@ class AgentRunInvocationTests(unittest.TestCase):
         self.assertIsNone(result.app_home)
 
     def test_failed_caller_runtime_blocks_before_lifecycle_creation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with authorized_caller() as (app_home, source_root):
             (source_root / "caller" / "agent_run_caller_runtime.py").write_text(
                 "raise RuntimeError('private caller import failure')\n",
                 encoding="utf-8",
@@ -296,11 +270,7 @@ class AgentRunInvocationTests(unittest.TestCase):
 
     def test_missing_either_exact_grant_creates_no_lifecycle(self) -> None:
         for missing in ("agent", "model"):
-            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                source_root = root / "plugins"
-                write_fixture_plugins(source_root, behavior="success")
-                app_home = initialized_home(root)
+            with self.subTest(missing=missing), invocation_home() as (app_home, source_root):
                 activate_fixture_plugins(app_home, source_root)
                 if missing != "model":
                     grant_model_authority(app_home, source_root)
@@ -326,11 +296,7 @@ class AgentRunInvocationTests(unittest.TestCase):
                 self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
 
     def test_missing_selected_handler_has_distinct_pre_lifecycle_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
+        with invocation_home() as (app_home, source_root):
             activate_fixture_plugins(app_home, source_root)
 
             with patch.object(
@@ -353,27 +319,11 @@ class AgentRunInvocationTests(unittest.TestCase):
             "invalid_result": "agent_provider_result_invalid",
         }
         for behavior, expected_reason in expected_reasons.items():
-            with self.subTest(behavior=behavior), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                source_root = root / "plugins"
-                write_fixture_plugins(source_root, behavior=behavior)
-                app_home = initialized_home(root)
-                activate_fixture_plugins(app_home, source_root)
-                grant_fixture_authority(app_home, source_root)
-
-                result = invoke_agent_run(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    request_payload={
-                        "schema_version": 1,
-                        "goal": [{"type": "text", "text": "transient goal"}],
-                    },
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    model_provider_id=MODEL_PROVIDER_ID,
-                    model_id=MODEL_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(source_root,),
-                )
+            with (
+                self.subTest(behavior=behavior),
+                authorized_caller(behavior) as (app_home, source_root),
+            ):
+                result = invoke_fixture(app_home, source_root)
 
                 self.assertEqual(result.invocation_state, "failed", result)
                 self.assertEqual(result.invocation_reason, expected_reason)
@@ -426,31 +376,12 @@ class AgentRunInvocationTests(unittest.TestCase):
         self.assertFalse(missing_home.exists())
 
     def test_post_initialization_authority_denial_closes_without_provider_work(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with authorized_caller() as (app_home, source_root):
             with patch(
                 "branespace.app.services.agents.runs.core.commands.revalidate_agent_run_operation",
                 return_value=None,
             ):
-                result = invoke_agent_run(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    request_payload={
-                        "schema_version": 1,
-                        "goal": [{"type": "text", "text": "transient goal"}],
-                    },
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    model_provider_id=MODEL_PROVIDER_ID,
-                    model_id=MODEL_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(source_root,),
-                )
+                result = invoke_fixture(app_home, source_root)
 
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "agent_authority_denied")
@@ -470,13 +401,7 @@ class AgentRunInvocationTests(unittest.TestCase):
         )
 
     def test_combined_authority_reads_one_coherent_sqlite_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with authorized_caller() as (app_home, source_root):
             runtime = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(source_root,),
@@ -596,13 +521,7 @@ class AgentRunInvocationTests(unittest.TestCase):
     def test_malformed_initialization_prefix_stops_before_provider_without_repair(self) -> None:
         original = agent_run_commands.initialize_agent_run_lifecycle
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with authorized_caller() as (app_home, source_root):
 
             def initialize_then_duplicate(**kwargs):
                 initialized = original(**kwargs)
@@ -656,13 +575,7 @@ class AgentRunInvocationTests(unittest.TestCase):
     def test_unknown_host_attempt_state_fails_closed_without_durable_failure(self) -> None:
         original = agent_run_commands.invoke_bound_model_for_agent
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with authorized_caller() as (app_home, source_root):
 
             def return_unknown_attempt(**kwargs):
                 attempt = original(**kwargs)
@@ -702,31 +615,12 @@ class AgentRunInvocationTests(unittest.TestCase):
         )
 
     def test_immediate_child_authority_denial_precedes_model_handler(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with authorized_caller() as (app_home, source_root):
             with patch(
                 "branespace.app.services.agents.runs.core.commands.revalidate_agent_run_child_authority",
                 return_value=("authority_denied", None),
             ):
-                result = invoke_agent_run(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    request_payload={
-                        "schema_version": 1,
-                        "goal": [{"type": "text", "text": "transient goal"}],
-                    },
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    model_provider_id=MODEL_PROVIDER_ID,
-                    model_id=MODEL_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(source_root,),
-                )
+                result = invoke_fixture(app_home, source_root)
 
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "bound_model_authority_denied")
@@ -738,13 +632,7 @@ class AgentRunInvocationTests(unittest.TestCase):
         )
 
     def test_composed_authority_revocation_after_claim_prevents_model_handler(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with authorized_caller() as (app_home, source_root):
             original_write = agent_run_model_child.RunStorage.write
 
             @contextmanager
@@ -785,14 +673,7 @@ class AgentRunInvocationTests(unittest.TestCase):
         self.assertFalse(closure.payload["model_relation_recorded"])
 
     def test_success_relation_failure_degrades_to_terminal_failed_without_relation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with authorized_caller() as (app_home, source_root):
             with patch(
                 "branespace.kernel.services.branes.service."
                 "BraneRegistryService.create_relation_in_current_transaction",
@@ -820,14 +701,7 @@ class AgentRunInvocationTests(unittest.TestCase):
         self.assertTrue(closure.payload["outer_trace_recorded"])
 
     def test_success_outer_trace_failure_uses_exact_degraded_failure_shape(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with authorized_caller() as (app_home, source_root):
             with patch(
                 "branespace.app.services.agents.runs.core.terminalization.append_outer_trace",
                 side_effect=RuntimeError("private trace detail"),
@@ -853,14 +727,7 @@ class AgentRunInvocationTests(unittest.TestCase):
                 raise RuntimeError("private transition detail")
             return original(**kwargs)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with authorized_caller() as (app_home, source_root):
             with patch(
                 "branespace.app.services.agents.runs.core.terminalization."
                 "transition_agent_run_lifecycle_in_current_transaction",

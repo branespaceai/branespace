@@ -46,6 +46,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.agents.runs.invocation_fixtures import authorized_caller
 from tests.support.plugins import lifecycle as support_plugin_lifecycle
 from tests.support.plugins.lifecycle import (
     activate_fixture_plugins,
@@ -68,17 +69,6 @@ _RUNTIME_EVENT_TYPES = {
 
 class AgentRunTerminalizationTests(unittest.TestCase):
     @contextmanager
-    def _arranged(self, behavior: str = "success"):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior=behavior)
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-            yield app_home, source_root
-
-    @contextmanager
     def _arranged_counting(self, behavior: str = "success"):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -100,7 +90,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
         for corruption in ("outer_trace", "failure_closure", "relation"):
             with (
                 self.subTest(corruption=corruption),
-                self._arranged("success") as (
+                authorized_caller("success") as (
                     app_home,
                     source_root,
                 ),
@@ -149,7 +139,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 )
 
     def test_duplicate_parent_lifecycle_event_stops_failure_without_any_later_write(self) -> None:
-        with self._arranged("zero") as (app_home, source_root):
+        with authorized_caller("zero") as (app_home, source_root):
             snapshot_after_injection = []
             original = agent_run_commands.write_failure_terminal
 
@@ -186,7 +176,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_duplicate_child_fact_closes_as_provenance_invalid_without_relation(self) -> None:
-        with self._arranged("success") as (app_home, source_root):
+        with authorized_caller("success") as (app_home, source_root):
             original = agent_run_commands.write_success_terminal
 
             def inject_then_terminalize(**kwargs):
@@ -212,7 +202,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_foreign_intent_reusing_captured_child_fails_provenance(self) -> None:
-        with self._arranged("success") as (app_home, source_root):
+        with authorized_caller("success") as (app_home, source_root):
             original = agent_run_commands.write_success_terminal
 
             def inject_then_terminalize(**kwargs):
@@ -263,7 +253,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_malformed_durable_child_fact_is_not_trusted_from_captured_memory(self) -> None:
-        with self._arranged("success") as (app_home, source_root):
+        with authorized_caller("success") as (app_home, source_root):
             original = agent_run_commands.write_success_terminal
 
             def inject_then_terminalize(**kwargs):
@@ -298,7 +288,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_success_lost_commit_acknowledgement_is_outcome_unknown(self) -> None:
-        with self._arranged("success") as (app_home, source_root):
+        with authorized_caller("success") as (app_home, source_root):
             with lose_terminal_commit_acknowledgement():
                 result = invoke_fixture(app_home, source_root)
 
@@ -411,7 +401,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_preferred_failure_shape_has_exact_flags_counts_and_order(self) -> None:
-        with self._arranged("invalid_result") as (app_home, source_root):
+        with authorized_caller("invalid_result") as (app_home, source_root):
             result = invoke_fixture(app_home, source_root)
 
             self.assertEqual(result.invocation_state, "failed", result)

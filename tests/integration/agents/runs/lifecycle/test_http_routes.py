@@ -4,7 +4,7 @@ import asyncio
 import tempfile
 import threading
 import unittest
-from contextlib import closing, suppress
+from contextlib import ExitStack, closing, suppress
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -33,6 +33,7 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommandProjection,
 )
+from tests.support.agents.runs.invocation_fixtures import direct_plugins, invocation_home
 from tests.support.http.fakes import StaticStatusService
 from tests.support.http.local_server import create_server_app_with_local_secret
 from tests.support.plugins.lifecycle import (
@@ -42,10 +43,7 @@ from tests.support.plugins.lifecycle import (
     MODEL_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     grant_model_authority,
-    initialized_home,
-    install_enable_activate_plugin,
     write_agent_plugin,
-    write_fixture_plugins,
 )
 
 PATH = "/api/v1/agent-runs"
@@ -113,16 +111,9 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertNotIn("not-json", response.text)
 
     def test_update_pause_rejects_before_any_command_reservation_or_provider_work(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "plugins"
-            write_fixture_plugins(source, behavior="success")
-            home = initialized_home(root)
-            activate_direct_plugins(home, source)
+        with direct_plugins() as (home, source), ExitStack() as cleanup:
             grant_model_authority(home, source)
-            client = TestClient(
-                create_server_app_with_local_secret(app_home=home, plugin_source_roots=(source,))
-            )
+            client = TestClient(_local_app(cleanup, home, source))
             gate = client.app.state.services.agent_run_command._lifecycle_admission
             hold = gate.try_pause_for_update()
             self.assertIsNotNone(hold)
@@ -146,19 +137,9 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertEqual(command_idempotency_count(home), before + 1)
 
     def test_typed_request_completes_once_and_duplicate_omits_transient_response(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
+        with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
             grant_model_authority(app_home, source_root)
-            client = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                )
-            )
+            client = TestClient(_local_app(cleanup, app_home, source_root))
 
             services = client.app.state.services
             provider = services.agent_run_command._storage_provider
@@ -233,17 +214,9 @@ class HttpAgentRunTests(unittest.TestCase):
         self.assertNotIn(PRIVATE_OUTPUT, durable)
 
     def test_server_generation_ignores_plugin_source_mutation_after_mount(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
+        with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
             grant_model_authority(app_home, source_root)
-            app = create_server_app_with_local_secret(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-            )
+            app = _local_app(cleanup, app_home, source_root)
 
             write_agent_plugin(source_root, behavior="raise")
             response = TestClient(app).post(
@@ -256,12 +229,7 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertEqual(response.json()["result_state"], "completed", response.text)
 
     def test_caller_and_command_spoof_fields_are_rejected_without_echo_or_effect(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
+        with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
             grant_model_authority(app_home, source_root)
             body = request_body(goal=PRIVATE_GOAL)
             body.update(
@@ -272,12 +240,7 @@ class HttpAgentRunTests(unittest.TestCase):
                 }
             )
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                )
-            ).post(
+            response = TestClient(_local_app(cleanup, app_home, source_root)).post(
                 PATH,
                 headers={**AUTHORIZATION, **IDEMPOTENCY},
                 json=body,
@@ -434,19 +397,8 @@ class HttpAgentRunTests(unittest.TestCase):
         self.assertEqual(command.invocation_count, 1)
 
     def test_missing_model_grant_denies_before_idempotency_or_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                )
-            ).post(
+        with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
+            response = TestClient(_local_app(cleanup, app_home, source_root)).post(
                 PATH,
                 headers={**AUTHORIZATION, **IDEMPOTENCY},
                 json=request_body(goal=PRIVATE_GOAL),
@@ -464,18 +416,8 @@ class HttpAgentRunTests(unittest.TestCase):
     def test_trusted_shell_explicitly_grants_and_revokes_the_exact_model_authority(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            client = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                )
-            )
+        with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
+            client = TestClient(_local_app(cleanup, app_home, source_root))
 
             missing = client.get(
                 MODEL_AUTHORITY_PATH,
@@ -548,18 +490,8 @@ class HttpAgentRunTests(unittest.TestCase):
     def test_exact_model_authority_validates_trust_before_input_and_rejects_drift(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            client = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                )
-            )
+        with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
+            client = TestClient(_local_app(cleanup, app_home, source_root))
 
             untrusted_query = client.get(f"{MODEL_AUTHORITY_PATH}?unsupported=PRIVATE_QUERY_VALUE")
             untrusted_body = client.put(
@@ -662,18 +594,8 @@ class HttpAgentRunTests(unittest.TestCase):
         self.assertNotIn("not-json", malformed.text)
 
     def test_generic_capability_endpoint_still_rejects_agent_run(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                )
-            ).post(
+        with invocation_home() as (app_home, source_root), ExitStack() as cleanup:
+            response = TestClient(_local_app(cleanup, app_home, source_root)).post(
                 "/api/v1/capability-invocations",
                 headers={**AUTHORIZATION, **IDEMPOTENCY},
                 json={
@@ -703,6 +625,13 @@ class HttpAgentRunTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
 
 
+def _local_app(cleanup: ExitStack, home: Path, source: Path):
+    app = create_server_app_with_local_secret(app_home=home, plugin_source_roots=(source,))
+    # These synchronous route tests do not start background services.
+    cleanup.callback(lambda: asyncio.run(app.state.services.lifespan_startup_service.stop()))
+    return app
+
+
 def request_body(*, goal: str) -> dict[str, object]:
     return {
         "agent_provider_id": AGENT_PROVIDER_ID,
@@ -724,11 +653,6 @@ def model_authority_selection() -> dict[str, str]:
         "expected_model_provider_plugin_id": MODEL_PLUGIN_ID,
         "model_id": MODEL_ID,
     }
-
-
-def activate_direct_plugins(app_home: Path, source_root: Path) -> None:
-    for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
 
 
 def command_idempotency_count(app_home: Path) -> int:
