@@ -303,7 +303,7 @@ jobs:
           "$PORTABLE_PYTHON" -m pip check
           "$PORTABLE_PYTHON" -I -B -c "import branespace, numpy, pyodbc, usearch, sys; from pathlib import Path; assert Path(branespace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"
 
-      - name: Run the 7 zero-skip companion-backed golden smoke targets
+      - name: Run the zero-skip companion-backed golden smoke targets
         env:
           PORTABLE_PYTHON: ${{ steps.selection.outputs.portable_python }}
           PLUGINS_SHA: ${{ steps.selection.outputs.plugins_sha }}

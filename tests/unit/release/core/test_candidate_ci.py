@@ -304,12 +304,12 @@ class HostedCILanesTests(unittest.TestCase):
             self.assertEqual(list(cache_dir.iterdir()), [])
 
     def test_target_inventories_resolve_and_darwin_fast_enforces_exact_id_execution(self):
-        self.assertEqual(len(hosted_ci_lanes.GOLDEN_SMOKE_TARGETS), 7)
-        self.assertEqual(len(set(hosted_ci_lanes.GOLDEN_SMOKE_TARGETS)), 7)
+        self.assertEqual(len(hosted_ci_lanes.GOLDEN_SMOKE_TARGETS), 8)
+        self.assertEqual(len(set(hosted_ci_lanes.GOLDEN_SMOKE_TARGETS)), 8)
         golden_loader = unittest.TestLoader()
         golden_suite = golden_loader.loadTestsFromNames(hosted_ci_lanes.GOLDEN_SMOKE_TARGETS)
         self.assertEqual(golden_loader.errors, [])
-        self.assertEqual(golden_suite.countTestCases(), 7)
+        self.assertEqual(golden_suite.countTestCases(), 8)
 
         self.assertFalse(hasattr(hosted_ci_lanes, "diagnose_darwin_rename"))
         pub_mod = (

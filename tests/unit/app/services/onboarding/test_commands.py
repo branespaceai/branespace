@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from itertools import product
 from types import SimpleNamespace
 from unittest.mock import patch, sentinel
 
@@ -17,6 +18,7 @@ from branespace.app.services.onboarding import (
     prepare_onboarding_provider,
 )
 from branespace.app.services.onboarding import commands as onboarding_commands
+from branespace.app.services.onboarding.provider_catalog import ONBOARDING_PROVIDERS
 from branespace.app.services.onboarding.storage import OnboardingStorage
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
@@ -26,52 +28,107 @@ STANDARD_MEMORY_SETTINGS = "branespace.app.services.onboarding.standard_memory_s
 
 
 class OnboardingCommandTests(unittest.TestCase):
-    def test_new_cloud_inference_keeps_an_independent_embedding_selection(self) -> None:
-        for key, plugin in (("google", "gemini"), ("anthropic", "anthropic")):
-            with self.subTest(provider=key):
-                plan = compile_onboarding_plan(
-                    inference_provider_key=key,
-                    inference_model_id="account-discovered-future-model",
-                    inference_settings={},
-                    inference_secret_values={"api_key": "fixture-only-key"},
-                    embedding_provider_key="ollama",
-                    embedding_model_id="local-embedding-model",
-                    embedding_settings={},
-                    embedding_secret_values={},
-                )
-                self.assertEqual(
-                    plan.inference_preset.model_provider_id,
-                    f"ai.branespace.provider.{plugin}.default",
-                )
-                self.assertEqual(plan.inference_preset.model_id, "account-discovered-future-model")
-                self.assertEqual(
-                    plan.embedding_preset.embedding_provider_id,
-                    "ai.branespace.provider.ollama.embedding",
-                )
-                self.assertEqual(len(plan.connections), 2)
-                self.assertNotIn("fixture-only-key", repr(plan))
+    def test_plan_routes_requested_models_and_connection_inputs_by_role(self):
+        expected_foundations = (
+            "ai.branespace.core.context_assembly",
+            "ai.branespace.context.compaction",
+            "ai.branespace.core.conversations",
+            "ai.branespace.core.artifacts",
+            "ai.branespace.core.models",
+            "ai.branespace.core.agent_runtime",
+            "ai.branespace.core.memory",
+            "ai.branespace.core.computer_resources",
+            "ai.branespace.core.tools",
+            "ai.branespace.core.spatial_semantics",
+            "ai.branespace.core.domain_records",
+            "ai.branespace.core.relevance",
+            "ai.branespace.core.agentic_engine",
+            "ai.branespace.memory.local_vector",
+            "ai.branespace.scheduler.local",
+            resolve_local_computer_platform().plugin_id,
+            "ai.branespace.relevance.local_vector",
+        )
 
-    def test_new_cloud_inference_does_not_advertise_embedding_support(self) -> None:
-        def plan_for(key):
-            return compile_onboarding_plan(
-                inference_provider_key=key,
-                inference_model_id="account-model",
-                inference_settings={},
-                inference_secret_values={"api_key": "fixture-only-key"},
-                embedding_provider_key=key,
-                embedding_model_id="account-embedding-model",
-                embedding_settings={},
-                embedding_secret_values={"api_key": "fixture-only-key"},
+        by_key = {p.provider_key: p for p in ONBOARDING_PROVIDERS}
+        self.assertEqual(len(by_key), len(ONBOARDING_PROVIDERS))
+        for key, name in (("google", "gemini"), ("openai", "openai"), ("anthropic", "anthropic")):
+            self.assertEqual(
+                by_key[key].model_provider_id, f"ai.branespace.provider.{name}.default"
+            )
+        self.assertEqual(
+            by_key["google"].embedding_provider_id, "ai.branespace.provider.gemini.embedding"
+        )
+        self.assertEqual(
+            by_key["ollama"].embedding_provider_id, "ai.branespace.provider.ollama.embedding"
+        )
+        self.assertIsNone(by_key["anthropic"].embedding_provider_id)
+
+        def settings(provider):
+            return (
+                {"organization_id": "org_test"}
+                if provider.provider_key == "openai"
+                else {"role_tag": provider.provider_key}
             )
 
-        with self.assertRaises(OnboardingCommandError):
-            plan_for("anthropic")
-        gemini = plan_for("google")
-        self.assertEqual(
-            gemini.embedding_preset.embedding_provider_id, "ai.branespace.provider.gemini.embedding"
-        )
-        self.assertEqual(len(gemini.connections), 1)
-        self.assertNotIn("fixture-only-key", repr(gemini))
+        def secrets(provider):
+            return {
+                k: f"fixture-{provider.provider_key}-{k}" for k in provider.required_secret_names
+            }
+
+        for inf, emb in product(ONBOARDING_PROVIDERS, repeat=2):
+            with self.subTest(inference=inf.provider_key, embedding=emb.provider_key):
+                inputs = dict(
+                    inference_provider_key=inf.provider_key,
+                    inference_model_id="account-discovered-future-model",
+                    inference_settings=settings(inf),
+                    inference_secret_values=secrets(inf),
+                    embedding_provider_key=emb.provider_key,
+                    embedding_model_id="local-embedding-model",
+                    embedding_settings=settings(emb),
+                    embedding_secret_values=secrets(emb),
+                )
+                if emb.embedding_provider_id is None:
+                    with self.assertRaisesRegex(
+                        OnboardingCommandError, "no shipped embedding runtime"
+                    ):
+                        compile_onboarding_plan(**inputs)
+                    continue
+                plan = compile_onboarding_plan(**inputs)
+                self.assertEqual(plan.schema_version, 1)
+                self.assertEqual(plan.inference_preset.model_id, inputs["inference_model_id"])
+                self.assertEqual(
+                    plan.embedding_preset.embedding_model_id, inputs["embedding_model_id"]
+                )
+                self.assertEqual(plan.inference_preset.model_provider_id, inf.model_provider_id)
+                self.assertEqual(
+                    plan.embedding_preset.embedding_provider_id, emb.embedding_provider_id
+                )
+                self.assertEqual(plan.inference_preset.model_provider_plugin_id, inf.plugin_id)
+                self.assertEqual(plan.embedding_preset.embedding_provider_plugin_id, emb.plugin_id)
+                expected = (inf,) if inf == emb else (inf, emb)
+                self.assertEqual(
+                    plan.required_plugin_ids,
+                    (*expected_foundations, *(p.plugin_id for p in expected)),
+                )
+                self.assertEqual(len(plan.connections), len(expected))
+                for connection, provider in zip(plan.connections, expected, strict=True):
+                    self.assertEqual(connection.provider_keys, (provider.provider_key,))
+                    self.assertEqual(connection.connection_type_id, provider.connection_type_id)
+                    self.assertEqual(connection.settings, settings(provider))
+                    self.assertEqual(
+                        connection.required_secret_names, provider.required_secret_names
+                    )
+                    self.assertEqual(
+                        connection.provided_secret_names, tuple(sorted(secrets(provider)))
+                    )
+                    for secret in secrets(provider).values():
+                        self.assertNotIn(secret, repr(plan))
+                if inf == emb:
+                    inputs["embedding_settings"] = {k: "conflict" for k in settings(emb)}
+                    with self.assertRaisesRegex(
+                        OnboardingCommandError, "conflicting connection setting"
+                    ):
+                        compile_onboarding_plan(**inputs)
 
     def test_activation_failure_identifies_exact_plugin_for_review(self) -> None:
         plugin_id = "example.semantic_source"
@@ -99,71 +156,6 @@ class OnboardingCommandTests(unittest.TestCase):
             )
         self.assertEqual(caught.exception.failure_code, "activation_manifest_invalid")
         self.assertEqual(caught.exception.repair_plugin_ids, (plugin_id,))
-
-    def test_plan_keeps_inference_and_embedding_providers_independent(self) -> None:
-        plan = compile_onboarding_plan(
-            inference_provider_key="openai",
-            inference_model_id="gpt-5.5",
-            inference_settings={"organization_id": "org_test"},
-            inference_secret_values={"api_key": "test-only-secret"},
-            embedding_provider_key="ollama",
-            embedding_model_id="pplx-embed-context-v1-4B",
-            embedding_settings={"base_url": "http://127.0.0.1:11434"},
-            embedding_secret_values={},
-        )
-
-        self.assertEqual(plan.schema_version, 1)
-        self.assertEqual(
-            plan.required_plugin_ids,
-            (
-                "ai.branespace.core.context_assembly",
-                "ai.branespace.context.compaction",
-                "ai.branespace.core.conversations",
-                "ai.branespace.core.artifacts",
-                "ai.branespace.core.models",
-                "ai.branespace.core.agent_runtime",
-                "ai.branespace.core.memory",
-                "ai.branespace.core.computer_resources",
-                "ai.branespace.core.tools",
-                "ai.branespace.core.spatial_semantics",
-                "ai.branespace.core.domain_records",
-                "ai.branespace.core.relevance",
-                "ai.branespace.core.agentic_engine",
-                "ai.branespace.memory.local_vector",
-                "ai.branespace.scheduler.local",
-                resolve_local_computer_platform().plugin_id,
-                "ai.branespace.relevance.local_vector",
-                "ai.branespace.provider.openai",
-                "ai.branespace.provider.ollama",
-            ),
-        )
-        self.assertEqual(
-            plan.inference_preset.model_provider_id,
-            "ai.branespace.provider.openai.default",
-        )
-        self.assertEqual(
-            plan.embedding_preset.embedding_provider_id,
-            "ai.branespace.provider.ollama.embedding",
-        )
-        self.assertEqual(len(plan.connections), 2)
-        self.assertEqual(plan.connections[0].provided_secret_names, ("api_key",))
-        self.assertNotIn("test-only-secret", repr(plan))
-
-    def test_plan_merges_two_roles_that_share_one_connection(self) -> None:
-        plan = compile_onboarding_plan(
-            inference_provider_key="openai",
-            inference_model_id="gpt-5.5",
-            inference_settings={"organization_id": "org_test"},
-            inference_secret_values={"api_key": "test-only-secret"},
-            embedding_provider_key="openai",
-            embedding_model_id="text-embedding-3-small",
-            embedding_settings={"organization_id": "org_test"},
-            embedding_secret_values={"api_key": "test-only-secret"},
-        )
-
-        self.assertEqual(len(plan.connections), 1)
-        self.assertEqual(plan.connections[0].provider_keys, ("openai",))
-        self.assertEqual(plan.connections[0].settings, {"organization_id": "org_test"})
 
     def test_enable_reconciles_a_changed_source_release_before_activation(self) -> None:
         before = plugin_entry(enabled=True, lifecycle_version="0.1.6")

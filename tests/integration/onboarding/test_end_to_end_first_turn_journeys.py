@@ -15,12 +15,14 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.computer import platforms, windows_host
+from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.agents.chat_onboarding.profile import WINDOWS_COMPUTER
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
+from branespace.app.services.onboarding.provider_catalog import ONBOARDING_PROVIDERS
 from branespace.app.services.onboarding.queries import inspect_onboarding
 from branespace.bootstrap.adapters.secrets import registry as secret_registry
 from branespace.bootstrap.adapters.secrets import windows_vault as windows_secret_vault
@@ -32,6 +34,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
 )
+from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
 )
@@ -193,7 +196,102 @@ def _model_input_relations_by_terminal(home: Path) -> dict[str, list[str]]:
     return grouped
 
 
+def _prepare_provider(
+    client: TestClient,
+    *,
+    provider_key: str,
+    settings: dict[str, object] | None = None,
+    secret_values: dict[str, str] | None = None,
+) -> dict[str, object]:
+    response = client.post(
+        "/api/v1/onboarding/prepare-provider",
+        headers=AUTHORIZATION,
+        json={
+            "provider_key": provider_key,
+            "settings": settings or {},
+            "secret_values": secret_values or {},
+        },
+    )
+    if response.status_code != 200 or response.json().get("restart_required") is not False:
+        raise AssertionError(response.text)
+    return response.json()
+
+
+def _create_session(client: TestClient) -> str:
+    created = client.post(
+        "/api/v1/agent-sessions",
+        headers={**AUTHORIZATION, "Idempotency-Key": str(uuid4())},
+        json={},
+    )
+    if created.status_code != 201:
+        raise AssertionError(created.text)
+    return str(created.json()["session"]["session_id"])
+
+
+def _submit_and_settle_turn(
+    client: TestClient,
+    *,
+    session_id: str,
+    preset: dict[str, object],
+    prompt: str,
+) -> tuple[str, dict[str, object]]:
+    submitted = client.post(
+        f"/api/v1/agent-sessions/{session_id}/turns",
+        headers={**AUTHORIZATION, "Idempotency-Key": str(uuid4())},
+        json={
+            "preset_id": preset["preset_id"],
+            "preset_revision": preset["revision"],
+            "goal": [{"type": "text", "text": prompt}],
+        },
+    )
+    if submitted.status_code != 202:
+        raise AssertionError(submitted.text)
+    turn_id = str(submitted.json()["turn"]["turn_id"])
+    return turn_id, _wait_for_turn(client, session_id=session_id, turn_id=turn_id)
+
+
+def _assert_single_ready_computer_resource(
+    client: TestClient, *, expected_platform_family: str
+) -> None:
+    response = client.get("/api/v1/computer-resources", headers=AUTHORIZATION)
+    if response.status_code != 200:
+        raise AssertionError(response.text)
+    items = response.json()
+    if (
+        len(items) != 1
+        or not items[0].get("execution_ready")
+        or items[0]["descriptor"]["platform_family"] != expected_platform_family
+    ):
+        raise AssertionError(f"unexpected computer-resources payload: {items!r}")
+
+
 class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
+    def test_all_15_pinned_provider_manifests_match_dynamic_onboarding_matrix(self) -> None:
+        if not EXTERNAL_PLUGIN_SOURCE_ROOT.is_dir():
+            self.skipTest(f"external plugin source root unavailable: {EXTERNAL_PLUGIN_SOURCE_ROOT}")
+        rows = []
+        for path in EXTERNAL_PLUGIN_SOURCE_ROOT.glob("provider.*/plugin.json"):
+            manifest = load_plugin_manifest(path, phase=ManifestValidationPhase.SOURCE)
+            provided = {item.name for item in manifest.capabilities.provides}
+            if "model.infer" in provided:
+                (conn,) = manifest.connection_types
+                required = sorted(k for k, v in conn.secret_requirements.items() if v.required)
+                rows.append((manifest.id, conn.id, required, "model.embed" in provided))
+        self.assertEqual(len({row[0] for row in rows}), len(rows))
+        self.assertEqual(
+            sorted(rows),
+            sorted(
+                (
+                    p.plugin_id,
+                    p.connection_type_id,
+                    sorted(p.required_secret_names),
+                    p.embedding_provider_id is not None,
+                )
+                for p in ONBOARDING_PROVIDERS
+            ),
+        )
+        self.assertEqual((len(rows), sum(row[3] for row in rows)), (15, 6))
+
     def test_cloud_only_anthropic_openai_reselection_completes_first_conversation_turn(
         self,
     ) -> None:
@@ -242,17 +340,11 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
 
                     # Wizard transition A -> B -> A: prepare Anthropic, prepare OpenAI,
                     # then apply Anthropic inference + OpenAI embeddings.
-                    prep_a = client.post(
-                        "/api/v1/onboarding/prepare-provider",
-                        headers=AUTHORIZATION,
-                        json={
-                            "provider_key": "anthropic",
-                            "settings": {},
-                            "secret_values": {"api_key": ANTHROPIC_SECRET},
-                        },
+                    _prepare_provider(
+                        client,
+                        provider_key="anthropic",
+                        secret_values={"api_key": ANTHROPIC_SECRET},
                     )
-                    self.assertEqual(prep_a.status_code, 200, prep_a.text)
-                    self.assertFalse(prep_a.json()["restart_required"])
                     cat_a = client.post(
                         f"/api/v1/model-provider-account-catalog/{ANTHROPIC_PROVIDER_ID}/query",
                         headers=AUTHORIZATION,
@@ -261,17 +353,11 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                     self.assertEqual(cat_a.status_code, 200, cat_a.text)
                     self.assertEqual(cat_a.json()["models"][0]["model_id"], ANTHROPIC_MODEL_ID)
 
-                    prep_b = client.post(
-                        "/api/v1/onboarding/prepare-provider",
-                        headers=AUTHORIZATION,
-                        json={
-                            "provider_key": "openai",
-                            "settings": {},
-                            "secret_values": {"api_key": OPENAI_SECRET},
-                        },
+                    _prepare_provider(
+                        client,
+                        provider_key="openai",
+                        secret_values={"api_key": OPENAI_SECRET},
                     )
-                    self.assertEqual(prep_b.status_code, 200, prep_b.text)
-                    self.assertFalse(prep_b.json()["restart_required"])
                     cat_b = client.post(
                         f"/api/v1/model-provider-account-catalog/{OPENAI_INFERENCE_PROVIDER_ID}/query",
                         headers=AUTHORIZATION,
@@ -314,30 +400,13 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
 
                     preset = _preset_by_id(client, applied.json()["inference_preset_id"])
                     _grant_basic_preset_authority(client, preset)
-
-                    created = client.post(
-                        "/api/v1/agent-sessions",
-                        headers={**AUTHORIZATION, "Idempotency-Key": str(uuid4())},
-                        json={},
+                    session_id = _create_session(client)
+                    turn_id, settled = _submit_and_settle_turn(
+                        client,
+                        session_id=session_id,
+                        preset=preset,
+                        prompt="Hello from Tom's first cloud turn.",
                     )
-                    self.assertEqual(created.status_code, 201, created.text)
-                    session_id = created.json()["session"]["session_id"]
-
-                    submitted = client.post(
-                        f"/api/v1/agent-sessions/{session_id}/turns",
-                        headers={**AUTHORIZATION, "Idempotency-Key": str(uuid4())},
-                        json={
-                            "preset_id": preset["preset_id"],
-                            "preset_revision": preset["revision"],
-                            "goal": [
-                                {"type": "text", "text": "Hello from Tom's first cloud turn."}
-                            ],
-                        },
-                    )
-                    self.assertEqual(submitted.status_code, 202, submitted.text)
-                    turn_id = submitted.json()["turn"]["turn_id"]
-
-                    settled = _wait_for_turn(client, session_id=session_id, turn_id=turn_id)
                     self.assertEqual(settled["state"], "completed", settled)
                     self.assertEqual(
                         settled["output_text_blocks"],
@@ -451,16 +520,11 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                     reconcile_standard_agentic_foundation_on_start=True,
                 )
                 with TestClient(app) as client:
-                    prepared = client.post(
-                        "/api/v1/onboarding/prepare-provider",
-                        headers=AUTHORIZATION,
-                        json={
-                            "provider_key": "ollama",
-                            "settings": {"base_url": ollama_url},
-                            "secret_values": {},
-                        },
+                    _prepare_provider(
+                        client,
+                        provider_key="ollama",
+                        settings={"base_url": ollama_url},
                     )
-                    self.assertEqual(prepared.status_code, 200, prepared.text)
 
                     chat_saved = client.post(
                         "/api/v1/onboarding/apply-chat-only",
@@ -480,27 +544,13 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
 
                     basic_preset = _preset_by_id(client, basic_preset_id)
                     _grant_basic_preset_authority(client, basic_preset)
-
-                    created = client.post(
-                        "/api/v1/agent-sessions",
-                        headers={**AUTHORIZATION, "Idempotency-Key": str(uuid4())},
-                        json={},
+                    session_id = _create_session(client)
+                    turn_1_id, settled_1 = _submit_and_settle_turn(
+                        client,
+                        session_id=session_id,
+                        preset=basic_preset,
+                        prompt="First turn in chat-only mode.",
                     )
-                    self.assertEqual(created.status_code, 201, created.text)
-                    session_id = created.json()["session"]["session_id"]
-
-                    turn_1 = client.post(
-                        f"/api/v1/agent-sessions/{session_id}/turns",
-                        headers={**AUTHORIZATION, "Idempotency-Key": str(uuid4())},
-                        json={
-                            "preset_id": basic_preset["preset_id"],
-                            "preset_revision": basic_preset["revision"],
-                            "goal": [{"type": "text", "text": "First turn in chat-only mode."}],
-                        },
-                    )
-                    self.assertEqual(turn_1.status_code, 202, turn_1.text)
-                    turn_1_id = turn_1.json()["turn"]["turn_id"]
-                    settled_1 = _wait_for_turn(client, session_id=session_id, turn_id=turn_1_id)
                     self.assertEqual(settled_1["state"], "completed", settled_1)
                     self.assertEqual(
                         settled_1["output_text_blocks"],
@@ -540,16 +590,8 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                         status["readiness_state"], "ready", status["readiness_blockers"]
                     )
 
-                    live_resources = client.get(
-                        "/api/v1/computer-resources",
-                        headers=AUTHORIZATION,
-                    )
-                    self.assertEqual(live_resources.status_code, 200, live_resources.text)
-                    self.assertEqual(len(live_resources.json()), 1)
-                    self.assertTrue(live_resources.json()[0]["execution_ready"])
-                    self.assertEqual(
-                        live_resources.json()[0]["descriptor"]["platform_family"],
-                        expected_platform_family,
+                    _assert_single_ready_computer_resource(
+                        client, expected_platform_family=expected_platform_family
                     )
 
                     preserved_basic = _preset_by_id(client, basic_preset_id)
@@ -557,23 +599,12 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                     full_preset = _preset_by_id(client, full_preset_id)
                     _grant_basic_preset_authority(client, full_preset)
 
-                    turn_2 = client.post(
-                        f"/api/v1/agent-sessions/{session_id}/turns",
-                        headers={**AUTHORIZATION, "Idempotency-Key": str(uuid4())},
-                        json={
-                            "preset_id": full_preset["preset_id"],
-                            "preset_revision": full_preset["revision"],
-                            "goal": [
-                                {
-                                    "type": "text",
-                                    "text": "Send second turn after full upgrade.",
-                                }
-                            ],
-                        },
+                    turn_2_id, settled_2 = _submit_and_settle_turn(
+                        client,
+                        session_id=session_id,
+                        preset=full_preset,
+                        prompt="Send second turn after full upgrade.",
                     )
-                    self.assertEqual(turn_2.status_code, 202, turn_2.text)
-                    turn_2_id = turn_2.json()["turn"]["turn_id"]
-                    settled_2 = _wait_for_turn(client, session_id=session_id, turn_id=turn_2_id)
                     self.assertEqual(settled_2["state"], "completed", settled_2)
                     self.assertEqual(
                         settled_2["output_text_blocks"],
@@ -586,16 +617,8 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                     reconcile_standard_agentic_foundation_on_start=True,
                 )
                 with TestClient(reopened_app) as reopened:
-                    reopened_resources = reopened.get(
-                        "/api/v1/computer-resources",
-                        headers=AUTHORIZATION,
-                    )
-                    self.assertEqual(reopened_resources.status_code, 200, reopened_resources.text)
-                    self.assertEqual(len(reopened_resources.json()), 1)
-                    self.assertTrue(reopened_resources.json()[0]["execution_ready"])
-                    self.assertEqual(
-                        reopened_resources.json()[0]["descriptor"]["platform_family"],
-                        expected_platform_family,
+                    _assert_single_ready_computer_resource(
+                        reopened, expected_platform_family=expected_platform_family
                     )
 
                     reopened_turns: dict[str, dict[str, object]] = {}

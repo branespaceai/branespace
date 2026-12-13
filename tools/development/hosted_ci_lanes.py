@@ -41,6 +41,7 @@ EXPECTED_PORTABLE_LINUX_X86_64_PYTHON_SHA256 = (
 PLUGIN_ONLY_PACKAGES = frozenset({"numkong", "numpy", "usearch"})
 
 GOLDEN_SMOKE_TARGETS = (
+    "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_all_15_pinned_provider_manifests_match_dynamic_onboarding_matrix",
     "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_cloud_only_anthropic_openai_reselection_completes_first_conversation_turn",
     "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_single_server_chat_only_turn_upgrades_in_place_to_full_setup_and_second_turn",
     "tests.integration.extensions.authorization.catalog.test_oauth_mcp.OAuthMcpCatalogTests.test_catalog_refreshes_before_reserving_and_uses_the_new_access_token_once",
@@ -324,7 +325,7 @@ def run_golden_smoke(*, plugins_sha: str, require_linux_portable: bool) -> int:
                     ):
                         del sys.modules[mod_name]
 
-        assert len(TARGETS) == 7 and len(set(TARGETS)) == 7, TARGETS
+        assert len(TARGETS) == len(set(TARGETS)) == 8, TARGETS
         suite = unittest.defaultTestLoader.loadTestsFromNames(TARGETS)
         assert not unittest.defaultTestLoader.errors, unittest.defaultTestLoader.errors
 
@@ -368,10 +369,11 @@ def run_golden_smoke(*, plugins_sha: str, require_linux_portable: bool) -> int:
     elapsed = time.monotonic() - start
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY", "").strip():
         status_word = "passed" if completed.returncode == 0 else "failed"
+        count = len(GOLDEN_SMOKE_TARGETS)
         detail = (
-            "7/7 companion-backed targets passed, 0 skips"
+            f"{count}/{count} companion-backed targets passed, 0 skips"
             if completed.returncode == 0
-            else "7 companion-backed target selectors (zero-skip gate failed)"
+            else f"{count} companion-backed target selectors (zero-skip gate failed)"
         )
         with Path(summary_path).open("a", encoding="utf-8") as summary:
             summary.write(

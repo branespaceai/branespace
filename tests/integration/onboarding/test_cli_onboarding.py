@@ -42,66 +42,40 @@ class OnboardingCliTests(LocalCliTestCase):
             stdout,
         )
 
-    def test_plan_compiles_independent_provider_roles_without_effects(self) -> None:
-        code, stdout, stderr = self.run_cli(
-            [
-                "onboarding",
-                "plan",
-                "--inference-provider",
-                "openai",
-                "--inference-model",
-                "gpt-5.5",
-                "--embedding-provider",
-                "ollama",
-                "--embedding-model",
-                "pplx-embed-context-v1-4B",
-            ]
-        )
+    def test_plan_accepts_catalog_roles_and_rejects_unsupported_embeddings(self):
+        def plan(inf, emb, chat="exact-chat", vector="exact-embedding"):
+            return self.run_cli(
+                [
+                    "onboarding",
+                    "plan",
+                    "--inference-provider",
+                    inf,
+                    "--inference-model",
+                    chat,
+                    "--embedding-provider",
+                    emb,
+                    "--embedding-model",
+                    vector,
+                ]
+            )
 
-        self.assertEqual(code, 0, stderr)
-        self.assertEqual(stderr, "")
-        self.assertIn('inference_model_id: "gpt-5.5"', stdout)
-        self.assertIn('embedding_model_id: "pplx-embed-context-v1-4B"', stdout)
-        self.assertIn("ai.branespace.provider.openai", stdout)
-        self.assertIn("ai.branespace.provider.ollama", stdout)
+        def success(inf, emb, chat="exact-chat", vector="exact-embedding"):
+            code, out, error = plan(inf, emb, chat, vector)
+            self.assertEqual((code, error), (0, ""))
+            self.assertIn(f'inference_model_id: "{chat}"', out)
+            self.assertIn(f'embedding_model_id: "{vector}"', out)
+            self.assertIn(f"ai.branespace.provider.{inf}", out)
+            self.assertIn(f"ai.branespace.provider.{emb}", out)
 
-    def test_plan_accepts_exact_catalog_provider_roles(self) -> None:
+        success("openai", "ollama", "gpt-5.5", "pplx-embed-context-v1-4B")
+        success("deepseek", "mistral")
         for key in ("deepseek", "groq", "lmstudio", "mistral", "openrouter", "xai"):
             with self.subTest(provider=key):
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "onboarding",
-                        "plan",
-                        "--inference-provider",
-                        key,
-                        "--inference-model",
-                        "exact-chat",
-                        "--embedding-provider",
-                        "mistral" if key == "lmstudio" else "lmstudio",
-                        "--embedding-model",
-                        "exact-embedding",
-                    ]
-                )
-                self.assertEqual(code, 0, stderr)
-                self.assertIn(f"ai.branespace.provider.{key}", stdout)
-                self.assertIn('inference_model_id: "exact-chat"', stdout)
-                self.assertIn('embedding_model_id: "exact-embedding"', stdout)
-                if key not in {"mistral", "lmstudio"}:
-                    code, _, _ = self.run_cli(
-                        [
-                            "onboarding",
-                            "plan",
-                            "--inference-provider",
-                            "mistral",
-                            "--inference-model",
-                            "exact-chat",
-                            "--embedding-provider",
-                            key,
-                            "--embedding-model",
-                            "exact-embedding",
-                        ]
-                    )
-                    self.assertNotEqual(code, 0)
+                success(key, "mistral" if key == "lmstudio" else "lmstudio")
+                if key not in {"lmstudio", "mistral"}:
+                    code, out, error = plan("mistral", key)
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertIn("no shipped embedding runtime", error)
 
     def test_apply_reads_secrets_only_from_stdin_and_calls_shared_service_once(self) -> None:
         stdin = io.TextIOWrapper(
