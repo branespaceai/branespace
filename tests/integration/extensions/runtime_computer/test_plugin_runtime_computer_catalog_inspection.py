@@ -45,6 +45,7 @@ from tests.support.computer.resources.mounts import (
     _loading_result,
     _mount,
     _patched_host_facts,
+    _patched_supervisor,
     _payload_evidence,
     _provider_id,
     _valid_resolver,
@@ -123,14 +124,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
     def test_inspection_restarts_only_a_dead_unused_ready_worker(self) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (before,) = _inspect(catalog)
             manager.proxies[-1].alive = False
@@ -501,14 +495,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self,
     ) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             ready_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (ready_record,) = _inspect(ready_catalog)
             selection_id = ready_catalog.resolve_current_selection_id_for_resource_reference(

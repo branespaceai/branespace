@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
@@ -421,6 +422,33 @@ def _patched_host_facts():
         "resolve_local_computer_host_facts",
         return_value=_host_facts(),
     )
+
+
+@contextmanager
+def _patched_supervisor(
+    manager: _FakeSupervisorManager | None = None,
+    *,
+    host_facts=None,
+) -> Iterator[_FakeSupervisorManager]:
+    selected = _FakeSupervisorManager() if manager is None else manager
+    facts_patch = (
+        _patched_host_facts()
+        if host_facts is None
+        else patch(
+            "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+            "resolve_local_computer_host_facts",
+            side_effect=host_facts if callable(host_facts) else (lambda: host_facts),
+        )
+    )
+    with (
+        patch(
+            "branespace.app.services.extensions.runtime.computer.computer_mount_state."
+            "ComputerProviderSupervisorManager",
+            return_value=selected,
+        ),
+        facts_patch,
+    ):
+        yield selected
 
 
 def _freeze_resource(

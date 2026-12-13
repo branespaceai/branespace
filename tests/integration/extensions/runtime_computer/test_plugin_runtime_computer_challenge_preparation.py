@@ -38,6 +38,7 @@ from tests.support.computer.resources.mounts import (
     _inspect,
     _mount,
     _patched_host_facts,
+    _patched_supervisor,
     _provider_id,
     _synthetic_identity,
     _valid_resolver,
@@ -171,14 +172,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self,
     ) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             preparation = catalog.prepare_resource_for_challenge(
@@ -300,14 +294,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 with_handler=True,
             ),
         )
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount(facets)
             records = {record.descriptor.display_label: record for record in _inspect(catalog)}
             with self.assertRaises(MountedComputerResourcesUnavailable) as durable:
@@ -341,14 +328,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self,
     ) -> None:
         resolver_only_manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=resolver_only_manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(resolver_only_manager):
             resolver_only_catalog = _mount((_facet(resolver=_valid_resolver),))
             (resolver_only_record,) = _inspect(resolver_only_catalog)
             with self.assertRaises(MountedComputerResourcesUnavailable) as missing:
@@ -360,14 +340,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self.assertEqual(resolver_only_manager.launch_count, 0)
 
         ready_manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=ready_manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(ready_manager):
             ready_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (ready_record,) = _inspect(ready_catalog)
             ready_manager.proxies[-1].alive = False
@@ -395,18 +368,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         def resolver() -> ComputerResourceDescriptorDeclaration:
             return current_declaration
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "resolve_local_computer_host_facts",
-                side_effect=lambda: current_host,
-            ),
-        ):
+        with _patched_supervisor(manager, host_facts=lambda: current_host):
             catalog = _mount((_facet(resolver=resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             current_declaration = _declaration(display_label="Drifted")
@@ -421,14 +383,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             )
 
         policy_manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=policy_manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(policy_manager):
             policy_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (policy_record,) = _inspect(policy_catalog)
             policy_resource = policy_catalog._resources_by_reference[
@@ -450,14 +405,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             )
 
         limits_manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=limits_manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(limits_manager):
             limits_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (limits_record,) = _inspect(limits_catalog)
             limits_resource = limits_catalog._resources_by_reference[
@@ -480,18 +428,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         host_manager = _FakeSupervisorManager()
         current_host = _host_facts()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=host_manager,
-            ),
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "resolve_local_computer_host_facts",
-                side_effect=lambda: current_host,
-            ),
-        ):
+        with _patched_supervisor(host_manager, host_facts=lambda: current_host):
             host_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (host_record,) = _inspect(host_catalog)
             current_host = _host_facts(host_principal_revision="sha256:" + "d" * 64)
@@ -545,14 +482,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             with self.subTest(name=name):
                 manager = _FakeSupervisorManager()
                 facet = _facet(resolver=_valid_resolver, with_handler=True)
-                with (
-                    patch(
-                        "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                        "ComputerProviderSupervisorManager",
-                        return_value=manager,
-                    ),
-                    _patched_host_facts(),
-                ):
+                with _patched_supervisor(manager):
                     catalog = _mount((facet,))
                     (record,) = _inspect(catalog)
                     mutate(facet)

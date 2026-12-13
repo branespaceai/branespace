@@ -17,6 +17,7 @@ from branespace.app.services.onboarding.standard_sequential_preset_identity impo
 )
 
 MODULE = "branespace.app.services.onboarding.runtime_reconciliation"
+_CURRENT = object()
 
 
 def _inference() -> SimpleNamespace:
@@ -58,7 +59,7 @@ def _sequential(
     return SimpleNamespace(
         preset_id=preset_id or standard_sequential_preset_id(_inference().preset_id),
         display_name=display_name,
-        agent_provider_id=("ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"),
+        agent_provider_id="ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host",
         agent_provider_plugin_id="ai.branespace.core.agentic_engine",
         model_provider_id="ai.branespace.provider.openai.default",
         model_provider_plugin_id="ai.branespace.provider.openai",
@@ -85,10 +86,7 @@ def _sequential(
 
 
 def _default(preset: SimpleNamespace) -> SimpleNamespace:
-    return SimpleNamespace(
-        preset_id=preset.preset_id,
-        preset_revision=preset.revision,
-    )
+    return SimpleNamespace(preset_id=preset.preset_id, preset_revision=preset.revision)
 
 
 def _runtime(*, resource_reference: str) -> SimpleNamespace:
@@ -140,90 +138,66 @@ def _memory_settings() -> dict[str, object]:
 
 
 def _memory_snapshot(*, settings: dict[str, object]) -> SimpleNamespace:
-    return SimpleNamespace(
-        revision=f"settings_{'a' * 32}",
-        settings=settings,
-    )
-
-
-@contextmanager
-def _managed_memory_current() -> Iterator[None]:
-    embedding = _embedding()
-    currentness = SimpleNamespace(
-        state="current",
-        snapshot=_memory_snapshot(settings=_memory_settings()),
-    )
-    with (
-        patch(
-            f"{MODULE}.list_model_embedding_target_presets",
-            return_value=SimpleNamespace(default=_default(embedding)),
-        ),
-        patch(
-            f"{MODULE}.get_model_embedding_target_preset",
-            return_value=embedding,
-        ),
-        patch(
-            f"{MODULE}.inspect_standard_memory_settings_currentness",
-            return_value=currentness,
-        ),
-        patch(
-            f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
-            return_value=(),
-        ),
-        patch(
-            f"{MODULE}._revision_in_use",
-            return_value=False,
-        ),
-    ):
-        yield
+    return SimpleNamespace(revision=f"settings_{'a' * 32}", settings=settings)
 
 
 @contextmanager
 def _managed_reconciliation_dependencies(
     *,
-    inference: SimpleNamespace,
-    sequential: SimpleNamespace,
-    currentness: SimpleNamespace | None,
+    inference: SimpleNamespace | None = None,
+    sequential: SimpleNamespace | None = None,
+    currentness: object = _CURRENT,
     embedding: SimpleNamespace | None = None,
+    inference_default: SimpleNamespace | None = None,
+    sequential_default: SimpleNamespace | None = None,
     embedding_default: SimpleNamespace | None = None,
+    get_sequential_side_effect: object = None,
+    tool_selections: dict[str, str | None] | None = None,
+    resource_reference: str | None = None,
     inspect_side_effect: Exception | None = None,
     replace_settings_side_effect: Exception | None = None,
 ) -> Iterator[SimpleNamespace]:
+    selected_inference = inference or _inference()
+    selected_sequential = sequential or _sequential(computer_resource_reference=_uuid("2"))
     selected_embedding = embedding or _embedding()
-    runtime = _runtime(resource_reference=sequential.computer_resource_reference)
+    resolved_currentness = (
+        SimpleNamespace(state="current", snapshot=_memory_snapshot(settings=_memory_settings()))
+        if currentness is _CURRENT
+        else currentness
+    )
+    runtime = _runtime(
+        resource_reference=resource_reference or selected_sequential.computer_resource_reference
+    )
     with (
         patch(
             f"{MODULE}.list_agent_run_composition_presets",
-            return_value=SimpleNamespace(default=_default(inference)),
+            return_value=SimpleNamespace(default=inference_default or _default(selected_inference)),
         ),
         patch(
             f"{MODULE}.list_sequential_agent_run_composition_presets",
-            return_value=SimpleNamespace(default=_default(sequential)),
+            return_value=SimpleNamespace(
+                default=sequential_default or _default(selected_sequential)
+            ),
         ),
-        patch(f"{MODULE}.get_agent_run_composition_preset", return_value=inference),
+        patch(f"{MODULE}.get_agent_run_composition_preset", return_value=selected_inference),
         patch(
             f"{MODULE}.get_sequential_agent_run_composition_preset",
-            return_value=sequential,
-        ),
+            return_value=selected_sequential,
+            side_effect=get_sequential_side_effect,
+        ) as get_sequential,
         patch(
             f"{MODULE}.resolve_standard_agent_tool_selections",
-            return_value=_empty_tool_selections(),
-        ),
-        patch(
-            f"{MODULE}.durable_quarantined_computer_resource_lock_ids",
-            return_value=(),
-        ),
+            return_value=tool_selections or _empty_tool_selections(),
+        ) as resolve_tools,
+        patch(f"{MODULE}.durable_quarantined_computer_resource_lock_ids", return_value=()),
         patch(
             f"{MODULE}.list_model_embedding_target_presets",
             return_value=SimpleNamespace(default=embedding_default or _default(selected_embedding)),
         ),
-        patch(
-            f"{MODULE}.get_model_embedding_target_preset",
-            return_value=selected_embedding,
-        ),
+        patch(f"{MODULE}.get_model_embedding_target_preset", return_value=selected_embedding),
         patch(
             f"{MODULE}.inspect_standard_memory_settings_currentness",
-            return_value=currentness,
+            return_value=resolved_currentness,
             side_effect=inspect_side_effect,
         ) as inspect_currentness,
         patch(
@@ -231,12 +205,18 @@ def _managed_reconciliation_dependencies(
             return_value=SimpleNamespace(revision=f"settings_{'b' * 32}"),
             side_effect=replace_settings_side_effect,
         ) as replace_settings,
+        patch(
+            f"{MODULE}.replace_sequential_agent_run_composition_preset_family_v5"
+        ) as replace_family,
         patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace_preset,
     ):
         yield SimpleNamespace(
             runtime=runtime,
+            get_sequential=get_sequential,
+            resolve_tools=resolve_tools,
             inspect_currentness=inspect_currentness,
             replace_settings=replace_settings,
+            replace_family=replace_family,
             replace_preset=replace_preset,
         )
 

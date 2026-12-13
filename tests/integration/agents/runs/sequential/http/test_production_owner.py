@@ -57,98 +57,41 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_command_res
     AgentRunSequentialCommandResult,
     parse_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
-    SequentialHttpStartIdempotencyInput,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
-    SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
     SequentialRunApprovalDecisionResultState,
     SequentialRunApprovalDecisionValue,
-    SequentialRunChallengeToken,
-    SequentialRunDisplayedPlan,
     SequentialRunPrepareRequest,
     SequentialRunPrepareResult,
-    build_sequential_run_prepare_result,
     consume_sequential_run_challenge,
     decide_sequential_run_challenge_verified_web,
     new_prepared_sequential_run_challenge,
     new_sequential_run_approval_decision_result,
-    new_sequential_run_challenge_packet,
 )
-from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _TOKEN,
+    _id,
 )
-from tests.support.computer.resources.descriptors import _descriptor
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _prepare_request as _base_prepare_request,
+)
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _prepare_result as _base_prepare_result,
+)
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _proof as _base_proof,
+)
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _start_idempotency_input as _start_input,
+)
 
-_TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-_NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-_DIGEST_1 = "sha256:" + ("1" * 64)
 _DIGEST_2 = "sha256:" + ("2" * 64)
-_DIGEST_3 = "sha256:" + ("3" * 64)
-_DIGEST_4 = "sha256:" + ("4" * 64)
-_DIGEST_5 = "sha256:" + ("5" * 64)
-_DIGEST_6 = "sha256:" + ("6" * 64)
 _APP_HOME = Path("/private/tmp/brane")
 _AUTHORITY_SCOPE = "app_home:/private/tmp/brane"
 _SHELL_ORIGIN = "http://127.0.0.1:8766"
 
 
-def _id(ordinal: int) -> str:
-    return f"00000000-0000-4000-8000-{ordinal:012d}"
-
-
-def _agent_request() -> dict[str, object]:
-    return {
-        "schema_version": 1,
-        "goal": [{"type": "text", "text": "vector"}],
-    }
-
-
-def _predicates(*, web: bool) -> list[dict[str, object]]:
-    return [
-        {
-            "schema_id": "computer.execute.predicate.run_delegated.v1",
-            "schema_version": 1,
-            "predicate_ordinal": 1,
-            "approval_requirement": "per_operation" if web else "run_delegated",
-            "predicate_kind": "exact_executable",
-            "executable": "/bin/printf",
-        }
-    ]
-
-
-def _prepare_request(
-    *,
-    web: bool,
-    memory_mode: str = "disabled",
-) -> SequentialRunPrepareRequest:
-    bound = memory_mode == "bound"
-    return SequentialRunPrepareRequest(
-        {
-            "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
-            "schema_version": 1,
-            "agent_provider_id": "agent.example",
-            "model_provider_id": "model.example",
-            "model_id": "example-model",
-            "presenter_session_id": _id(14) if web else None,
-            "memory_mode": memory_mode,
-            "memory_recall_provider_id": "memory.recall.example" if bound else None,
-            "memory_observe_provider_id": "memory.observe.example" if bound else None,
-            "memory_scope_id": "memory.scope.example" if bound else None,
-            "resource_reference": _id(5),
-            "computer_cwd": "/tmp",
-            "computer_predicates": _predicates(web=web),
-            "computer_allowance": 2,
-            "delegation_lifetime_seconds": 600,
-            "request": _agent_request(),
-        }
-    )
+def _prepare_request(*, web: bool, memory_mode: str = "disabled") -> SequentialRunPrepareRequest:
+    return _base_prepare_request(web=web, memory_mode=memory_mode, goal_text="vector")
 
 
 def _prepare_result(
@@ -156,76 +99,7 @@ def _prepare_result(
     web: bool = True,
     authority_scope: str = _AUTHORITY_SCOPE,
 ) -> SequentialRunPrepareResult:
-    descriptor = _descriptor()
-    request = _prepare_request(web=web)
-    packet = new_sequential_run_challenge_packet(
-        challenge_id=_id(1),
-        safe_computer_resource_descriptor=descriptor,
-        prepare_request=request,
-        challenge_token=SequentialRunChallengeToken.from_transport_value(_TOKEN),
-    )
-    presenter_id = (
-        SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID
-        if web
-        else SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID
-    )
-    approval_method = (
-        SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD
-        if web
-        else SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD
-    )
-    plan = SequentialRunDisplayedPlan(
-        {
-            "schema_id": SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
-            "schema_version": 1,
-            "execution_profile": "agent.run.sequential.trusted_host.v1",
-            "challenge_id": _id(1),
-            "invocation_id": _id(2),
-            "host_generation_id": _id(9),
-            "command_name": "kernel.agent_runs.invoke",
-            "command_origin": "local.http",
-            "actor_id": "local.node.operator",
-            "authority_scope": authority_scope,
-            "presenter_id": presenter_id,
-            "approval_method": approval_method,
-            "warning_id": SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
-            "presenter_nonce": _NONCE,
-            "presenter_session_id": _id(14) if web else None,
-            "agent_worker_trust_class": "trusted_local_plugin",
-            "agent_worker_containment": "none",
-            "agent_provider_id": "agent.example",
-            "agent_provider_plugin_id": "plugin.agent.example",
-            "agent_runtime_artifact_revision": _DIGEST_1,
-            "model_provider_id": "model.example",
-            "model_provider_plugin_id": "plugin.model.example",
-            "model_id": "example-model",
-            "model_provider_class": "cloud_api",
-            "model_data_egress_class": "external_provider",
-            "memory_mode": "disabled",
-            "memory_plugin_id": None,
-            "memory_recall_provider_id": None,
-            "memory_observe_provider_id": None,
-            "memory_scope_id": None,
-            "resource_reference": descriptor.resource_reference,
-            "resource_descriptor_digest": descriptor.descriptor_digest,
-            "principal_class": "current_user",
-            "computer_cwd": "/tmp",
-            "computer_predicates": _predicates(web=web),
-            "computer_allowance": 2,
-            "delegation_lifetime_seconds": 600,
-            "concurrency": 1,
-            "agent_binding_digest": _DIGEST_3,
-            "computer_binding_digest": _DIGEST_4,
-            "policy_digest": _DIGEST_5,
-            "limits_digest": _DIGEST_6,
-            "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-            "issued_at": "2026-08-02T10:00:00Z",
-            "challenge_expires_at": "2026-08-02T10:05:00Z",
-            "request_schema_id": "agent.run.request.v1",
-            "request": _agent_request(),
-        }
-    )
-    return build_sequential_run_prepare_result(packet, plan)
+    return _base_prepare_result(web=web, authority_scope=authority_scope, goal_text="vector")
 
 
 def _prepared_stub(prepare_result: SequentialRunPrepareResult) -> PreparedLocalHttpSequentialRun:
@@ -254,24 +128,12 @@ def _preparation(
 
 
 def _proof(result: SequentialRunPrepareResult) -> WebShellPresenterProof:
-    return WebShellPresenterProof.from_payload(
-        {
-            "schema_id": "agent.run.web_shell_presenter_proof.v1",
-            "schema_version": 1,
-            "presenter_session_id": _id(14),
-            "target_kind": "run_plan",
-            "target_id": result.challenge_packet.challenge_id,
-            "decision": "approve",
-            "target_commitment": result.plan_commitment,
-            "fingerprint": result.fingerprint,
-            "actor_id": "local.node.operator",
-            "authority_scope": _AUTHORITY_SCOPE,
-            "shell_origin": _SHELL_ORIGIN,
-            "presenter_nonce": _NONCE,
-            "issued_at": "2026-08-02T10:00:02Z",
-            "expires_at": "2026-08-02T10:05:00Z",
-            "mac": "hmac-sha256:" + ("a" * 64),
-        }
+    return _base_proof(
+        target_kind="run_plan",
+        target_id=result.challenge_packet.challenge_id,
+        commitment=result.plan_commitment,
+        fingerprint=result.fingerprint,
+        authority_scope=_AUTHORITY_SCOPE,
     )
 
 
@@ -283,28 +145,8 @@ def _initial_command(result: SequentialRunPrepareResult) -> SequentialHttpInitia
     )
 
 
-def _approval_result(
-    state: SequentialRunApprovalDecisionResultState,
-):
-    return new_sequential_run_approval_decision_result(
-        challenge_id=_id(1),
-        state=state,
-    )
-
-
-def _start_input(result: SequentialRunPrepareResult) -> SequentialHttpStartIdempotencyInput:
-    plan = result.plan.payload
-    return SequentialHttpStartIdempotencyInput(
-        {
-            "command_origin": "local.http",
-            "authority_scope": plan["authority_scope"],
-            "challenge_id": plan["challenge_id"],
-            "invocation_id": plan["invocation_id"],
-            "execution_profile": plan["execution_profile"],
-            "binding_digest": plan["agent_binding_digest"],
-            "plan_commitment": result.plan_commitment,
-        }
-    )
+def _approval_result(state: SequentialRunApprovalDecisionResultState):
+    return new_sequential_run_approval_decision_result(challenge_id=_id(1), state=state)
 
 
 def _consumed_initial_result(

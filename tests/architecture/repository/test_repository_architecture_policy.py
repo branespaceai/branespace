@@ -5,7 +5,6 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tools.release_gate_runner.nonlive_tests import isolated_modules
 from tools.repository.architecture_guard import (
     check_repository,
     format_findings,
@@ -53,7 +52,7 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
         self.assertEqual(manifest.schema_version, 5)
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
         validate_static_test_inventory(manifest, structure)
-        eligible = isolated_modules(structure.assignments)
+        eligible = manifest.parallel_modules
         self.assertTrue(eligible)
         self.assertLessEqual(eligible, set(structure.assignments))
         self.assertNotIn(
@@ -64,15 +63,15 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             "tests.unit.app.services.relevance.test_maintenance_worker",
             eligible,
         )
-        self.assertNotIn(
-            "tests.unit.synthetic.test_unreviewed_future_module",
-            isolated_modules(
-                {
-                    **structure.assignments,
-                    "tests.unit.synthetic.test_unreviewed_future_module": "unit",
-                }
-            ),
-        )
+        with self.assertRaisesRegex(TestTierManifestError, "unknown module"):
+            validate_manifest_structure(
+                PROJECT_ROOT,
+                replace(
+                    manifest,
+                    parallel_modules=eligible
+                    | {"tests.unit.synthetic.test_unreviewed_future_module"},
+                ),
+            )
         focused = set(manifest.first_stable_modules)
         self.assertTrue(focused)
         self.assertTrue(
@@ -587,6 +586,26 @@ class TestTierFragmentTests(unittest.TestCase):
                 fragment.write_text(content, encoding="utf-8")
                 with self.assertRaises(TestTierManifestError):
                     load_test_tier_manifest(path)
+
+        path.write_text(
+            'schema_version = 5\nlive_test_id = "tests.integration.synthetic.test_live.Case.test_live"\n'
+            'module_files = ["test-modules-unit.toml"]\n[fast_support]\n',
+            encoding="utf-8",
+        )
+        heading = '[modules]\n"tests.unit.synthetic.test_new" = "unit"\n"tests.unit.synthetic.test_one" = '
+        for value in (
+            '{category = "unit", parallel = 1}',
+            '{category = "unit", parallel = false}',
+            '{category = "unit", parallel = true, other = true}',
+            '{category = "system", parallel = true}',
+        ):
+            fragment.write_text(heading + value, encoding="utf-8")
+            with self.subTest(value=value), self.assertRaises(TestTierManifestError):
+                load_test_tier_manifest(path)
+        fragment.write_text(heading + '{category = "unit", parallel = true}', encoding="utf-8")
+        self.assertEqual(
+            load_test_tier_manifest(path).parallel_modules, {"tests.unit.synthetic.test_one"}
+        )
 
     def test_cross_fragment_duplicate_assignments_are_rejected(self) -> None:
         path = self.fixture(("test-modules-architecture.toml", "test-modules-unit.toml"))

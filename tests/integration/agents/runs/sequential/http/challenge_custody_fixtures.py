@@ -358,10 +358,10 @@ class _FakeLiveControl:
             self._behavior.finish_start.set()
 
 
-def _agent_request() -> dict[str, object]:
+def _agent_request(goal_text: str = "sensitive owner custody test") -> dict[str, object]:
     return {
         "schema_version": 1,
-        "goal": [{"type": "text", "text": "sensitive owner custody test"}],
+        "goal": [{"type": "text", "text": goal_text}],
     }
 
 
@@ -378,38 +378,53 @@ def _predicates(*, web: bool) -> list[dict[str, object]]:
     ]
 
 
-def _prepare_request(*, web: bool) -> SequentialRunPrepareRequest:
+def _prepare_request_payload(
+    *,
+    web: bool = True,
+    memory_mode: str = "disabled",
+    goal_text: str = "sensitive owner custody test",
+) -> dict[str, object]:
+    bound = memory_mode == "bound"
+    return {
+        "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+        "schema_version": 1,
+        "agent_provider_id": "agent.example",
+        "model_provider_id": "model.example",
+        "model_id": "example-model",
+        "presenter_session_id": _id(14) if web else None,
+        "memory_mode": memory_mode,
+        "memory_recall_provider_id": "memory.recall.example" if bound else None,
+        "memory_observe_provider_id": "memory.observe.example" if bound else None,
+        "memory_scope_id": "memory.scope.example" if bound else None,
+        "resource_reference": _id(5),
+        "computer_cwd": "/tmp",
+        "computer_predicates": _predicates(web=web),
+        "computer_allowance": 2,
+        "delegation_lifetime_seconds": 600,
+        "request": _agent_request(goal_text),
+    }
+
+
+def _prepare_request(
+    *,
+    web: bool,
+    memory_mode: str = "disabled",
+    goal_text: str = "sensitive owner custody test",
+) -> SequentialRunPrepareRequest:
     return SequentialRunPrepareRequest(
-        {
-            "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
-            "schema_version": 1,
-            "agent_provider_id": "agent.example",
-            "model_provider_id": "model.example",
-            "model_id": "example-model",
-            "presenter_session_id": _id(14) if web else None,
-            "memory_mode": "disabled",
-            "memory_recall_provider_id": None,
-            "memory_observe_provider_id": None,
-            "memory_scope_id": None,
-            "resource_reference": _id(5),
-            "computer_cwd": "/tmp",
-            "computer_predicates": _predicates(web=web),
-            "computer_allowance": 2,
-            "delegation_lifetime_seconds": 600,
-            "request": _agent_request(),
-        }
+        _prepare_request_payload(web=web, memory_mode=memory_mode, goal_text=goal_text)
     )
 
 
-def _prepare_result(*, web: bool) -> SequentialRunPrepareResult:
-    descriptor = _descriptor()
-    request = _prepare_request(web=web)
-    packet = new_sequential_run_challenge_packet(
-        challenge_id=_id(1),
-        safe_computer_resource_descriptor=descriptor,
-        prepare_request=request,
-        challenge_token=SequentialRunChallengeToken.from_transport_value(_TOKEN),
-    )
+def _plan_payload(
+    *,
+    web: bool,
+    descriptor_digest: str,
+    authority_scope: str = "app_home:/tmp/brane",
+    host_generation_id: str | None = None,
+    goal_text: str = "sensitive owner custody test",
+    resource_reference: str | None = None,
+) -> dict[str, object]:
     presenter_id = (
         SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID
         if web
@@ -420,56 +435,81 @@ def _prepare_result(*, web: bool) -> SequentialRunPrepareResult:
         if web
         else SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD
     )
+    return {
+        "schema_id": SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
+        "schema_version": 1,
+        "execution_profile": "agent.run.sequential.trusted_host.v1",
+        "challenge_id": _id(1),
+        "invocation_id": _id(2),
+        "host_generation_id": host_generation_id or _id(9),
+        "command_name": "kernel.agent_runs.invoke",
+        "command_origin": "local.http",
+        "actor_id": "local.node.operator",
+        "authority_scope": authority_scope,
+        "presenter_id": presenter_id,
+        "approval_method": approval_method,
+        "warning_id": SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
+        "presenter_nonce": _NONCE,
+        "presenter_session_id": _id(14) if web else None,
+        "agent_worker_trust_class": "trusted_local_plugin",
+        "agent_worker_containment": "none",
+        "agent_provider_id": "agent.example",
+        "agent_provider_plugin_id": "plugin.agent.example",
+        "agent_runtime_artifact_revision": _DIGEST_1,
+        "model_provider_id": "model.example",
+        "model_provider_plugin_id": "plugin.model.example",
+        "model_id": "example-model",
+        "model_provider_class": "cloud_api",
+        "model_data_egress_class": "external_provider",
+        "memory_mode": "disabled",
+        "memory_plugin_id": None,
+        "memory_recall_provider_id": None,
+        "memory_observe_provider_id": None,
+        "memory_scope_id": None,
+        "resource_reference": resource_reference or _id(5),
+        "resource_descriptor_digest": descriptor_digest,
+        "principal_class": "current_user",
+        "computer_cwd": "/tmp",
+        "computer_predicates": _predicates(web=web),
+        "computer_allowance": 2,
+        "delegation_lifetime_seconds": 600,
+        "concurrency": 1,
+        "agent_binding_digest": _DIGEST_3,
+        "computer_binding_digest": _DIGEST_4,
+        "policy_digest": _DIGEST_5,
+        "limits_digest": _DIGEST_6,
+        "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+        "issued_at": "2026-08-02T10:00:00Z",
+        "challenge_expires_at": "2026-08-02T10:05:00Z",
+        "request_schema_id": "agent.run.request.v1",
+        "request": _agent_request(goal_text),
+    }
+
+
+def _prepare_result(
+    *,
+    web: bool = True,
+    authority_scope: str = "app_home:/tmp/brane",
+    host_generation_id: str | None = None,
+    goal_text: str = "sensitive owner custody test",
+) -> SequentialRunPrepareResult:
+    descriptor = _descriptor()
+    request = _prepare_request(web=web, goal_text=goal_text)
+    packet = new_sequential_run_challenge_packet(
+        challenge_id=_id(1),
+        safe_computer_resource_descriptor=descriptor,
+        prepare_request=request,
+        challenge_token=SequentialRunChallengeToken.from_transport_value(_TOKEN),
+    )
     plan = SequentialRunDisplayedPlan(
-        {
-            "schema_id": SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
-            "schema_version": 1,
-            "execution_profile": "agent.run.sequential.trusted_host.v1",
-            "challenge_id": _id(1),
-            "invocation_id": _id(2),
-            "host_generation_id": _id(9),
-            "command_name": "kernel.agent_runs.invoke",
-            "command_origin": "local.http",
-            "actor_id": "local.node.operator",
-            "authority_scope": "app_home:/tmp/brane",
-            "presenter_id": presenter_id,
-            "approval_method": approval_method,
-            "warning_id": SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
-            "presenter_nonce": _NONCE,
-            "presenter_session_id": _id(14) if web else None,
-            "agent_worker_trust_class": "trusted_local_plugin",
-            "agent_worker_containment": "none",
-            "agent_provider_id": "agent.example",
-            "agent_provider_plugin_id": "plugin.agent.example",
-            "agent_runtime_artifact_revision": _DIGEST_1,
-            "model_provider_id": "model.example",
-            "model_provider_plugin_id": "plugin.model.example",
-            "model_id": "example-model",
-            "model_provider_class": "cloud_api",
-            "model_data_egress_class": "external_provider",
-            "memory_mode": "disabled",
-            "memory_plugin_id": None,
-            "memory_recall_provider_id": None,
-            "memory_observe_provider_id": None,
-            "memory_scope_id": None,
-            "resource_reference": descriptor.resource_reference,
-            "resource_descriptor_digest": descriptor.descriptor_digest,
-            "principal_class": "current_user",
-            "computer_cwd": "/tmp",
-            "computer_predicates": _predicates(web=web),
-            "computer_allowance": 2,
-            "delegation_lifetime_seconds": 600,
-            "concurrency": 1,
-            "agent_binding_digest": _DIGEST_3,
-            "computer_binding_digest": _DIGEST_4,
-            "policy_digest": _DIGEST_5,
-            "limits_digest": _DIGEST_6,
-            "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-            "issued_at": "2026-08-02T10:00:00Z",
-            "challenge_expires_at": "2026-08-02T10:05:00Z",
-            "request_schema_id": "agent.run.request.v1",
-            "request": _agent_request(),
-        }
+        _plan_payload(
+            web=web,
+            descriptor_digest=descriptor.descriptor_digest,
+            authority_scope=authority_scope,
+            host_generation_id=host_generation_id,
+            goal_text=goal_text,
+            resource_reference=descriptor.resource_reference,
+        )
     )
     return build_sequential_run_prepare_result(packet, plan)
 
@@ -495,31 +535,52 @@ def _approved_initial_outcome(
     )
 
 
+def _web_proof_payload(
+    *,
+    target_kind: str,
+    target_id: str,
+    commitment: str,
+    fingerprint: str,
+    authority_scope: str = "app_home:/tmp/brane",
+    presenter_nonce: str = _NONCE,
+) -> dict[str, object]:
+    return {
+        "schema_id": "agent.run.web_shell_presenter_proof.v1",
+        "schema_version": 1,
+        "presenter_session_id": _id(14),
+        "target_kind": target_kind,
+        "target_id": target_id,
+        "decision": "approve",
+        "target_commitment": commitment,
+        "fingerprint": fingerprint,
+        "actor_id": "local.node.operator",
+        "authority_scope": authority_scope,
+        "shell_origin": "http://127.0.0.1:8766",
+        "presenter_nonce": presenter_nonce,
+        "issued_at": "2026-08-02T10:00:02Z",
+        "expires_at": "2026-08-02T10:05:00Z",
+        "mac": "hmac-sha256:" + ("a" * 64),
+    }
+
+
 def _proof(
     *,
     target_kind: str,
     target_id: str,
     commitment: str,
     fingerprint: str,
+    authority_scope: str = "app_home:/tmp/brane",
+    presenter_nonce: str = _NONCE,
 ) -> WebShellPresenterProof:
     return WebShellPresenterProof.from_payload(
-        {
-            "schema_id": "agent.run.web_shell_presenter_proof.v1",
-            "schema_version": 1,
-            "presenter_session_id": _id(14),
-            "target_kind": target_kind,
-            "target_id": target_id,
-            "decision": "approve",
-            "target_commitment": commitment,
-            "fingerprint": fingerprint,
-            "actor_id": "local.node.operator",
-            "authority_scope": "app_home:/tmp/brane",
-            "shell_origin": "http://127.0.0.1:8766",
-            "presenter_nonce": _NONCE,
-            "issued_at": "2026-08-02T10:00:02Z",
-            "expires_at": "2026-08-02T10:05:00Z",
-            "mac": "hmac-sha256:" + ("a" * 64),
-        }
+        _web_proof_payload(
+            target_kind=target_kind,
+            target_id=target_id,
+            commitment=commitment,
+            fingerprint=fingerprint,
+            authority_scope=authority_scope,
+            presenter_nonce=presenter_nonce,
+        )
     )
 
 

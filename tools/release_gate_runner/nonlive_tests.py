@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 import unittest
 from collections import Counter
 from functools import partial
@@ -20,7 +19,6 @@ from pathlib import Path
 MAX_WORKERS = 8
 MAX_SHARDS = 16
 SHARD_SPEC_PATTERN = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)\Z")
-MODULE_POLICY = Path(__file__).with_name("nonlive_parallel_modules.toml")
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -75,16 +73,6 @@ def partition_shards(
         )
         for bucket in buckets
     )
-
-
-def isolated_modules(known=None) -> frozenset[str]:
-    groups = tomllib.loads(MODULE_POLICY.read_text(encoding="utf-8"))["modules"]
-    names = [f"{namespace}.{module}" for namespace, modules in groups.items() for module in modules]
-    if len(set(names)) != len(names):
-        raise ValueError("duplicate independent test module")
-    if known is not None and not set(names) <= set(known):
-        raise ValueError("independent test policy includes an unknown module")
-    return frozenset(names)
 
 
 def partition(by_module, *, eligible, workers):
@@ -226,17 +214,20 @@ def run_worker(root: Path, verbosity: int) -> bool:
 
     plan = json.loads((root / "selection.json").read_bytes())
     modules = plan["modules"]
-    eligible = isolated_modules()
-    if not modules or modules != sorted(set(modules)) or not set(modules) <= eligible:
+    manifest = tiers.load_test_tier_manifest()
+    tiers._validate_scalar_fields(manifest)
+    if (
+        not modules
+        or modules != sorted(set(modules))
+        or not set(modules) <= manifest.parallel_modules
+    ):
         raise ValueError("worker received an unreviewed module")
     inventory = tiers.load_test_inventory(modules)
-    manifest = tiers.load_test_tier_manifest()
-    live = manifest.live_test_id
     tiers._require_live_test_discovered_when_module_loaded(
         manifest=manifest,
         inventory=inventory,
     )
-    ids = tuple(identifier for identifier in inventory.test_ids if identifier != live)
+    ids = tuple(test_id for test_id in inventory.test_ids if test_id != manifest.live_test_id)
     if (len(ids), tiers.test_id_digest(ids)) != (plan["count"], plan["sha256"]):
         raise ValueError("worker discovery differs from the verified non-live inventory")
     result = run_checked(

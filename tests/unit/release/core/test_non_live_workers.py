@@ -52,8 +52,6 @@ class NonLiveWorkerTests(unittest.TestCase):
         for limit in (0, workers.MAX_WORKERS + 1):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
                 workers.partition(cases, eligible=set(), workers=limit)
-        with self.assertRaisesRegex(ValueError, "unknown module"):
-            workers.isolated_modules({"a"})
 
     def test_live_and_non_private_environment_refuse_before_discovery(self):
         with patch.object(
@@ -385,6 +383,18 @@ class NonLiveWorkerTests(unittest.TestCase):
         name = "tests.integration.computer.persistence.test_sqlite_quarantine"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            for refused in (
+                "tests.unit.synthetic.test_new",
+                "tests.unit.app.services.relevance.test_maintenance_worker",
+            ):
+                (root / "selection.json").write_text(json.dumps({"modules": [refused]}))
+                with (
+                    patch.object(
+                        tiers, "load_test_inventory", side_effect=AssertionError("imported")
+                    ),
+                    self.assertRaisesRegex(ValueError, "unreviewed"),
+                ):
+                    workers.run_worker(root, 1)
             (root / "selection.json").write_text(
                 json.dumps({"modules": [name], "count": 1, "sha256": "0" * 64})
             )
@@ -526,7 +536,7 @@ class NonLiveWorkerTests(unittest.TestCase):
         # disjointly with matching SHA-256 digest and balanced parallel + serial buckets.
         manifest = tiers.load_test_tier_manifest()
         structure = tiers.validate_manifest_structure(tiers.PROJECT_ROOT, manifest)
-        eligible = workers.isolated_modules(structure.assignments)
+        eligible = manifest.parallel_modules
         fast_modules = tiers._module_names_for_lane("fast", structure, manifest)
         inventory = tiers.load_test_inventory(fast_modules)
         selected = tiers._selected_lane_ids(

@@ -15,6 +15,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,6 +103,7 @@ class TestTierManifest:
     fast_support: tuple[tuple[str, str], ...]
     modules: tuple[tuple[str, str], ...]
     first_stable_modules: tuple[str, ...] = ()
+    parallel_modules: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +146,7 @@ def load_test_tier_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> TestTierManif
     ):
         raise TestTierManifestError("first_stable_modules must be a list of module names")
     fast_support = raw["fast_support"]
-    modules = _load_module_assignments(path.parent, raw["module_files"])
+    modules, parallel = _load_module_assignments(path.parent, raw["module_files"], schema_version)
     if not isinstance(fast_support, dict):
         raise TestTierManifestError("fast_support must be a TOML table")
     lane_expectations: list[tuple[str, LaneExpectation]] = []
@@ -169,11 +171,14 @@ def load_test_tier_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> TestTierManif
         lanes=tuple(lane_expectations),
         fast_support=tuple(fast_support.items()),
         modules=tuple(modules.items()),
+        parallel_modules=parallel,
         first_stable_modules=tuple(first_stable_modules),
     )
 
 
-def _load_module_assignments(directory: Path, names: object) -> dict[str, str]:
+def _load_module_assignments(
+    directory: Path, names: object, version: int
+) -> tuple[dict[str, TestCategory], frozenset[str]]:
     if (
         not isinstance(names, list)
         or not names
@@ -186,7 +191,8 @@ def _load_module_assignments(directory: Path, names: object) -> dict[str, str]:
         raise TestTierManifestError("module_files must list local test-modules names")
     if names != sorted(set(names)):
         raise TestTierManifestError("module_files must be sorted and unique")
-    assignments: dict[str, str] = {}
+    assignments: dict[str, TestCategory] = {}
+    parallel: set[str] = set()
     for name in names:
         path = directory / name
         try:
@@ -199,12 +205,19 @@ def _load_module_assignments(directory: Path, names: object) -> dict[str, str]:
             raise TestTierManifestError(f"cannot load module file {name}: {exc}") from exc
         if set(fragment) != {"modules"} or not isinstance(fragment["modules"], dict):
             raise TestTierManifestError(f"module file {name} must contain only a modules table")
-        entries = _validate_assignment_entries(tuple(fragment["modules"].items()))
+        modules = fragment["modules"]
+        for module, value in modules.items():
+            if version == 5 and isinstance(value, dict):
+                if set(value) != {"category", "parallel"} or value["parallel"] is not True:
+                    raise TestTierManifestError(f"invalid parallel opt-in for {module!r}")
+                parallel.add(module)
+                modules[module] = value["category"]
+        entries = _validate_assignment_entries(tuple(modules.items()))
         duplicates = sorted(assignments.keys() & entries.keys())
         if duplicates:
             raise TestTierManifestError(f"duplicate assignments across module files: {duplicates}")
         assignments.update(entries)
-    return dict(sorted(assignments.items()))
+    return dict(sorted(assignments.items())), frozenset(parallel)
 
 
 def validate_manifest_structure(
@@ -212,6 +225,8 @@ def validate_manifest_structure(
 ) -> TestTierStructure:
     _validate_scalar_fields(manifest)
     assignments = _validate_assignment_entries(manifest.modules)
+    if not manifest.parallel_modules <= assignments.keys():
+        raise TestTierManifestError("parallel opt-in for an unknown module")
     fast_support = _validate_support_entries(manifest.fast_support)
     module_paths = discover_test_module_paths(project_root)
 
@@ -489,22 +504,13 @@ def run_validation(manifest_path: Path = DEFAULT_MANIFEST_PATH) -> None:
     manifest = load_test_tier_manifest(manifest_path)
     structure = validate_manifest_structure(PROJECT_ROOT, manifest)
     validate_static_test_inventory(manifest, structure)
-    _install_import_roots()
-    from tools.release_gate_runner.nonlive_tests import isolated_modules
-
-    eligible = isolated_modules(structure.assignments)
-    category_module_counts = {
-        category: sum(
-            assigned_category == category for assigned_category in structure.assignments.values()
-        )
-        for category in CATEGORIES
-    }
+    category_module_counts = Counter(structure.assignments.values())
     inventory = load_test_inventory(structure.assignments)
     lanes = validate_test_id_inventory(manifest, structure, inventory.test_ids)
     print(
         f"Validated {len(inventory.test_ids)} tests across "
         f"{len(structure.assignments)} explicit modules "
-        f"(parallel_eligible={len(eligible)})."
+        f"(parallel_eligible={len(manifest.parallel_modules)})."
     )
     print(f"module_map sha256:{module_map_digest(structure.assignments)}")
     for category in CATEGORIES:
@@ -640,13 +646,10 @@ def run_lane(
         raise TestTierManifestError(f"lane {lane!r} selects no tests")
     label = str(lane)
     if shard is not None:
-        _install_import_roots()
-        from tools.release_gate_runner.nonlive_tests import isolated_modules
-
         shards = partition_lane_shards(
             selected_ids,
             structure.assignments,
-            eligible=isolated_modules(structure.assignments),
+            eligible=manifest.parallel_modules,
             shard_count=shard_count,
         )
         shard_modules, selected_ids = shards[shard_index - 1]
@@ -658,18 +661,14 @@ def run_lane(
         flush=True,
     )
     if parallel:
-        from tools.release_gate_runner.nonlive_tests import (
-            MAX_WORKERS,
-            isolated_modules,
-            run_selection,
-        )
+        from tools.release_gate_runner.nonlive_tests import MAX_WORKERS, run_selection
 
         return run_selection(
             suites,
             selected_ids,
             verbosity,
             min(MAX_WORKERS, os.process_cpu_count() or 1),
-            eligible=isolated_modules(structure.assignments),
+            eligible=manifest.parallel_modules,
         )
     suite = _filtered_combined_suite(module_suites=suites, included_ids=frozenset(selected_ids))
     result = unittest.TextTestRunner(verbosity=verbosity).run(suite)

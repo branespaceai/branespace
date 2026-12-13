@@ -14,20 +14,10 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_command_res
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
-    SequentialRunChallengeToken,
-    SequentialRunDisplayedPlan,
-    SequentialRunPrepareRequest,
-    build_sequential_run_prepare_result,
     new_sequential_run_approval_decision_result,
-    new_sequential_run_challenge_packet,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_execution_authority import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalPlan,
@@ -61,7 +51,26 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.schema_primi
     MAX_HTTP_PREPARE_START_BODY_BYTES,
     MAX_PREPARE_REQUEST_BYTES,
 )
-from tests.support.computer.resources.descriptors import _descriptor
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _NONCE as NONCE,
+)
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _TOKEN as TOKEN,
+)
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _id,
+    _predicates,
+    _web_proof_payload,
+)
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _plan_payload as _base_plan_payload,
+)
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _prepare_request_payload as _base_prepare_request_payload,
+)
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _prepare_result as _base_prepare_result,
+)
 from tests.support.http.fakes import StaticStatusService
 
 BASE = "/api/v1/agent-runs"
@@ -70,126 +79,30 @@ START = f"{BASE}/sequential"
 ORIGIN = "http://127.0.0.1:8766"
 AUTHORIZATION = "Bearer local-secret"
 AUTHORITY_SCOPE = "app_home:/tmp/brane"
-TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 OPERATION_NONCE = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
 
 
-def _id(ordinal: int) -> str:
-    return f"00000000-0000-4000-8000-{ordinal:012d}"
-
-
-def _predicates(*, web: bool) -> list[dict[str, object]]:
-    return [
-        {
-            "schema_id": "computer.execute.predicate.run_delegated.v1",
-            "schema_version": 1,
-            "predicate_ordinal": 1,
-            "approval_requirement": "per_operation" if web else "run_delegated",
-            "predicate_kind": "exact_executable",
-            "executable": "/bin/printf",
-        }
-    ]
-
-
 def _prepare_request_payload(*, web: bool = True) -> dict[str, object]:
-    return {
-        "schema_id": "agent.run.prepare_request.sequential_trusted_host.v1",
-        "schema_version": 1,
-        "agent_provider_id": "agent.example",
-        "model_provider_id": "model.example",
-        "model_id": "example-model",
-        "presenter_session_id": _id(14) if web else None,
-        "memory_mode": "disabled",
-        "memory_recall_provider_id": None,
-        "memory_observe_provider_id": None,
-        "memory_scope_id": None,
-        "resource_reference": _id(5),
-        "computer_cwd": "/tmp",
-        "computer_predicates": _predicates(web=web),
-        "computer_allowance": 2,
-        "delegation_lifetime_seconds": 600,
-        "request": {
-            "schema_version": 1,
-            "goal": [{"type": "text", "text": "transport contract"}],
-        },
-    }
+    return _base_prepare_request_payload(web=web, goal_text="transport contract")
 
 
 def _plan_payload(*, web: bool, descriptor_digest: str) -> dict[str, object]:
-    request = _prepare_request_payload(web=web)
-    return {
-        "schema_id": "agent.run.plan.sequential_trusted_host.v1",
-        "schema_version": 1,
-        "execution_profile": "agent.run.sequential.trusted_host.v1",
-        "challenge_id": _id(1),
-        "invocation_id": _id(2),
-        "host_generation_id": _id(4),
-        "command_name": "kernel.agent_runs.invoke",
-        "command_origin": "local.http",
-        "actor_id": "local.node.operator",
-        "authority_scope": AUTHORITY_SCOPE,
-        "presenter_id": (
-            SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID
-            if web
-            else SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID
-        ),
-        "approval_method": (
-            SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD
-            if web
-            else SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD
-        ),
-        "warning_id": SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
-        "presenter_nonce": NONCE,
-        "presenter_session_id": request["presenter_session_id"],
-        "agent_worker_trust_class": "trusted_local_plugin",
-        "agent_worker_containment": "none",
-        "agent_provider_id": "agent.example",
-        "agent_provider_plugin_id": "plugin.agent.example",
-        "agent_runtime_artifact_revision": "sha256:" + ("1" * 64),
-        "model_provider_id": "model.example",
-        "model_provider_plugin_id": "plugin.model.example",
-        "model_id": "example-model",
-        "model_provider_class": "cloud_api",
-        "model_data_egress_class": "external_provider",
-        "memory_mode": "disabled",
-        "memory_plugin_id": None,
-        "memory_recall_provider_id": None,
-        "memory_observe_provider_id": None,
-        "memory_scope_id": None,
-        "resource_reference": _id(5),
-        "resource_descriptor_digest": descriptor_digest,
-        "principal_class": "current_user",
-        "computer_cwd": "/tmp",
-        "computer_predicates": request["computer_predicates"],
-        "computer_allowance": 2,
-        "delegation_lifetime_seconds": 600,
-        "concurrency": 1,
-        "agent_binding_digest": "sha256:" + ("3" * 64),
-        "computer_binding_digest": "sha256:" + ("4" * 64),
-        "policy_digest": "sha256:" + ("5" * 64),
-        "limits_digest": "sha256:" + ("6" * 64),
-        "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-        "issued_at": "2026-08-02T10:00:00Z",
-        "challenge_expires_at": "2026-08-02T10:05:00Z",
-        "request_schema_id": "agent.run.request.v1",
-        "request": request["request"],
-    }
+    return _base_plan_payload(
+        web=web,
+        descriptor_digest=descriptor_digest,
+        authority_scope=AUTHORITY_SCOPE,
+        host_generation_id=_id(4),
+        goal_text="transport contract",
+    )
 
 
 def _prepare_result(*, web: bool = True):
-    descriptor = _descriptor()
-    request = SequentialRunPrepareRequest(_prepare_request_payload(web=web))
-    packet = new_sequential_run_challenge_packet(
-        challenge_id=_id(1),
-        safe_computer_resource_descriptor=descriptor,
-        prepare_request=request,
-        challenge_token=SequentialRunChallengeToken.from_transport_value(TOKEN),
+    return _base_prepare_result(
+        web=web,
+        authority_scope=AUTHORITY_SCOPE,
+        host_generation_id=_id(4),
+        goal_text="transport contract",
     )
-    plan = SequentialRunDisplayedPlan(
-        _plan_payload(web=web, descriptor_digest=descriptor.descriptor_digest)
-    )
-    return build_sequential_run_prepare_result(packet, plan)
 
 
 def _web_proof(
@@ -200,23 +113,14 @@ def _web_proof(
     fingerprint: str,
     presenter_nonce: str = NONCE,
 ) -> dict[str, object]:
-    return {
-        "schema_id": "agent.run.web_shell_presenter_proof.v1",
-        "schema_version": 1,
-        "presenter_session_id": _id(14),
-        "target_kind": target_kind,
-        "target_id": target_id,
-        "decision": "approve",
-        "target_commitment": commitment,
-        "fingerprint": fingerprint,
-        "actor_id": "local.node.operator",
-        "authority_scope": AUTHORITY_SCOPE,
-        "shell_origin": ORIGIN,
-        "presenter_nonce": presenter_nonce,
-        "issued_at": "2026-08-02T10:00:02Z",
-        "expires_at": "2026-08-02T10:05:00Z",
-        "mac": "hmac-sha256:" + ("a" * 64),
-    }
+    return _web_proof_payload(
+        target_kind=target_kind,
+        target_id=target_id,
+        commitment=commitment,
+        fingerprint=fingerprint,
+        authority_scope=AUTHORITY_SCOPE,
+        presenter_nonce=presenter_nonce,
+    )
 
 
 def _initial_decision_payload() -> dict[str, object]:

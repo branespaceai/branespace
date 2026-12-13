@@ -1,6 +1,7 @@
 """A complete original model claim owns inputs until its first durable write."""
 
 import sys
+import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -26,7 +27,14 @@ from tests.integration.extensions.authorization.costs.portable_driver_calls impo
 from tests.integration.models.context import test_agent_runtime
 
 
-class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
+class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.TestCase):
+    setUp = test_agent_runtime.AgentContextRuntimeTests.setUp
+    prepare_owner = test_agent_runtime.AgentContextRuntimeTests.prepare_owner
+    set_tool_sequence = test_agent_runtime.AgentContextRuntimeTests.set_tool_sequence
+    reopen = test_agent_runtime.AgentContextRuntimeTests.reopen
+    consume = test_agent_runtime.AgentContextRuntimeTests.consume
+    launch = test_agent_runtime.AgentContextRuntimeTests.launch
+
     @contextmanager
     def claim_calls(self):
         observed = []
@@ -50,7 +58,9 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
 
     def test_real_context_turns_adopt_complete_claim_inputs(self):
         with self.claim_calls() as calls:
-            self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
+            test_agent_runtime.AgentContextRuntimeTests.test_two_agent_turns_compact_history_and_keep_canonical_messages(
+                self
+            )
         self.owner_probe = {"claim_calls": calls}
         self.assertEqual(calls, ["__init__", "retire", "__init__", "retire"])
 
@@ -151,7 +161,9 @@ class ModelClaimInputTests(test_agent_runtime.AgentContextRuntimeTests):
 
     def test_two_model_rounds_keep_complete_tool_prefix_and_steering(self):
         with self.claim_calls() as calls:
-            self.test_settled_tool_exchange_is_compacted_without_replaying_the_tool()
+            test_agent_runtime.AgentContextRuntimeTests.test_settled_tool_exchange_is_compacted_without_replaying_the_tool(
+                self
+            )
         self.owner_probe = {"claim_calls": calls}
         self.assertEqual(calls, ["__init__", "retire", "__init__", "retire"])
 

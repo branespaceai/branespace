@@ -3,13 +3,23 @@ import plistlib
 import shutil
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
-from branespace.app.runtime.desktop import application, bundles, management, replacement, runner
-from branespace.app.runtime.desktop.files import json_bytes, write_bytes
-from branespace.app.runtime.desktop.launchd import LaunchAgent
+from branespace.app.runtime.custody import registration_update, registrations
+from branespace.app.runtime.desktop import (
+    application,
+    bundles,
+    management,
+    replacement,
+    runner,
+    systemd,
+)
+from branespace.app.runtime.desktop.files import json_bytes, read_json, write_bytes
+from branespace.app.runtime.desktop.launchd import LaunchAgent, definition
 from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 from branespace.bootstrap.home.installed_runtime import (
@@ -17,6 +27,8 @@ from branespace.bootstrap.home.installed_runtime import (
     persist_installed_runtime_metadata,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.storage.binding import CoreStorageBinding
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
 
 
@@ -418,3 +430,142 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         self.publish_definition(paths, selected)
         runner.record(paths, "needs_attention", attempts=[1.0], reason="recovery_limit")
         return paths
+
+
+def packaged_selection(test):
+    paths, selected = prepared(test)
+    bundle = paths.home.parent / "Branespace with spaces.app"
+    resources = bundle / "Contents/Resources"
+    executable = bundle / "Contents/MacOS/BranespaceCLI"
+    executable.parent.mkdir(parents=True, mode=0o700)
+    executable.write_bytes(b"\xcf\xfa\xed\xfe" + bytes(16))
+    executable.chmod(0o700)
+    selected = replace(
+        selected,
+        interpreter=resources / "runtime/bin/python3.14",
+        spec=replace(
+            selected.spec,
+            compatibility_record_path=resources / "release/shell-compatibility.json",
+        ),
+    )
+    write_bytes(paths.selection, json.dumps(selected.payload()).encode("utf-8"), replace=True)
+    return paths, selected, executable
+
+
+def startup_file(paths):
+    return paths.unit if paths.platform == "linux" else paths.plist
+
+
+def startup_definition(paths, selected):
+    return (
+        systemd.definition(paths, selected)
+        if paths.platform == "linux"
+        else definition(paths, selected)
+    )
+
+
+class RegisteredConsumerInventoryFixture:
+    platform = "darwin"
+
+    def setUp(self):
+        self.paths, old = prepared(self, platform=self.platform)
+        self.application = self.paths.user_home / "Applications/Branespace.app"
+        resources = self._resources(self.application)
+        resources.mkdir(parents=True)
+        self.selection = self._selection(old, resources)
+        write_bytes(self.paths.selection, json_bytes(self.selection.payload()), replace=True)
+        write_bytes(startup_file(self.paths), startup_definition(self.paths, self.selection))
+
+    def _resources(self, app):
+        return app if self.platform == "linux" else app / "Contents/Resources"
+
+    def _selection(self, old, resources):
+        release_files = {
+            field: resources / "release" / filename
+            for field, filename in application.RELEASE_FILES.items()
+        }
+        return replace(
+            old,
+            interpreter=resources / "runtime/bin/python3.14",
+            spec=replace(old.spec, **release_files, plugin_source_roots=(resources / "plugins",)),
+        )
+
+    def add_consumer(self, name="other", *, different_app=False):
+        home = ensure_home(self.paths.home.parent / name)
+        metadata = persist_installed_runtime_metadata(
+            home, InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued()
+        )
+        paths = replace(self.paths, home=home)
+        paths.prepare()
+        selected = replace(
+            self.selection,
+            installation_id=metadata.installation_id,
+            spec=replace(self.selection.spec, app_home=home),
+        )
+        if different_app:
+            selected = self._selection(
+                selected, self._resources(self.application.with_name("Another.app"))
+            )
+        write_bytes(paths.selection, json_bytes(selected.payload()))
+        write_bytes(startup_file(paths), startup_definition(paths, selected))
+        return paths, selected
+
+    def snapshot(self):
+        return registrations.registered_consumers(self.paths, self.application)
+
+
+class NormalUpdateRegistrationFixture(RegisteredConsumerInventoryFixture):
+    def setUp(self):
+        super().setUp()
+        self.binding = CoreStorageBinding(
+            provider_id="storage.sqlite",
+            profile="personal",
+            contract_id="core.storage.v1",
+            artifact_digest="a" * 64,
+            destination="instance.sqlite3",
+            store_id=str(uuid4()),
+            history_id=str(uuid4()),
+            initialization_id=str(uuid4()),
+            initial_artifact_digest="a" * 64,
+        )
+        self.journal_path = self.paths.directory / "registration-update.json"
+        self.plan = self.plan_for(self.selection)
+        self.verify = self.enterContext(
+            patch.object(registration_update, "verify_web_shell_release")
+        )
+        self.capture = self.enterContext(
+            patch.object(
+                registration_update, "capture_settled_binding", return_value=self.plan.storage_after
+            )
+        )
+        self.select = self.enterContext(
+            patch.object(
+                registration_update, "selected_core_binding", return_value=self.plan.storage_after
+            )
+        )
+
+    @contextmanager
+    def custody_snapshot(self):
+        with self.snapshot() as snapshot, personal_storage_maintenance(self.paths.home) as custody:
+            yield snapshot, custody
+
+    def plan_for(self, selected):
+        after_spec = replace(
+            selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64
+        )
+        return registration_update.RegistrationUpdatePlan(
+            str(uuid4()),
+            selected,
+            replace(selected, spec=after_spec),
+            self.binding,
+            replace(self.binding, artifact_digest="b" * 64, selection_revision=2),
+            False,
+        )
+
+    def publish(self, snapshot, custody, plan=None):
+        return registration_update.publish_registration_update(
+            snapshot, plan or self.plan, custody=custody
+        )
+
+    def journal(self):
+        return read_json(self.journal_path)

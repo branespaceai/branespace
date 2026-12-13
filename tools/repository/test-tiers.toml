@@ -36,6 +36,7 @@ first_stable_modules = [
   "tests.integration.substrate.restore.sqlite.test_steering_backup",  # Stopped-node backup and steering history.
 ]
 
+# Plain module entries run serially. Only explicitly reviewed entries set parallel = true.
 module_files = [
   "test-modules-architecture.toml",
   "test-modules-contract.toml",

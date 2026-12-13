@@ -47,28 +47,81 @@ from tests.support.agents.runs.session_service import (
 _MODULE = "branespace.app.services.agents.sessions.construction.review"
 
 
+def configure_review_claimed_surface(testcase: unittest.TestCase, *, owner=None) -> None:
+    testcase.claimed = testcase.service.claim_next_turn(generation_id=testcase.generation)
+    testcase.assertIsNotNone(testcase.claimed)
+    testcase.owner = testcase.new_owner() if owner is None else owner
+    testcase.addCleanup(lambda: testcase.owner.finish(turn_id=testcase.claimed.turn_id))
+    testcase.surface = {
+        "session_id": testcase.session_id,
+        "turn_id": testcase.claimed.turn_id,
+        "authority_scope": AUTHORITY_SCOPE,
+        "shell_origin": SHELL_ORIGIN,
+        "presenter_session_id": testcase.presenter.presenter_session_id,
+    }
+    testcase.expiry = (datetime.now(UTC) + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    testcase.prepared = SimpleNamespace(
+        plan=SimpleNamespace(
+            payload={
+                "presenter_session_id": testcase.presenter.presenter_session_id,
+                "challenge_expires_at": testcase.expiry,
+            }
+        ),
+        plan_commitment="hmac-sha256:" + "7" * 64,
+    )
+    testcase.display = construction_display(
+        selection={
+            "schema_id": "agent.run.sequential.response_construction_selection.v1",
+            "schema_version": 1,
+            "operator_provider_ids": [],
+        },
+        stages=[],
+    )
+    testcase.client = TestClient(
+        route_app(
+            AppAgentSessionEndpoint(
+                service=testcase.service, worker=None, sequential_control=testcase.owner
+            )
+        )
+    )
+    testcase.addCleanup(testcase.client.close)
+    testcase.url = (
+        f"/api/v1/agent-sessions/{testcase.session_id}/turns/"
+        f"{testcase.claimed.turn_id}/response-construction"
+    )
+    testcase.headers = {
+        **AUTHORIZATION,
+        "Origin": SHELL_ORIGIN,
+        "Branespace-Presenter-Session-Id": testcase.presenter.presenter_session_id,
+    }
+
+
+def open_presenter_session(testcase: unittest.TestCase) -> None:
+    testcase.generation = str(uuid4())
+    testcase.registry = InMemoryWebShellPresenterRegistry(
+        host_generation_id=testcase.generation,
+        shell_origin=SHELL_ORIGIN,
+        actor_id="local.node.operator",
+        authority_scope=AUTHORITY_SCOPE,
+    )
+    testcase.addCleanup(testcase.registry.close)
+    testcase.presenter = testcase.registry.redeem(
+        bootstrap=WebShellPresenterBootstrap(handoff_code=testcase.registry.handoff_code),
+        shell_origin=SHELL_ORIGIN,
+        actor_id="local.node.operator",
+        authority_scope=AUTHORITY_SCOPE,
+        host_generation_id=testcase.generation,
+    )
+
+
 class ConversationConstructionReviewTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.service, preset_id, revision = configured_service(Path(temporary.name))
         self.addCleanup(self.service.close)
-        self.generation = str(uuid4())
-        self.registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=self.generation,
-            shell_origin=SHELL_ORIGIN,
-            actor_id="local.node.operator",
-            authority_scope=AUTHORITY_SCOPE,
-        )
-        self.addCleanup(self.registry.close)
-        self.presenter = self.registry.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=self.registry.handoff_code),
-            shell_origin=SHELL_ORIGIN,
-            actor_id="local.node.operator",
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=self.generation,
-        )
-        self.owner = self.new_owner()
+        open_presenter_session(self)
+        owner = self.new_owner()
         sequential = _create_qwen_sequential_preset(self.service)
         created = self.service.create_session(
             command_origin="local.http", authority_scope=AUTHORITY_SCOPE, idempotency_key="create"
@@ -93,51 +146,7 @@ class ConversationConstructionReviewTests(unittest.TestCase):
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key="submit",
         )
-        self.claimed = self.service.claim_next_turn(generation_id=self.generation)
-        self.assertIsNotNone(self.claimed)
-        self.addCleanup(lambda: self.owner.finish(turn_id=self.claimed.turn_id))
-        self.surface = {
-            "session_id": self.session_id,
-            "turn_id": self.claimed.turn_id,
-            "authority_scope": AUTHORITY_SCOPE,
-            "shell_origin": SHELL_ORIGIN,
-            "presenter_session_id": self.presenter.presenter_session_id,
-        }
-        self.expiry = (datetime.now(UTC) + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        self.prepared = SimpleNamespace(
-            plan=SimpleNamespace(
-                payload={
-                    "presenter_session_id": self.presenter.presenter_session_id,
-                    "challenge_expires_at": self.expiry,
-                }
-            ),
-            plan_commitment="hmac-sha256:" + "7" * 64,
-        )
-        self.display = construction_display(
-            selection={
-                "schema_id": "agent.run.sequential.response_construction_selection.v1",
-                "schema_version": 1,
-                "operator_provider_ids": [],
-            },
-            stages=[],
-        )
-        self.client = TestClient(
-            route_app(
-                AppAgentSessionEndpoint(
-                    service=self.service, worker=None, sequential_control=self.owner
-                )
-            )
-        )
-        self.addCleanup(self.client.close)
-        self.url = (
-            f"/api/v1/agent-sessions/{self.session_id}/turns/"
-            f"{self.claimed.turn_id}/response-construction"
-        )
-        self.headers = {
-            **AUTHORIZATION,
-            "Origin": SHELL_ORIGIN,
-            "Branespace-Presenter-Session-Id": self.presenter.presenter_session_id,
-        }
+        configure_review_claimed_surface(self, owner=owner)
 
     def new_owner(self):
         provider = self.service._execution.provider

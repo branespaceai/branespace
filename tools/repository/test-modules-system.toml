@@ -1,6 +1,6 @@
 [modules]
-"tests.system.agents.runs.dynamic_callbacks.test_durability" = "system"
-"tests.system.agents.runs.dynamic_callbacks.test_lifecycle" = "system"
+"tests.system.agents.runs.dynamic_callbacks.test_durability" = { category = "system", parallel = true }
+"tests.system.agents.runs.dynamic_callbacks.test_lifecycle" = { category = "system", parallel = true }
 "tests.system.agents.runs.dynamic_callbacks.test_proof" = "system"
 "tests.system.agents.runs.local_access.test_cli" = "system"
 "tests.system.agents.runs.local_access.test_computer_delegation_limits" = "system"

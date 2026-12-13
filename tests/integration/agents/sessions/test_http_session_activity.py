@@ -86,6 +86,40 @@ def _temporary_configured_service():
             service.close()
 
 
+def _collect_stream(
+    endpoint,
+    session_id: str,
+    initial,
+    *,
+    count: int | None = None,
+    request=None,
+    initial_activity_cursor: dict[str, int] | None = None,
+) -> tuple[bytes, ...]:
+    async def run() -> tuple[bytes, ...]:
+        stream = _session_stream(
+            request=request or _NeverDisconnectedRequest(),
+            endpoint=endpoint,
+            session_id=session_id,
+            limit=100,
+            initial=initial,
+            initial_activity_cursor=initial_activity_cursor,
+        )
+        try:
+            if count is None:
+                return tuple([item async for item in stream])
+            items: list[bytes] = []
+            for _ in range(count):
+                try:
+                    items.append(await anext(stream))
+                except StopAsyncIteration:
+                    break
+            return tuple(items)
+        finally:
+            await stream.aclose()
+
+    return asyncio.run(run())
+
+
 class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_browser_projection_can_disconnect_while_core_finishes_and_a_fresh_client_reopens(
         self,
@@ -258,21 +292,8 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             retained = client.get(f"{PATH}?include_archived=true", headers=AUTHORIZATION)
 
             initial = endpoint.get(session_id=session_id, limit=100, after_sequence=None)
-
-            async def first_stream_item() -> bytes:
-                stream = _session_stream(
-                    request=_NeverDisconnectedRequest(),
-                    endpoint=endpoint,
-                    session_id=session_id,
-                    limit=100,
-                    initial=initial,
-                )
-                try:
-                    return await anext(stream)
-                finally:
-                    await stream.aclose()
-
-            streamed = asyncio.run(first_stream_item()).decode()
+            (raw_streamed,) = _collect_stream(endpoint, session_id, initial, count=2)
+            streamed = raw_streamed.decode()
 
         self.assertEqual(renamed.status_code, 200, renamed.text)
         self.assertEqual(renamed.json()["session"]["title"], "Durable HTTP session")
@@ -320,42 +341,17 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 payload={"text": "real provider delta"},
             )
             initial = endpoint.get(session_id=session_id, limit=100, after_sequence=None)
-
-            async def first_two_stream_items() -> tuple[bytes, bytes]:
-                stream = _session_stream(
-                    request=_NeverDisconnectedRequest(),
-                    endpoint=endpoint,
-                    session_id=session_id,
-                    limit=100,
-                    initial=initial,
-                )
-                try:
-                    return await anext(stream), await anext(stream)
-                finally:
-                    await stream.aclose()
-
-            session_item, activity_item = asyncio.run(first_two_stream_items())
-
-            async def reconnect_after_exact_cursor() -> tuple[bytes, bool]:
-                stream = _session_stream(
-                    request=_DisconnectAfterSnapshotRequest(),
-                    endpoint=endpoint,
-                    session_id=session_id,
-                    limit=100,
-                    initial=initial,
-                    initial_activity_cursor={turn_id: 1},
-                )
-                try:
-                    snapshot = await anext(stream)
-                    try:
-                        await anext(stream)
-                    except StopAsyncIteration:
-                        return snapshot, False
-                    return snapshot, True
-                finally:
-                    await stream.aclose()
-
-            reconnected_snapshot, replayed_activity = asyncio.run(reconnect_after_exact_cursor())
+            session_item, activity_item = _collect_stream(endpoint, session_id, initial, count=2)
+            reconnected = _collect_stream(
+                endpoint,
+                session_id,
+                initial,
+                count=2,
+                request=_DisconnectAfterSnapshotRequest(),
+                initial_activity_cursor={turn_id: 1},
+            )
+            reconnected_snapshot = reconnected[0]
+            replayed_activity = len(reconnected) > 1
 
         self.assertIn(b"event: session\n", session_item)
         self.assertIn(b"event: activity\n", activity_item)
@@ -377,25 +373,17 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             )
             session_id = created.session.session_id
             initial = endpoint.get(session_id=session_id, limit=100, after_sequence=None)
-
-            async def consume_until_disconnect() -> tuple[bytes, int]:
-                with patch.object(endpoint, "get", wraps=endpoint.get) as get:
-                    stream = _session_stream(
-                        request=_DisconnectAfterChecksRequest(5),
-                        endpoint=endpoint,
-                        session_id=session_id,
-                        limit=100,
-                        initial=initial,
-                    )
-                    try:
-                        snapshot = await anext(stream)
-                        with self.assertRaises(StopAsyncIteration):
-                            await anext(stream)
-                    finally:
-                        await stream.aclose()
-                    return snapshot, get.call_count
-
-            snapshot, projection_reads = asyncio.run(consume_until_disconnect())
+            with patch.object(endpoint, "get", wraps=endpoint.get) as get:
+                emitted = _collect_stream(
+                    endpoint,
+                    session_id,
+                    initial,
+                    count=2,
+                    request=_DisconnectAfterChecksRequest(5),
+                )
+                projection_reads = get.call_count
+            self.assertEqual(len(emitted), 1)
+            snapshot = emitted[0]
 
         self.assertIn(b"event: session\n", snapshot)
         self.assertEqual(projection_reads, 0)
@@ -436,21 +424,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 idempotency_key="idle-stream-cancel",
             )
             initial = endpoint.get(session_id=session_id, limit=100, after_sequence=None)
-
-            async def consume_to_close() -> tuple[bytes, ...]:
-                stream = _session_stream(
-                    request=_NeverDisconnectedRequest(),
-                    endpoint=endpoint,
-                    session_id=session_id,
-                    limit=100,
-                    initial=initial,
-                )
-                try:
-                    return tuple([item async for item in stream])
-                finally:
-                    await stream.aclose()
-
-            emitted = asyncio.run(consume_to_close())
+            emitted = _collect_stream(endpoint, session_id, initial)
 
         self.assertEqual(len(emitted), 2)
         self.assertIn(b"event: session\n", emitted[0])
@@ -641,8 +615,9 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             {"detail": "Agent session corpus revision is unavailable."},
         )
 
-    def test_corpus_revision_http_wait_finishes_when_request_drain_starts(self) -> None:
-        async def exercise() -> tuple[object, int]:
+    @staticmethod
+    def _run_corpus_wait_after_first_call(on_waiting):
+        async def exercise():
             request_drain_signal = asyncio.Event()
             endpoint = _CorpusRevisionEndpoint([0])
             transport = ASGITransport(
@@ -657,38 +632,28 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 )
                 while endpoint.calls == 0:
                     await asyncio.sleep(0)
-                request_drain_signal.set()
-                response = await asyncio.wait_for(request, timeout=0.5)
-            return response, endpoint.calls
+                return await on_waiting(request, request_drain_signal, endpoint)
 
-        response, calls = asyncio.run(exercise())
+        return asyncio.run(exercise())
 
+    def test_corpus_revision_http_wait_finishes_when_request_drain_starts(self) -> None:
+        async def drain_active(request, request_drain_signal, endpoint):
+            request_drain_signal.set()
+            return await asyncio.wait_for(request, timeout=0.5), endpoint.calls
+
+        response, calls = self._run_corpus_wait_after_first_call(drain_active)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {"revision": 0, "changed": False, "feedback_only": False})
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(calls, 2)  # Fresh authority/watermark before the drained response.
 
     def test_corpus_revision_http_task_cancellation_propagates(self) -> None:
-        async def exercise() -> None:
-            request_drain_signal = asyncio.Event()
-            endpoint = _CorpusRevisionEndpoint([0])
-            transport = ASGITransport(
-                app=route_app(endpoint, request_drain_signal=request_drain_signal)
-            )
-            async with AsyncClient(transport=transport, base_url="http://test") as client:
-                request = asyncio.create_task(
-                    client.get(
-                        f"{PATH}/corpus-revision?after_revision=0&wait_ms=15000",
-                        headers=AUTHORIZATION,
-                    )
-                )
-                while endpoint.calls == 0:
-                    await asyncio.sleep(0)
-                request.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await request
+        async def cancel_active(request, _drain, _endpoint):
+            request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await request
 
-        asyncio.run(exercise())
+        self._run_corpus_wait_after_first_call(cancel_active)
 
     def test_corpus_revision_client_disconnect_is_not_task_cancellation(self) -> None:
         async def exercise():

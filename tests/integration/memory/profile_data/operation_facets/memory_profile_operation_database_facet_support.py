@@ -6,16 +6,16 @@ import pickle
 import struct
 import tempfile
 import unittest
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import select_core_storage
-from branespace.app.services.memory.operation_contracts import (
-    active_generation_pin_values,
-)
+from branespace.app.services.memory.operation_contracts import active_generation_pin_values
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
 )
@@ -30,6 +30,7 @@ from branespace.app.services.memory.operation_databases.profile_database_facets 
     _MemoryProfileOperationDatabaseFacetUnavailable,
     _open_memory_profile_operation_database_facet,
     _prepare_memory_observe_profile_database_facet,
+    _prepare_memory_recall_profile_database_facet,
 )
 from branespace.app.services.memory.provider_databases.corpus_binding import (
     observe_corpus_binding,
@@ -55,79 +56,211 @@ class _FatalProbe(BaseException):
     pass
 
 
+@dataclass
+class _SingleFacetEnv:
+    tmpdir: str
+    joined: _JoinFixture
+    owner: Any
+    other: Any
+    custody: Any
+    lane: Any
+    prepared: Any
+    operation: Any
+    released: bool = False
+
+    def release_lane(self) -> None:
+        self.custody._release_after_invocation(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=self.owner,
+        )
+        self.released = True
+
+
+@dataclass
+class _TwoObserveLanesEnv:
+    tmpdir: str
+    joined: _JoinFixture
+    owner: Any
+    other: Any
+    custodies: tuple[Any, ...]
+    lanes: tuple[Any, ...]
+    prepared: Any
+    operation: Any
+    released: list[bool] = field(default_factory=lambda: [False, False])
+
+    def release_lane(self, ordinal: int) -> None:
+        self.custodies[ordinal]._release_after_invocation(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=self.owner,
+        )
+        self.released[ordinal] = True
+
+
+@contextmanager
+def _single_facet_env(*, recall: bool = False) -> Iterator[_SingleFacetEnv]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        joined = _build_join_fixture(
+            Path(tmpdir),
+            recall_count=1 if recall else 0,
+            observe_count=0 if recall else 1,
+            with_memory_provider_databases=True,
+        )
+        owner = other = custody = None
+        env: _SingleFacetEnv | None = None
+        try:
+            claim = _claim_recall_lane if recall else _claim_observe_lane
+            prepare = (
+                _prepare_memory_recall_profile_database_facet
+                if recall
+                else _prepare_memory_observe_profile_database_facet
+            )
+            owner, other, custody, lane = claim(joined)
+            prepared = prepare(prepared_owner=owner, lane_custody=custody, admitted_lane=lane)
+            operation = _open_memory_profile_operation_database_facet(
+                prepared, corpus_binding=_corpus_binding(prepared)
+            )
+            env = _SingleFacetEnv(tmpdir, joined, owner, other, custody, lane, prepared, operation)
+            yield env
+        finally:
+            _release_and_stop(
+                joined,
+                owner=owner,
+                other=other,
+                custody=None if (env is not None and env.released) else custody,
+            )
+
+
+@contextmanager
+def _two_observe_lanes_env(testcase: unittest.TestCase) -> Iterator[_TwoObserveLanesEnv]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        joined = _build_join_fixture(
+            Path(tmpdir),
+            recall_count=0,
+            observe_count=2,
+            with_memory_provider_databases=True,
+        )
+        owner = other = None
+        custodies: tuple[Any, ...] = ()
+        env: _TwoObserveLanesEnv | None = None
+        try:
+            other, owner = _prepare_joined(joined)
+            owner._claim_for_fanout()
+            custodies = owner._ordered_lane_execution_custodies_for_fanout()
+            testcase.assertEqual(len(custodies), 2)
+            admitted_lanes = []
+            for custody in custodies:
+                participant, _ = custody._participant_and_operation_nonce_for_fanout(
+                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                    prepared_owner=owner,
+                )
+                _set_exact_authority(joined, participant, active=True)
+                custody._claim_for_observe_execution(
+                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                    prepared_owner=owner,
+                )
+                admitted_lanes.append(
+                    custody._admitted_lane_for_effect(
+                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                        prepared_owner=owner,
+                    )
+                )
+            lanes = tuple(admitted_lanes)
+            prepared = _prepare_memory_observe_profile_database_facet(
+                prepared_owner=owner, lane_custody=custodies[0], admitted_lane=lanes[0]
+            )
+            operation = _open_memory_profile_operation_database_facet(
+                prepared, corpus_binding=_corpus_binding(prepared)
+            )
+            env = _TwoObserveLanesEnv(
+                tmpdir, joined, owner, other, custodies, lanes, prepared, operation
+            )
+            yield env
+        finally:
+            if owner is not None:
+                for ordinal, custody in enumerate(custodies):
+                    if env is not None and env.released[ordinal]:
+                        continue
+                    with suppress(BaseException):
+                        custody._release_after_invocation(
+                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                            prepared_owner=owner,
+                        )
+            _release_and_stop(joined, owner=owner, other=other, custody=None)
+
+
+def _assert_spent_custody(testcase: unittest.TestCase, owner: Any, *, ordinal: int = 0) -> None:
+    spent = _profile_provider_database_custody(owner, ordinal=ordinal)
+    testcase.assertEqual(spent.state, "spent")
+    testcase.assertIsNone(spent.activation_attempt)
+    testcase.assertIsNone(spent.prepared)
+    testcase.assertIsNone(spent.operation)
+    testcase.assertIsNone(spent.snapshot)
+    testcase.assertIsNone(spent.transaction_attempt)
+
+
+def _assert_sibling_lane_commits_and_releases(
+    testcase: unittest.TestCase,
+    env: _TwoObserveLanesEnv,
+    sibling_marker: str,
+    *,
+    release_first_if_needed: bool = False,
+) -> None:
+    env.owner._revalidate_for_fanout()
+    sibling_prepared = _prepare_memory_observe_profile_database_facet(
+        prepared_owner=env.owner,
+        lane_custody=env.custodies[1],
+        admitted_lane=env.lanes[1],
+    )
+    sibling_operation = _open_memory_profile_operation_database_facet(
+        sibling_prepared, corpus_binding=_corpus_binding(sibling_prepared)
+    )
+    with sibling_operation:
+        testcase.assertEqual(
+            sibling_operation.provider_context.with_transaction(
+                lambda database: _retain_memory_item(database, sibling_marker)
+            ),
+            1,
+        )
+    _assert_known_committed_write_snapshot(testcase, sibling_operation.snapshot)
+    testcase.assertEqual(
+        _read_memory_items(env.joined, env.lanes[1].participant.provider.provider_plugin_id),
+        (sibling_marker,),
+    )
+    env.owner._revalidate_for_fanout()
+    if release_first_if_needed and not env.released[0]:
+        env.release_lane(0)
+    env.release_lane(1)
+    env.owner._revalidate_for_fanout()
+
+
 class _MemoryProfileOperationDatabaseFacetAssertions:
     def _assert_closed_in_flight_transaction_unwind_preserves_sibling(
         self,
         *,
         release_closed_lane_before_unwind: bool,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_join_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=2,
-                with_memory_provider_databases=True,
-            )
-            owner = other = None
-            custodies: tuple[Any, ...] = ()
-            lanes: tuple[Any, ...] = ()
-            operation = None
+        marker = (
+            "released-in-flight-write"
+            if release_closed_lane_before_unwind
+            else "closed-in-flight-write"
+        )
+        sibling_marker = (
+            "sibling-after-released-unwind"
+            if release_closed_lane_before_unwind
+            else "sibling-after-closed-unwind"
+        )
+        with _two_observe_lanes_env(self) as env:
             provider_thread: Thread | None = None
             callback_started = Event()
             release_callback = Event()
             transaction_unwound = Event()
             shared: dict[str, Any] = {}
-            first_lane_released = False
-            second_lane_released = False
-            marker = (
-                "released-in-flight-write"
-                if release_closed_lane_before_unwind
-                else "closed-in-flight-write"
-            )
-            sibling_marker = (
-                "sibling-after-released-unwind"
-                if release_closed_lane_before_unwind
-                else "sibling-after-closed-unwind"
-            )
             try:
-                other, owner = _prepare_joined(joined)
-                owner._claim_for_fanout()
-                custodies = owner._ordered_lane_execution_custodies_for_fanout()
-                self.assertEqual(len(custodies), 2)
-                admitted_lanes = []
-                for custody in custodies:
-                    participant, _operation_nonce = (
-                        custody._participant_and_operation_nonce_for_fanout(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=owner,
-                        )
-                    )
-                    _set_exact_authority(joined, participant, active=True)
-                    custody._claim_for_observe_execution(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        prepared_owner=owner,
-                    )
-                    admitted_lanes.append(
-                        custody._admitted_lane_for_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=owner,
-                        )
-                    )
-                lanes = tuple(admitted_lanes)
-
-                prepared = _prepare_memory_observe_profile_database_facet(
-                    prepared_owner=owner,
-                    lane_custody=custodies[0],
-                    admitted_lane=lanes[0],
-                )
-                operation = _open_memory_profile_operation_database_facet(
-                    prepared, corpus_binding=_corpus_binding(prepared)
-                )
 
                 def run_in_flight_transaction() -> None:
                     try:
-                        operation.__enter__()
-                        context = operation.provider_context
+                        env.operation.__enter__()
+                        context = env.operation.provider_context
                         shared["context"] = context
 
                         def blocked_write(database: Any) -> None:
@@ -152,38 +285,30 @@ class _MemoryProfileOperationDatabaseFacetAssertions:
                 provider_thread.start()
                 self.assertTrue(callback_started.wait(timeout=10))
 
-                snapshot = operation.interrupt_and_revoke()
-                self.assertIs(snapshot, operation.snapshot)
+                snapshot = env.operation.interrupt_and_revoke()
+                self.assertIs(snapshot, env.operation.snapshot)
                 self.assertIsNotNone(snapshot)
                 self.assertTrue(snapshot.revoked)
                 self.assertTrue(snapshot.outcome_unknown)
                 self.assertEqual(len(snapshot.sessions), 1)
-                self.assertIs(
-                    snapshot.sessions[0].mode,
-                    MemoryProviderDatabaseSessionMode.WRITE,
-                )
+                self.assertIs(snapshot.sessions[0].mode, MemoryProviderDatabaseSessionMode.WRITE)
                 self.assertIs(
                     snapshot.sessions[0].outcome,
                     MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
                 )
                 self.assertFalse(transaction_unwound.is_set())
-                owner._revalidate_for_fanout()
+                env.owner._revalidate_for_fanout()
 
-                retained_context = shared["context"]
                 _assert_profile_facet_unavailable(
                     self,
-                    lambda: retained_context.with_transaction(lambda _database: None),
+                    lambda: shared["context"].with_transaction(lambda _database: None),
                 )
 
                 if release_closed_lane_before_unwind:
-                    custodies[0]._release_after_invocation(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        prepared_owner=owner,
-                    )
-                    first_lane_released = True
+                    env.release_lane(0)
                     self.assertFalse(transaction_unwound.is_set())
-                    owner._revalidate_for_fanout()
-                    tombstone = _profile_provider_database_custody(owner, ordinal=0)
+                    env.owner._revalidate_for_fanout()
+                    tombstone = _profile_provider_database_custody(env.owner, ordinal=0)
                     self.assertEqual(tombstone.state, "spent_pending_transaction")
                     self.assertIsNone(tombstone.activation_attempt)
                     self.assertIsNone(tombstone.prepared)
@@ -202,8 +327,8 @@ class _MemoryProfileOperationDatabaseFacetAssertions:
                     )
                     for sensitive in (
                         marker,
-                        lanes[0].participant.selection.provider_id,
-                        str(joined.fixture.memory.app_home),
+                        env.lanes[0].participant.selection.provider_id,
+                        str(env.joined.fixture.memory.app_home),
                     ):
                         self.assertNotIn(sensitive, repr(tombstone))
                         self.assertNotIn(sensitive, repr(tombstone.snapshot))
@@ -216,87 +341,26 @@ class _MemoryProfileOperationDatabaseFacetAssertions:
 
                 self.assertNotIn("callback_write_returned", shared)
                 self.assertNotIn("transaction_returned", shared)
-                self.assertIsInstance(
-                    shared.get("callback_error"),
-                    MemoryCorpusUnavailable,
-                )
+                self.assertIsInstance(shared.get("callback_error"), MemoryCorpusUnavailable)
                 self.assertIsInstance(
                     shared.get("transaction_error"),
                     _MemoryProfileOperationDatabaseFacetUnavailable,
                 )
                 self.assertEqual(
                     _read_memory_items(
-                        joined,
-                        lanes[0].participant.provider.provider_plugin_id,
+                        env.joined, env.lanes[0].participant.provider.provider_plugin_id
                     ),
                     (),
                 )
-
                 if release_closed_lane_before_unwind:
-                    spent = _profile_provider_database_custody(owner, ordinal=0)
-                    self.assertEqual(spent.state, "spent")
-                    self.assertIsNone(spent.activation_attempt)
-                    self.assertIsNone(spent.prepared)
-                    self.assertIsNone(spent.operation)
-                    self.assertIsNone(spent.snapshot)
-                    self.assertIsNone(spent.transaction_attempt)
-
-                owner._revalidate_for_fanout()
-                sibling_prepared = _prepare_memory_observe_profile_database_facet(
-                    prepared_owner=owner,
-                    lane_custody=custodies[1],
-                    admitted_lane=lanes[1],
+                    _assert_spent_custody(self, env.owner)
+                _assert_sibling_lane_commits_and_releases(
+                    self, env, sibling_marker, release_first_if_needed=True
                 )
-                sibling_operation = _open_memory_profile_operation_database_facet(
-                    sibling_prepared, corpus_binding=_corpus_binding(sibling_prepared)
-                )
-                with sibling_operation:
-                    self.assertEqual(
-                        sibling_operation.provider_context.with_transaction(
-                            lambda database: _retain_memory_item(database, sibling_marker)
-                        ),
-                        1,
-                    )
-                _assert_known_committed_write_snapshot(self, sibling_operation.snapshot)
-                self.assertEqual(
-                    _read_memory_items(
-                        joined,
-                        lanes[1].participant.provider.provider_plugin_id,
-                    ),
-                    (sibling_marker,),
-                )
-                owner._revalidate_for_fanout()
-
-                if not first_lane_released:
-                    custodies[0]._release_after_invocation(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        prepared_owner=owner,
-                    )
-                    first_lane_released = True
-                custodies[1]._release_after_invocation(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=owner,
-                )
-                second_lane_released = True
-                owner._revalidate_for_fanout()
             finally:
                 release_callback.set()
                 if provider_thread is not None:
                     provider_thread.join(timeout=10)
-                if owner is not None:
-                    for released, custody in zip(
-                        (first_lane_released, second_lane_released),
-                        custodies,
-                        strict=False,
-                    ):
-                        if released:
-                            continue
-                        with suppress(BaseException):
-                            custody._release_after_invocation(
-                                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                                prepared_owner=owner,
-                            )
-                _release_and_stop(joined, owner=owner, other=other, custody=None)
 
 
 def _claim_recall_lane(joined: _JoinFixture):
@@ -339,42 +403,32 @@ def _claim_observe_lane(joined: _JoinFixture):
     return observe, recall, custody, lane
 
 
-def _set_exact_authority(
-    joined: _JoinFixture,
-    participant: Any,
-    *,
-    active: bool,
-) -> None:
+def _set_exact_authority(joined: _JoinFixture, participant: Any, *, active: bool) -> None:
     binding = participant.binding
     scope = participant.authority_scope
-    provider = select_core_storage(joined.fixture.memory.app_home).conversation_storage()
-    with provider.session() as session:
-        service = ScopedPermissionGrantService(
-            grants=session.scoped_permissions,
-            events=session.events,
-            transactions=session,
-        )
-        arguments = {
-            "caller_plugin_id": binding.caller_plugin_id,
-            "capability_name": binding.capability_name,
-            "risk_class": RiskClass.HIGH,
-            "authority_scope_schema_id": scope.schema_id,
-            "authority_scope_digest": scope.digest,
-            "actor_id": None,
-        }
-        if active:
-            service.grant(authority_scope=scope.payload, **arguments)
-        else:
-            service.revoke(**arguments)
+    with select_core_storage(joined.fixture.memory.app_home) as selected:
+        provider = selected.conversation_storage()
+        with provider.session() as session:
+            service = ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session,
+            )
+            arguments = {
+                "caller_plugin_id": binding.caller_plugin_id,
+                "capability_name": binding.capability_name,
+                "risk_class": RiskClass.HIGH,
+                "authority_scope_schema_id": scope.schema_id,
+                "authority_scope_digest": scope.digest,
+                "actor_id": None,
+            }
+            if active:
+                service.grant(authority_scope=scope.payload, **arguments)
+            else:
+                service.revoke(**arguments)
 
 
-def _release_and_stop(
-    joined: _JoinFixture,
-    *,
-    owner: Any,
-    other: Any,
-    custody: Any,
-) -> None:
+def _release_and_stop(joined: _JoinFixture, *, owner: Any, other: Any, custody: Any) -> None:
     if custody is not None and owner is not None:
         with suppress(BaseException):
             custody._release_after_invocation(
@@ -388,21 +442,19 @@ def _release_and_stop(
     asyncio.run(joined.fixture.mounted_runtime.stop())
 
 
-def _read_memory_items(
-    joined: _JoinFixture,
-    provider_plugin_id: str,
-) -> tuple[str, ...]:
+def _read_memory_items(joined: _JoinFixture, provider_plugin_id: str) -> tuple[str, ...]:
     home = joined.fixture.memory.app_home
     if (home / "data" / "plugins").exists():
         raise AssertionError("Profile facet created a private database")
-    provider = select_core_storage(home).conversation_storage()
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        return tuple(
-            sorted(
-                item.proposition
-                for item in session.memory_corpus.query_items(plugin_id=provider_plugin_id)
+    with select_core_storage(home) as selected:
+        provider = selected.conversation_storage()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            return tuple(
+                sorted(
+                    item.proposition
+                    for item in session.memory_corpus.query_items(plugin_id=provider_plugin_id)
+                )
             )
-        )
 
 
 def _corpus_binding(prepared):
@@ -442,10 +494,7 @@ def _retain_memory_item(database, text):
 
 
 def _profile_provider_database_custody(owner: Any, *, ordinal: int) -> Any:
-    capsule = object.__getattribute__(
-        owner,
-        "_PreparedMemoryProfileCoordination__capsule",
-    )
+    capsule = object.__getattribute__(owner, "_PreparedMemoryProfileCoordination__capsule")
     database_custodies = object.__getattribute__(
         capsule,
         "_VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody",
@@ -453,10 +502,7 @@ def _profile_provider_database_custody(owner: Any, *, ordinal: int) -> Any:
     return database_custodies[ordinal]
 
 
-def _assert_profile_facet_unavailable(
-    testcase: unittest.TestCase,
-    callback: Any,
-) -> None:
+def _assert_profile_facet_unavailable(testcase: unittest.TestCase, callback: Any) -> None:
     with testcase.assertRaises(_MemoryProfileOperationDatabaseFacetUnavailable) as raised:
         callback()
     testcase.assertEqual(
@@ -466,17 +512,11 @@ def _assert_profile_facet_unavailable(
     testcase.assertIsNone(raised.exception.__cause__)
 
 
-def _assert_known_committed_write_snapshot(
-    testcase: unittest.TestCase,
-    snapshot: Any,
-) -> None:
+def _assert_known_committed_write_snapshot(testcase: unittest.TestCase, snapshot: Any) -> None:
     testcase.assertIsNotNone(snapshot)
     testcase.assertFalse(snapshot.outcome_unknown)
     testcase.assertEqual(len(snapshot.sessions), 1)
-    testcase.assertIs(
-        snapshot.sessions[0].mode,
-        MemoryProviderDatabaseSessionMode.WRITE,
-    )
+    testcase.assertIs(snapshot.sessions[0].mode, MemoryProviderDatabaseSessionMode.WRITE)
     testcase.assertIs(
         snapshot.sessions[0].outcome,
         MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,

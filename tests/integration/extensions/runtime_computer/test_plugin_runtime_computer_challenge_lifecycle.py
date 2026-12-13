@@ -33,7 +33,7 @@ from tests.support.computer.resources.mounts import (
     _identity,
     _inspect,
     _mount,
-    _patched_host_facts,
+    _patched_supervisor,
     _synthetic_identity,
     _valid_resolver,
 )
@@ -44,14 +44,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self,
     ) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             challenge_preparation = catalog.prepare_resource_for_challenge(
@@ -106,14 +99,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self,
     ) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             first = catalog.prepare_resource_for_challenge(
@@ -157,14 +143,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         prepared: list[object] = []
         failures: list[BaseException] = []
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             manager.proxies[-1].alive = False
@@ -228,14 +207,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             original_replace(catalog, preparation)
             raise KeyboardInterrupt
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             with (
@@ -277,14 +249,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             original_run(scope, work)
             raise KeyboardInterrupt
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             with (
@@ -317,14 +282,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self,
     ) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             baseline = _identity(catalog, record.descriptor.resource_reference)
@@ -425,14 +383,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         def interrupt_preparation_invalidation(_catalog) -> None:
             raise KeyboardInterrupt
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             self.assertTrue(record.execution_ready)

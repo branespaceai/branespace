@@ -19,7 +19,10 @@ from tests.support.agents.performance.timer import StageTimer
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
-class PromptEventMaterializerParityTests(event_fixture.EventMaterializerParityTests):
+class PromptEventMaterializerParityTests(unittest.TestCase):
+    readers = staticmethod(event_fixture.EventMaterializerParityTests.readers)
+    decoder_calls = event_fixture.EventMaterializerParityTests.decoder_calls
+
     @contextmanager
     def decoding_phase(self):
         owner = event_commands.StoredEventDecodeMemo()

@@ -414,52 +414,9 @@ class ScheduledTaskTests(unittest.TestCase):
             self.service.claim_due()
 
 
-class SelectedSchedulingContract:
+class _SelectedSchedulingUniqueContract:
     save = ScheduledTaskTests.save
     due = ScheduledTaskTests.due
-    test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip = (
-        ScheduledTaskTests.test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip
-    )
-    test_fixed_schedule_claim_rejects_substitution_and_changed_writer = (
-        ScheduledTaskTests.test_fixed_schedule_claim_rejects_substitution_and_changed_writer
-    )
-    test_detached_schedule_collection_matches_native_history = (
-        ScheduledTaskTests.test_detached_schedule_collection_matches_native_history
-    )
-    test_native_scheduler_availability_preserves_due_and_active_presence = (
-        ScheduledTaskTests.test_native_scheduler_availability_preserves_due_and_active_presence
-    )
-    test_definition_revisions_stay_in_database = (
-        ScheduledTaskTests.test_definition_revisions_stay_in_database
-    )
-    test_definition_failure_rolls_back_schedule_and_event = (
-        ScheduledTaskTests.test_definition_failure_rolls_back_schedule_and_event
-    )
-    test_definition_edit_failure_retains_previous_schedule = (
-        ScheduledTaskTests.test_definition_edit_failure_retains_previous_schedule
-    )
-    test_concurrent_tick_reserves_exactly_one_occurrence = (
-        ScheduledTaskTests.test_concurrent_tick_reserves_exactly_one_occurrence
-    )
-    test_restart_skips_missed_times_and_never_replays_claims = (
-        ScheduledTaskTests.test_restart_skips_missed_times_and_never_replays_claims
-    )
-    test_one_shot_becomes_visibly_missed = ScheduledTaskTests.test_one_shot_becomes_visibly_missed
-    test_overlapping_occurrence_is_skipped = (
-        ScheduledTaskTests.test_overlapping_occurrence_is_skipped
-    )
-    test_projection_rebuild_restores_definition_and_occurrences = (
-        ScheduledTaskTests.test_projection_rebuild_restores_definition_and_occurrences
-    )
-    test_stale_revision_cannot_resume_or_delete = (
-        ScheduledTaskTests.test_stale_revision_cannot_resume_or_delete
-    )
-    test_full_capacity_skips_instead_of_running_late = (
-        ScheduledTaskTests.test_full_capacity_skips_instead_of_running_late
-    )
-    test_unavailable_provider_at_restart_pauses_its_task = (
-        ScheduledTaskTests.test_unavailable_provider_at_restart_pauses_its_task
-    )
 
     def prepare_schedule(self):
         from branespace.app.services.agents.sessions.personal.storage import (
@@ -581,8 +538,55 @@ class SelectedSchedulingContract:
         with self.assertRaises(ScheduleConflict):
             self.service.recover()
 
+    test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip = (
+        ScheduledTaskTests.test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip
+    )
+    test_fixed_schedule_claim_rejects_substitution_and_changed_writer = (
+        ScheduledTaskTests.test_fixed_schedule_claim_rejects_substitution_and_changed_writer
+    )
+    test_detached_schedule_collection_matches_native_history = (
+        ScheduledTaskTests.test_detached_schedule_collection_matches_native_history
+    )
+    test_native_scheduler_availability_preserves_due_and_active_presence = (
+        ScheduledTaskTests.test_native_scheduler_availability_preserves_due_and_active_presence
+    )
+    test_definition_failure_rolls_back_schedule_and_event = (
+        ScheduledTaskTests.test_definition_failure_rolls_back_schedule_and_event
+    )
+    test_concurrent_tick_reserves_exactly_one_occurrence = (
+        ScheduledTaskTests.test_concurrent_tick_reserves_exactly_one_occurrence
+    )
 
-class SelectedSQLiteScheduledTasks(SelectedSchedulingContract, unittest.TestCase):
+
+class SelectedSchedulingContract(_SelectedSchedulingUniqueContract):
+    test_definition_revisions_stay_in_database = (
+        ScheduledTaskTests.test_definition_revisions_stay_in_database
+    )
+    test_definition_edit_failure_retains_previous_schedule = (
+        ScheduledTaskTests.test_definition_edit_failure_retains_previous_schedule
+    )
+    test_restart_skips_missed_times_and_never_replays_claims = (
+        ScheduledTaskTests.test_restart_skips_missed_times_and_never_replays_claims
+    )
+    test_one_shot_becomes_visibly_missed = ScheduledTaskTests.test_one_shot_becomes_visibly_missed
+    test_overlapping_occurrence_is_skipped = (
+        ScheduledTaskTests.test_overlapping_occurrence_is_skipped
+    )
+    test_projection_rebuild_restores_definition_and_occurrences = (
+        ScheduledTaskTests.test_projection_rebuild_restores_definition_and_occurrences
+    )
+    test_stale_revision_cannot_resume_or_delete = (
+        ScheduledTaskTests.test_stale_revision_cannot_resume_or_delete
+    )
+    test_full_capacity_skips_instead_of_running_late = (
+        ScheduledTaskTests.test_full_capacity_skips_instead_of_running_late
+    )
+    test_unavailable_provider_at_restart_pauses_its_task = (
+        ScheduledTaskTests.test_unavailable_provider_at_restart_pauses_its_task
+    )
+
+
+class SelectedSQLiteScheduledTasks(_SelectedSchedulingUniqueContract, unittest.TestCase):
     def setUp(self):
         from tests.integration.substrate.persistence.test_conversation_storage import (
             SQLiteConversationStorageTests,
@@ -619,7 +623,7 @@ class SelectedPostgreSQLScheduledTasks(SelectedSchedulingContract, unittest.Test
         return PostgreSQLConversationStorageTests.reopen(self)
 
 
-class ScheduledDeletionContract:
+class _ScheduledDeletionUniqueContract:
     """The same real save/submit/cancel/delete workflow on every selected adapter."""
 
     def test_admitted_schedule_writer_preserves_definitions_and_rebuild(self):
@@ -641,18 +645,6 @@ class ScheduledDeletionContract:
 
     save = ScheduledTaskTests.save
     due = ScheduledTaskTests.due
-    test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip = (
-        ScheduledTaskTests.test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip
-    )
-    test_fixed_schedule_claim_rejects_substitution_and_changed_writer = (
-        ScheduledTaskTests.test_fixed_schedule_claim_rejects_substitution_and_changed_writer
-    )
-    test_detached_schedule_collection_matches_native_history = (
-        ScheduledTaskTests.test_detached_schedule_collection_matches_native_history
-    )
-    test_native_scheduler_availability_preserves_due_and_active_presence = (
-        ScheduledTaskTests.test_native_scheduler_availability_preserves_due_and_active_presence
-    )
 
     def prepare_deletion(self, provider):
         from branespace.app.services.agents.composition_presets import (
@@ -951,7 +943,22 @@ class ScheduledDeletionContract:
         return session._connection.execute(statement.replace("?", self.marker), values)
 
 
-class SQLiteScheduledDeletionTests(ScheduledDeletionContract, unittest.TestCase):
+class ScheduledDeletionContract(_ScheduledDeletionUniqueContract):
+    test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip = (
+        ScheduledTaskTests.test_fixed_schedule_claim_preserves_canonical_claim_and_busy_skip
+    )
+    test_fixed_schedule_claim_rejects_substitution_and_changed_writer = (
+        ScheduledTaskTests.test_fixed_schedule_claim_rejects_substitution_and_changed_writer
+    )
+    test_detached_schedule_collection_matches_native_history = (
+        ScheduledTaskTests.test_detached_schedule_collection_matches_native_history
+    )
+    test_native_scheduler_availability_preserves_due_and_active_presence = (
+        ScheduledTaskTests.test_native_scheduler_availability_preserves_due_and_active_presence
+    )
+
+
+class SQLiteScheduledDeletionTests(_ScheduledDeletionUniqueContract, unittest.TestCase):
     marker = "?"
 
     def setUp(self):

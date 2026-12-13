@@ -27,6 +27,7 @@ from tests.support.computer.resources.mounts import (
     _inspect,
     _mount,
     _patched_host_facts,
+    _patched_supervisor,
     _valid_resolver,
 )
 
@@ -37,14 +38,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
     ) -> None:
         manager = _FakeSupervisorManager()
         operation_id = "00000000-0000-4000-8000-000000000101"
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             first = catalog.prepare_resource(
@@ -86,14 +80,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
     def test_freeze_publishes_only_into_one_claimed_caller_owned_handoff(self) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             preparation = catalog.prepare_resource(
@@ -173,14 +160,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             )
             raise KeyboardInterrupt("injected after publication before caller store")
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             preparation = catalog.prepare_resource(
@@ -216,14 +196,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self,
     ) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             preparation = catalog.prepare_resource(
@@ -323,14 +296,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 raise RuntimeError("test did not release scope revocation")
             original_revoke(scope)
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             preparation = catalog.prepare_resource(
@@ -387,14 +353,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             original_publish(handoff, **arguments)
             raise KeyboardInterrupt("injected immediately after handoff publication")
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             preparation = catalog.prepare_resource(
@@ -437,14 +396,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             original_freeze(proxy, operation_id)
             raise RuntimeError("injected after effectful freeze return")
 
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             preparation = catalog.prepare_resource(
@@ -479,14 +431,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
     def test_handoff_close_failure_fences_the_catalog(self) -> None:
         manager = _FakeSupervisorManager()
-        with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-                "ComputerProviderSupervisorManager",
-                return_value=manager,
-            ),
-            _patched_host_facts(),
-        ):
+        with _patched_supervisor(manager):
             catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
             (record,) = _inspect(catalog)
             preparation = catalog.prepare_resource(

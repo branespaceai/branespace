@@ -1,108 +1,108 @@
 [modules]
-"tests.contract.agents.memory_aware.test_memory_aware_agent_run_binding_contract" = "contract"
-"tests.contract.agents.memory_aware.test_memory_aware_agent_run_durable_contracts" = "contract"
-"tests.contract.agents.memory_aware.test_memory_aware_agent_run_requirement_contract" = "contract"
-"tests.contract.agents.routing.test_generic_exclusion" = "contract"
-"tests.contract.agents.routing.test_profile_routing_v1" = "contract"
-"tests.contract.agents.runs.test_agent_run_contract_validation" = "contract"
-"tests.contract.agents.runs.test_agent_run_contract_values" = "contract"
-"tests.contract.agents.runs.test_agent_run_contracts" = "contract"
-"tests.contract.agents.runs.test_agent_run_generic_exclusions" = "contract"
-"tests.contract.agents.runs.test_managed_origin" = "contract"
-"tests.contract.agents.runs.test_public_text_link_filter_provider_contract" = "contract"
-"tests.contract.agents.runs.test_sequential_agent_capability_contract_package" = "contract"
-"tests.contract.agents.runs.test_sequential_agent_runtime_requirement" = "contract"
-"tests.contract.agents.runs.test_sequential_http_contract_schemas" = "contract"
-"tests.contract.agents.runs.test_sequential_response_construction_http_ceremony_schemas" = "contract"
-"tests.contract.agents.runs.test_sequential_response_construction_http_result_schemas" = "contract"
-"tests.contract.agents.runs.test_sequential_response_transform_generic_exclusions" = "contract"
-"tests.contract.authorization.ceremonies.test_ceremony_records" = "contract"
-"tests.contract.authorization.ceremonies.test_ceremony_scope_history" = "contract"
-"tests.contract.authorization.ceremonies.test_direct_resource_invocations" = "contract"
-"tests.contract.authorization.ceremonies.test_issuer_candidates" = "contract"
-"tests.contract.authorization.ceremonies.test_metadata_effect_records" = "contract"
-"tests.contract.authorization.ceremonies.test_refresh_commands" = "contract"
-"tests.contract.authorization.protocol.test_constructor_snapshots" = "contract"
-"tests.contract.authorization.protocol.test_oauth_contracts" = "contract"
-"tests.contract.authorization.protocol.test_oauth_metadata" = "contract"
-"tests.contract.authorization.protocol.test_value_limits" = "contract"
-"tests.contract.authorization.registrations.test_client_registrations" = "contract"
-"tests.contract.authorization.registrations.test_registration_events" = "contract"
-"tests.contract.authorization.registrations.test_registration_selections" = "contract"
-"tests.contract.authorization.registrations.test_resource_bindings" = "contract"
-"tests.contract.authorization.runtime.test_metadata_adapters" = "contract"
-"tests.contract.authorization.runtime.test_profile_publication" = "contract"
-"tests.contract.capabilities.bindings.test_capability_binding_policy" = "contract"
-"tests.contract.capabilities.contracts.test_capability_catalog" = "contract"
-"tests.contract.capabilities.contracts.test_capability_contract_limits" = "contract"
-"tests.contract.capabilities.contracts.test_capability_contracts" = "contract"
-"tests.contract.capabilities.routing.test_capability_route_policy" = "contract"
-"tests.contract.capabilities.routing.test_construction_transform_generic_exclusions" = "contract"
-"tests.contract.computer.test_computer_resource_capability_contract_package" = "contract"
-"tests.contract.computer.test_computer_resource_contract" = "contract"
-"tests.contract.computer.test_computer_resource_contract_digest_independence" = "contract"
-"tests.contract.construction_flows.test_plugin_authored_construction_contracts" = "contract"
-"tests.contract.domain_records.test_external_authority_capability_contract" = "contract"
-"tests.contract.domain_records.test_external_authority_generic_exclusions" = "contract"
-"tests.contract.domain_records.test_plugin_local_authority_contract" = "contract"
-"tests.contract.extensions.catalogs.discovery.test_grouped_plugin_sources" = "contract"
-"tests.contract.extensions.catalogs.discovery.test_plugin_connection_type_catalog" = "contract"
-"tests.contract.extensions.catalogs.discovery.test_plugin_contract_catalog" = "contract"
-"tests.contract.extensions.catalogs.discovery.test_plugin_metadata_facet_schema_catalog" = "contract"
-"tests.contract.extensions.catalogs.discovery.test_plugin_source_catalog" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_construction_operator_manifest" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_plugin_connection_types_manifest" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_authority_manifest" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_presentations_manifest" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_types_manifest" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_plugin_manifest_failure_memo" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_plugin_manifests" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_plugin_relevance_manifest" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifest" = "contract"
-"tests.contract.extensions.catalogs.manifests.test_tool_result_views" = "contract"
-"tests.contract.extensions.catalogs.skills.test_plugin_skills" = "contract"
-"tests.contract.extensions.catalogs.skills.test_skill_invocation" = "contract"
-"tests.contract.extensions.contracts.test_activated_plugin_contracts" = "contract"
-"tests.contract.extensions.contracts.test_provider_contract_sidecars" = "contract"
-"tests.contract.extensions.settings.test_plugin_settings_action_catalog" = "contract"
-"tests.contract.extensions.settings.test_plugin_settings_actions_manifest" = "contract"
-"tests.contract.extensions.settings.test_plugin_settings_schema_catalog" = "contract"
-"tests.contract.governance.test_command_policy" = "contract"
-"tests.contract.memory.contracts.test_memory_generic_exclusions" = "contract"
-"tests.contract.memory.operations.test_memory_management_contracts" = "contract"
-"tests.contract.memory.operations.test_memory_operation_contracts" = "contract"
-"tests.contract.models.embedding.test_model_embedding_contract" = "contract"
-"tests.contract.models.embedding.test_model_embedding_generic_exclusions" = "contract"
-"tests.contract.models.embedding.test_model_embedding_vector_space" = "contract"
-"tests.contract.models.embedding.test_model_multimodal_embedding_contract" = "contract"
-"tests.contract.models.inference.test_model_inference_capability_contract_package" = "contract"
-"tests.contract.models.inference.test_model_inference_contract" = "contract"
-"tests.contract.models.inference.test_model_inference_request_contract" = "contract"
-"tests.contract.models.inference.test_model_inference_structured_contract" = "contract"
-"tests.contract.models.inference.test_unified_tools_contract" = "contract"
-"tests.contract.relevance.test_relevance_query_generic_exclusions" = "contract"
-"tests.contract.relevance.test_relevance_query_v1" = "contract"
-"tests.contract.relevance.test_score_metric" = "contract"
-"tests.contract.spatial.test_spatial_semantic_neighborhood_contract" = "contract"
-"tests.contract.spatial.test_spatial_semantic_rank_v2_contract_packages" = "contract"
-"tests.contract.spatial.test_spatial_semantic_record_neighborhood_contract" = "contract"
-"tests.contract.tools.agent.test_arguments" = "contract"
-"tests.contract.tools.agent.test_binding_authority" = "contract"
-"tests.contract.tools.agent.test_definition_validation_work" = "contract"
-"tests.contract.tools.agent.test_generic_exclusions" = "contract"
-"tests.contract.tools.agent.test_invocation_records" = "contract"
-"tests.contract.tools.agent.test_memory_disclosure" = "contract"
-"tests.contract.tools.agent.test_model_exchange" = "contract"
-"tests.contract.tools.agent.test_native_tool_capability_contract_packages" = "contract"
-"tests.contract.tools.agent.test_policy_and_projections" = "contract"
-"tests.contract.tools.agent.test_read_authority" = "contract"
-"tests.contract.tools.agent.test_remembered_approvals" = "contract"
-"tests.contract.tools.agent.test_run_approvals" = "contract"
-"tests.contract.tools.agent.test_worker_session_v2" = "contract"
-"tests.contract.tools.remote.test_catalog_operations" = "contract"
-"tests.contract.tools.remote.test_client_selections" = "contract"
-"tests.contract.tools.remote.test_credential_response_policy" = "contract"
-"tests.contract.tools.remote.test_custom_sources" = "contract"
-"tests.contract.tools.remote.test_mcp_contracts" = "contract"
-"tests.contract.tools.remote.test_recipient_acceptance" = "contract"
-"tests.contract.tools.remote.test_remote_facets" = "contract"
+"tests.contract.agents.memory_aware.test_memory_aware_agent_run_binding_contract" = { category = "contract", parallel = true }
+"tests.contract.agents.memory_aware.test_memory_aware_agent_run_durable_contracts" = { category = "contract", parallel = true }
+"tests.contract.agents.memory_aware.test_memory_aware_agent_run_requirement_contract" = { category = "contract", parallel = true }
+"tests.contract.agents.routing.test_generic_exclusion" = { category = "contract", parallel = true }
+"tests.contract.agents.routing.test_profile_routing_v1" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_agent_run_contract_validation" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_agent_run_contract_values" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_agent_run_contracts" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_agent_run_generic_exclusions" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_managed_origin" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_public_text_link_filter_provider_contract" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_sequential_agent_capability_contract_package" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_sequential_agent_runtime_requirement" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_sequential_http_contract_schemas" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_sequential_response_construction_http_ceremony_schemas" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_sequential_response_construction_http_result_schemas" = { category = "contract", parallel = true }
+"tests.contract.agents.runs.test_sequential_response_transform_generic_exclusions" = { category = "contract", parallel = true }
+"tests.contract.authorization.ceremonies.test_ceremony_records" = { category = "contract", parallel = true }
+"tests.contract.authorization.ceremonies.test_ceremony_scope_history" = { category = "contract", parallel = true }
+"tests.contract.authorization.ceremonies.test_direct_resource_invocations" = { category = "contract", parallel = true }
+"tests.contract.authorization.ceremonies.test_issuer_candidates" = { category = "contract", parallel = true }
+"tests.contract.authorization.ceremonies.test_metadata_effect_records" = { category = "contract", parallel = true }
+"tests.contract.authorization.ceremonies.test_refresh_commands" = { category = "contract", parallel = true }
+"tests.contract.authorization.protocol.test_constructor_snapshots" = { category = "contract", parallel = true }
+"tests.contract.authorization.protocol.test_oauth_contracts" = { category = "contract", parallel = true }
+"tests.contract.authorization.protocol.test_oauth_metadata" = { category = "contract", parallel = true }
+"tests.contract.authorization.protocol.test_value_limits" = { category = "contract", parallel = true }
+"tests.contract.authorization.registrations.test_client_registrations" = { category = "contract", parallel = true }
+"tests.contract.authorization.registrations.test_registration_events" = { category = "contract", parallel = true }
+"tests.contract.authorization.registrations.test_registration_selections" = { category = "contract", parallel = true }
+"tests.contract.authorization.registrations.test_resource_bindings" = { category = "contract", parallel = true }
+"tests.contract.authorization.runtime.test_metadata_adapters" = { category = "contract", parallel = true }
+"tests.contract.authorization.runtime.test_profile_publication" = { category = "contract", parallel = true }
+"tests.contract.capabilities.bindings.test_capability_binding_policy" = { category = "contract", parallel = true }
+"tests.contract.capabilities.contracts.test_capability_catalog" = { category = "contract", parallel = true }
+"tests.contract.capabilities.contracts.test_capability_contract_limits" = { category = "contract", parallel = true }
+"tests.contract.capabilities.contracts.test_capability_contracts" = { category = "contract", parallel = true }
+"tests.contract.capabilities.routing.test_capability_route_policy" = { category = "contract", parallel = true }
+"tests.contract.capabilities.routing.test_construction_transform_generic_exclusions" = { category = "contract", parallel = true }
+"tests.contract.computer.test_computer_resource_capability_contract_package" = { category = "contract", parallel = true }
+"tests.contract.computer.test_computer_resource_contract" = { category = "contract", parallel = true }
+"tests.contract.computer.test_computer_resource_contract_digest_independence" = { category = "contract", parallel = true }
+"tests.contract.construction_flows.test_plugin_authored_construction_contracts" = { category = "contract", parallel = true }
+"tests.contract.domain_records.test_external_authority_capability_contract" = { category = "contract", parallel = true }
+"tests.contract.domain_records.test_external_authority_generic_exclusions" = { category = "contract", parallel = true }
+"tests.contract.domain_records.test_plugin_local_authority_contract" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.discovery.test_grouped_plugin_sources" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.discovery.test_plugin_connection_type_catalog" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.discovery.test_plugin_contract_catalog" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.discovery.test_plugin_metadata_facet_schema_catalog" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.discovery.test_plugin_source_catalog" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_construction_operator_manifest" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_plugin_connection_types_manifest" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_authority_manifest" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_presentations_manifest" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_types_manifest" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_plugin_manifest_failure_memo" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_plugin_manifests" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_plugin_relevance_manifest" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifest" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.manifests.test_tool_result_views" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.skills.test_plugin_skills" = { category = "contract", parallel = true }
+"tests.contract.extensions.catalogs.skills.test_skill_invocation" = { category = "contract", parallel = true }
+"tests.contract.extensions.contracts.test_activated_plugin_contracts" = { category = "contract", parallel = true }
+"tests.contract.extensions.contracts.test_provider_contract_sidecars" = { category = "contract", parallel = true }
+"tests.contract.extensions.settings.test_plugin_settings_action_catalog" = { category = "contract", parallel = true }
+"tests.contract.extensions.settings.test_plugin_settings_actions_manifest" = { category = "contract", parallel = true }
+"tests.contract.extensions.settings.test_plugin_settings_schema_catalog" = { category = "contract", parallel = true }
+"tests.contract.governance.test_command_policy" = { category = "contract", parallel = true }
+"tests.contract.memory.contracts.test_memory_generic_exclusions" = { category = "contract", parallel = true }
+"tests.contract.memory.operations.test_memory_management_contracts" = { category = "contract", parallel = true }
+"tests.contract.memory.operations.test_memory_operation_contracts" = { category = "contract", parallel = true }
+"tests.contract.models.embedding.test_model_embedding_contract" = { category = "contract", parallel = true }
+"tests.contract.models.embedding.test_model_embedding_generic_exclusions" = { category = "contract", parallel = true }
+"tests.contract.models.embedding.test_model_embedding_vector_space" = { category = "contract", parallel = true }
+"tests.contract.models.embedding.test_model_multimodal_embedding_contract" = { category = "contract", parallel = true }
+"tests.contract.models.inference.test_model_inference_capability_contract_package" = { category = "contract", parallel = true }
+"tests.contract.models.inference.test_model_inference_contract" = { category = "contract", parallel = true }
+"tests.contract.models.inference.test_model_inference_request_contract" = { category = "contract", parallel = true }
+"tests.contract.models.inference.test_model_inference_structured_contract" = { category = "contract", parallel = true }
+"tests.contract.models.inference.test_unified_tools_contract" = { category = "contract", parallel = true }
+"tests.contract.relevance.test_relevance_query_generic_exclusions" = { category = "contract", parallel = true }
+"tests.contract.relevance.test_relevance_query_v1" = { category = "contract", parallel = true }
+"tests.contract.relevance.test_score_metric" = { category = "contract", parallel = true }
+"tests.contract.spatial.test_spatial_semantic_neighborhood_contract" = { category = "contract", parallel = true }
+"tests.contract.spatial.test_spatial_semantic_rank_v2_contract_packages" = { category = "contract", parallel = true }
+"tests.contract.spatial.test_spatial_semantic_record_neighborhood_contract" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_arguments" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_binding_authority" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_definition_validation_work" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_generic_exclusions" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_invocation_records" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_memory_disclosure" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_model_exchange" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_native_tool_capability_contract_packages" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_policy_and_projections" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_read_authority" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_remembered_approvals" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_run_approvals" = { category = "contract", parallel = true }
+"tests.contract.tools.agent.test_worker_session_v2" = { category = "contract", parallel = true }
+"tests.contract.tools.remote.test_catalog_operations" = { category = "contract", parallel = true }
+"tests.contract.tools.remote.test_client_selections" = { category = "contract", parallel = true }
+"tests.contract.tools.remote.test_credential_response_policy" = { category = "contract", parallel = true }
+"tests.contract.tools.remote.test_custom_sources" = { category = "contract", parallel = true }
+"tests.contract.tools.remote.test_mcp_contracts" = { category = "contract", parallel = true }
+"tests.contract.tools.remote.test_recipient_acceptance" = { category = "contract", parallel = true }
+"tests.contract.tools.remote.test_remote_facets" = { category = "contract", parallel = true }

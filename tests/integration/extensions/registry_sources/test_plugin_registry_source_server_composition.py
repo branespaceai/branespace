@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,6 +24,13 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.extensions.plugin_registry_sources.contracts import (
     PluginRegistrySourceEndpointNotFound,
     PluginRegistrySourceEndpointUnavailable,
+)
+from tests.integration.extensions.registry_sources.test_plugin_registry_source_services import (
+    _catalog_page,
+    _json_response,
+)
+from tests.integration.extensions.registry_sources.test_plugin_registry_source_services import (
+    _discovery as _base_discovery,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
@@ -239,76 +245,8 @@ class _FakeRegistryTransport:
         )
 
 
-def _json_response(value: object) -> RegistryHttpResponse:
-    return RegistryHttpResponse(
-        requested_url="unused",
-        final_url="unused",
-        status=200,
-        content_type="application/json",
-        body=json.dumps(value).encode("utf-8"),
-    )
-
-
 def _discovery() -> dict[str, object]:
-    return {
-        "protocol": "ai.branespace.registry",
-        "protocolVersion": "1.0",
-        "id": OFFICIAL_REGISTRY_ID,
-        "name": "Official registry",
-        "origin": OFFICIAL_ORIGIN,
-        "apiBaseUrl": OFFICIAL_ORIGIN + "/api/registry/v1",
-        "catalogSnapshotUrl": OFFICIAL_ORIGIN + "/api/registry/v1/catalog/snapshot",
-        "publicKeys": [
-            {
-                "id": "registry-2026-01",
-                "algorithm": "ed25519",
-                "publicKey": ACTIVE_KEY,
-                "status": "active",
-            }
-        ],
-        "capabilities": ["search", "packages"],
-        "anonymousAccess": True,
-        "generatedAt": "2026-08-20T12:00:00.000Z",
-    }
-
-
-def _catalog_page() -> dict[str, object]:
-    return {
-        "items": [
-            {
-                "id": "ai.branespace.memory",
-                "slug": "memory",
-                "displayName": "Memory",
-                "summary": "Local-first memory plugin.",
-                "publisher": {
-                    "id": "ai.branespace",
-                    "slug": "branespace",
-                    "displayName": "Branespace",
-                    "description": "The official project.",
-                    "verification": "official",
-                },
-                "currentVersion": "1.0.0",
-                "releaseChannel": "stable",
-                "trustMode": "trusted-native",
-                "verification": "official",
-                "categories": ["memory"],
-                "tags": ["local-first"],
-                "iconUrl": "/icons/memory.svg",
-                "licenseSpdx": "Apache-2.0",
-                "compatibility": {
-                    "kernel": ">=1.0.0",
-                    "platforms": ["macOS", "Linux"],
-                },
-                "updatedAt": "2026-08-20T12:00:00.000Z",
-                "featured": True,
-                "official": True,
-            }
-        ],
-        "page": 1,
-        "pageSize": 12,
-        "total": 1,
-        "totalPages": 1,
-    }
+    return {**_base_discovery(), "name": "Official registry"}
 
 
 if __name__ == "__main__":

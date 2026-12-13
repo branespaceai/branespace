@@ -67,15 +67,44 @@ _RUNTIME_EVENT_TYPES = {
 
 
 class AgentRunTerminalizationTests(unittest.TestCase):
+    @contextmanager
+    def _arranged(self, behavior: str = "success"):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior=behavior)
+            app_home = initialized_home(root)
+            activate_fixture_plugins(app_home, source_root)
+            grant_fixture_authority(app_home, source_root)
+            yield app_home, source_root
+
+    @contextmanager
+    def _arranged_counting(self, behavior: str = "success"):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            agent_counter = root / "agent_calls"
+            model_counter = root / "model_calls"
+            write_counting_fixture_plugins(
+                source_root,
+                behavior=behavior,
+                agent_counter=agent_counter,
+                model_counter=model_counter,
+            )
+            app_home = initialized_home(root)
+            activate_fixture_plugins(app_home, source_root)
+            grant_fixture_authority(app_home, source_root)
+            yield app_home, source_root, agent_counter, model_counter
+
     def test_structural_preterminal_facts_stop_success_without_any_later_write(self) -> None:
         for corruption in ("outer_trace", "failure_closure", "relation"):
-            with self.subTest(corruption=corruption), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                source_root = root / "plugins"
-                write_fixture_plugins(source_root, behavior="success")
-                app_home = initialized_home(root)
-                activate_fixture_plugins(app_home, source_root)
-                grant_fixture_authority(app_home, source_root)
+            with (
+                self.subTest(corruption=corruption),
+                self._arranged("success") as (
+                    app_home,
+                    source_root,
+                ),
+            ):
                 snapshot_after_injection = []
                 original = agent_run_commands.write_success_terminal
 
@@ -86,10 +115,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                     _original=original,
                     **kwargs,
                 ):
-                    inject_preterminal_fact(
-                        corruption=_corruption,
-                        **kwargs,
-                    )
+                    inject_preterminal_fact(corruption=_corruption, **kwargs)
                     _snapshots.append(durable_snapshot(_app_home))
                     return _original(**kwargs)
 
@@ -123,13 +149,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 )
 
     def test_duplicate_parent_lifecycle_event_stops_failure_without_any_later_write(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="zero")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with self._arranged("zero") as (app_home, source_root):
             snapshot_after_injection = []
             original = agent_run_commands.write_failure_terminal
 
@@ -166,13 +186,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_duplicate_child_fact_closes_as_provenance_invalid_without_relation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with self._arranged("success") as (app_home, source_root):
             original = agent_run_commands.write_success_terminal
 
             def inject_then_terminalize(**kwargs):
@@ -198,13 +212,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_foreign_intent_reusing_captured_child_fails_provenance(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with self._arranged("success") as (app_home, source_root):
             original = agent_run_commands.write_success_terminal
 
             def inject_then_terminalize(**kwargs):
@@ -255,13 +263,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_malformed_durable_child_fact_is_not_trusted_from_captured_memory(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with self._arranged("success") as (app_home, source_root):
             original = agent_run_commands.write_success_terminal
 
             def inject_then_terminalize(**kwargs):
@@ -296,13 +298,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_success_lost_commit_acknowledgement_is_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with self._arranged("success") as (app_home, source_root):
             with lose_terminal_commit_acknowledgement():
                 result = invoke_fixture(app_home, source_root)
 
@@ -324,22 +320,16 @@ class AgentRunTerminalizationTests(unittest.TestCase):
 
     def test_pretransaction_terminal_connection_failure_never_enters_fallback(self) -> None:
         for behavior in ("success", "invalid_result"):
-            with self.subTest(behavior=behavior), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                source_root = root / "plugins"
-                agent_counter = root / "agent_calls"
-                model_counter = root / "model_calls"
-                write_counting_fixture_plugins(
+            with (
+                self.subTest(behavior=behavior),
+                self._arranged_counting(behavior) as (
+                    app_home,
                     source_root,
-                    behavior=behavior,
-                    agent_counter=agent_counter,
-                    model_counter=model_counter,
-                )
-                app_home = initialized_home(root)
-                activate_fixture_plugins(app_home, source_root)
-                grant_fixture_authority(app_home, source_root)
+                    agent_counter,
+                    model_counter,
+                ),
+            ):
                 open_count = 0
-
                 original_select = terminalization.permission_storage_scope
 
                 def fail_first_terminal_open(
@@ -398,20 +388,12 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 )
 
     def test_failure_lost_commit_acknowledgement_is_outcome_unknown_without_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            agent_counter = root / "agent_calls"
-            model_counter = root / "model_calls"
-            write_counting_fixture_plugins(
-                source_root,
-                behavior="invalid_result",
-                agent_counter=agent_counter,
-                model_counter=model_counter,
-            )
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with self._arranged_counting("invalid_result") as (
+            app_home,
+            source_root,
+            agent_counter,
+            model_counter,
+        ):
             with lose_terminal_commit_acknowledgement():
                 result = invoke_fixture(app_home, source_root)
 
@@ -429,14 +411,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_preferred_failure_shape_has_exact_flags_counts_and_order(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="invalid_result")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with self._arranged("invalid_result") as (app_home, source_root):
             result = invoke_fixture(app_home, source_root)
 
             self.assertEqual(result.invocation_state, "failed", result)
@@ -451,20 +426,12 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_relation_fallback_never_reinvokes_agent_or_model_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            agent_counter = root / "agent_calls"
-            model_counter = root / "model_calls"
-            write_counting_fixture_plugins(
-                source_root,
-                behavior="success",
-                agent_counter=agent_counter,
-                model_counter=model_counter,
-            )
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
+        with self._arranged_counting("success") as (
+            app_home,
+            source_root,
+            agent_counter,
+            model_counter,
+        ):
             original = BraneRegistryService.create_relation_in_current_transaction
 
             def reject_agent_relation(service, **kwargs):
@@ -493,21 +460,12 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_unconfirmed_rollback_stops_before_any_terminal_fallback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            agent_counter = root / "agent_calls"
-            model_counter = root / "model_calls"
-            write_counting_fixture_plugins(
-                source_root,
-                behavior="success",
-                agent_counter=agent_counter,
-                model_counter=model_counter,
-            )
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with self._arranged_counting("success") as (
+            app_home,
+            source_root,
+            agent_counter,
+            model_counter,
+        ):
             with (
                 patch.object(
                     BraneRegistryService,
@@ -558,21 +516,12 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_trace_fallback_never_reinvokes_agent_or_model_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            agent_counter = root / "agent_calls"
-            model_counter = root / "model_calls"
-            write_counting_fixture_plugins(
-                source_root,
-                behavior="invalid_result",
-                agent_counter=agent_counter,
-                model_counter=model_counter,
-            )
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-
+        with self._arranged_counting("invalid_result") as (
+            app_home,
+            source_root,
+            agent_counter,
+            model_counter,
+        ):
             with patch.object(
                 terminalization,
                 "append_outer_trace",

@@ -5,16 +5,12 @@ import tempfile
 import unittest
 from contextlib import ExitStack
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalShellBrowserBindingRevocation,
-)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     OUTPUT_TOKENS,
@@ -25,15 +21,8 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     CoreStoreIdentity,
 )
-from branespace.kernel.ports.governance.browser_bindings import (
-    BindingConflictError,
-    BindingQuotaExceededError,
-)
-from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 from tests.integration.agents.pending_inputs.test_routing_queue import InputPrefixContract
-from tests.integration.governance.authority.test_local_shell_browser_binding_store import (
-    _registration,
-)
+from tests.integration.substrate.restore.contracts.local_authority import LocalAuthorityContract
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED, oracledb
 
@@ -146,8 +135,7 @@ class OracleConnectionIdentifierTests(unittest.TestCase):
                 with (
                     patch.object(native.oracledb, "connect", return_value=connection) as connect,
                     patch.object(native, "execute"),
-                    patch.object(native, "row", return_value={"name": "BRANE_CORE"}),
-                    patch.object(native, "rows", return_value=[]),
+                    patch.object(native, "row", return_value={"name": "BRANE_CORE", "present": 0}),
                 ):
                     with native.open_connection(target, namespace_required=False) as opened:
                         self.assertIs(opened, connection)
@@ -344,28 +332,7 @@ class OracleFreshStartupTests(OracleRestoreFixture):
         bootstrap.require_ready(identity)
 
 
-class OracleLocalAuthorityTests(OracleRestoreFixture):
-    def test_shared_permission_and_embedding_reads_withhold_false_cleanup(self):
-        from tests.integration.models.provider_options.test_selected_storage import (
-            assert_shared_authority_read_cleanup,
-        )
-
-        assert_shared_authority_read_cleanup(self, self.provider())
-
-    def test_preparation_cursor_row_reuses_only_current_read_phase(self):
-        from tests.integration.substrate.persistence.test_conversation_storage import (
-            assert_preparation_cursor_row_owned_reuse,
-        )
-
-        assert_preparation_cursor_row_owned_reuse(self, self.provider())
-
-    def test_unconfirmed_read_cleanup_withholds_browser_binding(self):
-        from tests.integration.governance.authority.test_local_shell_browser_binding_store import (
-            assert_unconfirmed_binding_read_withheld,
-        )
-
-        assert_unconfirmed_binding_read_withheld(self, self.store())
-
+class OracleLocalAuthorityTests(LocalAuthorityContract, OracleRestoreFixture):
     def store(self):
         from branespace.data_layer.oracle.governance.identity.browser_bindings import (
             OracleLocalShellBrowserBindingStore,
@@ -375,58 +342,12 @@ class OracleLocalAuthorityTests(OracleRestoreFixture):
             self.runtime, self.identity.store_id, expected_revision=self.revision
         )
 
-    def test_browser_registration_reopen_observation_revocation_and_rebuild(self):
-        registration = _registration()
-        first = self.store().register(registration, active_binding_limit=16)
-        self.assertTrue(first.created)
-        self.assertEqual(
-            self.store().get_by_registration_request(registration.registration_request_id),
-            first.binding,
-        )
-        self.assertFalse(self.store().register(registration, active_binding_limit=16).created)
-        self.assertTrue(
-            self.store().is_active(
-                registration.binding_id,
-                installation_id=registration.installation_id,
-                shell_origin=registration.shell_origin,
-            )
-        )
-        self.assertEqual(
-            self.store().list_for_installation(registration.installation_id), (first.binding,)
-        )
-        self.store().record_last_used(binding_id=registration.binding_id)
-        observed = self.store().get(registration.binding_id)
-        self.assertIsNotNone(observed.last_used_at)
-        request = LocalShellBrowserBindingRevocation(
-            registration.binding_id, str(uuid4()), "user_requested"
-        )
-        revoked = self.store().revoke(request)
-        self.assertFalse(revoked.binding.active)
-        self.assertFalse(self.store().revoke(request).created)
-        self.assertEqual(self.store().get(registration.binding_id), revoked.binding)
-        self.assertEqual(self.store().rebuild_projection(), 1)
-        self.assertFalse(self.store().get(registration.binding_id).active)
-
     def test_browser_quota_conflict_and_native_immutability(self):
         import oracledb
 
         from branespace.data_layer.oracle.database.statements import execute
 
-        registration = _registration()
-        self.store().register(registration, active_binding_limit=1)
-        with self.assertRaises(BindingConflictError):
-            self.store().register(
-                replace(registration, shell_origin="http://127.0.0.1:65534"), active_binding_limit=1
-            )
-        other = replace(
-            registration,
-            binding_id=str(uuid4()),
-            binding_brane_id=str(uuid4()),
-            registration_request_id=str(uuid4()),
-            registration_grant_id=str(uuid4()),
-        )
-        with self.assertRaises(BindingQuotaExceededError):
-            self.store().register(other, active_binding_limit=1)
+        registration = self._register_at_quota()
         with (
             self.provider().session() as session,
             session.transaction(),
@@ -439,25 +360,6 @@ class OracleLocalAuthorityTests(OracleRestoreFixture):
             )
         self.assertEqual(
             self.store().get(registration.binding_id).installation_id, registration.installation_id
-        )
-
-    def test_statistics_record_idempotence_read_and_rebuild(self):
-        observation = NativeStatsObservation(
-            str(uuid4()),
-            "plugin.agent",
-            "model.infer",
-            "provider.model",
-            "plugin.model",
-            {INPUT_TOKENS: 100, OUTPUT_TOKENS: 25},
-        )
-        self.statistics_repository().record(observation)
-        self.statistics_repository().record(observation)
-        today = datetime.now(UTC).date()
-        summary = token_usage_summary(self.statistics_repository(), days=7, today=today)
-        self.assertEqual((summary.total_tokens, summary.reported_calls), (125, 1))
-        self.statistics_repository().rebuild()
-        self.assertEqual(
-            token_usage_summary(self.statistics_repository(), days=7, today=today), summary
         )
 
 
@@ -683,15 +585,13 @@ class OracleSetupAdmissionTests(unittest.TestCase):
                 {p["id"] for p in choices}, {"personal-core.v1", "managed-core.model-only.v1"}
             )
             choice = next(p for p in choices if p["id"] == "personal-core.v1")
-            target = {
+            target = {field["key"]: field["default"] for field in choice["fields"]} | {
                 "host": "localhost",
                 "port": 1521,
                 "service_name": "FREEPDB1",
                 "namespace": "BRANE_OWNER",
                 "operator_user": "BRANE_OWNER",
                 "runtime_user": "BRANE_RUNTIME",
-                "tls_root_certificate": "/synthetic/ca.pem",
-                "tls_root_sha256": "a" * 64,
             }
             with patch(
                 "branespace.data_layer.oracle.database.connection.oracledb.connect",
@@ -733,6 +633,7 @@ class OracleSetupAdmissionTests(unittest.TestCase):
             self.assertFalse(any(p["engine"] == "oracle" for p in setup_catalog(home)))
 
 
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleAuthorizationQueryPlanTests(unittest.TestCase):
     def fixture(self, name):
         from tests.integration.substrate.restore.oracle import test_authorization_contracts
@@ -809,6 +710,7 @@ class OracleAuthorizationQueryPlanTests(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleInputPrefixTests(InputPrefixContract, unittest.TestCase):
     def fixture(self):
         from tests.integration.substrate.restore.oracle.test_application_contracts import (
