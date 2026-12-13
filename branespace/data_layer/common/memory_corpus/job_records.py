@@ -1,10 +1,10 @@
-"""SQLServer rows and validation for Core Memory Job authorizations."""
+"""Memory revectorization job records for the four mapping-based adapters."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
-from branespace.data_layer.sqlserver.database.snapshots import decode
 from branespace.kernel.domain.extensions.runtime import Job, JobState, RuntimeValidationError
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorization,
@@ -22,6 +22,8 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
 
 def _live_record_from_row(
     row: dict[str, Any],
+    *,
+    decode: Callable[[Any], Any],
 ) -> MemoryRevectorizeLiveJobAuthorizationRecord:
     try:
         job = Job(
@@ -33,7 +35,7 @@ def _live_record_from_row(
             updated_at=row["live_job_updated_at"],
         )
         metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
-        authorization_record = _record_from_row(row)
+        authorization_record = _record_from_row(row, decode=decode)
         return MemoryRevectorizeLiveJobAuthorizationRecord(
             job=job,
             metadata=metadata,
@@ -47,7 +49,9 @@ def _live_record_from_row(
         ) from exc
 
 
-def _record_from_row(row: dict[str, Any]) -> MemoryRevectorizeJobAuthorizationRecord:
+def _record_from_row(
+    row: dict[str, Any], *, decode: Callable[[Any], Any]
+) -> MemoryRevectorizeJobAuthorizationRecord:
     try:
         authorization = MemoryRevectorizeJobAuthorization.from_payload(
             decode(row["authorization_json"])

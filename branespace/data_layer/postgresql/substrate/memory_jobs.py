@@ -5,8 +5,7 @@ from __future__ import annotations
 from psycopg import Connection
 from psycopg.errors import UniqueViolation
 
-from branespace.data_layer.postgresql.governance.composition.reads import decode, encode
-from branespace.data_layer.postgresql.substrate.memory_records import (
+from branespace.data_layer.common.memory_corpus.job_records import (
     _live_record_from_row,
     _record_from_row,
     _require_authorization,
@@ -16,6 +15,7 @@ from branespace.data_layer.postgresql.substrate.memory_records import (
     _require_text,
     _require_timestamp,
 )
+from branespace.data_layer.postgresql.governance.composition.reads import decode, encode
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
@@ -186,7 +186,7 @@ class PostgreSQLMemoryRevectorizeJobAuthorizationStore:
             raise MemoryRevectorizationValidationError(
                 "Memory revectorization Job authorization was not persisted."
             )
-        return _record_from_row(row)
+        return _record_from_row(row, decode=decode)
 
     def get(self, job_id: str) -> MemoryRevectorizeJobAuthorizationRecord | None:
         exact_job_id = _require_text("job_id", job_id)
@@ -198,7 +198,7 @@ class PostgreSQLMemoryRevectorizeJobAuthorizationStore:
             """,
             (exact_job_id,),
         ).fetchone()
-        return None if row is None else _record_from_row(row)
+        return None if row is None else _record_from_row(row, decode=decode)
 
     def list_live(
         self,
@@ -239,7 +239,7 @@ class PostgreSQLMemoryRevectorizeJobAuthorizationStore:
         previous_ordering_key: tuple[int, str, str, str] | None = None
         seen_job_ids: set[str] = set()
         for row in rows:
-            record = _live_record_from_row(row)
+            record = _live_record_from_row(row, decode=decode)
             last_acquired_at = record.authorization_record.last_acquired_at
             ordering_key = (
                 int(last_acquired_at is not None),
@@ -306,7 +306,7 @@ class PostgreSQLMemoryRevectorizeJobAuthorizationStore:
             raise MemoryRevectorizationValidationError(
                 "Memory revectorization Job authorization is unavailable for acquisition."
             )
-        return _record_from_row(row)
+        return _record_from_row(row, decode=decode)
 
     def reserve_cutover(
         self,
@@ -360,7 +360,7 @@ class PostgreSQLMemoryRevectorizeJobAuthorizationStore:
             raise MemoryRevectorizationValidationError(
                 "Memory revectorization cutover reservation lost its settings or lifecycle fence."
             )
-        return _record_from_row(row)
+        return _record_from_row(row, decode=decode)
 
     def transition(
         self,
@@ -429,7 +429,7 @@ class PostgreSQLMemoryRevectorizeJobAuthorizationStore:
             raise MemoryRevectorizationValidationError(
                 "Memory revectorization Job authorization transition lost its fence."
             )
-        return _record_from_row(row)
+        return _record_from_row(row, decode=decode)
 
     def _require_matching_nonterminal_job(
         self,

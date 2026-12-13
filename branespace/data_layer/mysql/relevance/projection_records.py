@@ -9,6 +9,14 @@ from branespace.data_layer.common.relevance.current.abandonment import (
     promotion_query_parts,
 )
 from branespace.data_layer.common.relevance.current.projection_checks import abandonment_from_rows
+from branespace.data_layer.common.relevance.current.projection_records import (
+    COLUMN_NAMES,
+    COLUMNS,
+    coordination_record_from_row,
+)
+from branespace.data_layer.common.relevance.current.projection_records import (
+    QUALIFIED_COLUMNS as QUALIFIED_COLUMNS,
+)
 from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.mysql.database.statements import rows as native_rows
 from branespace.data_layer.mysql.extensions.runtime import _job as job_from_row
@@ -24,10 +32,6 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
-    RelevanceHostProjectionCheckpoint,
-    RelevanceHostProjectionJobAuthorization,
-    RelevanceHostProjectionOperation,
-    RelevanceHostProjectionPromotionMetadata,
     RelevanceHostProjectionValidationError,
 )
 from branespace.kernel.domain.substrate.json_values import (
@@ -58,183 +62,8 @@ def encode_canonical_json(value):
     )
 
 
-COLUMN_NAMES = (
-    "job_id",
-    "authorization_json",
-    "authorization_digest",
-    "operation_route_digest",
-    "maintenance_route_digest",
-    "source_authority_id",
-    "source_corpus_id",
-    "provider_id",
-    "provider_plugin_id",
-    "provider_runtime_artifact_digest",
-    "embedding_target_digest",
-    "embedding_binding_digest",
-    "target_generation",
-    "target_generation_digest",
-    "lifecycle_state",
-    "readiness_state",
-    "acquisition_generation",
-    "checkpoint_revision",
-    "target_revision",
-    "target_corpus_revision",
-    "indexed_through_revision",
-    "coverage_state",
-    "settled_operation_id",
-    "settled_operation_kind",
-    "settled_batch_digest",
-    "provider_receipt_digest",
-    "terminal_provider_outcome",
-    "terminal_provider_outcome_digest",
-    "inflight_operation_id",
-    "inflight_operation_kind",
-    "inflight_opening_acquisition_generation",
-    "inflight_opening_checkpoint_revision",
-    "inflight_opening_target_revision",
-    "inflight_target_generation_digest",
-    "inflight_base_generation_digest",
-    "inflight_target_corpus_revision",
-    "inflight_from_revision",
-    "inflight_through_revision",
-    "inflight_batch_digest",
-    "inflight_opened_at",
-    "promotion_checkpoint_digest",
-    "promotion_ranking_descriptor_digest",
-    "promotion_corpus_revision",
-    "created_at",
-    "updated_at",
-    "last_acquired_at",
-    "promotion_reserved_at",
-    "promoted_at",
-    "invalidated_at",
-)
-COLUMNS = ",\n".join(COLUMN_NAMES)
-QUALIFIED_COLUMNS = ",\n".join(f"coordination.{name} AS {name}" for name in COLUMN_NAMES)
-
-
 def record_from_row(row: Mapping[str, Any]) -> RelevanceHostProjectionCoordinationRecord:
-    try:
-        authorization = RelevanceHostProjectionJobAuthorization.from_payload(
-            decode_json(row["authorization_json"])
-        )
-        checkpoint = RelevanceHostProjectionCheckpoint(
-            revision=row["checkpoint_revision"],
-            target_revision=row["target_revision"],
-            target_corpus_revision=row["target_corpus_revision"],
-            indexed_through_revision=row["indexed_through_revision"],
-            coverage=row["coverage_state"],
-            settled_operation_id=row["settled_operation_id"],
-            settled_operation_kind=row["settled_operation_kind"],
-            settled_batch_digest=row["settled_batch_digest"],
-            provider_receipt_digest=row["provider_receipt_digest"],
-        )
-        record = RelevanceHostProjectionCoordinationRecord(
-            authorization=authorization,
-            authorization_digest=row["authorization_digest"],
-            lifecycle_state=row["lifecycle_state"],
-            readiness_state=row["readiness_state"],
-            acquisition_generation=row["acquisition_generation"],
-            checkpoint=checkpoint,
-            inflight_operation=_operation_from_row(row),
-            promotion=_promotion_from_row(row, authorization),
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-            last_acquired_at=row["last_acquired_at"],
-            invalidated_at=row["invalidated_at"],
-            terminal_provider_outcome=row["terminal_provider_outcome"],
-            terminal_provider_outcome_digest=row["terminal_provider_outcome_digest"],
-        )
-    except (
-        IndexError,
-        JsonCodecError,
-        KeyError,
-        TypeError,
-        RelevanceHostProjectionValidationError,
-        ValueError,
-    ) as exc:
-        raise RelevanceHostProjectionValidationError(
-            "durable host relevance projection coordination is invalid."
-        ) from exc
-    _require_row_identity(record, row)
-    return record
-
-
-def _operation_from_row(row: Mapping[str, Any]) -> RelevanceHostProjectionOperation | None:
-    if row["inflight_operation_id"] is None:
-        return None
-    return RelevanceHostProjectionOperation(
-        operation_id=row["inflight_operation_id"],
-        operation_kind=row["inflight_operation_kind"],
-        opening_acquisition_generation=row["inflight_opening_acquisition_generation"],
-        opening_checkpoint_revision=row["inflight_opening_checkpoint_revision"],
-        opening_target_revision=row["inflight_opening_target_revision"],
-        target_generation_digest=row["inflight_target_generation_digest"],
-        base_generation_digest=row["inflight_base_generation_digest"],
-        target_corpus_revision=row["inflight_target_corpus_revision"],
-        from_revision=row["inflight_from_revision"],
-        through_revision=row["inflight_through_revision"],
-        batch_digest=row["inflight_batch_digest"],
-        opened_at=row["inflight_opened_at"],
-    )
-
-
-def _promotion_from_row(
-    row: Mapping[str, Any], authorization: RelevanceHostProjectionJobAuthorization
-) -> RelevanceHostProjectionPromotionMetadata | None:
-    if row["promotion_reserved_at"] is None:
-        return None
-    return RelevanceHostProjectionPromotionMetadata(
-        target_generation_digest=authorization.target_generation.digest,
-        ranking_descriptor_digest=row["promotion_ranking_descriptor_digest"],
-        checkpoint_digest=row["promotion_checkpoint_digest"],
-        corpus_revision=row["promotion_corpus_revision"],
-        reserved_at=row["promotion_reserved_at"],
-        promoted_at=row["promoted_at"],
-    )
-
-
-def _require_row_identity(
-    record: RelevanceHostProjectionCoordinationRecord, row: Mapping[str, Any]
-) -> None:
-    payload = record.authorization.payload
-    expected = (
-        record.job_id,
-        record.authorization.digest,
-        payload["operation_route_digest"],
-        payload["maintenance_route_digest"],
-        payload["source_authority_id"],
-        payload["source_corpus_id"],
-        payload["provider_id"],
-        payload["provider_plugin_id"],
-        payload["provider_runtime_artifact_digest"],
-        payload["embedding_target_digest"],
-        payload["embedding_binding_digest"],
-        record.authorization.target_generation.generation,
-        record.authorization.target_generation.digest,
-    )
-    actual = tuple(
-        row[field]
-        for field in (
-            "job_id",
-            "authorization_digest",
-            "operation_route_digest",
-            "maintenance_route_digest",
-            "source_authority_id",
-            "source_corpus_id",
-            "provider_id",
-            "provider_plugin_id",
-            "provider_runtime_artifact_digest",
-            "embedding_target_digest",
-            "embedding_binding_digest",
-            "target_generation",
-            "target_generation_digest",
-        )
-    )
-    if actual != expected:
-        raise RelevanceHostProjectionValidationError(
-            "durable host relevance projection identity columns do not match authorization."
-        )
+    return coordination_record_from_row(row, decode_json=decode_json)
 
 
 def list_unresolved_operational_records(

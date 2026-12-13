@@ -5,12 +5,7 @@ from contextlib import closing
 
 from oracledb import Connection, DatabaseError
 
-from branespace.data_layer.oracle.database.mutations import mutate_returning
-from branespace.data_layer.oracle.database.snapshots import decode, encode
-from branespace.data_layer.oracle.database.statements import iter_rows
-from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
-from branespace.data_layer.oracle.database.statements import row as native_row
-from branespace.data_layer.oracle.substrate.memory_records import (
+from branespace.data_layer.common.memory_corpus.job_records import (
     _live_record_from_row,
     _record_from_row,
     _require_authorization,
@@ -20,6 +15,11 @@ from branespace.data_layer.oracle.substrate.memory_records import (
     _require_text,
     _require_timestamp,
 )
+from branespace.data_layer.oracle.database.mutations import mutate_returning
+from branespace.data_layer.oracle.database.snapshots import decode, encode
+from branespace.data_layer.oracle.database.statements import iter_rows
+from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
+from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
@@ -167,7 +167,7 @@ class OracleMemoryRevectorizeJobAuthorizationStore:
             raise MemoryRevectorizationValidationError(
                 "Memory revectorization Job authorization was not persisted."
             )
-        return _record_from_row(row)
+        return _record_from_row(row, decode=decode)
 
     def get(self, job_id: str) -> MemoryRevectorizeJobAuthorizationRecord | None:
         exact_job_id = _require_text("job_id", job_id)
@@ -184,7 +184,7 @@ class OracleMemoryRevectorizeJobAuthorizationStore:
             ),
             native_bindings((exact_job_id,)),
         )
-        return None if row is None else _record_from_row(row)
+        return None if row is None else _record_from_row(row, decode=decode)
 
     def list_live(self, *, limit: int) -> tuple[MemoryRevectorizeLiveJobAuthorizationRecord, ...]:
         """Return one bounded, deterministic startup-recovery snapshot."""
@@ -221,7 +221,7 @@ class OracleMemoryRevectorizeJobAuthorizationStore:
         previous_ordering_key: tuple[int, str, str, str] | None = None
         seen_job_ids: set[str] = set()
         for row in rows:
-            record = _live_record_from_row(row)
+            record = _live_record_from_row(row, decode=decode)
             last_acquired_at = record.authorization_record.last_acquired_at
             ordering_key = (
                 int(last_acquired_at is not None),
@@ -283,7 +283,7 @@ class OracleMemoryRevectorizeJobAuthorizationStore:
             raise MemoryRevectorizationValidationError(
                 "Memory revectorization Job authorization is unavailable for acquisition."
             )
-        return _record_from_row(row)
+        return _record_from_row(row, decode=decode)
 
     def reserve_cutover(
         self,
@@ -331,7 +331,7 @@ class OracleMemoryRevectorizeJobAuthorizationStore:
             raise MemoryRevectorizationValidationError(
                 "Memory revectorization cutover reservation lost its settings or lifecycle fence."
             )
-        return _record_from_row(row)
+        return _record_from_row(row, decode=decode)
 
     def transition(
         self,
@@ -395,7 +395,7 @@ class OracleMemoryRevectorizeJobAuthorizationStore:
             raise MemoryRevectorizationValidationError(
                 "Memory revectorization Job authorization transition lost its fence."
             )
-        return _record_from_row(row)
+        return _record_from_row(row, decode=decode)
 
     def _require_matching_nonterminal_job(
         self, authorization: MemoryRevectorizeJobAuthorization
