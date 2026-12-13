@@ -39,18 +39,17 @@ from branespace.app.services.agents.runs.sequential.construction.session.consume
     SequentialRunResponseConstructionConsumedLiveCustody,
 )
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
-    _initialize_approved_sequential_response_construction_agent_session,
+    _initialize_approved_sequential_response_construction_agent_session as _initialize_approved_session,
 )
 from branespace.app.services.computer_executions.custody import live_challenge_owners
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
-    SQLiteConversationSession,
-)
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
 )
 from tests.integration.agents.runs.response_construction.sessions.test_initialization import (
     _approved,
+    _interrupt_handoff,
     _lifecycle_counts,
+    _postapproval_clock,
 )
 
 
@@ -184,21 +183,10 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             sys.settrace(interrupt_after_receipt)
             try:
                 with (
-                    patch.object(
-                        SQLiteConversationSession,
-                        "transaction_utc_timestamp",
-                        return_value=arranged.postapproval_at,
-                    ),
-                    patch.object(
-                        SequentialResponseConstructionSessionInitializationHandoff,
-                        "_mark_lifecycle_committed",
-                        side_effect=KeyboardInterrupt,
-                    ),
+                    _postapproval_clock(arranged),
+                    _interrupt_handoff("_mark_lifecycle_committed"),
                 ):
-                    result = _initialize_approved_sequential_response_construction_agent_session(
-                        approved=approved,
-                        handoff=handoff,
-                    )
+                    result = _initialize_approved_session(approved=approved, handoff=handoff)
             finally:
                 sys.settrace(None)
             self.assertTrue(interrupted)
@@ -219,21 +207,10 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             approved = _approved(arranged)
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_publish_initialized",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_publish_initialized"),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             handoff.acknowledge_cleanup_required(cleanup)
@@ -344,21 +321,10 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 handoff = SequentialResponseConstructionSessionInitializationHandoff()
                 approved = _approved(arranged)
                 with (
-                    patch.object(
-                        SQLiteConversationSession,
-                        "transaction_utc_timestamp",
-                        return_value=arranged.postapproval_at,
-                    ),
-                    patch.object(
-                        SequentialResponseConstructionSessionInitializationHandoff,
-                        "_publish_initialized",
-                        side_effect=KeyboardInterrupt,
-                    ),
+                    _postapproval_clock(arranged),
+                    _interrupt_handoff("_publish_initialized"),
                 ):
-                    result = _initialize_approved_sequential_response_construction_agent_session(
-                        approved=approved,
-                        handoff=handoff,
-                    )
+                    result = _initialize_approved_session(approved=approved, handoff=handoff)
                 self.assertEqual(result.state, "cleanup_required")
                 cleanup = handoff.claim_cleanup_required()
                 handoff.acknowledge_cleanup_required(cleanup)
@@ -403,10 +369,7 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 self.assertFalse(cleanup._settled)
                 self.assertEqual(cleanup._terminal_projection._state, "cleanup_settled")
                 self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-                retry = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                retry = _initialize_approved_session(approved=approved, handoff=handoff)
                 self.assertEqual(retry.state, "cleanup_required")
                 self.assertEqual(_lifecycle_counts(arranged.base.app_home), lifecycle_counts)
                 self.assertIs(handoff.claim_cleanup_required(), cleanup)
@@ -421,21 +384,10 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             approved = _approved(arranged)
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_mark_lifecycle_committed",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_mark_lifecycle_committed"),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             handoff.acknowledge_cleanup_required(cleanup)
@@ -535,21 +487,14 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                     "_mark_lifecycle_committed" if pre_live else "_publish_initialized"
                 )
                 with (
-                    patch.object(
-                        SQLiteConversationSession,
-                        "transaction_utc_timestamp",
-                        return_value=arranged.postapproval_at,
-                    ),
+                    _postapproval_clock(arranged),
                     patch.object(
                         SequentialResponseConstructionSessionInitializationHandoff,
                         publication_target,
                         side_effect=KeyboardInterrupt,
                     ),
                 ):
-                    result = _initialize_approved_sequential_response_construction_agent_session(
-                        approved=approved,
-                        handoff=handoff,
-                    )
+                    result = _initialize_approved_session(approved=approved, handoff=handoff)
                 self.assertEqual(result.state, "cleanup_required")
                 cleanup = handoff.claim_cleanup_required()
                 handoff.acknowledge_cleanup_required(cleanup)
@@ -581,10 +526,7 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 self.assertEqual(handoff._state, "terminal_projection_claimed")
                 self.assertEqual(handoff._terminal_projection._state, "acknowledged")
                 self.assertIs(handoff._terminal_result, projected)
-                retry = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                retry = _initialize_approved_session(approved=approved, handoff=handoff)
                 self.assertEqual(retry.state, "cleanup_required")
                 self.assertEqual(_lifecycle_counts(arranged.base.app_home), lifecycle_counts)
                 self.assertIs(handoff.claim_cleanup_terminal_projection(), projected)
@@ -599,21 +541,10 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             approved = _approved(arranged)
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_mark_lifecycle_committed",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_mark_lifecycle_committed"),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             terminal = handoff._terminal_projection
@@ -664,21 +595,10 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             approved = _approved(arranged)
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_publish_initialized",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_publish_initialized"),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             identity = (
@@ -732,17 +652,10 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 raise KeyboardInterrupt
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(aggregate_type, "_deposit", new=deposit_then_interrupt),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=_approved(arranged),
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=_approved(arranged), handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             handoff.acknowledge_cleanup_required(cleanup)

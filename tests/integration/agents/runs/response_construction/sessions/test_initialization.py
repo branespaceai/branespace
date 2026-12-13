@@ -42,7 +42,7 @@ from branespace.app.services.agents.runs.sequential.construction.session.consume
     SequentialRunResponseConstructionConsumedLiveCustody,
 )
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
-    _initialize_approved_sequential_response_construction_agent_session,
+    _initialize_approved_sequential_response_construction_agent_session as _initialize_approved_session,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session import (
     readback as session_readback,
@@ -168,11 +168,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                     return original(**dict(values, storage_phase=phase))
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(
                     session_service, "_strict_session_initialization_readback", side_effect=readback
                 ),
@@ -267,11 +263,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             approved = _approved(arranged)
             before = _lifecycle_counts(arranged.base.app_home)
 
-            with patch.object(
-                SQLiteConversationSession,
-                "transaction_utc_timestamp",
-                return_value=arranged.postapproval_at,
-            ):
+            with _postapproval_clock(arranged):
                 initialized, handoff = _initialize(approved)
 
             self.assertEqual(initialized.state, "initialized")
@@ -355,11 +347,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             )
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(session_service, "_consume_v2_challenge", return_value=receipt),
             ):
                 initialized, handoff = _initialize(approved)
@@ -466,11 +454,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             with (
                 ThreadPoolExecutor(max_workers=1) as executor,
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(
                     session_service,
                     "_consume_v2_challenge",
@@ -507,11 +491,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 raise RuntimeError("fail after exact consume")
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(
                     session_service,
                     "_consume_v2_challenge",
@@ -543,11 +523,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             )
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(
                     type(arranged.currentness),
                     "inspect_before_consumption",
@@ -590,11 +566,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 expected = approved._challenge
                 before = _lifecycle_counts(arranged.base.app_home)
                 with (
-                    patch.object(
-                        SQLiteConversationSession,
-                        "transaction_utc_timestamp",
-                        return_value=arranged.postapproval_at,
-                    ),
+                    _postapproval_clock(arranged),
                     patch.object(
                         session_service,
                         failed_readback,
@@ -636,21 +608,10 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_publish_initialized",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_publish_initialized"),
             ):
-                initialized = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                initialized = _initialize_approved_session(approved=approved, handoff=handoff)
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
@@ -742,21 +703,14 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 mark(owner)
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(
                     SequentialResponseConstructionSessionInitializationHandoff,
                     "_mark_lifecycle_committed",
                     new=interrupt_once,
                 ),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
@@ -793,10 +747,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 "inspect_before_consumption",
                 side_effect=RuntimeError("precommit failure"),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "unavailable")
             self.assertTrue(handoff.settle_pre_lifecycle_abandon())
             self.assertTrue(handoff.settle_pre_lifecycle_abandon())
@@ -804,11 +755,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
     def test_initialized_handoff_completion_retries_after_every_tail_phase(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            with patch.object(
-                SQLiteConversationSession,
-                "transaction_utc_timestamp",
-                return_value=arranged.postapproval_at,
-            ):
+            with _postapproval_clock(arranged):
                 initialized, handoff = _initialize(_approved(arranged))
             self.assertEqual(initialized.state, "initialized")
             live = handoff.claim_initialized()
@@ -883,11 +830,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
         with (
             tempfile.TemporaryDirectory() as temporary,
             _arranged(Path(temporary)) as arranged,
-            patch.object(
-                SQLiteConversationSession,
-                "transaction_utc_timestamp",
-                return_value=arranged.postapproval_at,
-            ),
+            _postapproval_clock(arranged),
             patch.object(
                 SequentialResponseConstructionSessionInitializationHandoff,
                 "_publish_initialized",
@@ -969,6 +912,22 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                     )
 
 
+def _postapproval_clock(arranged: _Arrangement):
+    return patch.object(
+        SQLiteConversationSession,
+        "transaction_utc_timestamp",
+        return_value=arranged.postapproval_at,
+    )
+
+
+def _interrupt_handoff(method: str):
+    return patch.object(
+        SequentialResponseConstructionSessionInitializationHandoff,
+        method,
+        side_effect=KeyboardInterrupt,
+    )
+
+
 def _approved(arranged: _Arrangement):
     destination = _open_approved_sequential_response_construction_initial_challenge()
     result = _present(
@@ -983,7 +942,7 @@ def _approved(arranged: _Arrangement):
 
 def _initialize(approved: object):
     handoff = SequentialResponseConstructionSessionInitializationHandoff()
-    result = _initialize_approved_sequential_response_construction_agent_session(
+    result = _initialize_approved_session(
         approved=approved,  # type: ignore[arg-type]
         handoff=handoff,
     )

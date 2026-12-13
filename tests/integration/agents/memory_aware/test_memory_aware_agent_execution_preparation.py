@@ -6,7 +6,7 @@ import json
 import pickle
 import tempfile
 import unittest
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -61,6 +61,7 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from tests.support.agents.memory_aware.coordination import _prepared_execution
 from tests.support.agents.memory_aware.execution import (
     _agent_runtime_source,
     _grant_final_model_authority,
@@ -84,13 +85,7 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 recall_count=1,
                 observe_count=1,
             )
-            recall = observe = prepared = None
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
-
+            with _prepared_execution(joined) as prepared:
                 prepared._revalidate_before_lifecycle()
                 self.assertEqual(_runtime_counts(joined), (0, 0, 0))
                 self.assertTrue(all(not path.exists() for path in joined.fixture.memory.call_logs))
@@ -108,81 +103,41 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 ):
                     with self.assertRaises(TypeError):
                         operation()
-            finally:
-                if prepared is not None:
-                    with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_missing_outer_or_memory_grant_denies_before_lifecycle(self) -> None:
         for missing in ("model", "memory"):
-            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmpdir:
-                joined = _build_profile_fixture(
-                    Path(tmpdir),
-                    recall_count=1,
-                    observe_count=1,
-                )
-                recall = observe = None
-                try:
-                    recall, observe = _prepare_joined(joined)
-                    if missing != "memory":
-                        _grant_plan_authorities(joined)
-                    if missing != "model":
-                        _grant_final_model_authority(joined)
-
-                    with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
-                        _prepare(joined, recall=recall, observe=observe)
-                    self.assertEqual(_runtime_counts(joined), (0, 0, 0))
-                    self.assertTrue(
-                        all(not path.exists() for path in joined.fixture.memory.call_logs)
-                    )
-                finally:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                    asyncio.run(joined.fixture.mounted_runtime.stop())
-
-    def test_equivalent_but_foreign_profile_coordination_cannot_be_cross_wired(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=1,
-            )
-            recall = observe = None
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                foreign_binding = AgentRunMemoryAwareBinding.from_payload(joined.binding.payload)
-                foreign_authority = AgentRunMemoryAwareAuthorityScope.from_payload(
-                    joined.authority_scope.payload
-                )
-                self.assertIsNot(foreign_binding, joined.binding)
-                self.assertIsNot(foreign_authority, joined.authority_scope)
+            with self.subTest(missing=missing), _coordinated_profile() as (joined, recall, observe):
+                if missing != "memory":
+                    _grant_plan_authorities(joined)
+                if missing != "model":
+                    _grant_final_model_authority(joined)
 
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
-                    _prepare(
-                        joined,
-                        recall=recall,
-                        observe=observe,
-                        binding=foreign_binding,
-                        authority_scope=foreign_authority,
-                    )
+                    _prepare(joined, recall=recall, observe=observe)
                 self.assertEqual(_runtime_counts(joined), (0, 0, 0))
                 self.assertTrue(all(not path.exists() for path in joined.fixture.memory.call_logs))
-            finally:
-                for coordination in (recall, observe):
-                    if coordination is not None:
-                        with suppress(BaseException):
-                            coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
+
+    def test_equivalent_but_foreign_profile_coordination_cannot_be_cross_wired(self) -> None:
+        with _coordinated_profile() as (joined, recall, observe):
+            _grant_plan_authorities(joined)
+            _grant_final_model_authority(joined)
+            foreign_binding = AgentRunMemoryAwareBinding.from_payload(joined.binding.payload)
+            foreign_authority = AgentRunMemoryAwareAuthorityScope.from_payload(
+                joined.authority_scope.payload
+            )
+            self.assertIsNot(foreign_binding, joined.binding)
+            self.assertIsNot(foreign_authority, joined.authority_scope)
+
+            with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
+                _prepare(
+                    joined,
+                    recall=recall,
+                    observe=observe,
+                    binding=foreign_binding,
+                    authority_scope=foreign_authority,
+                )
+            self.assertEqual(_runtime_counts(joined), (0, 0, 0))
+            self.assertTrue(all(not path.exists() for path in joined.fixture.memory.call_logs))
 
     def test_independently_prepared_exact_profile_pairs_cannot_be_cross_wired(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -224,12 +179,7 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 recall_count=1,
                 observe_count=1,
             )
-            recall = observe = prepared = None
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
+            with _prepared_execution(joined) as prepared:
                 invocation_id = str(uuid4())
 
                 initialized = prepared._initialize_lifecycle(agent_run_invocation_id=invocation_id)
@@ -255,16 +205,6 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
                     prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
                 self.assertEqual(_runtime_counts(joined), (1, 1, 1))
-            finally:
-                if prepared is not None:
-                    with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_malformed_invocation_id_revokes_one_use_owner(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -273,63 +213,33 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 recall_count=0,
                 observe_count=0,
             )
-            recall = observe = prepared = None
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
-
+            with _prepared_execution(joined) as prepared:
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
                     prepared._initialize_lifecycle(agent_run_invocation_id="not-a-uuid")
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
                     prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
                 self.assertEqual(_runtime_counts(joined), (0, 0, 0))
-            finally:
-                if prepared is not None:
-                    with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_plugin_grant_without_active_declared_caller_is_denied(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=1,
+        caller_plugin_id = "ai.example.inactive_memory_aware_caller"
+        with _coordinated_profile() as (joined, recall, observe):
+            _grant_plan_authorities(joined)
+            _grant_final_model_authority(joined)
+            _grant_scope(
+                joined.fixture.memory.app_home,
+                caller_plugin_id=caller_plugin_id,
+                capability_name=AGENT_RUN_CAPABILITY_NAME,
+                scope=joined.authority_scope,
             )
-            recall = observe = None
-            caller_plugin_id = "ai.example.inactive_memory_aware_caller"
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                _grant_scope(
-                    joined.fixture.memory.app_home,
-                    caller_plugin_id=caller_plugin_id,
-                    capability_name=AGENT_RUN_CAPABILITY_NAME,
-                    scope=joined.authority_scope,
-                )
 
-                with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
-                    _prepare(
-                        joined,
-                        recall=recall,
-                        observe=observe,
-                        initiator=AgentRunInitiator.for_plugin(caller_plugin_id),
-                    )
-                self.assertEqual(_runtime_counts(joined), (0, 0, 0))
-            finally:
-                for coordination in (recall, observe):
-                    if coordination is not None:
-                        with suppress(BaseException):
-                            coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
+            with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
+                _prepare(
+                    joined,
+                    recall=recall,
+                    observe=observe,
+                    initiator=AgentRunInitiator.for_plugin(caller_plugin_id),
+                )
+            self.assertEqual(_runtime_counts(joined), (0, 0, 0))
 
     def test_execution_owner_constructs_context_and_invokes_agent_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -345,12 +255,7 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
     }"""
                 ),
             )
-            recall = observe = prepared = None
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
+            with _prepared_execution(joined) as prepared:
                 prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
                 request = _request()
 
@@ -390,16 +295,6 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                         request=request,
                         callbacks=_callbacks(prepared),
                     )
-            finally:
-                if prepared is not None:
-                    with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_stored_callback_base_exception_identity_survives_handler_suppression(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -419,13 +314,8 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
     }"""
                 ),
             )
-            recall = observe = prepared = None
             fatal = _PrimaryFatal()
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
+            with _prepared_execution(joined) as prepared:
                 prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
 
                 def raise_fatal():
@@ -438,16 +328,6 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                         callbacks=_callbacks(prepared, recall_callback=raise_fatal),
                     )
                 self.assertIs(raised.exception, fatal)
-            finally:
-                if prepared is not None:
-                    with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_stored_callback_base_exception_precedes_later_handler_base_exception(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -463,13 +343,8 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
         raise SystemExit("replacement fatal") from None"""
                 ),
             )
-            recall = observe = prepared = None
             fatal = _PrimaryFatal()
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
+            with _prepared_execution(joined) as prepared:
                 prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
 
                 def raise_fatal():
@@ -485,16 +360,6 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 except BaseException as exc:
                     raised = exc
                 self.assertIs(raised, fatal)
-            finally:
-                if prepared is not None:
-                    with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_post_lifecycle_grant_revocation_blocks_agent_handler(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -513,12 +378,7 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
     }}"""
                 ),
             )
-            recall = observe = prepared = None
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
+            with _prepared_execution(joined) as prepared:
                 prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
                 model_scope = ModelInferenceAuthorityScope.from_payload(
                     joined.authority_scope.payload["model_authority_scope"]
@@ -537,16 +397,6 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                         callbacks=_callbacks(prepared),
                     )
                 self.assertFalse(marker.exists())
-            finally:
-                if prepared is not None:
-                    with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_context_construction_base_exception_revokes_execution_and_preserves_identity(
         self,
@@ -557,13 +407,8 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 recall_count=0,
                 observe_count=0,
             )
-            recall = observe = prepared = None
             fatal = _PrimaryFatal()
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
+            with _prepared_execution(joined) as prepared:
                 prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
 
                 with (
@@ -582,16 +427,6 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 self.assertIs(raised.exception, fatal)
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
                     prepared._revalidate_before_lifecycle()
-            finally:
-                if prepared is not None:
-                    with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_no_handler_quiescence_fatal_preserves_identity_and_cleanup_can_retry(
         self,
@@ -602,13 +437,8 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 recall_count=0,
                 observe_count=0,
             )
-            recall = observe = prepared = None
             fatal = _PrimaryFatal()
-            try:
-                recall, observe = _prepare_joined(joined)
-                _grant_plan_authorities(joined)
-                _grant_final_model_authority(joined)
-                prepared = _prepare(joined, recall=recall, observe=observe)
+            with _prepared_execution(joined) as prepared:
                 prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
                 custody = object.__getattribute__(
                     prepared,
@@ -645,16 +475,22 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                     ),
                     "released",
                 )
-            finally:
-                if prepared is not None:
+
+
+@contextmanager
+def _coordinated_profile():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        joined = _build_profile_fixture(Path(tmpdir), recall_count=1, observe_count=1)
+        recall = observe = None
+        try:
+            recall, observe = _prepare_joined(joined)
+            yield joined, recall, observe
+        finally:
+            for coordination in (recall, observe):
+                if coordination is not None:
                     with suppress(BaseException):
-                        prepared._revoke()
-                else:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
+                        coordination._revoke()
+            asyncio.run(joined.fixture.mounted_runtime.stop())
 
 
 def _prepare_independent_zero_lane_pair(joined):

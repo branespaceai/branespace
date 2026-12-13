@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 import uuid
 from contextlib import ExitStack, closing
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.composition_presets import (
@@ -50,14 +48,58 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
+from tests.integration.agents.sessions.http_session_fixtures import managed_session_service
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     CORE_PLUGIN_SOURCE_ROOT,
     TEST_COMPUTER_SELECTION_ID,
     WEB_PRESENTER_SESSION_ID,
     _create_qwen_sequential_preset,
-    configured_service,
 )
+
+
+def _bound_preset(service, *, display_name, tools_profile=False):
+    return create_sequential_agent_run_composition_preset_v5(
+        home=service.app_home,
+        display_name=display_name,
+        agent_provider_id="ai.example.agent.sequential_trusted_host",
+        agent_provider_plugin_id="ai.example.agent",
+        model_provider_id="ai.example.model.default",
+        model_provider_plugin_id="ai.example.model",
+        model_id="example-model",
+        memory_mode="bound",
+        memory_plugin_id="ai.example.memory",
+        memory_recall_provider_id="ai.example.memory.recall",
+        memory_observe_provider_id="ai.example.memory.observe",
+        memory_scope_id="default",
+        computer_selection_id=TEST_COMPUTER_SELECTION_ID,
+        image_generation_provider_id="ai.example.model.image" if tools_profile else None,
+        image_generation_provider_plugin_id="ai.example.model" if tools_profile else None,
+        image_generation_model_id="example-model" if tools_profile else None,
+        web_search_provider_id=None,
+        web_search_provider_plugin_id=None,
+        web_search_model_id=None,
+        command_origin="local.cli",
+    ).preset
+
+
+def _create_session_for_turn(
+    service, preset_id, preset_revision, sequential, *, key, text_blocks, model_id
+):
+    command = dict(command_origin=LOCAL_HTTP_COMMAND_ORIGIN, authority_scope=AUTHORITY_SCOPE)
+    created = service.create_session(idempotency_key=f"{key}-create", **command)
+    return dict(
+        session_id=created.session.session_id,
+        preset_id=preset_id,
+        preset_revision=preset_revision,
+        sequential_preset_id=sequential.preset_id,
+        sequential_preset_revision=sequential.revision,
+        web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
+        model_id=model_id,
+        text_blocks=text_blocks,
+        idempotency_key=f"{key}-submit",
+        **command,
+    )
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
@@ -68,9 +110,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self._assert_archive_admission_and_receipt(sequential=True)
 
     def _assert_archive_admission_and_receipt(self, *, sequential):
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            resources.callback(service.close)
+        with managed_session_service() as (service, preset_id, preset_revision):
             command = dict(command_origin="local.cli", authority_scope=AUTHORITY_SCOPE)
             created = service.create_session(idempotency_key="archive-create", **command)
             session_id = created.session.session_id
@@ -165,55 +205,24 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
     def test_sequential_completion_publishes_with_optional_v5_tool_bindings(self) -> None:
         for tools_profile in (False, True):
-            with self.subTest(tools_profile=tools_profile), tempfile.TemporaryDirectory() as tmpdir:
-                service, preset_id, preset_revision = configured_service(Path(tmpdir))
-                preset_kwargs = {
-                    "home": service.app_home,
-                    "display_name": "Sequential publication test",
-                    "agent_provider_id": "ai.example.agent.sequential_trusted_host",
-                    "agent_provider_plugin_id": "ai.example.agent",
-                    "model_provider_id": "ai.example.model.default",
-                    "model_provider_plugin_id": "ai.example.model",
-                    "model_id": "example-model",
-                    "memory_mode": "bound",
-                    "memory_plugin_id": "ai.example.memory",
-                    "memory_recall_provider_id": "ai.example.memory.recall",
-                    "memory_observe_provider_id": "ai.example.memory.observe",
-                    "memory_scope_id": "default",
-                    "computer_selection_id": TEST_COMPUTER_SELECTION_ID,
-                    "command_origin": "local.cli",
-                }
-                sequential = create_sequential_agent_run_composition_preset_v5(
-                    **preset_kwargs,
-                    image_generation_provider_id=(
-                        "ai.example.model.image" if tools_profile else None
-                    ),
-                    image_generation_provider_plugin_id=(
-                        "ai.example.model" if tools_profile else None
-                    ),
-                    image_generation_model_id=("example-model" if tools_profile else None),
-                    web_search_provider_id=None,
-                    web_search_provider_plugin_id=None,
-                    web_search_model_id=None,
-                ).preset
-                created = service.create_session(
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=f"sequential-publication-{tools_profile}-create",
+            with (
+                self.subTest(tools_profile=tools_profile),
+                managed_session_service() as (service, preset_id, preset_revision),
+            ):
+                sequential = _bound_preset(
+                    service, display_name="Sequential publication test", tools_profile=tools_profile
+                )
+                arguments = _create_session_for_turn(
+                    service,
+                    preset_id,
+                    preset_revision,
+                    sequential,
+                    key=f"sequential-publication-{tools_profile}",
+                    text_blocks=("Publish the proven result.",),
+                    model_id=None,
                 )
                 submitted = service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    sequential_preset_id=sequential.preset_id,
-                    sequential_preset_revision=sequential.revision,
-                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                    web_presenter_preacceptance=lambda _limits: None,
-                    model_id=None,
-                    text_blocks=("Publish the proven result.",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=f"sequential-publication-{tools_profile}-submit",
+                    **arguments, web_presenter_preacceptance=lambda _limits: None
                 ).turn
                 generation_id = new_worker_generation_id()
                 claimed = service.claim_next_turn(generation_id=generation_id)
@@ -310,49 +319,20 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         ):
             with (
                 self.subTest(error_type=error_type.__name__),
-                tempfile.TemporaryDirectory() as tmpdir,
+                managed_session_service() as (service, preset_id, preset_revision),
             ):
-                service, preset_id, preset_revision = configured_service(Path(tmpdir))
-                sequential = create_sequential_agent_run_composition_preset_v5(
-                    home=service.app_home,
-                    display_name="Sequential uncertainty test",
-                    agent_provider_id="ai.example.agent.sequential_trusted_host",
-                    agent_provider_plugin_id="ai.example.agent",
-                    model_provider_id="ai.example.model.default",
-                    model_provider_plugin_id="ai.example.model",
-                    model_id="example-model",
-                    memory_mode="bound",
-                    memory_plugin_id="ai.example.memory",
-                    memory_recall_provider_id="ai.example.memory.recall",
-                    memory_observe_provider_id="ai.example.memory.observe",
-                    memory_scope_id="default",
-                    computer_selection_id=TEST_COMPUTER_SELECTION_ID,
-                    image_generation_provider_id=None,
-                    image_generation_provider_plugin_id=None,
-                    image_generation_model_id=None,
-                    web_search_provider_id=None,
-                    web_search_provider_plugin_id=None,
-                    web_search_model_id=None,
-                    command_origin="local.cli",
-                ).preset
-                created = service.create_session(
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=f"sequential-unknown-{error_type.__name__}-create",
+                sequential = _bound_preset(service, display_name="Sequential uncertainty test")
+                arguments = _create_session_for_turn(
+                    service,
+                    preset_id,
+                    preset_revision,
+                    sequential,
+                    key=f"sequential-unknown-{error_type.__name__}",
+                    text_blocks=("Publish this result.",),
+                    model_id=None,
                 )
                 submitted = service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    sequential_preset_id=sequential.preset_id,
-                    sequential_preset_revision=sequential.revision,
-                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                    web_presenter_preacceptance=lambda _limits: None,
-                    model_id=None,
-                    text_blocks=("Publish this result.",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=f"sequential-unknown-{error_type.__name__}-submit",
+                    **arguments, web_presenter_preacceptance=lambda _limits: None
                 ).turn
                 generation_id = new_worker_generation_id()
                 claimed = service.claim_next_turn(generation_id=generation_id)
@@ -395,8 +375,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 self.assertEqual(reopened.state, AgentSessionTurnState.RUNNING.value)
 
     def test_retained_v4_sequential_preset_is_rejected_for_a_new_turn(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             document = SequentialAgentRunCompositionPresetDocumentV4(
                 display_name="Standard agent with native tools",
                 agent_provider_id="ai.example.agent.sequential_trusted_host",
@@ -433,108 +412,52 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     ),
                 )
                 connection.commit()
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="retained-sequential-v4-create",
+            arguments = _create_session_for_turn(
+                service,
+                preset_id,
+                preset_revision,
+                sequential,
+                key="retained-sequential-v4",
+                text_blocks=("Use the selected native tools when needed.",),
+                model_id=None,
             )
             with self.assertRaisesRegex(
                 AgentSessionConflict,
                 "computer selection needs updating",
             ):
-                service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    sequential_preset_id=sequential.preset_id,
-                    sequential_preset_revision=sequential.revision,
-                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                    web_presenter_preacceptance=lambda _limits: None,
-                    model_id=None,
-                    text_blocks=("Use the selected native tools when needed.",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="retained-sequential-v4-submit",
-                )
+                service.submit_turn(**arguments, web_presenter_preacceptance=lambda _limits: None)
 
     def test_explicit_standard_v5_sequential_preset_is_sealed_for_the_turn(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset_v5(
-                home=service.app_home,
-                display_name="Standard agent",
-                agent_provider_id="ai.example.agent.sequential_trusted_host",
-                agent_provider_plugin_id="ai.example.agent",
-                model_provider_id="ai.example.model.default",
-                model_provider_plugin_id="ai.example.model",
-                model_id="example-model",
-                memory_mode="bound",
-                memory_plugin_id="ai.example.memory",
-                memory_recall_provider_id="ai.example.memory.recall",
-                memory_observe_provider_id="ai.example.memory.observe",
-                memory_scope_id="default",
-                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
-                image_generation_provider_id=None,
-                image_generation_provider_plugin_id=None,
-                image_generation_model_id=None,
-                web_search_provider_id=None,
-                web_search_provider_plugin_id=None,
-                web_search_model_id=None,
-                command_origin="local.cli",
-            ).preset
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-create",
+        with managed_session_service() as (service, preset_id, preset_revision):
+            sequential = _bound_preset(service, display_name="Standard agent")
+            arguments = _create_session_for_turn(
+                service,
+                preset_id,
+                preset_revision,
+                sequential,
+                key="sequential",
+                text_blocks=("Inspect the input and produce the requested output.",),
+                model_id=None,
             )
             submission = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                sequential_preset_id=sequential.preset_id,
-                sequential_preset_revision=sequential.revision,
-                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                web_presenter_preacceptance=lambda _limits: None,
-                model_id=None,
-                text_blocks=("Inspect the input and produce the requested output.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-submit",
+                **arguments, web_presenter_preacceptance=lambda _limits: None
             )
-            duplicate = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                sequential_preset_id=sequential.preset_id,
-                sequential_preset_revision=sequential.revision,
-                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                model_id=None,
-                text_blocks=("Inspect the input and produce the requested output.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-submit",
-            )
+            duplicate = service.submit_turn(**arguments)
             with self.assertRaises(AgentSessionConflict):
                 service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    sequential_preset_id=sequential.preset_id,
-                    sequential_preset_revision=sequential.revision,
-                    web_presenter_session_id="00000000-0000-4000-8000-000000000149",
-                    model_id=None,
-                    text_blocks=("Inspect the input and produce the requested output.",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="sequential-submit",
+                    **dict(
+                        arguments, web_presenter_session_id="00000000-0000-4000-8000-000000000149"
+                    )
                 )
 
-            reopened_service = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
-            generation_id = new_worker_generation_id()
-            claimed = reopened_service.claim_next_turn(generation_id=generation_id)
+            with closing(
+                AgentSessionService(
+                    app_home=service.app_home,
+                    plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+                )
+            ) as reopened_service:
+                generation_id = new_worker_generation_id()
+                claimed = reopened_service.claim_next_turn(generation_id=generation_id)
             assert claimed is not None
             with closing(connect_database(database_path(service.app_home))) as connection:
                 accepted_event = SQLiteEventStore(connection).get_event(claimed.accepted_event_id)
@@ -569,42 +492,22 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(claimed.selection.preset_revision, sequential.revision)
 
     def test_sequential_turn_rebinds_companion_agent_to_exact_sequential_model(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             sequential = _create_qwen_sequential_preset(service)
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-companion-rebind-create",
+            arguments = _create_session_for_turn(
+                service,
+                preset_id,
+                preset_revision,
+                sequential,
+                key="sequential-companion-rebind",
+                text_blocks=("Use the selected local model.",),
+                model_id="qwen3.8:27b-mxfp8",
             )
 
             submission = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                sequential_preset_id=sequential.preset_id,
-                sequential_preset_revision=sequential.revision,
-                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                web_presenter_preacceptance=lambda _limits: None,
-                model_id="qwen3.8:27b-mxfp8",
-                text_blocks=("Use the selected local model.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-companion-rebind-submit",
+                **arguments, web_presenter_preacceptance=lambda _limits: None
             )
-            duplicate = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                sequential_preset_id=sequential.preset_id,
-                sequential_preset_revision=sequential.revision,
-                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                model_id="qwen3.8:27b-mxfp8",
-                text_blocks=("Use the selected local model.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-companion-rebind-submit",
-            )
+            duplicate = service.submit_turn(**arguments)
             claimed = service.claim_next_turn(generation_id=new_worker_generation_id())
 
         self.assertFalse(submission.duplicate)
@@ -626,96 +529,53 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         )
 
     def test_sequential_turn_rejects_cross_plugin_companion_agent(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             sequential = _create_qwen_sequential_preset(
                 service,
                 agent_provider_plugin_id="ai.example.other-agent",
             )
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-cross-plugin-create",
+            arguments = _create_session_for_turn(
+                service,
+                preset_id,
+                preset_revision,
+                sequential,
+                key="sequential-cross-plugin",
+                text_blocks=("Use the selected local model.",),
+                model_id=None,
             )
 
             with self.assertRaisesRegex(
                 AgentSessionConflict,
                 "must share one Agent plugin",
             ):
-                service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    sequential_preset_id=sequential.preset_id,
-                    sequential_preset_revision=sequential.revision,
-                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                    web_presenter_preacceptance=lambda _limits: None,
-                    model_id=None,
-                    text_blocks=("Use the selected local model.",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="sequential-cross-plugin-submit",
-                )
+                service.submit_turn(**arguments, web_presenter_preacceptance=lambda _limits: None)
 
-            reopened = service.get_session(session_id=created.session.session_id)
+            reopened = service.get_session(session_id=arguments["session_id"])
 
         self.assertEqual(reopened.summary.turn_count, 0)
 
     def test_sequential_turn_seals_and_deduplicates_explicit_model_override(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            resources.callback(service.close)
+        with managed_session_service() as (service, preset_id, preset_revision):
             sequential = _create_qwen_sequential_preset(service)
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-model-override-create",
+            arguments = _create_session_for_turn(
+                service,
+                preset_id,
+                preset_revision,
+                sequential,
+                key="sequential-model-override",
+                text_blocks=("Use the temporary local model.",),
+                model_id="qwen3.8:14b",
             )
 
             submission = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                sequential_preset_id=sequential.preset_id,
-                sequential_preset_revision=sequential.revision,
-                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                web_presenter_preacceptance=lambda _limits: None,
-                model_id="qwen3.8:14b",
-                text_blocks=("Use the temporary local model.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-model-override-submit",
+                **arguments, web_presenter_preacceptance=lambda _limits: None
             )
-            duplicate = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                sequential_preset_id=sequential.preset_id,
-                sequential_preset_revision=sequential.revision,
-                web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                model_id="qwen3.8:14b",
-                text_blocks=("Use the temporary local model.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-model-override-submit",
-            )
+            duplicate = service.submit_turn(**arguments)
             with self.assertRaisesRegex(
                 AgentSessionConflict,
                 "idempotency key was already used",
             ):
-                service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    sequential_preset_id=sequential.preset_id,
-                    sequential_preset_revision=sequential.revision,
-                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                    model_id="qwen3.8:8b",
-                    text_blocks=("Use the temporary local model.",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="sequential-model-override-submit",
-                )
+                service.submit_turn(**dict(arguments, model_id="qwen3.8:8b"))
             claimed = service.claim_next_turn(generation_id=new_worker_generation_id())
 
         self.assertFalse(submission.duplicate)
@@ -738,14 +598,19 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         )
 
     def test_sequential_turn_rejects_companion_replaced_before_acceptance(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            resources.callback(service.close)
+        with (
+            managed_session_service() as (service, preset_id, preset_revision),
+            ExitStack() as resources,
+        ):
             sequential = _create_qwen_sequential_preset(service)
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="sequential-companion-race-create",
+            arguments = _create_session_for_turn(
+                service,
+                preset_id,
+                preset_revision,
+                sequential,
+                key="sequential-companion-race",
+                text_blocks=("Use the selected local model.",),
+                model_id=None,
             )
 
             def replace_companion_before_acceptance() -> datetime:
@@ -775,51 +640,18 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 "companion run profile changed before turn acceptance",
             ):
                 racing_service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    sequential_preset_id=sequential.preset_id,
-                    sequential_preset_revision=sequential.revision,
-                    web_presenter_session_id=WEB_PRESENTER_SESSION_ID,
-                    web_presenter_preacceptance=lambda _limits: None,
-                    model_id=None,
-                    text_blocks=("Use the selected local model.",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="sequential-companion-race-submit",
+                    **arguments, web_presenter_preacceptance=lambda _limits: None
                 )
 
-            reopened = service.get_session(session_id=created.session.session_id)
+            reopened = service.get_session(session_id=arguments["session_id"])
 
         self.assertEqual(reopened.summary.turn_count, 0)
 
     def test_web_presenter_binding_is_required_only_for_local_http_sequential_turns(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            sequential = create_sequential_agent_run_composition_preset_v5(
-                home=service.app_home,
-                display_name="Standard agent",
-                agent_provider_id="ai.example.agent.sequential_trusted_host",
-                agent_provider_plugin_id="ai.example.agent",
-                model_provider_id="ai.example.model.default",
-                model_provider_plugin_id="ai.example.model",
-                model_id="example-model",
-                memory_mode="bound",
-                memory_plugin_id="ai.example.memory",
-                memory_recall_provider_id="ai.example.memory.recall",
-                memory_observe_provider_id="ai.example.memory.observe",
-                memory_scope_id="default",
-                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
-                image_generation_provider_id=None,
-                image_generation_provider_plugin_id=None,
-                image_generation_model_id=None,
-                web_search_provider_id=None,
-                web_search_provider_plugin_id=None,
-                web_search_model_id=None,
-                command_origin="local.cli",
-            ).preset
+        with managed_session_service() as (service, preset_id, preset_revision):
+            sequential = _bound_preset(service, display_name="Standard agent")
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,

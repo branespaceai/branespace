@@ -4,6 +4,7 @@ import tempfile
 import time
 import unittest
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, Thread
@@ -156,22 +157,28 @@ class _FlakyLiveOwner:
         self.revoke_count += 1
 
 
+@contextmanager
+def _expiry_timers():
+    clock = _ControlledUtcClock()
+    timers = _ControlledTimerFactory()
+    with (
+        patch.object(challenge_service, "_live_challenge_registry_utc_clock", clock),
+        patch.object(live_owner_registry, "Timer", timers),
+        tempfile.TemporaryDirectory() as temporary,
+    ):
+        yield Path(temporary), clock, timers
+
+
+@contextmanager
+def _expiring_owner():
+    with _expiry_timers() as (root, clock, timers), _arranged_live_bound(root) as arranged:
+        yield arranged, clock, timers
+
+
 class LiveChallengeOwnerExpiryTests(unittest.TestCase):
     def test_stalled_prepared_or_approved_owner_releases_exact_memory_fence(self) -> None:
         for approved in (False, True):
-            clock = _ControlledUtcClock()
-            timers = _ControlledTimerFactory()
-            with (
-                self.subTest(approved=approved),
-                patch.object(
-                    challenge_service,
-                    "_live_challenge_registry_utc_clock",
-                    clock,
-                ),
-                patch.object(live_owner_registry, "Timer", timers),
-                tempfile.TemporaryDirectory() as temporary,
-                _arranged_live_bound(Path(temporary)) as arranged,
-            ):
+            with self.subTest(approved=approved), _expiring_owner() as (arranged, clock, timers):
                 challenge = arranged.prepared.challenge
                 if approved:
                     with patch(
@@ -213,18 +220,10 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
                 self.assertLess(elapsed, 1.0)
 
     def test_capped_wakeup_rechecks_forward_utc_jump(self) -> None:
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
         with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary) / "unrelated") as unrelated,
-            _arranged_live_bound(Path(temporary) / "selected") as arranged,
+            _expiry_timers() as (root, clock, timers),
+            _arranged_live_bound(root / "unrelated") as unrelated,
+            _arranged_live_bound(root / "selected") as arranged,
         ):
             challenge = arranged.prepared.challenge
 
@@ -249,18 +248,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(unrelated.memory_owner._state, "ready")
 
     def test_timer_start_failure_fails_closed_and_child_pid_callback_is_noop(self) -> None:
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, clock, timers):
             expiry = _parse_timestamp(arranged.prepared.challenge.payload["expires_at"])
             clock.value = expiry - timedelta(seconds=10)
             timers.fail_next_start = True
@@ -272,18 +260,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
             self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
 
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, clock, timers):
             challenge = arranged.prepared.challenge
             with patch.object(
                 live_owner_registry.os,
@@ -319,18 +296,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             )
 
     def test_initial_start_and_revoke_failure_remains_reconcilable(self) -> None:
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, clock, timers):
             original = arranged.prepared.challenge
             replacement = _sequential_replacement(original)
             persistence = _prepare_sequential(arranged.base.app_home, replacement)
@@ -382,18 +348,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
                 )
 
     def test_preexpiry_revoke_failure_retries_without_restoring_deadline_wait(self) -> None:
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, clock, timers):
             original = arranged.prepared.challenge
             replacement = _sequential_replacement(original)
             persistence = _prepare_sequential(arranged.base.app_home, replacement)
@@ -433,18 +388,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(flaky.revoke_count, 1)
 
     def test_timer_blocks_on_consumption_gate_then_noops_after_transfer(self) -> None:
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, clock, timers):
             baseline = _lifecycle_counts(arranged.base.app_home)
             attempted = Event()
             finished = Event()
@@ -490,18 +434,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             )
 
     def test_claim_blocks_on_expiry_gate_then_fails_without_lifecycle(self) -> None:
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, clock, timers):
             challenge = arranged.prepared.challenge
             baseline = _lifecycle_counts(arranged.base.app_home)
             revoke_entered = Event()
@@ -571,18 +504,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), baseline)
 
     def test_consumption_and_expiry_linearize_in_both_orders(self) -> None:
-        consume_clock = _ControlledUtcClock()
-        consume_timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                consume_clock,
-            ),
-            patch.object(live_owner_registry, "Timer", consume_timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, consume_clock, consume_timers):
             baseline = _lifecycle_counts(arranged.base.app_home)
             timer = consume_timers.timers[0]
             initialized = _present(arranged)
@@ -596,18 +518,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(arranged.currentness._state, "transferred")  # noqa: SLF001
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), after_consumption)
 
-        expiry_clock = _ControlledUtcClock()
-        expiry_timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                expiry_clock,
-            ),
-            patch.object(live_owner_registry, "Timer", expiry_timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, expiry_clock, expiry_timers):
             baseline = _lifecycle_counts(arranged.base.app_home)
             expiry_clock.set_timestamp(arranged.prepared.challenge.payload["expires_at"])
             _fire_timer_in_worker(expiry_timers.timers[0])
@@ -618,18 +529,10 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), baseline)
 
     def test_early_fire_rearms_and_stale_timer_cannot_revoke_successor(self) -> None:
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
         with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary) / "unrelated") as unrelated,
-            _arranged_live_bound(Path(temporary) / "selected") as arranged,
+            _expiry_timers() as (root, clock, timers),
+            _arranged_live_bound(root / "unrelated") as unrelated,
+            _arranged_live_bound(root / "selected") as arranged,
         ):
 
             def owned_timers():
@@ -681,35 +584,13 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(successor.revoke_count, 1)
 
     def test_clock_failure_fails_closed_and_revoke_failure_retries_nonclaimably(self) -> None:
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, clock, timers):
             clock.error = RuntimeError("forced clock failure")
             _fire_timer_in_worker(timers.timers[0])
             self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
             self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
 
-        clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, clock, timers):
             original = arranged.prepared.challenge
             replacement = _sequential_replacement(original)
             persistence = _prepare_sequential(arranged.base.app_home, replacement)
@@ -749,19 +630,8 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertEqual(flaky.revoke_count, 1)
 
     def test_direct_expiry_revokes_only_live_preparation_not_durable_metadata(self) -> None:
-        sequential_clock = _ControlledUtcClock()
         direct_clock = _ControlledUtcClock()
-        timers = _ControlledTimerFactory()
-        with (
-            patch.object(
-                challenge_service,
-                "_live_challenge_registry_utc_clock",
-                sequential_clock,
-            ),
-            patch.object(live_owner_registry, "Timer", timers),
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _expiring_owner() as (arranged, sequential_clock, timers):
             storage = runtime_storage_provider(
                 arranged.base.app_home, arranged.base.mounted_runtime.loading_result
             )

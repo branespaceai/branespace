@@ -53,6 +53,11 @@ from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
 )
 from branespace.kernel.ports.computer.computer_executions import ComputerChallengePreparationState
+from tests.support.agents.sequential.response_vectors import (
+    display_payload,
+    selection_payload,
+    stage_payload,
+)
 from tests.support.computer.persistence.sqlite import (
     _prepared_challenge as _prepared_direct_challenge,
 )
@@ -602,120 +607,26 @@ def _v2_challenge(
 
 
 def _zero_stage_display() -> construction.AgentRunSequentialResponseConstructionDisplay:
-    selection = construction.AgentRunSequentialResponseConstructionSelection(
-        {
-            "schema_id": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID
-            ),
-            "schema_version": 1,
-            "operator_provider_ids": [],
-        }
-    )
     return construction.AgentRunSequentialResponseConstructionDisplay(
-        {
-            "schema_id": construction.AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_DISPLAY_SCHEMA_ID,
-            "schema_version": 1,
-            "profile_id": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_EXPLICIT_PROFILE_ID
-            ),
-            "profile_revision": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_PROFILE_REVISION
-            ),
-            "selection": selection.payload,
-            "selection_digest": (
-                construction.agent_run_sequential_response_construction_selection_digest(selection)
-            ),
-            "source_adapter_id": construction.AGENT_RUN_SEQUENTIAL_RESPONSE_SOURCE_ADAPTER_ID,
-            "source_response_schema_id": "agent.run.sequential.response.v1",
-            "construction_port_id": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_PORT_ID
-            ),
-            "subject_id": construction.AGENT_RUN_SEQUENTIAL_PUBLIC_TEXT_SUBJECT_SCHEMA_ID,
-            "operator_capability_name": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME
-            ),
-            "operator_contract_id": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_ID
-            ),
-            "operator_contract_digest": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_DIGEST
-            ),
-            "operator_request_schema_id": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_REQUEST_SCHEMA_ID
-            ),
-            "operator_response_schema_id": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_RESPONSE_SCHEMA_ID
-            ),
-            "stages": [],
-            "execution_location": "local_same_process",
-            "mediated_nested_effects": "none",
-            "containment": "none",
-            "purpose": construction.AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_PURPOSE,
-            "gate_id": construction.AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_GATE_ID,
-            "sink_contract_id": (
-                construction.AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID
-            ),
-            "sink_adapter_id": (
-                construction.AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_LOCAL_CLI_SINK_ADAPTER_ID
-            ),
-            "command_result_schema_id": (
-                construction.AGENT_RUN_SEQUENTIAL_CONSTRUCTED_COMMAND_RESULT_SCHEMA_ID
-            ),
-            "failure_policy": "withhold",
-            "fallback_policy": "none",
-            "retry_policy": "none",
-        }
+        display_payload(selection=selection_payload([]), stages=[])
     )
 
 
 def _one_stage_display() -> construction.AgentRunSequentialResponseConstructionDisplay:
-    selection = construction.AgentRunSequentialResponseConstructionSelection(
-        {
-            "schema_id": (
-                construction.AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID
-            ),
-            "schema_version": 1,
-            "operator_provider_ids": ["com.example.response.redact"],
-        }
-    )
-    payload = dict(_zero_stage_display().payload)
-    payload.update(
-        {
-            "selection": selection.payload,
-            "selection_digest": (
-                construction.agent_run_sequential_response_construction_selection_digest(selection)
-            ),
-            "stages": [
-                {
-                    "ordinal": 1,
-                    "provider_id": "com.example.response.redact",
-                    "provider_plugin_id": "com.example.redaction",
-                    "capability_name": (
-                        construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME
-                    ),
-                    "risk_class": "high",
-                    "activated_manifest_digest": _DIGEST_1,
-                    "runtime_artifact_revision": _DIGEST_2,
-                    "steward_plugin_id": (
-                        construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_STEWARD_PLUGIN_ID
-                    ),
-                    "contract_id": (
-                        construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_ID
-                    ),
-                    "contract_digest": (
-                        construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_DIGEST
-                    ),
-                    "handler_shape": (
-                        construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_HANDLER_SHAPE
-                    ),
-                    "configuration_digest": (
-                        construction.AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONFIGURATION_DIGEST
-                    ),
-                }
+    return construction.AgentRunSequentialResponseConstructionDisplay(
+        display_payload(
+            selection=selection_payload(["com.example.response.redact"]),
+            stages=[
+                stage_payload(
+                    ordinal=1,
+                    provider_id="com.example.response.redact",
+                    provider_plugin_id="com.example.redaction",
+                    manifest_digest=_DIGEST_1,
+                    runtime_revision=_DIGEST_2,
+                )
             ],
-        }
+        )
     )
-    return construction.AgentRunSequentialResponseConstructionDisplay(payload)
 
 
 def _assert_no_sqlite_row_or_canary_in_data_layer_traceback(

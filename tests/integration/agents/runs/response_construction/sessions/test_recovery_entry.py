@@ -27,18 +27,17 @@ from branespace.app.services.agents.runs.sequential.construction.session.cleanup
     _settle_sequential_response_construction_session_cleanup,
 )
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
-    _initialize_approved_sequential_response_construction_agent_session,
+    _initialize_approved_sequential_response_construction_agent_session as _initialize_approved_session,
 )
 from branespace.app.services.computer_executions.custody import live_challenge_owners
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
-    SQLiteConversationSession,
-)
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
     _lifecycle_counts,
 )
 from tests.integration.agents.runs.response_construction.sessions.test_initialization import (
     _approved,
+    _interrupt_handoff,
+    _postapproval_clock,
 )
 
 
@@ -131,15 +130,8 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             approved = _approved(arranged)
-            with patch.object(
-                SQLiteConversationSession,
-                "transaction_utc_timestamp",
-                return_value=arranged.postapproval_at,
-            ):
-                first = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+            with _postapproval_clock(arranged):
+                first = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(first.state, "initialized")
             self.assertEqual(_publication_state(handoff, approved), "initialized")
             live = handoff._live
@@ -150,12 +142,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             with handoff._lock:
                 handoff._terminal_result = object()
             self.assertIsNone(_publication_state(handoff, approved))
-            foreign_result_retry = (
-                _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
-            )
+            foreign_result_retry = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertNotEqual(foreign_result_retry.state, "initialized")
             with handoff._lock:
                 handoff._terminal_result = None
@@ -171,10 +158,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             with handoff._lock:
                 handoff._terminal_projection = _foreign_terminal_projection()
             self.assertIsNone(_publication_state(handoff, approved))
-            foreign_retry = _initialize_approved_sequential_response_construction_agent_session(
-                approved=approved,
-                handoff=handoff,
-            )
+            foreign_retry = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertNotEqual(foreign_retry.state, "initialized")
             self.assertIs(handoff._live, live)
             self.assertIs(handoff._cleanup, cleanup)
@@ -189,10 +173,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             self.assertIsNone(_publication_state(handoff, approved))
             with live._lock:
                 live._session_initialization_ack_seal = retained_ack_seal
-            second = _initialize_approved_sequential_response_construction_agent_session(
-                approved=approved,
-                handoff=handoff,
-            )
+            second = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(second.state, "initialized")
             self.assertIsNone(_publication_state(handoff, object()))
             live = handoff.claim_initialized()
@@ -238,25 +219,15 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             handoff._lock = lock
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_mark_lifecycle_committed",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_mark_lifecycle_committed"),
                 patch.object(
                     failure_cleanup,
                     "_deposit_pre_live_session_cleanup",
                     side_effect=KeyboardInterrupt,
                 ),
             ):
-                first = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved, handoff=handoff
-                )
+                first = _initialize_approved_session(approved=approved, handoff=handoff)
 
             self.assertTrue(lock.interrupted)
             self.assertEqual(first.state, "cleanup_required")
@@ -270,9 +241,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             with handoff._lock:
                 handoff._terminal_projection = _foreign_terminal_projection()
             self.assertIsNone(_publication_state(handoff, approved))
-            foreign_retry = _initialize_approved_sequential_response_construction_agent_session(
-                approved=approved, handoff=handoff
-            )
+            foreign_retry = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertNotEqual(foreign_retry.state, "cleanup_required")
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), after_first)
             self.assertIs(handoff._pre_live_recovery, aggregate)
@@ -287,9 +256,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             self.assertIsNone(_publication_state(handoff, approved))
             aggregate._terminal_projection = retained_terminal
 
-            second = _initialize_approved_sequential_response_construction_agent_session(
-                approved=approved, handoff=handoff
-            )
+            second = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(second.state, "cleanup_required")
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), after_first)
             self.assertIs(aggregate._claim_record(), record)
@@ -343,20 +310,10 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             handoff._lock = lock
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_publish_initialized",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_publish_initialized"),
             ):
-                first = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved, handoff=handoff
-                )
+                first = _initialize_approved_session(approved=approved, handoff=handoff)
 
             self.assertTrue(lock.interrupted)
             self.assertEqual(first.state, "cleanup_required")
@@ -366,9 +323,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             after_first = _lifecycle_counts(arranged.base.app_home)
             self.assertEqual(after_first, tuple(value + 1 for value in before))
 
-            second = _initialize_approved_sequential_response_construction_agent_session(
-                approved=approved, handoff=handoff
-            )
+            second = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(second.state, "cleanup_required")
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), after_first)
             self.assertIs(handoff._live, live)
@@ -425,10 +380,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
         with handoff._lock:
             handoff._terminal_projection = _foreign_terminal_projection()
         self.assertIsNone(_publication_state(handoff, approved))
-        foreign_retry = _initialize_approved_sequential_response_construction_agent_session(
-            approved=approved,
-            handoff=handoff,
-        )
+        foreign_retry = _initialize_approved_session(approved=approved, handoff=handoff)
         self.assertNotEqual(foreign_retry.state, "cleanup_required")
         self.assertEqual(_lifecycle_counts(home), after_first)
         self.assertIs(handoff._live, live)
@@ -448,10 +400,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
 
     def _retry_settled_cleanup(self, handoff, approved, cleanup, home, after_first) -> None:
         self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-        settled_retry = _initialize_approved_sequential_response_construction_agent_session(
-            approved=approved,
-            handoff=handoff,
-        )
+        settled_retry = _initialize_approved_session(approved=approved, handoff=handoff)
         self.assertEqual(settled_retry.state, "cleanup_required")
         self.assertEqual(_lifecycle_counts(home), after_first)
         retained_terminal = handoff._terminal_projection
@@ -469,10 +418,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
         self, handoff, approved, projected, home, after_first
     ) -> None:
         self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-        claimed_retry = _initialize_approved_sequential_response_construction_agent_session(
-            approved=approved,
-            handoff=handoff,
-        )
+        claimed_retry = _initialize_approved_session(approved=approved, handoff=handoff)
         self.assertEqual(claimed_retry.state, "cleanup_required")
         self.assertEqual(_lifecycle_counts(home), after_first)
         with handoff._lock:
@@ -509,11 +455,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
                 return interrupt_before_cleanup_alias
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(
                     session_service,
                     "_publish_tail_cleanup",
@@ -522,10 +464,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             ):
                 sys.settrace(interrupt_before_cleanup_alias)
                 try:
-                    first = _initialize_approved_sequential_response_construction_agent_session(
-                        approved=approved,
-                        handoff=handoff,
-                    )
+                    first = _initialize_approved_session(approved=approved, handoff=handoff)
                 finally:
                     sys.settrace(None)
 
@@ -536,10 +475,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             self.assertIs(live._session_tail_cleanup_backstop, cleanup)
             after_first = _lifecycle_counts(arranged.base.app_home)
             self.assertEqual(after_first, tuple(value + 1 for value in before))
-            second = _initialize_approved_sequential_response_construction_agent_session(
-                approved=approved,
-                handoff=handoff,
-            )
+            second = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(second.state, "cleanup_required")
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), after_first)
             self.assertIs(handoff._live, live)

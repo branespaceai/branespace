@@ -19,7 +19,7 @@ from branespace.app.services.agents.runs.sequential.construction.session.cleanup
     _settle_sequential_response_construction_session_cleanup,
 )
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
-    _initialize_approved_sequential_response_construction_agent_session,
+    _initialize_approved_sequential_response_construction_agent_session as _initialize_approved_session,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
@@ -32,6 +32,8 @@ from tests.integration.agents.runs.response_construction.preparation.test_prepar
 )
 from tests.integration.agents.runs.response_construction.sessions.test_initialization import (
     _approved,
+    _interrupt_handoff,
+    _postapproval_clock,
 )
 
 
@@ -88,15 +90,8 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             approved = _approved(arranged)
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            with patch.object(
-                SQLiteConversationSession,
-                "transaction_utc_timestamp",
-                return_value=arranged.postapproval_at,
-            ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+            with _postapproval_clock(arranged):
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "initialized")
             live = handoff.claim_initialized()
             scrub = type(handoff)._scrub_initialized_acknowledgement
@@ -142,21 +137,14 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
                 deposit(source, live=live, cleanup=cleanup)
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(
                     terminal_projection,
                     "_deposit_session_live_cleanup",
                     new=interrupt_after_live,
                 ),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             handoff.acknowledge_cleanup_required(cleanup)
@@ -213,11 +201,7 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
                 deposit(source, cleanup=cleanup)
 
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
+                _postapproval_clock(arranged),
                 patch.object(
                     SequentialResponseConstructionSessionInitializationHandoff,
                     "_mark_lifecycle_committed",
@@ -229,10 +213,7 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
                     new=interrupt_after_cleanup,
                 ),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             handoff.acknowledge_cleanup_required(cleanup)
@@ -245,21 +226,10 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
             approved = _approved(arranged)
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_publish_initialized",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_publish_initialized"),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             handoff.acknowledge_cleanup_required(cleanup)
@@ -311,16 +281,9 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
                     "transaction_utc_timestamp",
                     return_value=arranged.approved._challenge.payload["approved_at"],
                 ),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_publish_initialized",
-                    side_effect=KeyboardInterrupt,
-                ),
+                _interrupt_handoff("_publish_initialized"),
             ):
-                result = _initialize_approved_sequential_response_construction_agent_session(
-                    approved=arranged.approved,
-                    handoff=handoff,
-                )
+                result = _initialize_approved_session(approved=arranged.approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             handoff.acknowledge_cleanup_required(cleanup)
