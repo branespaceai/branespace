@@ -153,8 +153,8 @@ class ControlledRegistryTests(unittest.TestCase):
             with connection:
                 self.assertTrue(_wait_until(lambda: fixture._server.active_handler_count() == 1))
                 self.assertTrue(_connection_was_closed(connection))
-                self.assertTrue(_wait_until(lambda: fixture.counts().unexpected == 1))
-                self.assertEqual(fixture._server.active_handler_count(), 0)
+                self.assertTrue(_wait_until(lambda: fixture._server.active_handler_count() == 0))
+                self.assertEqual(fixture.counts().unexpected, 1)
 
     def test_close_drains_an_incomplete_request_and_its_non_daemon_handler(self) -> None:
         fixture = ControlledRegistry()
