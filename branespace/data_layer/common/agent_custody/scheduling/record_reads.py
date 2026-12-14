@@ -7,6 +7,7 @@ from branespace.kernel.domain.agents.scheduling.definitions import ScheduleMetad
 from branespace.kernel.domain.agents.scheduling.records import (
     SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
     SOURCE,
+    Occurrence,
     Schedule,
     ScheduleConflict,
 )
@@ -138,3 +139,23 @@ def _require_relation(self, value, name, role, target, *, object_target=False):
         or (name in {"session_id", "turn_id"} and event.payload.get(name) != target)
     ):
         raise ScheduleConflict("Schedule relation provenance is invalid.")
+
+
+def definition_content(self, definition_id):
+    with self._snapshot():
+        return self._definitions.read(self.definition(definition_id))
+
+
+def get(self, schedule_id):
+    return self._get(schedule_id, Schedule, "scheduled_tasks", "schedule_id", "schedule")
+
+
+def occurrence(self, occurrence_id):
+    return self._get(
+        occurrence_id, Occurrence, "scheduled_occurrences", "occurrence_id", "occurrence"
+    )
+
+
+def conversation_deleted(self, session_id):
+    with self._snapshot():
+        return self._references.conversation(session_id)["deletion_event_id"] is not None

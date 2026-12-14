@@ -1,10 +1,8 @@
 """PostgreSQL schedule projections validated against canonical occurrence facts."""
 
-import hashlib
 from contextlib import closing, contextmanager
-from uuid import UUID, uuid5
 
-from branespace.data_layer.common.agent_custody.scheduling import record_reads
+from branespace.data_layer.common.agent_custody.scheduling import record_reads, record_writes
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
@@ -17,23 +15,14 @@ from branespace.data_layer.postgresql.substrate.graph import (
 from branespace.kernel.domain.agents.scheduling.contract import utc_time
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
-    SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
     SOURCE,
     Occurrence,
     Schedule,
     ScheduleConflict,
-    ScheduledConversationBusy,
     identity,
     require_schedule_transition,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.branes import (
-    BRANE_CREATED_EVENT_TYPE,
-    BRANE_EVENT_SOURCE,
-    RelationParticipant,
-    RelationTargetType,
-)
-from branespace.kernel.domain.substrate.objects import ObjectId, structured_content_identity
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
 from .definitions import ScheduleDefinitions
@@ -118,9 +107,7 @@ class PostgreSQLScheduleStore:
                 raise ScheduleConflict("Schedule definition does not match canonical state.")
             return value
 
-    def definition_content(self, definition_id):
-        with self._snapshot():
-            return self._definitions.read(self.definition(definition_id))
+    definition_content = record_reads.definition_content
 
     def definition_is_current(self, definition_id):
         with self._snapshot():
@@ -143,59 +130,8 @@ class PostgreSQLScheduleStore:
         if first.sequence >= last.sequence or crossed is not None:
             raise ScheduleConflict("Scheduled occurrence crosses its captured history.")
 
-    def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
-        self._writer(scope)
-        with self._atomic():
-            return self._save(
-                schedule_id, content, state=state, next_at=next_at, previous=previous, scope=scope
-            )
-
-    def _save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
-        """Create the parent, retained body, definition and current state in one writer."""
-        self._writer(scope)
-        identity(schedule_id)
-        if self._content is None:
-            raise ScheduleConflict("Schedule content custody is unavailable.")
-        if self.get(schedule_id) != previous:
-            raise ScheduleConflict("This task changed. Refresh before editing.")
-        if state not in {"active", "paused"} or (state == "active" and next_at is None):
-            raise ScheduleConflict("Invalid saved schedule state.")
-        if next_at is not None:
-            utc_time(next_at)
-        if previous is not None and previous.state == "deleted":
-            raise ScheduleConflict("This schedule was deleted.")
-        structured_content_identity(content)
-        if len(content) > 65_536:
-            raise ScheduleConflict("Scheduled instructions are too large.")
-        metadata, command = self._definitions.parse(content)
-        with repository_write(self, scope):
-            if previous is None:
-                self._create_brane(schedule_id, "schedule")
-        stored = self._content.publish(
-            brane_id=schedule_id,
-            schema_id=SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
-            content=content,
-            scope=scope,
-        )
-        self._definitions.capture(stored.object_id.value, metadata, command, scope=scope)
-        definition_id = self._define(schedule_id, stored.object_id.value, scope=scope)
-        value = Schedule(
-            schedule_id,
-            1 if previous is None else previous.revision + 1,
-            definition_id,
-            state,
-            next_at,
-            None
-            if previous is None
-            or (
-                previous.conversation_id is not None
-                and self.conversation_deleted(previous.conversation_id)
-            )
-            else previous.conversation_id,
-        )
-        require_schedule_transition(value, previous)
-        with repository_write(self, scope):
-            return self._write(value, previous, self.definition(definition_id))
+    save = record_writes.save
+    _save = record_writes._save
 
     def _define(self, schedule_id, content_object_id, *, scope):
         self._writer(scope)
@@ -263,13 +199,8 @@ class PostgreSQLScheduleStore:
                         self._require_relation(value, role, role.removesuffix("_id"), target)
             return value
 
-    def get(self, schedule_id):
-        return self._get(schedule_id, Schedule, "scheduled_tasks", "schedule_id", "schedule")
-
-    def occurrence(self, occurrence_id):
-        return self._get(
-            occurrence_id, Occurrence, "scheduled_occurrences", "occurrence_id", "occurrence"
-        )
+    get = record_reads.get
+    occurrence = record_reads.occurrence
 
     def _inventory(self, *, kind, key, table, order_key, predicate, args, limit, descending=False):
         # Native canonical/projected union precedes selection and LIMIT. A missing
@@ -392,91 +323,12 @@ class PostgreSQLScheduleStore:
 
     _current_intake = record_reads._current_intake
 
-    def put(self, value, *, previous=None, scope=None):
-        self._writer(scope)
-        if type(value) not in (Schedule, Occurrence):
-            raise ScheduleConflict("Invalid schedule record.")
-        is_schedule = type(value) is Schedule
-        kind = "schedule" if is_schedule else "occurrence"
-        key = "schedule_id" if is_schedule else "occurrence_id"
-        value_id = getattr(value, key)
-        current = self.get(value_id) if is_schedule else self.occurrence(value_id)
-        if current != previous:
-            raise ScheduleConflict("This task changed. Refresh before editing.")
-        require_schedule_transition(value, previous)
-        definition = self.definition(value.definition_id)
-        if not self.definition_is_current(value.definition_id) and (
-            not is_schedule or value.state not in {"paused", "deleted"}
-        ):
-            raise ScheduleConflict("Review and resume this restored task before starting new work.")
-        if is_schedule and definition["schedule_id"] != value_id:
-            raise ScheduleConflict("Schedule definition belongs to another task.")
-        with repository_write(self, scope):
-            if previous is None:
-                if is_schedule:
-                    raise ScheduleConflict("A new schedule requires its retained definition.")
-                self._create_brane(value_id, kind)
-        with repository_write(self, scope):
-            return self._write(value, previous, definition)
-
-    def _create_brane(self, value_id, kind):
-        brane_type = "core.scheduled." + kind + ".v1"
-        creation = self.events.append(
-            event_type=BRANE_CREATED_EVENT_TYPE,
-            source=BRANE_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload={"brane_id": value_id, "brane_type": brane_type},
-        )
-        self._branes.create_brane(
-            brane_id=value_id, brane_type=brane_type, source_event_id=creation.id
-        )
-
-    def _write(self, value, previous, definition):
-        is_schedule = type(value) is Schedule
-        kind = "schedule" if is_schedule else "occurrence"
-        value_id = value.schedule_id if is_schedule else value.occurrence_id
-        event = self.events.append(
-            event_type=SOURCE + "." + kind,
-            actor_id="local.node.operator",
-            source=SOURCE,
-            payload=value.payload(),
-        )
-        if is_schedule and (previous is None or value.definition_id != previous.definition_id):
-            self._relate(
-                value_id,
-                "definition:" + value.definition_id,
-                "content",
-                definition["content_object_id"],
-                event.id,
-                object_target=True,
-            )
-        if not is_schedule:
-            if previous is None:
-                self._relate(value_id, "schedule", "schedule", definition["schedule_id"], event.id)
-            for role in ("session_id", "turn_id"):
-                target = getattr(value, role)
-                if target is not None and (previous is None or getattr(previous, role) != target):
-                    self._relate(value_id, role, role.removesuffix("_id"), target, event.id)
-        self._project(value, event.id)
-        return value
-
+    put = record_writes.put
+    _create_brane = record_writes._create_brane
+    _write = record_writes._write
     _require_relation = record_reads._require_relation
 
-    def _relate(self, value_id, name, role, target, event_id, *, object_target=False):
-        self._relations.create_relation(
-            relation_id=str(uuid5(UUID(value_id), name)),
-            relation_type="core.scheduled." + role,
-            source_event_id=event_id,
-            participants=(
-                RelationParticipant("source", RelationTargetType.BRANE, value_id, 1),
-                RelationParticipant(
-                    role,
-                    RelationTargetType.OBJECT if object_target else RelationTargetType.BRANE,
-                    target,
-                    2,
-                ),
-            ),
-        )
+    _relate = record_writes._relate
 
     def _project(self, value, event_id):
         self._references.ensure(value)
@@ -490,44 +342,9 @@ class PostgreSQLScheduleStore:
             (*value.payload().values(), event_id),
         )
 
-    def link_submission(self, session_id, key, turn_id, *, scope=None):
-        self._writer(scope)
-        if key.startswith("routed-turn-"):
-            routing = self._routing.get(key.removeprefix("routed-turn-"))
-            if routing is None:
-                return
-            matches = [
-                item
-                for item in self.occurrences(active=True)
-                if "sha256:"
-                + hashlib.sha256(
-                    canonical_json_bytes("scheduled-" + item.occurrence_id)
-                ).hexdigest()
-                == routing.request_key_digest
-            ]
-            if not matches:
-                return
-            if len(matches) != 1:
-                raise ScheduleConflict("Scheduled routing custody is ambiguous.")
-            (value,) = matches
-        elif key.startswith("scheduled-"):
-            value = self.occurrence(key.removeprefix("scheduled-"))
-        else:
-            return
-        if value is None or value.state != "claimed" or value.session_id != session_id:
-            raise ScheduleConflict("Scheduled admission is no longer current.")
-        self.put(value.advance(state="running", turn_id=turn_id), previous=value, scope=scope)
-
-    def conversation_deleted(self, session_id):
-        with self._snapshot():
-            return self._references.conversation(session_id)["deletion_event_id"] is not None
-
-    def retire_conversation(self, session_id, deletion_event_id, *, scope):
-        self._writer(scope)
-        if any(value.session_id == session_id for value in self.occurrences(active=True)):
-            raise ScheduledConversationBusy("A scheduled occurrence still owns this conversation.")
-        with repository_write(self, scope):
-            self._references.retire(session_id, deletion_event_id)
+    link_submission = record_writes.link_submission
+    conversation_deleted = record_reads.conversation_deleted
+    retire_conversation = record_writes.retire_conversation
 
     def rebuild(self, *, scope=None):
         self._writer(scope)
