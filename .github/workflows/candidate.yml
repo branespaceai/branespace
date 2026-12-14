@@ -47,24 +47,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(git rev-parse --is-shallow-repository)" = false
-          python -B - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, platform, re, sys
-          from pathlib import Path
-          from branespace import __version__
-
-          assert platform.python_implementation() == "CPython" and sys.platform == "darwin"
-          assert platform.machine() == "arm64" and platform.python_version() == Path(".python-version").read_text().strip()
-          assert Path(__version__).name == __version__ and __version__ not in {"", ".", ".."}
-          locks = Path("docs/release/locks") / __version__
-          catalog = json.loads((locks / "official-plugin-archives.json").read_bytes())
-          assert catalog["coreVersion"] == __version__
-          assert catalog["pluginRepository"] == "https://github.com/branespaceai/branespace_plugins"
-          assert re.fullmatch(r"[0-9a-f]{40}", catalog["pluginCommit"])
-          dev_lock = locks / "pylock.dev-macos-arm64-py314.toml"
-          assert dev_lock.is_file()
-          print("plugins_sha=" + catalog["pluginCommit"])
-          print("dev_lock=" + str(dev_lock))
-          PY
+          python -B -m tools.development.hosted_ci_lanes prepare-candidate-selection >> "$GITHUB_OUTPUT"
 
       - name: Check out the public sibling Plugins repository at the selected revision
         env:

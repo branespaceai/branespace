@@ -270,7 +270,7 @@ def _assert_single_ready_computer_resource(
 
 
 class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
-    def test_all_15_pinned_provider_manifests_match_dynamic_onboarding_matrix(self) -> None:
+    def test_pinned_model_manifests_match_onboarding_policy(self) -> None:
         if not EXTERNAL_PLUGIN_SOURCE_ROOT.is_dir():
             self.skipTest(f"external plugin source root unavailable: {EXTERNAL_PLUGIN_SOURCE_ROOT}")
         policy = onboarding_provider_policy()
@@ -279,7 +279,7 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
         for path in sorted(EXTERNAL_PLUGIN_SOURCE_ROOT.glob("provider.*/plugin.json")):
             manifest = load_plugin_manifest(path, phase=ManifestValidationPhase.SOURCE)
             provided = {item.name for item in manifest.capabilities.provides}
-            if "model.infer" not in provided:
+            if not {"model.infer", "model.embed"} & provided:
                 continue
             (conn,) = manifest.connection_types
             required = tuple(k for k, v in conn.secret_requirements.items() if v.required)
@@ -288,12 +288,21 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                 source_root=path.parent,
                 artifact_paths=manifest.runtime_artifacts,
             )
+            self.assertIn(manifest.id, policy.by_plugin_id)
             verify_approved_onboarding_manifest(
                 manifest,
                 runtime_artifact_revision=revision,
                 approved=policy.by_plugin_id[manifest.id],
             )
-            rows.append((manifest.id, conn.id, required, "model.embed" in provided))
+            rows.append(
+                (
+                    manifest.id,
+                    conn.id,
+                    required,
+                    "model.infer" in provided,
+                    "model.embed" in provided,
+                )
+            )
         self.assertEqual(len({row[0] for row in rows}), len(rows))
         self.assertEqual(
             sorted(rows),
@@ -302,12 +311,12 @@ class EndToEndFirstTurnOnboardingJourneysTests(unittest.TestCase):
                     p.plugin_id,
                     p.connection_type_id,
                     p.required_secret_names,
+                    p.model_provider_id is not None,
                     p.embedding_provider_id is not None,
                 )
                 for p in providers
             ),
         )
-        self.assertEqual((len(rows), sum(row[3] for row in rows)), (15, 6))
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

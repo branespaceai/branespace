@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
 import os
 import re
 import select
@@ -65,7 +66,10 @@ class CandidateCITests(unittest.TestCase):
         self.assertIn(
             'git -C ../branespace_plugins checkout --quiet --detach "$PLUGINS_SHA"', content
         )
-        self.assertIn("official-plugin-archives.json", content)
+        self.assertIn(
+            'python -B -m tools.development.hosted_ci_lanes prepare-candidate-selection >> "$GITHUB_OUTPUT"',
+            content,
+        )
         commands = [s["run"] for s in steps if "tools.development.candidate_ci" in s.get("run", "")]
         self.assertEqual(
             commands,
@@ -231,6 +235,44 @@ class HostedCILanesTests(unittest.TestCase):
             self.assertEqual(golden_names - fast_names, set(hosted_ci_lanes.PLUGIN_ONLY_PACKAGES))
             self.assertIn("setuptools", fast_names)
             self.assertIn("pyodbc", fast_names)
+
+            with (
+                patch.object(
+                    hosted_ci_lanes.platform, "python_implementation", return_value="CPython"
+                ),
+                patch.object(hosted_ci_lanes.sys, "platform", "darwin"),
+                patch.object(hosted_ci_lanes.platform, "machine", return_value="arm64"),
+                patch.object(hosted_ci_lanes.platform, "python_version", return_value="3.14.5"),
+            ):
+                cand_sha, cand_lock = hosted_ci_lanes.prepare_candidate_selection()
+            self.assertEqual(cand_sha, plugins_sha)
+            self.assertEqual(
+                cand_lock.relative_to(_ROOT).as_posix(),
+                f"docs/release/locks/{hosted_ci_lanes.__version__}/pylock.dev-macos-arm64-py314.toml",
+            )
+
+            with patch.object(hosted_ci_lanes, "__version__", "0.1.1"):
+                next_locks = root / "docs/release/locks/0.1.1"
+                next_locks.mkdir(parents=True)
+                dev = next_locks / "pylock.dev-macos-arm64-py314.toml"
+                dev.touch()
+                source = next_locks / "official-plugin-archives.json"
+                locked = "b" * 40
+                next_catalog = {
+                    "coreVersion": "0.1.1",
+                    "pluginRepository": "https://github.com/branespaceai/branespace_plugins",
+                }
+                source.write_text(
+                    json.dumps(next_catalog | {"pluginCommit": locked}), encoding="utf-8"
+                )
+                select = hosted_ci_lanes.resolve_ci_plugins_selection
+                self.assertEqual(select(root), (locked, dev))
+                with patch.dict(hosted_ci_lanes.DEVELOPMENT_PLUGINS_OVERRIDES, {"0.1.1": locked}):
+                    self.assertRaises(ValueError, select, root)
+                source.write_text(
+                    json.dumps(next_catalog | {"pluginCommit": 10**39}), encoding="utf-8"
+                )
+                self.assertRaises(ValueError, select, root)
 
             with (
                 patch.object(hosted_ci_lanes.sys, "platform", "darwin"),

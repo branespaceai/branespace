@@ -176,9 +176,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Install native ODBC runtime for SQL Server driver imports
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libodbc2 unixodbc
-
       - name: Install the fast-lane Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -199,6 +196,10 @@ jobs:
           "$venv/bin/python" -m pip install --no-deps --only-binary=:all: -r "$RUNNER_TEMP/core-fast-requirements.txt"
           "$venv/bin/python" -m pip install --no-deps --no-build-isolation .
           "$venv/bin/python" -m pip check
+          if ! "$venv/bin/python" -I -B -c "import pyodbc" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libodbc2 unixodbc
+          fi
           "$venv/bin/python" -I -B -c "import branespace, pyodbc, sys; from pathlib import Path; assert sys.prefix != sys.base_prefix and Path(branespace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"
           "$venv/bin/python" -B -c "import tests.unit.substrate.storage.authorization.test_sqlserver_closed_reads"
           echo "$venv/bin" >> "$GITHUB_PATH"
@@ -251,9 +252,6 @@ jobs:
           path: branespace
           persist-credentials: false
 
-      - name: Install native ODBC runtime for SQL Server driver imports
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libodbc2 unixodbc
-
       - name: Install the bootstrap Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
@@ -301,6 +299,10 @@ jobs:
             -r "$RUNNER_TEMP/core-golden-requirements.txt"
           "$PORTABLE_PYTHON" -m pip install --no-deps --no-build-isolation .
           "$PORTABLE_PYTHON" -m pip check
+          if ! "$PORTABLE_PYTHON" -I -B -c "import pyodbc" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libodbc2 unixodbc
+          fi
           "$PORTABLE_PYTHON" -I -B -c "import branespace, numpy, pyodbc, usearch, sys; from pathlib import Path; assert Path(branespace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"
 
       - name: Run the zero-skip companion-backed golden smoke targets

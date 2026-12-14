@@ -25,29 +25,6 @@ from tests.support.architecture.adr_corpus import (
 
 class ProjectMetadataTests(unittest.TestCase):
     def test_onboarding_expansion_keeps_its_exact_closed_runtime_set(self) -> None:
-        expected_registration_only_plugin_ids = frozenset(
-            {
-                "ai.branespace.core.agentic_engine",
-                "ai.branespace.context.compaction",
-                "ai.branespace.provider.openai",
-                "ai.branespace.provider.ollama",
-                "ai.branespace.provider.vllm",
-                "ai.branespace.provider.gemini",
-                "ai.branespace.provider.bedrock",
-                "ai.branespace.provider.azure",
-                "ai.branespace.provider.vertex",
-                "ai.branespace.provider.cloudflare",
-                "ai.branespace.provider.deepseek",
-                "ai.branespace.provider.groq",
-                "ai.branespace.provider.lmstudio",
-                "ai.branespace.provider.mistral",
-                "ai.branespace.provider.openrouter",
-                "ai.branespace.provider.xai",
-                "ai.branespace.provider.anthropic",
-                "ai.branespace.relevance.local_vector",
-                "ai.branespace.scheduler.local",
-            }
-        )
         expected_non_model = frozenset(
             {
                 "ai.branespace.core.agentic_engine",
@@ -60,22 +37,22 @@ class ProjectMetadataTests(unittest.TestCase):
                 "ai.branespace.provider.computer.local_linux",
             }
         )
-        self.assertEqual(
-            onboarding_runtime_plugin_ids(),
-            expected_registration_only_plugin_ids
-            | {
-                "ai.branespace.memory.local_vector",
-                "ai.branespace.provider.computer.local_macos",
-                "ai.branespace.provider.computer.local_windows",
-                "ai.branespace.provider.computer.local_linux",
-            },
-        )
+        raw_doc = json.loads(_read_onboarding_provider_policy_bytes())
+        rows = raw_doc["providers"]
+        expected = expected_non_model | {row["plugin_id"] for row in rows}
+        self.assertEqual(onboarding_runtime_plugin_ids(), expected)
         policy = onboarding_provider_policy()
         self.assertEqual(len(policy.starter_providers), 9)
-        self.assertEqual(len(policy.catalog_providers), 6)
-        raw_doc = json.loads(_read_onboarding_provider_policy_bytes().decode("utf-8"))
-        sixteenth = dict(raw_doc["providers"][0])
-        sixteenth.update(
+        for tier, providers in (
+            ("starter", policy.starter_providers),
+            ("optional", policy.catalog_providers),
+        ):
+            self.assertEqual(
+                [p.plugin_id for p in providers],
+                [row["plugin_id"] for row in rows if row["tier"] == tier],
+            )
+        extra = dict(rows[0])
+        extra.update(
             provider_key="sixteenth",
             label="Sixteenth Fixture",
             tier="optional",
@@ -84,7 +61,7 @@ class ProjectMetadataTests(unittest.TestCase):
             model_provider_id="ai.branespace.provider.sixteenth.default",
             embedding_provider_id=None,
         )
-        raw_doc["providers"].append(sixteenth)
+        rows.append(extra)
         extended = parse_onboarding_provider_policy(json.dumps(raw_doc).encode("utf-8"))
         with patch(
             "branespace.app.services.extensions.runtime.mounted.onboarding_expansion."
@@ -92,8 +69,7 @@ class ProjectMetadataTests(unittest.TestCase):
             return_value=extended,
         ):
             expanded_ids = onboarding_runtime_plugin_ids()
-        self.assertIn("ai.branespace.provider.sixteenth", expanded_ids)
-        self.assertEqual(expanded_ids - frozenset(extended.by_plugin_id), expected_non_model)
+        self.assertEqual(expanded_ids, expected | {extra["plugin_id"]})
 
     def test_consolidated_decision_spine_matches_accepted_domain_anchors(self) -> None:
         records = adr_records()

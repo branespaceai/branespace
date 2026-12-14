@@ -41,7 +41,7 @@ EXPECTED_PORTABLE_LINUX_X86_64_PYTHON_SHA256 = (
 PLUGIN_ONLY_PACKAGES = frozenset({"numkong", "numpy", "usearch"})
 
 GOLDEN_SMOKE_TARGETS = (
-    "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_all_15_pinned_provider_manifests_match_dynamic_onboarding_matrix",
+    "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_pinned_model_manifests_match_onboarding_policy",
     "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_cloud_only_anthropic_openai_reselection_completes_first_conversation_turn",
     "tests.integration.onboarding.test_end_to_end_first_turn_journeys.EndToEndFirstTurnOnboardingJourneysTests.test_single_server_chat_only_turn_upgrades_in_place_to_full_setup_and_second_turn",
     "tests.integration.extensions.authorization.catalog.test_oauth_mcp.OAuthMcpCatalogTests.test_catalog_refreshes_before_reserving_and_uses_the_new_access_token_once",
@@ -119,19 +119,57 @@ def prepare_fast_requirements(*, output: Path, pip_output: Path) -> None:
     write_qualified_pip_requirement(pip_output)
 
 
-def prepare_golden_selection(*, requirements_output: Path, pip_output: Path) -> str:
-    if sys.platform != "linux" or sys.version_info[:3] != (3, 14, 5):
-        raise RuntimeError(f"unexpected golden bootstrap host: {sys.platform} {sys.version}")
-    locks = _locks_root()
+# CI can select newer Plugins while a released Core version keeps its original locks.
+DEVELOPMENT_PLUGINS_OVERRIDES: dict[str, str] = {
+    "0.1.0": "2d285fe02d556527fa35d83f98f6a3bf2d22d321",
+}
+
+
+def resolve_ci_plugins_selection(repo_root: Path = REPOSITORY_ROOT) -> tuple[str, Path]:
+    locks = _locks_root(repo_root)
     catalog = json.loads((locks / "official-plugin-archives.json").read_bytes())
-    if catalog.get("coreVersion") != __version__:
+    if not isinstance(catalog, dict) or catalog.get("coreVersion") != __version__:
         raise ValueError("official-plugin-archives.json coreVersion mismatch")
     if catalog.get("pluginRepository") != "https://github.com/branespaceai/branespace_plugins":
         raise ValueError("unexpected pluginRepository in official-plugin-archives.json")
-    plugins_sha = str(catalog.get("pluginCommit", ""))
-    if not re.fullmatch(r"[0-9a-f]{40}", plugins_sha):
+    locked_sha = catalog.get("pluginCommit")
+    if type(locked_sha) is not str or not re.fullmatch(r"[0-9a-f]{40}", locked_sha):
         raise ValueError("invalid pluginCommit in official-plugin-archives.json")
-    lock = tomllib.loads((locks / "pylock.dev-macos-arm64-py314.toml").read_text("utf-8"))
+    dev_lock = locks / "pylock.dev-macos-arm64-py314.toml"
+    if not dev_lock.is_file():
+        raise FileNotFoundError(f"missing development lock: {dev_lock}")
+    override_sha = DEVELOPMENT_PLUGINS_OVERRIDES.get(__version__)
+    if override_sha is None:
+        return locked_sha, dev_lock
+    if (
+        type(override_sha) is not str
+        or not re.fullmatch(r"[0-9a-f]{40}", override_sha)
+        or override_sha == locked_sha
+    ):
+        raise ValueError("invalid development Plugins override coordinate")
+    return override_sha, dev_lock
+
+
+def prepare_candidate_selection(repo_root: Path = REPOSITORY_ROOT) -> tuple[str, Path]:
+    expected_python = (repo_root / ".python-version").read_text(encoding="utf-8").strip()
+    if (
+        platform.python_implementation() != "CPython"
+        or sys.platform != "darwin"
+        or platform.machine() != "arm64"
+        or platform.python_version() != expected_python
+    ):
+        raise RuntimeError(
+            f"unexpected candidate host: {platform.python_implementation()} "
+            f"{sys.platform} {platform.machine()} {platform.python_version()}"
+        )
+    return resolve_ci_plugins_selection(repo_root)
+
+
+def prepare_golden_selection(*, requirements_output: Path, pip_output: Path) -> str:
+    if sys.platform != "linux" or sys.version_info[:3] != (3, 14, 5):
+        raise RuntimeError(f"unexpected golden bootstrap host: {sys.platform} {sys.version}")
+    plugins_sha, dev_lock = resolve_ci_plugins_selection()
+    lock = tomllib.loads(dev_lock.read_text("utf-8"))
     requirements_output.write_text(
         "".join(f"{pkg['name']}=={pkg['version']}\n" for pkg in lock["packages"]),
         encoding="utf-8",
@@ -632,6 +670,8 @@ def main(argv: list[str] | None = None) -> int:
     darwin_prep = sub.add_parser("prepare-darwin-lock")
     darwin_prep.add_argument("--pip-output", type=Path, required=True)
 
+    sub.add_parser("prepare-candidate-selection")
+
     sub.add_parser("run-darwin-fast")
 
     args = parser.parse_args(argv)
@@ -665,6 +705,11 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(f"unexpected Darwin host: {sys.platform} {platform.machine()}")
         write_qualified_pip_requirement(args.pip_output)
         print(f"dev_lock={_locks_root() / 'pylock.dev-macos-arm64-py314.toml'}")
+        return 0
+    if args.command == "prepare-candidate-selection":
+        plugins_sha, dev_lock = prepare_candidate_selection()
+        print(f"plugins_sha={plugins_sha}")
+        print(f"dev_lock={dev_lock.relative_to(REPOSITORY_ROOT).as_posix()}")
         return 0
     if args.command == "run-darwin-fast":
         return run_darwin_fast()
