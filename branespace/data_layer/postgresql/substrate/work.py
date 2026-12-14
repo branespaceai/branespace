@@ -2,35 +2,14 @@
 
 from psycopg.pq import TransactionStatus
 
-from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
-    validate_recorded_sequential_agent_run_job_metadata,
-)
-from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-    AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
-    AGENT_SESSION_EXECUTION_PROFILE,
-    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
-    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyScope
-from branespace.kernel.domain.governance.identity import PrincipalScope
-from branespace.kernel.domain.memory.revectorization_primitives import MEMORY_REVECTORIZE_JOB_TYPE
-from branespace.kernel.domain.relevance.host_projection_jobs import (
-    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
-)
-from branespace.kernel.domain.tools.agent.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    UNIFIED_FUNCTION_TOOLS_PROFILE,
+from branespace.data_layer.common.runtime import background_work
+from branespace.data_layer.common.runtime.background_work import (
+    collect_work_sources,
+    require_work_owner,
+    validate_work_limit,
 )
 from branespace.kernel.ports.substrate.notifications import (
     BackgroundWorkSnapshot,
-    BackgroundWorkSource,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -74,47 +53,13 @@ _MEMBERS = """WITH active_jobs AS (
 
 
 class PostgreSQLBackgroundWorkReader:
-    def __init__(
-        self,
-        connection,
-        transactions,
-        *,
-        turns,
-        runtime,
-        identities,
-        conversations,
-        memory_authorizations,
-        relevance_projections,
-        idempotency,
-        delegations,
-    ):
-        self._connection, self._transactions = connection, transactions
-        self._turns, self._runtime = turns, runtime
-        self._identities, self._conversations = identities, conversations
-        self._memory_authorizations = memory_authorizations
-        self._relevance_projections = relevance_projections
-        self._idempotency, self._delegations = idempotency, delegations
+    __init__ = background_work.__init__
 
     def read_snapshot(self, *, limit, after, authority_scope):
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError("Invalid work page limit.")
+        validate_work_limit(limit)
         if self._connection.info.transaction_status != TransactionStatus.INTRANS:
             raise TransactionScopeError("Work inspection requires the selected snapshot.")
-        for participant in (
-            self._turns,
-            self._runtime,
-            self._identities,
-            self._conversations,
-            self._memory_authorizations,
-            self._relevance_projections,
-            self._idempotency,
-            self._delegations,
-        ):
-            if participant._connection is not self._connection:
-                raise TransactionScopeError("Work reader belongs to another session.")
-        identity = self._identities.read()
-        if identity is None:
-            raise ValueError("Native work inspection requires its local owner.")
+        identity = require_work_owner(self)
         parameters = {
             "authority_scope": authority_scope,
             "principal_id": identity.principal_id,
@@ -167,118 +112,13 @@ class PostgreSQLBackgroundWorkReader:
             + " ORDER BY created_at,item_key LIMIT %(limit)s",
             parameters,
         ).fetchall()
-        principal = PrincipalScope(identity.principal_id, identity.private_space_id)
-        sources = tuple(self._read_source(row, principal, authority_scope) for row in rows[:limit])
+        sources = collect_work_sources(
+            self, rows, limit=limit, identity=identity, authority_scope=authority_scope
+        )
         observed = self._connection.execute(
             "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS stamp"
         ).fetchone()["stamp"]
         return BackgroundWorkSnapshot(sources, total, len(rows) > limit, observed)
 
-    def _read_source(self, row, principal, authority_scope):
-        turn = None if row["turn_id"] is None else self._turns.get(row["turn_id"])
-        job = None if row["job_id"] is None else self._runtime.get_job(row["job_id"])
-        if (row["turn_id"] is not None and turn is None) or (
-            row["job_id"] is not None and job is None
-        ):
-            raise ValueError("Work owner evidence is missing.")
-        run_id = None if turn is None else turn.run_id
-        if turn is not None:
-            if self._conversations.get_private_session(turn.conversation_id, principal) is None:
-                raise ValueError("Work conversation authority is unavailable.")
-            if turn.execution_profile not in {
-                AGENT_SESSION_EXECUTION_PROFILE,
-                AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
-                AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-                AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-                AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
-                FUNCTION_TOOLS_PROFILE,
-                CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-                UNIFIED_FUNCTION_TOOLS_PROFILE,
-            }:
-                raise ValueError("Native work owner profile is unavailable.")
-            if turn.job_id is None and job is not None:
-                run_id = self._read_early_run(turn, job, authority_scope)
-            elif turn.job_id != row["job_id"]:
-                raise ValueError("Work owner linkage changed.")
-            if turn.run_id is not None:
-                run = self._runtime.get_run(turn.run_id)
-                if job is None or run is None or run.job_id != job.id:
-                    raise ValueError("Work Run linkage is inconsistent.")
-            if turn.move_id is not None:
-                move = self._runtime.get_move(turn.move_id)
-                if move is None or turn.run_id is None or move.run_id != turn.run_id:
-                    raise ValueError("Work Move linkage is inconsistent.")
-        relevance = memory = None
-        if job is not None and job.job_type == RELEVANCE_HOST_PROJECTION_JOB_TYPE:
-            relevance = self._relevance_projections.get(job.id)
-            if relevance is None or turn is not None:
-                raise ValueError("Index work owner evidence is missing or inconsistent.")
-        if job is not None and job.job_type == MEMORY_REVECTORIZE_JOB_TYPE:
-            memory = self._memory_authorizations.get(job.id)
-            if memory is None or turn is not None:
-                raise ValueError("Memory work owner evidence is missing or inconsistent.")
-        return BackgroundWorkSource(
-            row["item_key"],
-            row["created_at"],
-            turn,
-            job,
-            relevance,
-            memory,
-            run_id,
-        )
-
-    def _read_early_run(self, turn, job, authority_scope):
-        """Validate the command owner's exact pre-settlement link on this snapshot."""
-        metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
-        dispatch = self._idempotency.get(
-            scope=CommandIdempotencyScope(
-                command_name="kernel.agent_runs.invoke",
-                command_origin="local.http",
-                authority_scope=authority_scope,
-                profile_namespace=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-            ),
-            idempotency_key=f"conversation-turn-{turn.turn_id}",
-        )
-        delegation = self._delegations.get(metadata["delegation_id"])
-        if (
-            dispatch is None
-            or dispatch.invocation_id != metadata["invocation_id"]
-            or job.job_type != "agent.run.v1"
-            or turn.command_origin != "local.http"
-            or turn.claimed_generation_id is None
-            or turn.execution_profile != metadata["execution_profile"]
-            or delegation is None
-            or delegation.delegation_scope_digest != metadata["delegation_scope_digest"]
-            or any(
-                delegation.scope.payload[key] != value
-                for key, value in {
-                    "job_id": job.id,
-                    "invocation_id": metadata["invocation_id"],
-                    "authority_scope": authority_scope,
-                    "command_origin": turn.command_origin,
-                    "agent_binding_digest": metadata["binding_digest"],
-                    "plan_commitment": metadata["plan_commitment"],
-                }.items()
-            )
-            or metadata["initiator"]["command_origin"] != turn.command_origin
-        ):
-            raise ValueError("Early Agent work linkage is unavailable.")
-        for field in (
-            "agent_provider_id",
-            "agent_provider_plugin_id",
-            "model_provider_id",
-            "model_provider_plugin_id",
-            "model_id",
-        ):
-            if metadata["binding"][field] != getattr(turn.selection, field):
-                raise ValueError("Early Agent work selection is inconsistent.")
-        run = self._runtime.get_run(delegation.scope.payload["run_id"])
-        if (
-            run is None
-            or run.job_id != job.id
-            or (turn.run_id is not None and turn.run_id != run.id)
-        ):
-            raise ValueError("Early Agent work Run is inconsistent.")
-        return run.id
+    _read_source = background_work._read_source
+    _read_early_run = background_work._read_early_run
