@@ -31,285 +31,164 @@ NON_MODEL_CALLER_PLUGIN_ID = "ai.branespace.fixture.non_model_caller"
 
 
 class ModelInferenceAuthorityCommandTests(unittest.TestCase):
+    def setUp(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.app_home, self.plugin_source_root, self.call_log_path = scoped_fixture(root)
+
+    def command(
+        self,
+        operation,
+        *,
+        caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+        provider_id=SCOPED_MODEL_PROVIDER_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        actor_id=None,
+    ):
+        with select_core_storage(self.app_home) as selected:
+            return operation(
+                storage_provider=selected.conversation_storage(),
+                home=self.app_home,
+                caller_plugin_id=caller_plugin_id,
+                provider_id=provider_id,
+                model_id="deterministic.echo",
+                command_origin=command_origin,
+                plugin_source_roots=(self.plugin_source_root,),
+                actor_id=actor_id,
+            )
+
+    def invoke(self, input_text, *, model_id="deterministic.echo"):
+        return invoke_local_model_inference(
+            home=self.app_home,
+            caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+            provider_id=SCOPED_MODEL_PROVIDER_ID,
+            model_id=model_id,
+            input_text=input_text,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(self.plugin_source_root,),
+        )
+
     def test_grant_derives_scope_and_authorizes_matching_model(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, call_log_path = scoped_fixture(root)
+        result = self.command(grant_model_inference_authority, actor_id="local-user")
 
-            result = grant_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-                actor_id="local-user",
-            )
+        self.assertEqual(result.operation, "grant")
+        self.assertEqual(result.caller_plugin_id, SCOPED_MODEL_CALLER_PLUGIN_ID)
+        self.assertEqual(result.capability_name, MODEL_INFER_CAPABILITY_NAME)
+        self.assertEqual(result.risk_class, "high")
+        self.assertEqual(result.provider_id, SCOPED_MODEL_PROVIDER_ID)
+        self.assertEqual(result.provider_plugin_id, SCOPED_MODEL_PROVIDER_PLUGIN_ID)
+        self.assertEqual(result.provider_class, SCOPED_MODEL_PROVIDER_CLASS)
+        self.assertEqual(result.model_id, "deterministic.echo")
+        self.assertEqual(result.data_egress_class, SCOPED_MODEL_DATA_EGRESS_CLASS)
+        self.assertEqual(result.connection_type_id, SCOPED_MODEL_CONNECTION_TYPE_ID)
+        self.assertEqual(result.authority_scope_schema_id, "model.infer.authority_scope.v1")
+        self.assertTrue(result.authority_scope_digest.startswith("sha256:"))
+        self.assertEqual(result.status, "active")
+        self.assertFalse(result.already_granted)
+        self.assertFalse(result.reactivated)
+        self.assertFalse(self.call_log_path.exists())
 
-            self.assertEqual(result.operation, "grant")
-            self.assertEqual(result.caller_plugin_id, SCOPED_MODEL_CALLER_PLUGIN_ID)
-            self.assertEqual(result.capability_name, MODEL_INFER_CAPABILITY_NAME)
-            self.assertEqual(result.risk_class, "high")
-            self.assertEqual(result.provider_id, SCOPED_MODEL_PROVIDER_ID)
-            self.assertEqual(result.provider_plugin_id, SCOPED_MODEL_PROVIDER_PLUGIN_ID)
-            self.assertEqual(result.provider_class, SCOPED_MODEL_PROVIDER_CLASS)
-            self.assertEqual(result.model_id, "deterministic.echo")
-            self.assertEqual(result.data_egress_class, SCOPED_MODEL_DATA_EGRESS_CLASS)
-            self.assertEqual(result.connection_type_id, SCOPED_MODEL_CONNECTION_TYPE_ID)
-            self.assertEqual(result.authority_scope_schema_id, "model.infer.authority_scope.v1")
-            self.assertTrue(result.authority_scope_digest.startswith("sha256:"))
-            self.assertEqual(result.status, "active")
-            self.assertFalse(result.already_granted)
-            self.assertFalse(result.reactivated)
-            self.assertFalse(call_log_path.exists())
+        invocation = self.invoke("authorized")
 
-            invocation = invoke_local_model_inference(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                input_text="authorized",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self.assertEqual(invocation.invocation_state, "succeeded")
-            self.assertEqual(invocation.text_outputs, ("scoped: authorized",))
-            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+        self.assertEqual(invocation.invocation_state, "succeeded")
+        self.assertEqual(invocation.text_outputs, ("scoped: authorized",))
+        self.assertEqual(self.call_log_path.read_text(encoding="utf-8"), "called\n")
 
     def test_grant_is_model_exact_and_does_not_authorize_another_model(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, call_log_path = scoped_fixture(root)
-            grant_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+        self.command(grant_model_inference_authority)
 
-            invocation = invoke_local_model_inference(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.other",
-                input_text="blocked",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+        invocation = self.invoke("blocked", model_id="deterministic.other")
 
-            self.assertEqual(invocation.invocation_state, "admission_denied")
-            self.assertEqual(invocation.invocation_reason, "scoped model authority grant required")
-            self.assertFalse(call_log_path.exists())
+        self.assertEqual(invocation.invocation_state, "admission_denied")
+        self.assertEqual(invocation.invocation_reason, "scoped model authority grant required")
+        self.assertFalse(self.call_log_path.exists())
 
     def test_grant_is_idempotent_and_reactivates_revoked_authority(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
+        first = self.command(grant_model_inference_authority)
+        second = self.command(grant_model_inference_authority)
+        revoked = self.command(revoke_model_inference_authority)
+        third = self.command(grant_model_inference_authority)
 
-            first = grant_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
-            second = grant_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
-            revoked = revoke_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
-            third = grant_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self.assertFalse(first.already_granted)
-            self.assertFalse(first.reactivated)
-            self.assertTrue(second.already_granted)
-            self.assertFalse(second.reactivated)
-            self.assertTrue(revoked.grant_found)
-            self.assertFalse(revoked.already_revoked)
-            self.assertFalse(third.already_granted)
-            self.assertTrue(third.reactivated)
+        self.assertFalse(first.already_granted)
+        self.assertFalse(first.reactivated)
+        self.assertTrue(second.already_granted)
+        self.assertFalse(second.reactivated)
+        self.assertTrue(revoked.grant_found)
+        self.assertFalse(revoked.already_revoked)
+        self.assertFalse(third.already_granted)
+        self.assertTrue(third.reactivated)
 
     def test_revoke_derives_same_scope_and_blocks_future_invocation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, call_log_path = scoped_fixture(root)
-            granted = grant_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+        granted = self.command(grant_model_inference_authority)
 
-            revoked = revoke_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-                actor_id="local-user",
-            )
+        revoked = self.command(revoke_model_inference_authority, actor_id="local-user")
 
-            self.assertEqual(revoked.operation, "revoke")
-            self.assertEqual(revoked.authority_scope_digest, granted.authority_scope_digest)
-            self.assertEqual(revoked.status, "revoked")
-            self.assertTrue(revoked.grant_found)
-            self.assertFalse(revoked.already_revoked)
-            self.assertFalse(call_log_path.exists())
+        self.assertEqual(revoked.operation, "revoke")
+        self.assertEqual(revoked.authority_scope_digest, granted.authority_scope_digest)
+        self.assertEqual(revoked.status, "revoked")
+        self.assertTrue(revoked.grant_found)
+        self.assertFalse(revoked.already_revoked)
+        self.assertFalse(self.call_log_path.exists())
 
-            invocation = invoke_local_model_inference(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                input_text="blocked after revoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+        invocation = self.invoke("blocked after revoke")
 
-            self.assertEqual(invocation.invocation_state, "admission_denied")
-            self.assertEqual(invocation.invocation_reason, "scoped model authority grant required")
-            self.assertFalse(call_log_path.exists())
+        self.assertEqual(invocation.invocation_state, "admission_denied")
+        self.assertEqual(invocation.invocation_reason, "scoped model authority grant required")
+        self.assertFalse(self.call_log_path.exists())
 
     def test_revoke_missing_authority_is_idempotent(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
+        result = self.command(revoke_model_inference_authority)
 
-            result = revoke_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self.assertEqual(result.status, "revoked")
-            self.assertFalse(result.grant_found)
-            self.assertTrue(result.already_revoked)
+        self.assertEqual(result.status, "revoked")
+        self.assertFalse(result.grant_found)
+        self.assertTrue(result.already_revoked)
 
     def test_grant_requires_active_caller_that_declares_model_infer(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-            write_non_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, NON_MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+        write_non_model_caller_fixture(self.plugin_source_root)
+        install_enable_activate_plugin(
+            self.app_home, NON_MODEL_CALLER_PLUGIN_ID, self.plugin_source_root
+        )
 
-            with self.assertRaisesRegex(
-                ModelInferenceAuthorityCommandError,
-                "caller plugin does not require model.infer",
-            ):
-                grant_model_inference_authority(
-                    storage_provider=select_core_storage(app_home).conversation_storage(),
-                    home=app_home,
-                    caller_plugin_id=NON_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    model_id="deterministic.echo",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(plugin_source_root,),
-                )
+        with self.assertRaisesRegex(
+            ModelInferenceAuthorityCommandError,
+            "caller plugin does not require model.infer",
+        ):
+            self.command(
+                grant_model_inference_authority, caller_plugin_id=NON_MODEL_CALLER_PLUGIN_ID
+            )
 
-            with self.assertRaisesRegex(
-                ModelInferenceAuthorityCommandError,
-                "caller plugin is not active",
-            ):
-                grant_model_inference_authority(
-                    storage_provider=select_core_storage(app_home).conversation_storage(),
-                    home=app_home,
-                    caller_plugin_id="ai.branespace.fixture.missing_caller",
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    model_id="deterministic.echo",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(plugin_source_root,),
-                )
+        with self.assertRaisesRegex(
+            ModelInferenceAuthorityCommandError,
+            "caller plugin is not active",
+        ):
+            self.command(
+                grant_model_inference_authority,
+                caller_plugin_id="ai.branespace.fixture.missing_caller",
+            )
 
     def test_grant_rejects_missing_and_unscoped_model_providers(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
+        with self.assertRaisesRegex(
+            ModelInferenceAuthorityCommandError,
+            "model provider is not active for model.infer",
+        ):
+            self.command(
+                grant_model_inference_authority,
+                provider_id="ai.branespace.fixture.missing_provider.default",
+            )
 
-            with self.assertRaisesRegex(
-                ModelInferenceAuthorityCommandError,
-                "model provider is not active for model.infer",
-            ):
-                grant_model_inference_authority(
-                    storage_provider=select_core_storage(app_home).conversation_storage(),
-                    home=app_home,
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id="ai.branespace.fixture.missing_provider.default",
-                    model_id="deterministic.echo",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(plugin_source_root,),
-                )
+        provider_id = "ai.branespace.fixture.no_authority_provider.default"
+        plugin_id = "ai.branespace.fixture.no_authority_provider"
+        write_model_provider_without_authority(self.plugin_source_root, plugin_id, provider_id)
+        install_enable_activate_plugin(self.app_home, plugin_id, self.plugin_source_root)
 
-            provider_id = "ai.branespace.fixture.no_authority_provider.default"
-            plugin_id = "ai.branespace.fixture.no_authority_provider"
-            write_model_provider_without_authority(plugin_source_root, plugin_id, provider_id)
-            install_enable_activate_plugin(app_home, plugin_id, plugin_source_root)
-
-            with self.assertRaisesRegex(
-                ModelInferenceAuthorityCommandError,
-                "model provider is not active for model.infer",
-            ):
-                grant_model_inference_authority(
-                    storage_provider=select_core_storage(app_home).conversation_storage(),
-                    home=app_home,
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=provider_id,
-                    model_id="deterministic.echo",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(plugin_source_root,),
-                )
+        with self.assertRaisesRegex(
+            ModelInferenceAuthorityCommandError,
+            "model provider is not active for model.infer",
+        ):
+            self.command(grant_model_inference_authority, provider_id=provider_id)
 
     def test_grant_rejects_non_local_cli_command_origin(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = scoped_fixture(root)
-
-            with self.assertRaises(ModelInferenceAuthorityCommandError):
-                grant_model_inference_authority(
-                    storage_provider=select_core_storage(app_home).conversation_storage(),
-                    home=app_home,
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    model_id="deterministic.echo",
-                    command_origin="local.http",
-                    plugin_source_roots=(plugin_source_root,),
-                )
+        with self.assertRaises(ModelInferenceAuthorityCommandError):
+            self.command(grant_model_inference_authority, command_origin="local.http")
 
 
 def write_non_model_caller_fixture(source_root: Path) -> Path:

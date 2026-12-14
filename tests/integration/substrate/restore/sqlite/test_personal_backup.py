@@ -71,7 +71,9 @@ class SQLitePersonalBackupTests(unittest.TestCase):
                 1,
             )
         with (
-            select_core_storage(self.home).conversation_storage().session(readonly=True) as session
+            self.enterContext(select_core_storage(self.home))
+            .conversation_storage()
+            .session(readonly=True) as session
         ):
             self.assertEqual(session.history.current(), manifest.fingerprint.history)
         self.assertTrue(database_path(self.home).is_file())
@@ -132,7 +134,9 @@ class SQLitePersonalBackupTests(unittest.TestCase):
             self.create()
         self.assertFalse((self.directory / "manifest.json").exists())
         with (
-            select_core_storage(self.home).conversation_storage().session() as session,
+            self.enterContext(select_core_storage(self.home))
+            .conversation_storage()
+            .session() as session,
             session.transaction(),
         ):
             session.events.append(
@@ -220,7 +224,7 @@ class SQLitePersonalBackupTests(unittest.TestCase):
         reopened = PendingInputs(
             self.home,
             execution=PersonalExecutionStorage(
-                select_core_storage(self.home).conversation_storage()
+                self.enterContext(select_core_storage(self.home)).conversation_storage()
             ),
         )
         self.assertEqual(reopened.command(edited), expected)
@@ -296,7 +300,7 @@ class SQLitePersonalBackupTests(unittest.TestCase):
     def test_repeated_backup_reuses_the_enrolled_history_and_records_new_head(self):
         first = self.create()
         self.verify_completion(first)
-        selected = select_core_storage(self.home)
+        selected = self.enterContext(select_core_storage(self.home))
         with selected.conversation_storage().session() as session, session.transaction():
             session.events.append(
                 event_type="test.backup.next", source="test", actor_id=None, payload={}

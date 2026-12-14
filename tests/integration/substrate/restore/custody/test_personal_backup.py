@@ -169,13 +169,19 @@ class PersonalBackupTests(unittest.TestCase):
     def test_unsupported_host_fails_before_enrollment_or_output(self):
         with (
             personal_storage_maintenance(self.home) as custody,
-            patch.object(personal, "os", SimpleNamespace(name="nt")),
-            self.assertRaises(CoreStorageUnavailable),
+            patch.object(personal, "os", SimpleNamespace(name="unsupported")),
+            patch.object(personal, "current_configuration") as configure,
+            self.assertRaisesRegex(CoreStorageUnavailable, "unsupported on this host"),
         ):
             personal.create_personal_backup_under_maintenance(
-                home=self.home, custody=custody, directory=self.archive
+                home=self.home,
+                custody=custody,
+                directory=self.archive,
+                admission_directory=self.admission_directory,
             )
-        self.selection.assert_not_called()
+        configure.assert_not_called()
+        self.assertFalse(self.port.enrollments)
+        self.assertFalse(self.admission_directory.exists())
         self.assertFalse(self.archive.exists())
         self.assertIsNone(history.read_history_binding(self.home, self.binding.identity))
 
@@ -407,6 +413,73 @@ class PhysicalArtifactBackupContract:
             ),
             self.assertRaisesRegex(CoreStorageUnavailable, "canonical artifact"),
         ):
+            self.create()
+        self.assertFalse((self.directory / "manifest.json").exists())
+
+
+class PendingCommandBackupContract:
+    def pending_command(self):
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from tests.support.substrate.structured_content import create_managed_command
+
+        provider = self.selected.conversation_storage()
+        with provider.session() as session, session.transaction() as scope:
+            profile = create_managed_command(session, scope)
+        queue = PendingInputs(self.home, execution=PersonalExecutionStorage(provider))
+        command = {
+            "family": "ordinary",
+            "submission": {
+                "preset_id": profile.preset_id,
+                "preset_revision": profile.preset_revision,
+                "goal": [{"type": "text", "text": "Held command before backup"}],
+            },
+        }
+        first = queue.enqueue(
+            session_id=self.message.conversation_id,
+            input_id=str(uuid4()),
+            mode="queue",
+            command=command,
+        )
+        edited = queue.edit(
+            session_id=first.session_id,
+            input_id=first.input_id,
+            revision=first.revision,
+            action="edit",
+            text="Edited held command 🧠",
+        )
+        return queue, first, edited, queue.command(edited)
+
+    def test_pending_personal_commands_and_edits_are_captured_without_replay(self):
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+
+        _queue, first, edited, expected = self.pending_command()
+        current = self.verify_completion(self.create())
+        reopened = PendingInputs(
+            self.home, execution=PersonalExecutionStorage(current.conversation_storage())
+        )
+        self.assertEqual(reopened.command(edited), expected)
+        with reopened.transaction() as store:
+            retained = store.get(first.input_id)
+        self.assertEqual(retained.state, "pending")
+
+    def test_personal_command_with_managed_lineage_cannot_publish_backup(self):
+        from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
+
+        _queue, _first, edited, _expected = self.pending_command()
+        with self.selected.conversation_storage().session() as session, session.transaction():
+            session.events.append(
+                event_type=CAPTURE_EVENT,
+                source="test.conflicting.capture",
+                actor_id=None,
+                payload={"input_id": edited.input_id},
+            )
+        with self.assertRaisesRegex(CoreStorageUnavailable, "conflicting managed lineage"):
             self.create()
         self.assertFalse((self.directory / "manifest.json").exists())
 

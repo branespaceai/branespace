@@ -56,6 +56,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionError,
 )
 from tests.integration.substrate.restore.custody.test_personal_backup import (
+    PendingCommandBackupContract,
     PhysicalArtifactBackupContract,
 )
 from tests.integration.substrate.restore.oracle.test_record_lifecycle import disposable_profile
@@ -69,7 +70,9 @@ NATIVE_AVAILABLE = bool(
 
 
 @unittest.skipUnless(NATIVE_AVAILABLE, "requires disposable Oracle and Data Pump directory")
-class OraclePersonalBackupTests(PhysicalArtifactBackupContract, unittest.TestCase):
+class OraclePersonalBackupTests(
+    PendingCommandBackupContract, PhysicalArtifactBackupContract, unittest.TestCase
+):
     native_archive = archive
     native_roster = staticmethod(capture_object_roster)
     native_execute = staticmethod(execute)
@@ -277,71 +280,6 @@ class OraclePersonalBackupTests(PhysicalArtifactBackupContract, unittest.TestCas
         with self.assertRaisesRegex(CoreStorageUnavailable, "Managed Core"), capture(history):
             self.fail("Personal capture bypassed managed lifecycle.")
         self.assertFalse(self.directory.exists())
-
-    def pending_command(self):
-        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
-        from branespace.app.services.agents.sessions.personal.storage import (
-            PersonalExecutionStorage,
-        )
-        from tests.support.substrate.structured_content import create_managed_command
-
-        provider = self.selected.conversation_storage()
-        with provider.session() as session, session.transaction() as scope:
-            profile = create_managed_command(session, scope)
-        queue = PendingInputs(self.home, execution=PersonalExecutionStorage(provider))
-        command = {
-            "family": "ordinary",
-            "submission": {
-                "preset_id": profile.preset_id,
-                "preset_revision": profile.preset_revision,
-                "goal": [{"type": "text", "text": "Held command before backup"}],
-            },
-        }
-        first = queue.enqueue(
-            session_id=self.message.conversation_id,
-            input_id=str(uuid4()),
-            mode="queue",
-            command=command,
-        )
-        edited = queue.edit(
-            session_id=first.session_id,
-            input_id=first.input_id,
-            revision=first.revision,
-            action="edit",
-            text="Edited held command 🧠",
-        )
-        return queue, first, edited, queue.command(edited)
-
-    def test_pending_personal_commands_and_edits_are_captured_without_replay(self):
-        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
-        from branespace.app.services.agents.sessions.personal.storage import (
-            PersonalExecutionStorage,
-        )
-
-        _queue, first, edited, expected = self.pending_command()
-        current = self.verify_completion(self.create())
-        reopened = PendingInputs(
-            self.home, execution=PersonalExecutionStorage(current.conversation_storage())
-        )
-        self.assertEqual(reopened.command(edited), expected)
-        with reopened.transaction() as store:
-            retained = store.get(first.input_id)
-        self.assertEqual(retained.state, "pending")
-
-    def test_personal_command_with_managed_lineage_cannot_publish_backup(self):
-        from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
-
-        _queue, _first, edited, _expected = self.pending_command()
-        with self.selected.conversation_storage().session() as session, session.transaction():
-            session.events.append(
-                event_type=CAPTURE_EVENT,
-                source="test.conflicting.capture",
-                actor_id=None,
-                payload={"input_id": edited.input_id},
-            )
-        with self.assertRaisesRegex(CoreStorageUnavailable, "conflicting managed lineage"):
-            self.create()
-        self.assertFalse((self.directory / "manifest.json").exists())
 
 
 @unittest.skipUnless(NATIVE_AVAILABLE, "requires disposable Oracle and Data Pump directory")

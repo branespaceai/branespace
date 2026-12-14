@@ -50,6 +50,9 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
         self.connection = connect_existing_database(database_path(self.home))
         self.addCleanup(self.connection.close)
 
+    def reopen(self):
+        return self.enterContext(select_core_storage(self.home)).conversation_storage()
+
     def events(self):
         return SQLiteEventStore(self.connection).list_events_by_type(
             event_types=("kernel.setting.set",)
@@ -69,12 +72,8 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
         )
 
     def test_initial_policy_is_conservative_and_reads_or_blank_startup_write_nothing(self):
-        initialize_computer_delegation_policy(
-            storage_provider=select_core_storage(self.home).conversation_storage()
-        )
-        snapshot = inspect_computer_delegation_policy(
-            storage_provider=select_core_storage(self.home).conversation_storage()
-        )
+        initialize_computer_delegation_policy(storage_provider=self.reopen())
+        snapshot = inspect_computer_delegation_policy(storage_provider=self.reopen())
         self.assertIsNone(snapshot.revision)
         self.assertEqual(snapshot.policy, ComputerDelegationPolicy(16, 1800))
         self.assertEqual(self.events(), ())
@@ -104,15 +103,9 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
         old, old_revision = self.legacy(operators=operators)
         before = self.events()
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            inspect_computer_delegation_policy(
-                storage_provider=select_core_storage(self.home).conversation_storage()
-            )
-        initialize_computer_delegation_policy(
-            storage_provider=select_core_storage(self.home).conversation_storage()
-        )
-        snapshot = inspect_computer_delegation_policy(
-            storage_provider=select_core_storage(self.home).conversation_storage()
-        )
+            inspect_computer_delegation_policy(storage_provider=self.reopen())
+        initialize_computer_delegation_policy(storage_provider=self.reopen())
+        snapshot = inspect_computer_delegation_policy(storage_provider=self.reopen())
         self.assertGreater(snapshot.revision, old_revision)
         self.assertEqual(snapshot.policy, ComputerDelegationPolicy(5, 420))
         selection, revision = SQLiteResponseConstructionSelectionStore(
@@ -125,9 +118,7 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
             self.connection, coordinate=LEGACY_AGENT_RUN_DEFAULTS_COORDINATE
         ).get_current()
         self.assertEqual(legacy, old)
-        initialize_computer_delegation_policy(
-            storage_provider=select_core_storage(self.home).conversation_storage()
-        )
+        initialize_computer_delegation_policy(storage_provider=self.reopen())
         self.assertEqual(len(self.events()), 3)
 
     def test_conversion_failure_rolls_back_both_destinations(self):
@@ -141,9 +132,7 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
             ),
             self.assertRaises(ComputerDelegationPolicyUnavailable),
         ):
-            initialize_computer_delegation_policy(
-                storage_provider=select_core_storage(self.home).conversation_storage()
-            )
+            initialize_computer_delegation_policy(storage_provider=self.reopen())
         self.assertEqual(self.events(), before)
         self.assertEqual(
             SQLiteComputerDelegationPolicyStore(self.connection).get_current(), (None, None)
@@ -152,38 +141,28 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
             SQLiteResponseConstructionSelectionStore(self.connection).get_current(), (None, None)
         )
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            inspect_computer_delegation_policy(
-                storage_provider=select_core_storage(self.home).conversation_storage()
-            )
+            inspect_computer_delegation_policy(storage_provider=self.reopen())
 
     def test_invalid_legacy_does_not_become_permissive_baseline(self):
         self.legacy(allowance=99)
         before = self.events()
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            initialize_computer_delegation_policy(
-                storage_provider=select_core_storage(self.home).conversation_storage()
-            )
+            initialize_computer_delegation_policy(storage_provider=self.reopen())
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            inspect_computer_delegation_policy(
-                storage_provider=select_core_storage(self.home).conversation_storage()
-            )
+            inspect_computer_delegation_policy(storage_provider=self.reopen())
         self.assertEqual(self.events(), before)
 
     def test_existing_policy_wins_over_legacy_and_conversion_preserves_empty_selection(self):
         saved = replace_computer_delegation_policy(
-            storage_provider=select_core_storage(self.home).conversation_storage(),
+            storage_provider=self.reopen(),
             expected_revision=None,
             policy=ComputerDelegationPolicy(2, 60).value(),
             command_origin="local.http",
         )
         self.legacy(operators=[])
-        initialize_computer_delegation_policy(
-            storage_provider=select_core_storage(self.home).conversation_storage()
-        )
+        initialize_computer_delegation_policy(storage_provider=self.reopen())
         self.assertEqual(
-            inspect_computer_delegation_policy(
-                storage_provider=select_core_storage(self.home).conversation_storage()
-            ),
+            inspect_computer_delegation_policy(storage_provider=self.reopen()),
             saved,
         )
         selection, _ = SQLiteResponseConstructionSelectionStore(self.connection).get_current()
@@ -205,7 +184,7 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
         self.assertEqual(self.events(), ())
 
     def test_post_commit_connection_failure_stays_unknown_and_is_inspectable(self):
-        provider = select_core_storage(self.home).conversation_storage()
+        provider = self.reopen()
 
         class FailedAcknowledgement:
             @contextmanager
@@ -222,9 +201,7 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
                 command_origin="local.http",
             )
         self.assertEqual(
-            inspect_computer_delegation_policy(
-                storage_provider=select_core_storage(self.home).conversation_storage()
-            ).policy,
+            inspect_computer_delegation_policy(storage_provider=self.reopen()).policy,
             ComputerDelegationPolicy(3, 120),
         )
         self.assertEqual(len(self.events()), 1)

@@ -15,7 +15,7 @@ from unittest.mock import ANY, Mock, patch
 
 from branespace.app.cli.commands.common import administration
 from branespace.app.cli.main import main, plugin_commands
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import SelectedCoreStorage, select_core_storage
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandError,
     PluginSettingsQueryError,
@@ -87,8 +87,11 @@ class SelectedPluginSettingsCliContract:
         return error
 
     def settings_facts(self):
-        provider = select_core_storage(self.home).plugin_configuration_storage()
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            select_core_storage(self.home) as selected,
+            selected.plugin_configuration_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             return session.settings.get(plugin_id=PLUGIN_ID), session.events.list_events_by_type(
                 event_types=("kernel.plugin_settings.replaced",)
             )
@@ -135,12 +138,14 @@ class SelectedPluginSettingsCliContract:
 
     def interrupted_replacement(self, *, unknown):
         self.activate_fixture()
-        provider = select_core_storage(self.home).conversation_storage()
+        original = SelectedCoreStorage.conversation_storage
         attempts = []
 
-        class InterruptedProvider:
+        def interrupted(owner):
+            provider = original(owner)
+
             @contextmanager
-            def session(self, **options):
+            def session(**options):
                 with provider.session(**options) as session:
                     if not options.get("readonly", False):
                         transaction = session.transaction
@@ -157,14 +162,16 @@ class SelectedPluginSettingsCliContract:
                         session.transaction = interrupted_transaction
                     yield session
 
-        selected = SimpleNamespace(conversation_storage=lambda: InterruptedProvider())
-        with patch("branespace.app.cli.main.select_core_storage", return_value=selected):
+            return SimpleNamespace(session=session)
+
+        with patch.object(SelectedCoreStorage, "conversation_storage", interrupted):
             code, output, error = PluginSettingsCliTests.run_cli(
                 self, self.settings_arguments("replace"), stdin='{"mode":"local"}'
             )
         self.assertEqual(attempts, [True])
         self.assertEqual(code, 1)
         self.assertEqual(output, "")
+        self.assertNotIn("Selected storage cleanup", error)
         self.assertNotIn("private diagnostic", error)
         self.assertNotIn("Traceback", error)
         return error
@@ -594,11 +601,12 @@ class PluginSettingsCliTests(unittest.TestCase):
             self.assertEqual(first_code, 0, first_stdout + first_stderr)
             self.assertEqual(first_stderr, "")
             first = json.loads(first_stdout)
-            shared_first = get_plugin_settings(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                storage_provider=select_core_storage(app_home).plugin_configuration_storage(),
-            )
+            with select_core_storage(app_home) as selected:
+                shared_first = get_plugin_settings(
+                    home=app_home,
+                    plugin_id=PLUGIN_ID,
+                    storage_provider=selected.plugin_configuration_storage(),
+                )
             self.assertEqual(first, snapshot_json(shared_first.snapshot))
 
             second_code, second_stdout, second_stderr = self.run_cli(

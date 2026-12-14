@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -64,12 +64,11 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             selected_home, source, calls = scoped_fixture(root / "selected")
             grant_scoped_model_infer(selected_home, model_id="deterministic.echo")
             local_home = root / "absent-local-home"
-            provider = FalseyProvider(
-                database_path(selected_home),
-                expected_identity=select_core_storage(selected_home)
-                .conversation_storage()
-                .expected_identity,
-            )
+            with select_core_storage(selected_home) as selected:
+                provider = FalseyProvider(
+                    database_path(selected_home),
+                    expected_identity=selected.conversation_storage().expected_identity,
+                )
             prepared = prepare_capability_provider_invocation(
                 home=local_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
@@ -90,10 +89,12 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             self.assertFalse(local_home.exists())
 
     def test_native_statistics_use_supplied_repository_or_remain_disabled(self):
-        from branespace.app.runtime.storage.selection import select_core_storage
-
         for explicit in (False, True):
-            with self.subTest(explicit=explicit), tempfile.TemporaryDirectory() as directory:
+            with (
+                self.subTest(explicit=explicit),
+                tempfile.TemporaryDirectory() as directory,
+                ExitStack() as owners,
+            ):
                 root = Path(directory)
                 home, source, calls = scoped_fixture(root / "selected")
                 other_home = initialized_home(root / "other")
@@ -114,10 +115,14 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
                     payload=model_request("native metrics"),
                     provider_id=SCOPED_MODEL_PROVIDER_ID,
                     plugin_source_roots=(source,),
-                    storage_provider=select_core_storage(home).conversation_storage(),
+                    storage_provider=owners.enter_context(
+                        select_core_storage(home)
+                    ).conversation_storage(),
                     native_stats_repository=None
                     if explicit
-                    else select_core_storage(home).native_statistics_repository(),
+                    else owners.enter_context(
+                        select_core_storage(home)
+                    ).native_statistics_repository(),
                 )
                 self.assertEqual(prepared.preparation.preparation_state, "ready")
                 result = _invoke_untyped_prepared_capability_provider(prepared, revalidate=False)
@@ -131,7 +136,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
                     self.assertEqual(count, expected_count)
 
     def test_canonical_revoke_cannot_be_overridden_by_active_projection(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as owners:
             home, source, calls = scoped_fixture(Path(directory))
             grant_scoped_model_infer(home, model_id="deterministic.echo")
             revoke_scoped_model_infer(home, model_id="deterministic.echo")
@@ -141,7 +146,9 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
                     "revoked_by = NULL, revoked_at = NULL"
                 )
             prepared = prepare_capability_provider_invocation(
-                storage_provider=select_core_storage(home).conversation_storage(),
+                storage_provider=owners.enter_context(
+                    select_core_storage(home)
+                ).conversation_storage(),
                 home=home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -157,14 +164,16 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             self.assertFalse(calls.exists())
 
     def test_scoped_decision_rejects_foreign_store_and_stale_runtime(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as owners:
             root = Path(directory)
             home, source, calls = scoped_fixture(root / "selected")
             other_home, _, _ = scoped_fixture(root / "other")
             grant_scoped_model_infer(home, model_id="deterministic.echo")
             grant_scoped_model_infer(other_home, model_id="deterministic.echo")
             prepared = prepare_capability_provider_invocation(
-                storage_provider=select_core_storage(home).conversation_storage(),
+                storage_provider=owners.enter_context(
+                    select_core_storage(home)
+                ).conversation_storage(),
                 home=home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -206,19 +215,15 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
     def test_generic_prepared_invocation_requires_scoped_grant_for_declared_model_provider(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as owners:
             root = Path(tmpdir)
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
-            grant_permission(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            grant_generic_inference(app_home)
 
             prepared = prepare_capability_provider_invocation(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
+                storage_provider=owners.enter_context(
+                    select_core_storage(app_home)
+                ).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -241,19 +246,15 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
     def test_generic_invocation_path_requires_scoped_grant_for_declared_model_provider(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as owners:
             root = Path(tmpdir)
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
-            grant_permission(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            grant_generic_inference(app_home)
 
             traced = invoke_capability_provider_with_trace(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
+                storage_provider=owners.enter_context(
+                    select_core_storage(app_home)
+                ).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -276,22 +277,9 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
-            grant_permission(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            grant_generic_inference(app_home)
 
-            traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("blocked"),
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            traced = invoke_with_trace(app_home, plugin_source_root, model_request("blocked"))
 
             self.assertEqual(traced.invocation_result.invocation_state, "admission_denied")
             self.assertEqual(
@@ -308,14 +296,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
             grant_scoped_model_infer(app_home, model_id="deterministic.other")
 
-            traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("blocked"),
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            traced = invoke_with_trace(app_home, plugin_source_root, model_request("blocked"))
 
             self.assertEqual(traced.invocation_result.invocation_state, "admission_denied")
             self.assertEqual(
@@ -338,14 +319,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
                 payload = model_request("blocked")
                 payload["model"] = model_payload
 
-                traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=payload,
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    plugin_source_roots=(plugin_source_root,),
-                )
+                traced = invoke_with_trace(app_home, plugin_source_root, payload)
 
                 self.assertEqual(traced.invocation_result.invocation_state, "admission_denied")
                 self.assertEqual(
@@ -362,14 +336,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
 
-            traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("allowed"),
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            traced = invoke_with_trace(app_home, plugin_source_root, model_request("allowed"))
 
             self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
@@ -383,14 +350,7 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             grant_scoped_model_infer(app_home, model_id="deterministic.echo")
             revoke_scoped_model_infer(app_home, model_id="deterministic.echo")
 
-            traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("revoked"),
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            traced = invoke_with_trace(app_home, plugin_source_root, model_request("revoked"))
 
             self.assertEqual(traced.invocation_result.invocation_state, "admission_denied")
             self.assertEqual(
@@ -398,6 +358,27 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
                 "scoped model authority grant required",
             )
             self.assertFalse(call_log_path.exists())
+
+
+def grant_generic_inference(app_home: Path):
+    grant_permission(
+        home=app_home,
+        caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        risk_class="high",
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def invoke_with_trace(app_home: Path, source: Path, payload):
+    return invoke_model_inference_with_trace(
+        home=app_home,
+        caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        payload=payload,
+        provider_id=SCOPED_MODEL_PROVIDER_ID,
+        plugin_source_roots=(source,),
+    )
 
 
 def revoke_scoped_model_infer(app_home: Path, *, model_id: str) -> None:

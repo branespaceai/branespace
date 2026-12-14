@@ -517,6 +517,7 @@ class _NormalScheduledWorkflow:
         expected_calls = 0 if revoked else 2 if routed else 1
         with _scheduled_model() as (model, model_url):
             if routed:
+                model.context_window_tokens = 16_384  # Include the routing classifier prompt.
                 with self.client(roots, now) as (client, _):
                     self.onboard(client, model_url)
                     self.install_router(client)

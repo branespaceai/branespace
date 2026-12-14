@@ -3,9 +3,9 @@
 from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.kernel.domain.domain_records.storage import RecordFieldsIntegrityError
+from tests.integration.substrate.restore.contracts.record_commands import NativeRecordFieldContract
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.unit.extensions.test_native_record_fields import (
     PLUGIN,
@@ -156,60 +156,7 @@ class MySQLNativeRecordFieldFixture(MySQLRestoreFixture):
             )
 
 
-class MySQLNativeRecordFieldTests(MySQLNativeRecordFieldFixture):
-    def test_exact_historical_child_foreign_key_and_selected_resolution(self):
-        from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
-        from tests.unit.extensions.test_historical_record_references import report_declaration
-
-        self.layout = compile_record_layout(PLUGIN, report_declaration())
-        self.prepare_layouts((self.layout, self.target))
-        target = self.publish({"label": "Target"}, layout=self.target)
-        document = {"label": "Report", "captures": [{"record_id": target.record_id, "revision": 1}]}
-        report = self.publish(document)
-        self.assertEqual(dict(self.read(report)), document)
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                session.record_fields.for_private_scope(self.principal).resolve_version(
-                    request=self.request,
-                    record_type_id=self.target.declaration.record_type_id,
-                    record_id=target.record_id,
-                    revision=1,
-                ),
-                target,
-            )
-        with self.native_failure():
-            self.publish(document | {"captures": [{"record_id": target.record_id, "revision": 2}]})
-
-    def test_native_values_preserve_empty_null_unicode_order_and_exact_numbers(self):
-        for document in (
-            sample_document(),
-            {"label": "Empty", "text": "", "detail": {}, "tags": []},
-            {"label": "Absent"},
-        ):
-            version = self.publish(document)
-            self.assertEqual(dict(self.read(version)), document)
-
-    def test_foreign_keys_reject_missing_wrong_type_and_foreign_owner(self):
-        from types import SimpleNamespace
-
-        from tests.integration.substrate.persistence.test_conversation_storage import (
-            ConversationStorageContract,
-        )
-
-        target = self.publish({"label": "Correct"}, layout=self.target)
-        wrong = self.publish({"label": "Wrong type"})
-        linked = self.publish({"label": "Linked", "target": target.record_id})
-        self.assertEqual(self.read(linked)["target"], target.record_id)
-        foreign = ConversationStorageContract.provision_scope(
-            SimpleNamespace(provider=self.storage)
-        )
-        other = self.publish({"label": "Foreign"}, layout=self.target, principal=foreign)
-        for record_id in (str(uuid4()), wrong.record_id, other.record_id):
-            with self.native_failure():
-                self.publish({"label": "Invalid", "target": record_id})
-        with self.assertRaises(RecordFieldsIntegrityError):
-            self.read(other, layout=self.target)
-
+class MySQLNativeRecordFieldTests(NativeRecordFieldContract, MySQLNativeRecordFieldFixture):
     def test_child_failure_rolls_back_graph_encoding_and_native_rows(self):
         from branespace.data_layer.mysql.database.statements import row
         from branespace.data_layer.mysql.extensions.record_schema import identifier
