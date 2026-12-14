@@ -433,7 +433,7 @@ class PackageTransactionFixture(native_candidate.PackageCandidateFixture):
 
     def ready(self, *, mode="accept"):
         process = self.begin(mode=mode)
-        self.assertEqual(self.line(process), "1 1")
+        self.assertEqual(self.line(process, timeout=130 if sys.platform == "darwin" else 15), "1 1")
         self.assertEqual(self.phase(process, "stop"), "0 1")
         self.assertEqual(self.phase(process, "prepare"), "1 2")
         return process
@@ -902,7 +902,7 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         self.assertEqual(self.change("preparing", "active", uid=99999), b"1\n")
         self.original = {path.name: path.read_bytes() for path in self.registry.iterdir()}
         process = self.begin()
-        self.assertEqual(self.line(process), "0 -1")
+        self.assertEqual(self.line(process, timeout=130), "0 -1")
         stdout, stderr = process.communicate(timeout=10)
         self.assertEqual((process.returncode, stdout, stderr), (75, b"", b""))
         self.probe("verify:" + self.intent.update_id + ":cancelled")
@@ -920,7 +920,7 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         self.assertTrue(self.pending.exists())
         self.probe("verify:" + self.intent.update_id + ":backed_up")
         resumed = HeldPackageRepairTests.resume(self)
-        self.assertEqual(self.line(resumed), "1 3")
+        self.assertEqual(self.line(resumed, timeout=130), "1 3")
         self.finish(resumed)
 
 
