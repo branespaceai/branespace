@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
-from datetime import datetime
 
 from branespace.data_layer.common.agent_custody.computer import execution_records
 from branespace.data_layer.common.agent_custody.computer.execution_records import (
@@ -12,25 +10,17 @@ from branespace.data_layer.common.agent_custody.computer.execution_records impor
     _RUN_OPERATION_COLUMNS,
     _authority_from_row,
     _challenge_from_row,
-    _operation_from_row,
-    _require_timestamp,
     _require_uuid,
+)
+from branespace.data_layer.common.agent_custody.computer.execution_records import (
+    _operation_from_row as _operation_from_row,
+)
+from branespace.data_layer.common.agent_custody.computer.execution_records import (
+    _require_timestamp as _require_timestamp,
 )
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.substrate.events import _event
-from branespace.kernel.domain.computer.executions.execution_operations import (
-    ComputerExecutionOperationRecord,
-)
-from branespace.kernel.domain.computer.executions.supervised_challenges import (
-    ComputerSupervisedAuthority,
-    ComputerSupervisedChallenge,
-)
-from branespace.kernel.domain.substrate.events import Event, EventValidationError
-from branespace.kernel.domain.substrate.json_values import (
-    json_object_without_duplicate_keys,
-    to_json_compatible,
-)
-from branespace.kernel.ports.computer.computer_executions import ComputerExecutionPersistenceError
+from branespace.kernel.domain.substrate.events import Event
 
 # Keep the native store imports stable.
 _payload_values = execution_records._payload_values
@@ -82,6 +72,13 @@ class MySQLComputerAdmissionReader:
 _EVENT_COLUMNS_SQL = "sequence, id, event_type, actor_id, source, payload_json, created_at"
 _RUN_OPERATION_COLUMNS_SQL = ", ".join(_RUN_OPERATION_COLUMNS)
 
+decode_json = execution_records.decode_json
+encode_canonical_json = execution_records.encode_canonical_json
+_challenge_from_required_row = execution_records._challenge_from_required_row
+_authority_from_required_row = execution_records._authority_from_required_row
+_operation_from_required_row = execution_records._operation_from_required_row
+_timestamp_value = execution_records._timestamp_value
+
 
 def _canonical_event_from_row(
     row: Mapping[str, object],
@@ -91,68 +88,11 @@ def _canonical_event_from_row(
     expected_actor_id: str | None,
     expected_source: str,
 ) -> Event:
-    try:
-        event = _event(row)
-        canonical_payload = encode_canonical_json(dict(event.payload))
-    except (EventValidationError, ValueError, IndexError, KeyError) as exc:
-        raise ComputerExecutionPersistenceError(
-            "computer execution canonical event is invalid."
-        ) from exc
-    if (
-        expected_event_id is not None
-        and event.id != expected_event_id
-        or event.event_type != expected_type
-        or event.source != expected_source
-        or (expected_actor_id is not None and event.actor_id != expected_actor_id)
-        or (row["payload_json"] != canonical_payload)
-    ):
-        raise ComputerExecutionPersistenceError(
-            "computer execution canonical event identity is invalid."
-        )
-    return event
-
-
-def decode_json(value):
-    return to_json_compatible(
-        json.loads(value, object_pairs_hook=json_object_without_duplicate_keys)
+    return execution_records._canonical_event_from_parsed(
+        row,
+        parse_event=_event,
+        expected_event_id=expected_event_id,
+        expected_type=expected_type,
+        expected_actor_id=expected_actor_id,
+        expected_source=expected_source,
     )
-
-
-def encode_canonical_json(value):
-    return json.dumps(
-        to_json_compatible(value),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
-    )
-
-
-def _challenge_from_required_row(row: Mapping[str, object] | None) -> ComputerSupervisedChallenge:
-    if row is None:
-        raise ComputerExecutionPersistenceError(
-            "supervised challenge write returned no durable record."
-        )
-    return _challenge_from_row(row)
-
-
-def _authority_from_required_row(row: Mapping[str, object] | None) -> ComputerSupervisedAuthority:
-    if row is None:
-        raise ComputerExecutionPersistenceError(
-            "supervised authority write returned no durable record."
-        )
-    return _authority_from_row(row)
-
-
-def _operation_from_required_row(
-    row: Mapping[str, object] | None,
-) -> ComputerExecutionOperationRecord:
-    if row is None:
-        raise ComputerExecutionPersistenceError(
-            "computer execution operation write returned no durable record."
-        )
-    return _operation_from_row(row)
-
-
-def _timestamp_value(value: str) -> datetime:
-    return _require_timestamp("timestamp", value)

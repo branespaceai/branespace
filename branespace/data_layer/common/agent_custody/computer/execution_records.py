@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -22,6 +23,11 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
 )
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerExecutionSupervisionValidationError,
+)
+from branespace.kernel.domain.substrate.events import Event, EventValidationError
+from branespace.kernel.domain.substrate.json_values import (
+    json_object_without_duplicate_keys,
+    to_json_compatible,
 )
 from branespace.kernel.ports.computer.computer_executions import ComputerExecutionPersistenceError
 
@@ -221,3 +227,82 @@ def _require_sha256(field_name: str, value: object) -> str:
     if type(value) is not str or _SHA256_PATTERN.fullmatch(value) is None:
         raise ComputerExecutionPersistenceError(f"{field_name} must be a canonical SHA-256 digest.")
     return value
+
+
+def decode_json(value):
+    return to_json_compatible(
+        json.loads(value, object_pairs_hook=json_object_without_duplicate_keys)
+    )
+
+
+def encode_canonical_json(value):
+    return json.dumps(
+        to_json_compatible(value),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+
+
+def _canonical_event_from_parsed(
+    row: Mapping[str, object],
+    *,
+    parse_event,
+    expected_event_id: str | None,
+    expected_type: str,
+    expected_actor_id: str | None,
+    expected_source: str,
+) -> Event:
+    try:
+        event = parse_event(row)
+        canonical_payload = encode_canonical_json(dict(event.payload))
+    except (EventValidationError, ValueError, IndexError, KeyError) as exc:
+        raise ComputerExecutionPersistenceError(
+            "computer execution canonical event is invalid."
+        ) from exc
+    if (
+        (expected_event_id is not None and event.id != expected_event_id)
+        or event.event_type != expected_type
+        or event.source != expected_source
+        or (expected_actor_id is not None and event.actor_id != expected_actor_id)
+        or row["payload_json"] != canonical_payload
+    ):
+        raise ComputerExecutionPersistenceError(
+            "computer execution canonical event identity is invalid."
+        )
+    return event
+
+
+def _challenge_from_required_row(
+    row: Mapping[str, object] | None,
+) -> ComputerSupervisedChallenge:
+    if row is None:
+        raise ComputerExecutionPersistenceError(
+            "supervised challenge write returned no durable record."
+        )
+    return _challenge_from_row(row)
+
+
+def _authority_from_required_row(
+    row: Mapping[str, object] | None,
+) -> ComputerSupervisedAuthority:
+    if row is None:
+        raise ComputerExecutionPersistenceError(
+            "supervised authority write returned no durable record."
+        )
+    return _authority_from_row(row)
+
+
+def _operation_from_required_row(
+    row: Mapping[str, object] | None,
+) -> ComputerExecutionOperationRecord:
+    if row is None:
+        raise ComputerExecutionPersistenceError(
+            "computer execution operation write returned no durable record."
+        )
+    return _operation_from_row(row)
+
+
+def _timestamp_value(value: str) -> datetime:
+    return _require_timestamp("timestamp", value)
