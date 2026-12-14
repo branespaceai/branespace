@@ -1,0 +1,160 @@
+"""Canonical managed context and node binding rows on server stores.
+
+PostgreSQL stores context configuration in separate columns, so its native
+context mapper stays local. All four adapters validate the same history.
+"""
+
+import json
+from dataclasses import replace
+
+from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, PrincipalScope
+from branespace.kernel.domain.governance.managed_identity import (
+    MANAGED_CONTEXT_JOINED,
+    MANAGED_CONTEXT_LEFT,
+    MANAGED_CONTEXT_REJOINED,
+    LocalManagedContext,
+    LocalManagedNodeBinding,
+    LocalNodeBindingError,
+    ManagedContextConfiguration,
+    ManagedContextError,
+    require_local_node_transition,
+)
+from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
+
+
+def context_from_json_row(record):
+    configuration = ManagedContextConfiguration.from_payload(
+        json.loads(
+            record["configuration_json"], object_pairs_hook=json_object_without_duplicate_keys
+        )
+    )
+    return LocalManagedContext(
+        record["context_id"],
+        record["ownership_relation_id"],
+        record["local_principal_id"],
+        configuration,
+        PrincipalScope(record["remote_principal_id"], record["remote_private_space_id"]),
+        record["state"],
+        record["revision"],
+        record["joined_event_id"],
+        record["source_event_id"],
+    )
+
+
+def context_json_values(context):
+    return {
+        "context_id": context.context_id,
+        "ownership_relation_id": context.ownership_relation_id,
+        "local_principal_id": context.local_principal_id,
+        "configuration_digest": context.configuration.digest,
+        "configuration_json": json.dumps(
+            context.configuration.payload(),
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ),
+        "remote_principal_id": context.remote_scope.principal_id,
+        "remote_private_space_id": context.remote_scope.private_space_id,
+        "state": context.state,
+        "revision": context.revision,
+        "joined_event_id": context.joined_event_id,
+        "source_event_id": context.source_event_id,
+    }
+
+
+def require_context_history(context, first, recent):
+    if (
+        first.id != context.joined_event_id
+        or first.event_type != MANAGED_CONTEXT_JOINED
+        or first.source != IDENTITY_EVENT_SOURCE
+        or (first.payload != context.payload() | {"state": "active", "revision": 1})
+    ):
+        raise ManagedContextError("Managed context contradicts its initial join.")
+    if len(recent) != min(context.revision, 2):
+        raise ManagedContextError("Managed context lifecycle history is incomplete.")
+    for offset, event in enumerate(recent):
+        revision = context.revision - offset
+        state = "left" if revision % 2 == 0 else "active"
+        event_type = (
+            MANAGED_CONTEXT_JOINED
+            if revision == 1
+            else MANAGED_CONTEXT_LEFT
+            if state == "left"
+            else MANAGED_CONTEXT_REJOINED
+        )
+        if (
+            event.source != IDENTITY_EVENT_SOURCE
+            or event.event_type != event_type
+            or event.payload != context.payload() | {"state": state, "revision": revision}
+            or (revision == 1 and event.id != first.id)
+            or (revision > 1 and event.sequence <= first.sequence)
+        ):
+            raise ManagedContextError("Managed context lifecycle history is inconsistent.")
+    if recent[0].id != context.source_event_id or recent[0].payload != context.payload():
+        raise ManagedContextError("Managed context projection is stale or inconsistent.")
+
+
+def node_binding_from_row(row):
+    return LocalManagedNodeBinding.from_payload(
+        json.loads(row["payload_json"], object_pairs_hook=json_object_without_duplicate_keys),
+        prepared_event_id=row["prepared_event_id"],
+        source_event_id=row["source_event_id"],
+    )
+
+
+def node_binding_values(binding):
+    return {
+        "binding_id": binding.binding_id,
+        "context_id": binding.context_id,
+        "local_principal_id": binding.local_principal_id,
+        "credential_id": binding.manifest.credential_id,
+        "revision": binding.revision,
+        "payload_json": json.dumps(
+            binding.payload(),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        ),
+        "prepared_event_id": binding.prepared_event_id,
+        "source_event_id": binding.source_event_id,
+    }
+
+
+def require_node_binding_history(binding, first, recent):
+    initial = LocalManagedNodeBinding.from_payload(
+        first.payload, prepared_event_id=first.id, source_event_id=first.id
+    )
+    expected = replace(
+        binding,
+        context_revision=initial.context_revision,
+        vault_confirmed=False,
+        state="prepared",
+        node_id=None,
+        node_revision=None,
+        revision=1,
+        prepared_event_id=first.id,
+        source_event_id=first.id,
+    )
+    if (
+        initial != expected
+        or initial.context_revision > binding.context_revision
+        or first.id != binding.prepared_event_id
+        or (first.source != IDENTITY_EVENT_SOURCE)
+        or (recent[0].source != IDENTITY_EVENT_SOURCE)
+        or (recent[0].id != binding.source_event_id)
+        or (recent[0].payload != binding.payload())
+        or (len(recent) != min(binding.revision, 2))
+    ):
+        raise LocalNodeBindingError("Local node canonical history is inconsistent.")
+    if binding.revision == 1:
+        if recent[0] != first:
+            raise LocalNodeBindingError("Local node preparation is ambiguous.")
+        return
+    previous = LocalManagedNodeBinding.from_payload(
+        recent[1].payload, prepared_event_id=first.id, source_event_id=recent[1].id
+    )
+    if recent[1].source != IDENTITY_EVENT_SOURCE or first.sequence > recent[1].sequence:
+        raise LocalNodeBindingError("Local node transition provenance is inconsistent.")
+    require_local_node_transition(previous, binding, recent[0].event_type)

@@ -1,10 +1,14 @@
 """Canonical origin-local managed contexts on one MySQL session."""
 
-import json
 from dataclasses import replace
 
 from pymysql import Connection
 
+from branespace.data_layer.common.agent_custody.managed.origin_records import (
+    context_from_json_row,
+    context_json_values,
+    require_context_history,
+)
 from branespace.data_layer.mysql.database.event_queries import (
     identity_facts,
     identity_key,
@@ -16,21 +20,18 @@ from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, PrincipalScope
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.managed_identity import (
     MANAGED_CONTEXT_BRANE_TYPE,
     MANAGED_CONTEXT_EVENTS,
     MANAGED_CONTEXT_JOINED,
-    MANAGED_CONTEXT_LEFT,
     MANAGED_CONTEXT_OWNER_RELATION,
-    MANAGED_CONTEXT_REJOINED,
     LocalManagedContext,
     ManagedContextConfiguration,
     ManagedContextError,
     _node_uuid,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
@@ -235,76 +236,15 @@ class MySQLManagedContextStore:
 
     @staticmethod
     def _record(record):
-        configuration = ManagedContextConfiguration.from_payload(
-            json.loads(
-                record["configuration_json"], object_pairs_hook=json_object_without_duplicate_keys
-            )
-        )
-        return LocalManagedContext(
-            record["context_id"],
-            record["ownership_relation_id"],
-            record["local_principal_id"],
-            configuration,
-            PrincipalScope(record["remote_principal_id"], record["remote_private_space_id"]),
-            record["state"],
-            record["revision"],
-            record["joined_event_id"],
-            record["source_event_id"],
-        )
+        return context_from_json_row(record)
 
     @staticmethod
     def _values(context):
-        return {
-            "context_id": context.context_id,
-            "ownership_relation_id": context.ownership_relation_id,
-            "local_principal_id": context.local_principal_id,
-            "configuration_digest": context.configuration.digest,
-            "configuration_json": json.dumps(
-                context.configuration.payload(),
-                ensure_ascii=False,
-                allow_nan=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            ),
-            "remote_principal_id": context.remote_scope.principal_id,
-            "remote_private_space_id": context.remote_scope.private_space_id,
-            "state": context.state,
-            "revision": context.revision,
-            "joined_event_id": context.joined_event_id,
-            "source_event_id": context.source_event_id,
-        }
+        return context_json_values(context)
 
     @staticmethod
     def _history(context, first, recent):
-        if (
-            first.id != context.joined_event_id
-            or first.event_type != MANAGED_CONTEXT_JOINED
-            or first.source != IDENTITY_EVENT_SOURCE
-            or (first.payload != context.payload() | {"state": "active", "revision": 1})
-        ):
-            raise ManagedContextError("Managed context contradicts its initial join.")
-        if len(recent) != min(context.revision, 2):
-            raise ManagedContextError("Managed context lifecycle history is incomplete.")
-        for offset, event in enumerate(recent):
-            revision = context.revision - offset
-            state = "left" if revision % 2 == 0 else "active"
-            event_type = (
-                MANAGED_CONTEXT_JOINED
-                if revision == 1
-                else MANAGED_CONTEXT_LEFT
-                if state == "left"
-                else MANAGED_CONTEXT_REJOINED
-            )
-            if (
-                event.source != IDENTITY_EVENT_SOURCE
-                or event.event_type != event_type
-                or event.payload != context.payload() | {"state": state, "revision": revision}
-                or (revision == 1 and event.id != first.id)
-                or (revision > 1 and event.sequence <= first.sequence)
-            ):
-                raise ManagedContextError("Managed context lifecycle history is inconsistent.")
-        if recent[0].id != context.source_event_id or recent[0].payload != context.payload():
-            raise ManagedContextError("Managed context projection is stale or inconsistent.")
+        return require_context_history(context, first, recent)
 
     def _graph(self, context, brane, before):
         events = MySQLEventStore(self._connection, self._transactions)

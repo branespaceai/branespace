@@ -1,11 +1,13 @@
 """Canonical origin enrollment custody on the caller's PostgreSQL transaction."""
 
-import json
-from dataclasses import replace
-
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.agent_custody.managed.origin_records import (
+    node_binding_from_row,
+    node_binding_values,
+    require_node_binding_history,
+)
 from branespace.data_layer.postgresql.governance.identity.contexts import (
     PostgreSQLManagedContextStore,
 )
@@ -18,7 +20,6 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLRelationStore,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE
 from branespace.kernel.domain.governance.managed_identity import (
     LOCAL_NODE_BRANE_TYPE,
     LOCAL_NODE_CONTEXT_RELATION,
@@ -31,7 +32,6 @@ from branespace.kernel.domain.governance.managed_identity import (
     require_local_node_transition,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
@@ -161,68 +161,15 @@ class PostgreSQLLocalNodeBindingStore:
 
     @staticmethod
     def _record(row):
-        return LocalManagedNodeBinding.from_payload(
-            json.loads(row["payload_json"], object_pairs_hook=json_object_without_duplicate_keys),
-            prepared_event_id=row["prepared_event_id"],
-            source_event_id=row["source_event_id"],
-        )
+        return node_binding_from_row(row)
 
     @staticmethod
     def _values(binding):
-        return {
-            "binding_id": binding.binding_id,
-            "context_id": binding.context_id,
-            "local_principal_id": binding.local_principal_id,
-            "credential_id": binding.manifest.credential_id,
-            "revision": binding.revision,
-            "payload_json": json.dumps(
-                binding.payload(),
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-                allow_nan=False,
-            ),
-            "prepared_event_id": binding.prepared_event_id,
-            "source_event_id": binding.source_event_id,
-        }
+        return node_binding_values(binding)
 
     @staticmethod
     def _history(binding, first, recent):
-        initial = LocalManagedNodeBinding.from_payload(
-            first.payload, prepared_event_id=first.id, source_event_id=first.id
-        )
-        expected = replace(
-            binding,
-            context_revision=initial.context_revision,
-            vault_confirmed=False,
-            state="prepared",
-            node_id=None,
-            node_revision=None,
-            revision=1,
-            prepared_event_id=first.id,
-            source_event_id=first.id,
-        )
-        if (
-            initial != expected
-            or initial.context_revision > binding.context_revision
-            or first.id != binding.prepared_event_id
-            or first.source != IDENTITY_EVENT_SOURCE
-            or recent[0].source != IDENTITY_EVENT_SOURCE
-            or recent[0].id != binding.source_event_id
-            or recent[0].payload != binding.payload()
-            or len(recent) != min(binding.revision, 2)
-        ):
-            raise LocalNodeBindingError("Local node canonical history is inconsistent.")
-        if binding.revision == 1:
-            if recent[0] != first:
-                raise LocalNodeBindingError("Local node preparation is ambiguous.")
-            return
-        previous = LocalManagedNodeBinding.from_payload(
-            recent[1].payload, prepared_event_id=first.id, source_event_id=recent[1].id
-        )
-        if recent[1].source != IDENTITY_EVENT_SOURCE or first.sequence > recent[1].sequence:
-            raise LocalNodeBindingError("Local node transition provenance is inconsistent.")
-        require_local_node_transition(previous, binding, recent[0].event_type)
+        return require_node_binding_history(binding, first, recent)
 
     def _graph(self, binding, brane, before):
         events = PostgreSQLEventStore(self._connection, self._transactions)

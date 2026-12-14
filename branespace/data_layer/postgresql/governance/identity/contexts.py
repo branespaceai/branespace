@@ -6,6 +6,9 @@ from dataclasses import fields, replace
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.agent_custody.managed.origin_records import (
+    require_context_history,
+)
 from branespace.data_layer.postgresql.governance.identity.local_identity import (
     PostgreSQLLocalIdentityStore,
 )
@@ -15,14 +18,12 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLRelationStore,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, PrincipalScope
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.managed_identity import (
     MANAGED_CONTEXT_BRANE_TYPE,
     MANAGED_CONTEXT_EVENTS,
     MANAGED_CONTEXT_JOINED,
-    MANAGED_CONTEXT_LEFT,
     MANAGED_CONTEXT_OWNER_RELATION,
-    MANAGED_CONTEXT_REJOINED,
     LocalManagedContext,
     ManagedContextConfiguration,
     ManagedContextError,
@@ -244,35 +245,7 @@ class PostgreSQLManagedContextStore:
 
     @staticmethod
     def _history(context, first, recent):
-        if (
-            first.id != context.joined_event_id
-            or first.event_type != MANAGED_CONTEXT_JOINED
-            or first.source != IDENTITY_EVENT_SOURCE
-            or first.payload != context.payload() | {"state": "active", "revision": 1}
-        ):
-            raise ManagedContextError("Managed context contradicts its initial join.")
-        if len(recent) != min(context.revision, 2):
-            raise ManagedContextError("Managed context lifecycle history is incomplete.")
-        for offset, event in enumerate(recent):
-            revision = context.revision - offset
-            state = "left" if revision % 2 == 0 else "active"
-            event_type = (
-                MANAGED_CONTEXT_JOINED
-                if revision == 1
-                else MANAGED_CONTEXT_LEFT
-                if state == "left"
-                else MANAGED_CONTEXT_REJOINED
-            )
-            if (
-                event.source != IDENTITY_EVENT_SOURCE
-                or event.event_type != event_type
-                or event.payload != context.payload() | {"state": state, "revision": revision}
-                or (revision == 1 and event.id != first.id)
-                or (revision > 1 and event.sequence <= first.sequence)
-            ):
-                raise ManagedContextError("Managed context lifecycle history is inconsistent.")
-        if recent[0].id != context.source_event_id or recent[0].payload != context.payload():
-            raise ManagedContextError("Managed context projection is stale or inconsistent.")
+        return require_context_history(context, first, recent)
 
     def _graph(self, context, brane, before):
         events = PostgreSQLEventStore(self._connection, self._transactions)
