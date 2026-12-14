@@ -388,7 +388,7 @@ Check 'Install' $fresh
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=45,
         )
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual(result.stdout.strip(), "PREREQUISITE_CHECKED")

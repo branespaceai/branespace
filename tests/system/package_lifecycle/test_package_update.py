@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 from contextlib import ExitStack
 from dataclasses import replace
@@ -655,6 +656,7 @@ class MacPackageTransactionTests(PackageTransactionFixture):
                 str(self.candidate),
                 self.intent.candidate_sha256,
             ]
+        started = time.monotonic()
         result = subprocess.run(
             [str(self.driver), *arguments],
             input=b"",
@@ -662,10 +664,49 @@ class MacPackageTransactionTests(PackageTransactionFixture):
             env={"PATH": "/usr/bin:/bin"},
             timeout=60,
         )
-        self.assertEqual(result.returncode, 0 if success else 75, result.stderr.decode())
+        elapsed = time.monotonic() - started
+        expected = 0 if success else 75
+        detail = result.stderr.decode(errors="replace")
+        if result.returncode != expected:
+            detail = f"{detail} [{self._failure_diagnostic(elapsed)}]"
+        self.assertEqual(result.returncode, expected, detail)
         self.assertEqual(result.stdout, b"updated\n" if success else b"")
         if success:
             self.assertEqual(result.stderr, b"")
+
+    def _failure_diagnostic(self, elapsed: float) -> str:
+        from branespace.app.runtime.desktop.selection import ServicePaths
+
+        phases = {
+            "admitting", "admitting_storage", "backed_up", "backing_up", "cancelled", "cancelling",
+            "completed", "completing", "held", "inspected", "inspecting", "postponed", "prepared",
+            "preparing", "registering", "repairing", "restarting", "restoring", "selected",
+            "stopped", "stopping",
+        }  # fmt: skip
+        try:
+            raw = (self.journal / "state").read_text().strip()
+            journal_phase = raw if raw in phases else "unexpected"
+        except OSError:
+            journal_phase = "missing"
+        except ValueError:
+            journal_phase = "unexpected"
+        try:
+            owner_root = ServicePaths(self.home, self.user, "darwin").directory.parent.parent
+            state = owner_root / "package-updates" / self.intent.update_id / "state.json"
+            raw_owner = json.loads(state.read_text()).get("phase")
+            owner_phase = raw_owner if raw_owner in phases else "unexpected"
+        except OSError:
+            owner_phase = "missing"
+        except ValueError, TypeError, AttributeError:
+            owner_phase = "unexpected"
+        receipt_name = (
+            f".{self.application.name}.branespace-update-completed-{self.intent.update_id}"
+        )
+        receipt = (self.application.parent / receipt_name).exists()
+        return (
+            f"phase={journal_phase}, owner={owner_phase}, pending={self.pending.exists()}, "
+            f"receipt={receipt}, elapsed={elapsed:.3f}s"
+        )
 
     def test_native_vendor_replacement_completes_and_retains_both_release_trees(self):
         from branespace.app.runtime.desktop import bundles
