@@ -560,6 +560,26 @@ class WindowsNativeControlTests(unittest.TestCase):
         self.exchange()
 
     def test_idle_cancellation_preserves_handle_count_and_listener(self):
+        # Process totals must cover only this fixture, even in a long-lived owner probe.
+        probe = """
+import sys, unittest
+sys.path.insert(0, sys.argv[1])
+from tests.unit.app.runtime.test_web_shell_control import WindowsNativeControlTests
+case = WindowsNativeControlTests("_check_idle_listener")
+result = unittest.TextTestRunner().run(case)
+if result.testsRun == 1 and not result.skipped and result.wasSuccessful():
+    print("verified")
+"""
+        child = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", probe, str(Path(__file__).resolve().parents[4])],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+        )
+        self.assertEqual(child.returncode, 0, child.stderr.decode(errors="replace"))
+        self.assertEqual(child.stdout.strip(), b"verified", child.stderr.decode(errors="replace"))
+
+    def _check_idle_listener(self):
         api = self.listener.pipe.api
         api.kernel.GetProcessHandleCount.argtypes = [c.c_void_p, c.POINTER(c.c_uint32)]
         api.kernel.GetProcessHandleCount.restype = c.c_int32
@@ -592,8 +612,9 @@ class WindowsNativeControlTests(unittest.TestCase):
             counts = [count()]
             for _ in range(8):
                 started = time.monotonic()
-                with self.assertRaises(TimeoutError):
+                with self.assertRaises(TimeoutError) as timeout:
                     self.listener.socket.accept()
+                self.assertIsNone(timeout.exception.__cause__)
                 self.assertLess(time.monotonic() - started, 1.5)
                 counts.append(count())
         api.custody.require_healthy()
