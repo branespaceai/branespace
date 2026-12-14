@@ -1,6 +1,5 @@
 """Native direct-turn state conformance, separate from managed execution proof."""
 
-import json
 import os
 import unittest
 import uuid
@@ -19,7 +18,7 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
 )
 from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
-from branespace.kernel.domain.agents.scheduling.records import Occurrence
+from branespace.kernel.domain.agents.scheduling.records import Occurrence, ScheduleConflict
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
 from branespace.kernel.domain.agents.sessions.session_run_limits import accepted_turn_event_payload
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -534,6 +533,12 @@ class DirectTurnContract:
             self.assertEqual(len(base.command_events(session.events)), 5)
 
     def seed_intake(self, session, scope, conversation, kind, active=True, projection=True):
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.substrate.objects import ObjectId
+        from tests.support.agents.inputs.recovery import remove_intake_projection
+        from tests.support.agents.scheduling.definitions import schedule_definition_payload
+        from tests.support.substrate.structured_content import create_managed_command
+
         if kind == "routing":
             record = RoutingAttempt(
                 attempt_id=_uuid(),
@@ -543,94 +548,87 @@ class DirectTurnContract:
                 request_key_digest="sha256:" + uuid.uuid4().hex * 2,
                 request_digest="sha256:" + "b" * 64,
                 submitted_content_object_id="c" * 64,
-                state="reserved" if active else "cancelled",
             )
-            source, event_type = "kernel.profile_routing", "kernel.profile_routing.attempt.updated"
-            table = "conversation_routing_attempts"
-            payload = dict(
-                attempt_id=record.attempt_id,
-                conversation_id=conversation,
-                request_key_digest=record.request_key_digest,
-                state=record.state,
-                revision=record.revision,
-                turn_id=None,
-                payload_json=json.dumps(record.payload()),
-            )
-        elif kind == "pending":
-            from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-            from branespace.kernel.domain.substrate.objects import ObjectId
-            from tests.support.substrate.structured_content import create_managed_command
+            reserved, created = session.routing_attempts.reserve(record, scope=scope)
+            self.assertTrue(created)
+            if not active:
+                session.routing_attempts.advance(reserved, state="cancelled", scope=scope)
+            if not projection:
+                remove_intake_projection(
+                    session,
+                    table="conversation_routing_attempts",
+                    key="attempt_id",
+                    identity=reserved.attempt_id,
+                )
+            return reserved.request_key_digest
 
-            command = create_managed_command(session, scope)
-            content = canonical_json_bytes(
-                {
-                    "family": "ordinary",
-                    "submission": {
-                        "preset_id": command.preset_id,
-                        "preset_revision": command.preset_revision,
-                        "goal": [{"type": "text", "text": "Synthetic intake request"}],
-                    },
-                }
+        command = create_managed_command(session, scope)
+        if kind == "schedule":
+            definition = schedule_definition_payload(command, title="Intake fixture")
+            saved = session.schedules.save(
+                _uuid(), canonical_json_bytes(definition), state="paused", next_at=None, scope=scope
             )
-            record = PendingInput(
-                input_id=_uuid(),
-                session_id=conversation,
-                mode="queue",
-                revision=1,
-                state="pending" if active else "removed",
-                position=1,
-                command_object_id=ObjectId.from_bytes(content).value,
-                request_digest="b" * 64,
-            )
-            source, event_type = "kernel.conversation_inputs", "kernel.conversation_inputs.updated"
-            table, payload = "conversation_pending_inputs", record.payload()
-        else:
-            definition = session.events.append(
-                event_type="kernel.scheduling.definition",
-                actor_id="local.node.operator",
-                source="kernel.scheduling",
-                payload=dict(schedule_id=_uuid(), content_object_id="a" * 64),
-            )
-            self.insert(
-                session,
-                "scheduled_task_definitions",
-                dict(definition_id=definition.id, **definition.payload),
-            )
-            record = Occurrence(
+            occurrence = Occurrence(
                 occurrence_id=_uuid(),
-                definition_id=definition.id,
+                definition_id=saved.definition_id,
                 revision=1,
                 due_at="2026-10-05T12:00:00Z",
                 state="claimed" if active else "skipped",
                 session_id=conversation,
             )
-            source, event_type = "kernel.scheduling", "kernel.scheduling.occurrence"
-            table, payload = "scheduled_occurrences", record.payload()
+            session.schedules.put(occurrence, scope=scope)
+            if not projection:
+                remove_intake_projection(
+                    session,
+                    table="scheduled_occurrences",
+                    key="occurrence_id",
+                    identity=occurrence.occurrence_id,
+                )
+            return
+
+        self.assertEqual(kind, "pending")
+        content = canonical_json_bytes(
+            {
+                "family": "ordinary",
+                "submission": {
+                    "preset_id": command.preset_id,
+                    "preset_revision": command.preset_revision,
+                    "goal": [{"type": "text", "text": "Synthetic intake request"}],
+                },
+            }
+        )
+        record = PendingInput(
+            input_id=_uuid(),
+            session_id=conversation,
+            mode="queue",
+            revision=1,
+            state="pending" if active else "removed",
+            position=1,
+            command_object_id=ObjectId.from_bytes(content).value,
+            request_digest="b" * 64,
+        )
         event = session.events.append(
-            event_type=event_type,
-            source=source,
+            event_type="kernel.conversation_inputs.updated",
+            source="kernel.conversation_inputs",
             actor_id="local.node.operator",
             payload=record.payload(),
         )
-        if kind in {"routing", "pending"}:
-            session.branes.create_brane(
-                brane_id=record.attempt_id if kind == "routing" else record.input_id,
-                brane_type="test.intake",
-                source_event_id=event.id,
-            )
-        if kind == "pending":
-            session.personal_inputs._commands.publish(
-                brane_id=record.input_id, raw=content, scope=scope
-            )
-        if projection:
-            self.insert(session, table, dict(**payload, latest_event_id=event.id))
-
-    def insert(self, session, table, record):
-        marker = "%s" if hasattr(self, "destination") else "?"
-        session._connection.execute(
-            f"INSERT INTO {table} ({', '.join(record)}) VALUES ({', '.join(marker for _ in record)})",
-            tuple(record.values()),
+        session.branes.create_brane(
+            brane_id=record.input_id,
+            brane_type="test.intake",
+            source_event_id=event.id,
         )
+        session.personal_inputs._commands.publish(
+            brane_id=record.input_id, raw=content, scope=scope
+        )
+        if projection:
+            values = dict(**record.payload(), latest_event_id=event.id)
+            marker = "%s" if hasattr(self.provider, "destination") else "?"
+            session._connection.execute(
+                f"INSERT INTO conversation_pending_inputs ({', '.join(values)}) "
+                f"VALUES ({', '.join(marker for _ in values)})",
+                tuple(values.values()),
+            ).close()
 
     def test_direct_guard_rejects_active_intake_and_accepts_terminal_history(self):
         for kind in ("routing", "pending", "schedule"):
@@ -711,6 +709,7 @@ class DirectTurnContract:
         with self.provider.session() as session, session.transactions.transaction() as scope:
             session.require_participants(scope)
             self.seed_intake(session, scope, conversation, "schedule", active=False)
+            session.intake.require_direct_submission_available(conversation, "direct", scope=scope)
             previous = session.events.list_events_by_type(
                 event_types=("kernel.scheduling.occurrence",)
             )[-1]
@@ -722,7 +721,9 @@ class DirectTurnContract:
                 actor_id="local.node.operator",
                 payload=payload,
             )
-            with self.assertRaises(AgentSessionTurnValidationError):
+            with self.assertRaisesRegex(
+                ScheduleConflict, "Schedule projection does not match canonical state"
+            ):
                 session.intake.require_direct_submission_available(
                     conversation, "direct", scope=scope
                 )

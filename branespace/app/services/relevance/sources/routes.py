@@ -278,6 +278,7 @@ class _RelevanceProviderRuntimeCustody:
         "mounted_runtime",
         "provider",
         "provider_route_seal",
+        "publication",
         "runtime_snapshot",
         "sidecar",
         "snapshot",
@@ -311,6 +312,7 @@ class _RelevanceProviderRuntimeCustody:
             raise TypeError("relevance provider runtime custody is host-minted.")
         self.mounted_runtime = mounted_runtime
         self.runtime_snapshot = runtime_snapshot
+        self.publication = runtime_snapshot._publication_metadata
         self.facets = facets
         self.facet_index = facet_index
         self.facet = facet
@@ -875,6 +877,7 @@ def _revalidate_provider_runtime_custody(
             or type(mounted_runtime) is not MountedPluginRuntime
             or mounted_runtime is not custody.mounted_runtime
             or mounted_runtime.loading_result is not custody.runtime_snapshot
+            or custody.runtime_snapshot._publication_metadata is not custody.publication
             or object.__getattribute__(
                 custody.runtime_snapshot,
                 "relevance_provider_runtime_facets",

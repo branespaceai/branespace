@@ -10,159 +10,34 @@ from tests.support.architecture.web_shell import (
 )
 
 
+def _function_source(contract_source: str, function_name: str, next_function_name: str) -> str:
+    export_marker = f"export function {function_name}("
+    function_marker = f"function {function_name}("
+    if export_marker in contract_source:
+        start = contract_source.index(export_marker)
+    else:
+        start = contract_source.index(function_marker)
+    end = contract_source.index(f"\n}}\n\nfunction {next_function_name}", start) + 3
+    return contract_source[start:end]
+
+
 class ArchitectureBoundaryTests(unittest.TestCase):
-    def test_web_shell_permission_audit_contract_is_bounded(self) -> None:
-        sources = shell_web_source_map()
-        contract_source = shell_web_required_source(
-            sources,
-            "contracts/governance/permissions/permissionGrantAudit.ts",
+    def interface_fields(self, source: str, name: str) -> dict[str, str]:
+        interface = re.search(
+            rf"export interface {name} \{{(?P<body>.*?)\n\}}", source, flags=re.DOTALL
         )
-        response_interface_match = re.search(
-            r"export interface PermissionGrantAuditResponse \{(?P<body>.*?)\n\}",
-            contract_source,
-            flags=re.DOTALL,
-        )
-        entry_interface_match = re.search(
-            r"export interface PermissionGrantAuditEntry \{(?P<body>.*?)\n\}",
-            contract_source,
-            flags=re.DOTALL,
-        )
-        invalid_entry_interface_match = re.search(
-            r"export interface InvalidPermissionGrantAuditEntry \{(?P<body>.*?)\n\}",
-            contract_source,
-            flags=re.DOTALL,
-        )
+        self.assertIsNotNone(interface)
+        assert interface is not None
+        return {
+            match.group("name"): match.group("type").strip()
+            for match in re.finditer(
+                r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
+                interface.group("body"),
+                flags=re.MULTILINE,
+            )
+        }
 
-        self.assertIsNotNone(response_interface_match)
-        self.assertIsNotNone(entry_interface_match)
-        self.assertIsNotNone(invalid_entry_interface_match)
-        assert response_interface_match is not None
-        assert entry_interface_match is not None
-        assert invalid_entry_interface_match is not None
-
-        def fields(body: str) -> dict[str, str]:
-            return {
-                match.group("name"): match.group("type").strip()
-                for match in re.finditer(
-                    r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
-                    body,
-                    flags=re.MULTILINE,
-                )
-            }
-
-        def function_source(function_name: str, next_function_name: str) -> str:
-            export_marker = f"export function {function_name}("
-            function_marker = f"function {function_name}("
-            if export_marker in contract_source:
-                start = contract_source.index(export_marker)
-            else:
-                start = contract_source.index(function_marker)
-            end = contract_source.index(f"\n}}\n\nfunction {next_function_name}", start) + 3
-            return contract_source[start:end]
-
-        def assert_snippets(source: str, snippets: Mapping[str, str]) -> None:
-            for field_name, snippet in snippets.items():
-                with self.subTest(field_name=field_name):
-                    self.assertIn(snippet, source)
-
-        self.assertEqual(
-            fields(response_interface_match.group("body")),
-            {
-                "appHome": "string",
-                "databaseError": "string | null",
-                "afterSequence": "number",
-                "limit": "number",
-                "callerPluginId": "string | null",
-                "capabilityName": "string | null",
-                "returnedCount": "number",
-                "invalidEntryCount": "number",
-                "entries": "PermissionGrantAuditEntry[]",
-                "invalidEntries": "InvalidPermissionGrantAuditEntry[]",
-            },
-        )
-        self.assertEqual(
-            fields(entry_interface_match.group("body")),
-            {
-                "sequence": "number",
-                "eventId": "string",
-                "actorId": "string | null",
-                "source": "string",
-                "createdAt": "string",
-                "action": "string",
-                "callerPluginId": "string",
-                "capabilityName": "string",
-                "riskClass": "string",
-            },
-        )
-        self.assertEqual(
-            fields(invalid_entry_interface_match.group("body")),
-            {
-                "sequence": "number",
-                "eventId": "string",
-                "createdAt": "string",
-                "eventType": "string",
-                "error": "string",
-            },
-        )
-        self.assertIn("export function parsePermissionGrantAuditResponse(", contract_source)
-        response_parser_source = function_source(
-            "parsePermissionGrantAuditResponse",
-            "parsePermissionGrantAuditEntry",
-        )
-        entry_parser_source = function_source(
-            "parsePermissionGrantAuditEntry",
-            "parseInvalidPermissionGrantAuditEntry",
-        )
-        invalid_entry_parser_source = function_source(
-            "parseInvalidPermissionGrantAuditEntry",
-            "requireRecord",
-        )
-        assert_snippets(
-            response_parser_source,
-            {
-                "appHome": "appHome: requireString(record.app_home,",
-                "databaseError": "databaseError: requireNullableString(record.database_error,",
-                "afterSequence": "afterSequence: requireNumber(record.after_sequence,",
-                "limit": "limit: requireNumber(record.limit,",
-                "callerPluginId": "callerPluginId: requireNullableString(\n      record.caller_plugin_id,",
-                "capabilityName": "capabilityName: requireNullableString(\n      record.capability_name,",
-                "returnedCount": "returnedCount: requireNumber(record.returned_count,",
-                "invalidEntryCount": (
-                    "invalidEntryCount: requireNumber(\n      record.invalid_entry_count,"
-                ),
-                "entries": "entries: requireArray(record.entries,",
-                "invalidEntries": "invalidEntries: requireArray(record.invalid_entries,",
-            },
-        )
-        assert_snippets(
-            entry_parser_source,
-            {
-                "sequence": "sequence: requireNumber(record.sequence,",
-                "eventId": "eventId: requireString(record.event_id,",
-                "actorId": "actorId: requireNullableString(record.actor_id,",
-                "source": "source: requireString(record.source,",
-                "createdAt": "createdAt: requireString(record.created_at,",
-                "action": "action: requireString(record.action,",
-                "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
-                "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
-                "riskClass": "riskClass: requireString(record.risk_class,",
-            },
-        )
-        assert_snippets(
-            invalid_entry_parser_source,
-            {
-                "sequence": "sequence: requireNumber(record.sequence,",
-                "eventId": "eventId: requireString(record.event_id,",
-                "createdAt": "createdAt: requireString(record.created_at,",
-                "eventType": "eventType: requireString(record.event_type,",
-                "error": "error: requireString(record.error,",
-            },
-        )
-        self.assertNotIn("value === null || value === undefined", contract_source)
-        self.assertRegex(
-            contract_source,
-            r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
-        )
+    def assert_read_contract_symbols(self, contract_source: str) -> None:
         forbidden_symbols = (
             "raw_payload",
             "payload_json",
@@ -181,30 +56,136 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def assert_snippets(self, source: str, snippets: Mapping[str, str]) -> None:
+        for field_name, snippet in snippets.items():
+            with self.subTest(field_name=field_name):
+                self.assertIn(snippet, source)
+
+    def test_web_shell_permission_audit_contract_is_bounded(self) -> None:
+        sources = shell_web_source_map()
+        contract_source = shell_web_required_source(
+            sources,
+            "contracts/governance/permissions/permissionGrantAudit.ts",
+        )
+        response_fields = self.interface_fields(contract_source, "PermissionGrantAuditResponse")
+        entry_fields = self.interface_fields(contract_source, "PermissionGrantAuditEntry")
+        invalid_entry_fields = self.interface_fields(
+            contract_source, "InvalidPermissionGrantAuditEntry"
+        )
+
+        self.assertEqual(
+            response_fields,
+            {
+                "appHome": "string",
+                "databaseError": "string | null",
+                "afterSequence": "number",
+                "limit": "number",
+                "callerPluginId": "string | null",
+                "capabilityName": "string | null",
+                "returnedCount": "number",
+                "invalidEntryCount": "number",
+                "entries": "PermissionGrantAuditEntry[]",
+                "invalidEntries": "InvalidPermissionGrantAuditEntry[]",
+            },
+        )
+        self.assertEqual(
+            entry_fields,
+            {
+                "sequence": "number",
+                "eventId": "string",
+                "actorId": "string | null",
+                "source": "string",
+                "createdAt": "string",
+                "action": "string",
+                "callerPluginId": "string",
+                "capabilityName": "string",
+                "riskClass": "string",
+            },
+        )
+        self.assertEqual(
+            invalid_entry_fields,
+            {
+                "sequence": "number",
+                "eventId": "string",
+                "createdAt": "string",
+                "eventType": "string",
+                "error": "string",
+            },
+        )
+        self.assertIn("export function parsePermissionGrantAuditResponse(", contract_source)
+        response_parser_source = _function_source(
+            contract_source,
+            "parsePermissionGrantAuditResponse",
+            "parsePermissionGrantAuditEntry",
+        )
+        entry_parser_source = _function_source(
+            contract_source,
+            "parsePermissionGrantAuditEntry",
+            "parseInvalidPermissionGrantAuditEntry",
+        )
+        invalid_entry_parser_source = _function_source(
+            contract_source,
+            "parseInvalidPermissionGrantAuditEntry",
+            "requireRecord",
+        )
+        self.assert_snippets(
+            response_parser_source,
+            {
+                "appHome": "appHome: requireString(record.app_home,",
+                "databaseError": "databaseError: requireNullableString(record.database_error,",
+                "afterSequence": "afterSequence: requireNumber(record.after_sequence,",
+                "limit": "limit: requireNumber(record.limit,",
+                "callerPluginId": "callerPluginId: requireNullableString(\n      record.caller_plugin_id,",
+                "capabilityName": "capabilityName: requireNullableString(\n      record.capability_name,",
+                "returnedCount": "returnedCount: requireNumber(record.returned_count,",
+                "invalidEntryCount": (
+                    "invalidEntryCount: requireNumber(\n      record.invalid_entry_count,"
+                ),
+                "entries": "entries: requireArray(record.entries,",
+                "invalidEntries": "invalidEntries: requireArray(record.invalid_entries,",
+            },
+        )
+        self.assert_snippets(
+            entry_parser_source,
+            {
+                "sequence": "sequence: requireNumber(record.sequence,",
+                "eventId": "eventId: requireString(record.event_id,",
+                "actorId": "actorId: requireNullableString(record.actor_id,",
+                "source": "source: requireString(record.source,",
+                "createdAt": "createdAt: requireString(record.created_at,",
+                "action": "action: requireString(record.action,",
+                "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
+                "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
+                "riskClass": "riskClass: requireString(record.risk_class,",
+            },
+        )
+        self.assert_snippets(
+            invalid_entry_parser_source,
+            {
+                "sequence": "sequence: requireNumber(record.sequence,",
+                "eventId": "eventId: requireString(record.event_id,",
+                "createdAt": "createdAt: requireString(record.created_at,",
+                "eventType": "eventType: requireString(record.event_type,",
+                "error": "error: requireString(record.error,",
+            },
+        )
+        self.assertNotIn("value === null || value === undefined", contract_source)
+        self.assertRegex(
+            contract_source,
+            r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
+        )
+        self.assert_read_contract_symbols(contract_source)
+
     def test_web_shell_permission_recovery_contract_is_bounded(self) -> None:
         sources = shell_web_source_map()
         contract_source = shell_web_required_source(
             sources,
             "contracts/governance/permissions/permissionRecovery.ts",
         )
-        response_interface_match = re.search(
-            r"export interface PermissionRecoveryResponse \{(?P<body>.*?)\n\}",
-            contract_source,
-            flags=re.DOTALL,
-        )
-        self.assertIsNotNone(response_interface_match)
-        assert response_interface_match is not None
+        response_fields = self.interface_fields(contract_source, "PermissionRecoveryResponse")
 
-        fields = {
-            match.group("name"): match.group("type").strip()
-            for match in re.finditer(
-                r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
-                response_interface_match.group("body"),
-                flags=re.MULTILINE,
-            )
-        }
         self.assertEqual(
-            fields,
+            response_fields,
             {
                 "recoveryState": "string",
                 "recoveryReason": "string",
@@ -261,9 +242,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "alreadyGranted": "alreadyGranted: requireBoolean(record.already_granted,",
             "reactivated": "reactivated: requireBoolean(record.reactivated,",
         }
-        for field_name, snippet in parser_snippets.items():
-            with self.subTest(field_name=field_name):
-                self.assertIn(snippet, parser_source)
+        self.assert_snippets(parser_source, parser_snippets)
         forbidden_symbols = (
             "appHome",
             "app_home",
@@ -314,42 +293,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "contracts/governance/permissions/permissionPromptability.ts",
         )
-        response_interface_match = re.search(
-            r"export interface PermissionPromptabilityResponse \{(?P<body>.*?)\n\}",
-            contract_source,
-            flags=re.DOTALL,
-        )
-
-        self.assertIsNotNone(response_interface_match)
-        assert response_interface_match is not None
-
-        def fields(body: str) -> dict[str, str]:
-            return {
-                match.group("name"): match.group("type").strip()
-                for match in re.finditer(
-                    r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
-                    body,
-                    flags=re.MULTILINE,
-                )
-            }
-
-        def function_source(function_name: str, next_function_name: str) -> str:
-            export_marker = f"export function {function_name}("
-            function_marker = f"function {function_name}("
-            if export_marker in contract_source:
-                start = contract_source.index(export_marker)
-            else:
-                start = contract_source.index(function_marker)
-            end = contract_source.index(f"\n}}\n\nfunction {next_function_name}", start) + 3
-            return contract_source[start:end]
-
-        def assert_snippets(source: str, snippets: Mapping[str, str]) -> None:
-            for field_name, snippet in snippets.items():
-                with self.subTest(field_name=field_name):
-                    self.assertIn(snippet, source)
+        response_fields = self.interface_fields(contract_source, "PermissionPromptabilityResponse")
 
         self.assertEqual(
-            fields(response_interface_match.group("body")),
+            response_fields,
             {
                 "appHome": "string | null",
                 "sourceSurface": "string",
@@ -389,11 +336,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "export function parsePermissionPromptabilityResponse(",
             contract_source,
         )
-        response_parser_source = function_source(
+        response_parser_source = _function_source(
+            contract_source,
             "parsePermissionPromptabilityResponse",
             "requireRecord",
         )
-        assert_snippets(
+        self.assert_snippets(
             response_parser_source,
             {
                 "appHome": "appHome: requireNullableString(record.app_home,",
@@ -517,42 +465,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "contracts/governance/permissions/permissionDecision.ts",
         )
-        response_interface_match = re.search(
-            r"export interface PermissionDecisionResponse \{(?P<body>.*?)\n\}",
-            contract_source,
-            flags=re.DOTALL,
-        )
-
-        self.assertIsNotNone(response_interface_match)
-        assert response_interface_match is not None
-
-        def fields(body: str) -> dict[str, str]:
-            return {
-                match.group("name"): match.group("type").strip()
-                for match in re.finditer(
-                    r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
-                    body,
-                    flags=re.MULTILINE,
-                )
-            }
-
-        def function_source(function_name: str, next_function_name: str) -> str:
-            export_marker = f"export function {function_name}("
-            function_marker = f"function {function_name}("
-            if export_marker in contract_source:
-                start = contract_source.index(export_marker)
-            else:
-                start = contract_source.index(function_marker)
-            end = contract_source.index(f"\n}}\n\nfunction {next_function_name}", start) + 3
-            return contract_source[start:end]
-
-        def assert_snippets(source: str, snippets: Mapping[str, str]) -> None:
-            for field_name, snippet in snippets.items():
-                with self.subTest(field_name=field_name):
-                    self.assertIn(snippet, source)
+        response_fields = self.interface_fields(contract_source, "PermissionDecisionResponse")
 
         self.assertEqual(
-            fields(response_interface_match.group("body")),
+            response_fields,
             {
                 "appHome": "string",
                 "databaseError": "string | null",
@@ -578,11 +494,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         )
         self.assertIn("export function parsePermissionDecisionResponse(", contract_source)
-        response_parser_source = function_source(
+        response_parser_source = _function_source(
+            contract_source,
             "parsePermissionDecisionResponse",
             "requireRecord",
         )
-        assert_snippets(
+        self.assert_snippets(
             response_parser_source,
             {
                 "appHome": "appHome: requireString(record.app_home,",
@@ -641,20 +558,4 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             contract_source,
             r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
         )
-        forbidden_symbols = (
-            "raw_payload",
-            "payload_json",
-            "headers",
-            "Authorization",
-            "Idempotency-Key",
-            "request_envelope",
-            "response_envelope",
-            "handler",
-            "module",
-            "source_root",
-            "plugin_source_root",
-            "Traceback",
-        )
-        offenders = [symbol for symbol in forbidden_symbols if symbol in contract_source]
-
-        self.assertEqual(offenders, [])
+        self.assert_read_contract_symbols(contract_source)

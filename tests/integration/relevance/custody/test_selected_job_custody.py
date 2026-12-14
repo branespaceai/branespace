@@ -387,20 +387,19 @@ class SelectedJobCustodyContract:
         self.permission()
         owner = self.owner(storage_provider=self.storage)
         before = self.facts()
-        provider_session = type(self.storage).session
-        with self.storage.session() as foreign:
+        bind = owner._storage.bind_session
+        with replace(self.storage, connection_owner=None).session() as foreign:
 
-            @contextmanager
-            def mixed(provider, *, readonly=False):
-                with provider_session(provider, readonly=readonly) as session:
-                    session.relevance_projections = foreign.relevance_projections
-                    yield session
+            def mixed(session, *, scope):
+                session.relevance_projections = foreign.relevance_projections
+                return bind(session, scope=scope)
 
             with (
-                patch.object(type(self.storage), "session", mixed),
+                patch.object(owner._storage, "bind_session", side_effect=mixed) as inject,
                 self.assertRaises(TransactionScopeError),
             ):
                 self.create_job(owner)
+            inject.assert_called_once()
         self.assertEqual(self.facts(), before)
 
     def test_production_composition_uses_its_published_storage_and_rejects_override(self):
@@ -428,7 +427,7 @@ class SQLiteSelectedJobCustodyTests(SelectedJobCustodyContract, unittest.TestCas
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.binding = {"storage_provider": self.storage}
 
 

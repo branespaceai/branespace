@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ast
 
+from tests.support.architecture.python_ast import called_function_name
+
 from .memory_operation_app_architecture_support import (
     MEMORY_OPERATION_AUTHORITY_CHECKS_PATH,
     MEMORY_OPERATION_AUTHORITY_COMMANDS_PATH,
@@ -15,6 +17,27 @@ from .memory_operation_app_architecture_support import (
     _display_path,
     _function_parameter_names,
 )
+
+
+def _forbidden_imports_and_calls(
+    tree: ast.Module, forbidden_import_prefixes: tuple[str, ...], forbidden_calls: frozenset[str]
+) -> list[str]:
+    offenders = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules = tuple(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            modules = (node.module,)
+        else:
+            modules = ()
+        for module in modules:
+            if module.startswith(forbidden_import_prefixes):
+                offenders.append(f"imports {module} on line {node.lineno}")
+        if isinstance(node, ast.Call):
+            name = called_function_name(node)
+            if name in forbidden_calls:
+                offenders.append(f"calls {name} on line {node.lineno}")
+    return offenders
 
 
 class _MemoryOperationAppMediationArchitectureCases:
@@ -44,30 +67,9 @@ class _MemoryOperationAppMediationArchitectureCases:
                 "resolve_secret",
             }
         )
-        offenders = []
-
-        for node in ast.walk(tree):
-            imported_names: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                imported_names = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                imported_names = (node.module,)
-            for imported_name in imported_names:
-                if imported_name.startswith(forbidden_import_prefixes):
-                    offenders.append(f"imports {imported_name} on line {node.lineno}")
-            if not isinstance(node, ast.Call):
-                continue
-            callee_name = (
-                node.func.id
-                if isinstance(node.func, ast.Name)
-                else node.func.attr
-                if isinstance(node.func, ast.Attribute)
-                else None
-            )
-            if callee_name in forbidden_calls:
-                offenders.append(f"calls {callee_name} on line {node.lineno}")
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(
+            _forbidden_imports_and_calls(tree, forbidden_import_prefixes, forbidden_calls), []
+        )
 
     def test_authority_snapshot_gate_is_private_exact_and_effect_free(self) -> None:
         source = MEMORY_OPERATION_AUTHORITY_CHECKS_PATH.read_text(encoding="utf-8")
@@ -134,29 +136,9 @@ class _MemoryOperationAppMediationArchitectureCases:
                 "revoke",
             }
         )
-        offenders = []
-        for node in ast.walk(tree):
-            imported_names: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                imported_names = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                imported_names = (node.module,)
-            for imported_name in imported_names:
-                if imported_name.startswith(forbidden_import_prefixes):
-                    offenders.append(f"imports {imported_name} on line {node.lineno}")
-            if not isinstance(node, ast.Call):
-                continue
-            callee_name = (
-                node.func.id
-                if isinstance(node.func, ast.Name)
-                else node.func.attr
-                if isinstance(node.func, ast.Attribute)
-                else None
-            )
-            if callee_name in forbidden_calls:
-                offenders.append(f"calls {callee_name} on line {node.lineno}")
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(
+            _forbidden_imports_and_calls(tree, forbidden_import_prefixes, forbidden_calls), []
+        )
 
     def test_invocation_fact_writer_is_private_typed_and_content_blind(self) -> None:
         source = MEMORY_OPERATION_INVOCATION_EVENTS_PATH.read_text(encoding="utf-8")
@@ -253,29 +235,9 @@ class _MemoryOperationAppMediationArchitectureCases:
                 "resolve_secret",
             }
         )
-        offenders = []
-        for node in ast.walk(tree):
-            imported_names: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                imported_names = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                imported_names = (node.module,)
-            for imported_name in imported_names:
-                if imported_name.startswith(forbidden_import_prefixes):
-                    offenders.append(f"imports {imported_name} on line {node.lineno}")
-            if not isinstance(node, ast.Call):
-                continue
-            callee_name = (
-                node.func.id
-                if isinstance(node.func, ast.Name)
-                else node.func.attr
-                if isinstance(node.func, ast.Attribute)
-                else None
-            )
-            if callee_name in forbidden_calls:
-                offenders.append(f"calls {callee_name} on line {node.lineno}")
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(
+            _forbidden_imports_and_calls(tree, forbidden_import_prefixes, forbidden_calls), []
+        )
 
     def test_database_facet_bridge_is_private_typed_and_one_way(self) -> None:
         source = MEMORY_OPERATION_DATABASE_FACETS_PATH.read_text(encoding="utf-8")
@@ -307,29 +269,9 @@ class _MemoryOperationAppMediationArchitectureCases:
                 "seal_memory_provider_database_binding",
             }
         )
-        offenders = []
-        for node in ast.walk(tree):
-            imported_names: tuple[str, ...] = ()
-            if isinstance(node, ast.Import):
-                imported_names = tuple(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                imported_names = (node.module,)
-            for imported_name in imported_names:
-                if imported_name.startswith(forbidden_import_prefixes):
-                    offenders.append(f"imports {imported_name} on line {node.lineno}")
-            if not isinstance(node, ast.Call):
-                continue
-            callee_name = (
-                node.func.id
-                if isinstance(node.func, ast.Name)
-                else node.func.attr
-                if isinstance(node.func, ast.Attribute)
-                else None
-            )
-            if callee_name in forbidden_calls:
-                offenders.append(f"calls {callee_name} on line {node.lineno}")
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(
+            _forbidden_imports_and_calls(tree, forbidden_import_prefixes, forbidden_calls), []
+        )
 
     def test_recall_invocation_is_one_private_non_routing_execution_seam(self) -> None:
         sources = {

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
-from branespace.app.services.models.context import journal
+from branespace.app.services.models.context import cache, composition, journal
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnState,
@@ -28,6 +28,29 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 from tests.integration.agents.function_tools.write_ownership.turn_publication import (
     TurnPublicationOwnershipChecks,
 )
+
+
+def _observe_writer(stage, observe):
+    if stage == "publish":
+        publish = journal.ContextJournal.publish
+
+        def settle(owner, *args, require_authority, **kwargs):
+            with observe(stage, require_authority) as check:
+                return publish(owner, *args, require_authority=check, **kwargs)
+
+        return patch.object(journal.ContextJournal, "publish", settle)
+
+    # An empty cache starts the journal in the lookup transaction itself.
+    start = composition.start_context_journal
+
+    def begin(*args, compactor, **kwargs):
+        with (
+            observe(stage, compactor.require_in_session) as check,
+            patch.object(compactor, "require_in_session", check),
+        ):
+            return start(*args, compactor=compactor, **kwargs)
+
+    return patch.object(composition, "start_context_journal", begin)
 
 
 class ContextWriteOwnershipContract(TurnPublicationOwnershipChecks):
@@ -627,7 +650,6 @@ class ContextWriteOwnershipContract(TurnPublicationOwnershipChecks):
 
     def test_context_writers_use_one_acquisition_and_one_authority_decision(self):
         custody = self.consume()
-        begin, publish = journal.ContextJournal.begin.__func__, journal.ContextJournal.publish
         acquire = type(self.provider).phase_session
         active, acquisitions, decisions = [], [], []
 
@@ -642,6 +664,7 @@ class ContextWriteOwnershipContract(TurnPublicationOwnershipChecks):
                     )
                 yield owner
 
+        @contextmanager
         def authorized(name, authority):
             def check(session, *, scope):
                 self.assertEqual(active, [name])
@@ -649,28 +672,16 @@ class ContextWriteOwnershipContract(TurnPublicationOwnershipChecks):
                 decisions.append(name)
                 return authority(session, scope=scope)
 
-            return check
-
-        def start(cls, **kwargs):
-            active.append("begin")
+            active.append(name)
             try:
-                kwargs["require_authority"] = authorized("begin", kwargs["require_authority"])
-                return begin(cls, **kwargs)
-            finally:
-                active.pop()
-
-        def settle(owner, *args, **kwargs):
-            active.append("publish")
-            try:
-                kwargs["require_authority"] = authorized("publish", kwargs["require_authority"])
-                return publish(owner, *args, **kwargs)
+                yield check
             finally:
                 active.pop()
 
         with (
             patch.object(type(self.provider), "phase_session", counted),
-            patch.object(journal.ContextJournal, "begin", classmethod(start)),
-            patch.object(journal.ContextJournal, "publish", settle),
+            _observe_writer("begin", authorized),
+            _observe_writer("publish", authorized),
         ):
             self.assert_published(self.execute(custody))
         self.assertEqual(acquisitions, ["begin", "publish"])
@@ -696,34 +707,16 @@ class ContextWriteOwnershipContract(TurnPublicationOwnershipChecks):
 
     def _context_writer_failure(self, stage, failure):
         custody = self.consume()
-        original = (
-            journal.ContextJournal.begin.__func__
-            if stage == "begin"
-            else journal.ContextJournal.publish
-        )
         attempts = []
 
-        def intercepted(owner, *args, **kwargs):
-            attempts.append(stage)
+        @contextmanager
+        def intercepted(name, authority):
+            attempts.append(name)
             self.assertEqual(attempts, [stage])
-            authority = kwargs["require_authority"]
             if failure == "revoke":
                 bound = authority.__self__
-                with self.provider.session() as writer:
-                    result = ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions,
-                        events=writer.events,
-                        transactions=writer,
-                    ).revoke(
-                        caller_plugin_id=bound.caller,
-                        capability_name="context.compact",
-                        risk_class=RiskClass.HIGH,
-                        authority_scope_schema_id=bound.authority.schema_id,
-                        authority_scope_digest=bound.authority.digest,
-                        actor_id="fixture.admin",
-                    )
-                self.assertTrue(result.grant_found)
-                self.assertFalse(result.already_revoked)
+                self._revoke_context_test_grant(bound.caller, "context.compact", bound.authority)
+                yield authority
             elif failure == "mutate":
 
                 def changed(session, *, scope):
@@ -735,24 +728,24 @@ class ContextWriteOwnershipContract(TurnPublicationOwnershipChecks):
                         payload={},
                     )
 
-                kwargs["require_authority"] = changed
-            if failure != "lost_ack":
-                return original(owner, *args, **kwargs)
-            transaction = journal._journal_transaction
+                yield changed
+            else:
+                self.assertEqual(failure, "lost_ack")
+                module = cache if stage == "begin" else journal
+                transaction = module._journal_transaction
 
-            @contextmanager
-            def lost(*args, **options):
-                with transaction(*args, **options) as value:
-                    yield value
-                raise TransactionCommitOutcomeUnknownError("synthetic Context acknowledgement loss")
+                @contextmanager
+                def lost(*args, **options):
+                    with transaction(*args, **options) as value:
+                        yield value
+                    raise TransactionCommitOutcomeUnknownError(
+                        "synthetic Context acknowledgement loss"
+                    )
 
-            with patch.object(journal, "_journal_transaction", lost):
-                return original(owner, *args, **kwargs)
+                with patch.object(module, "_journal_transaction", lost):
+                    yield authority
 
-        method = classmethod(intercepted) if stage == "begin" else intercepted
-        with patch.object(
-            journal.ContextJournal, "begin" if stage == "begin" else "publish", method
-        ):
+        with _observe_writer(stage, intercepted):
             turn = self.execute(custody)
         self.assertEqual(attempts, [stage])
         self.assertEqual(

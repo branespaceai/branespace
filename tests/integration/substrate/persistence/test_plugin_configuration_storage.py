@@ -147,7 +147,7 @@ class PluginConfigurationStorageContract:
         self.assertEqual(listed.entries[0].lifecycle_version, "0.2.0")
 
     def test_foreign_participant_rejected_before_writes(self):
-        with self.provider.session() as first, self.provider.session() as second:
+        with self.provider.session() as first, self.provider.session(readonly=True) as second:
             first.settings = second.settings
             with self.assertRaises(TransactionScopeError), first.transaction():
                 self.fail("foreign participant reached the transaction body")
@@ -175,7 +175,7 @@ class PluginConfigurationStorageContract:
             with (
                 self.subTest(name=name),
                 self.provider.session() as first,
-                self.provider.session() as second,
+                self.provider.session(readonly=True) as second,
             ):
                 setattr(first, name, getattr(second, name))
                 with self.assertRaises(TransactionScopeError), first.read_snapshot():
@@ -183,7 +183,7 @@ class PluginConfigurationStorageContract:
             with (
                 self.subTest(name=name, stage="exit"),
                 self.provider.session() as first,
-                self.provider.session() as second,
+                self.provider.session(readonly=True) as second,
                 self.assertRaises(TransactionScopeError),
                 first.read_snapshot(),
             ):
@@ -317,7 +317,9 @@ class SQLitePluginConfigurationStorageTests(PluginConfigurationStorageContract, 
     def setUp(self):
         self.prepare()
         initialize_selected_core(self.home)
-        self.provider = select_core_storage(self.home).plugin_configuration_storage()
+        self.provider = self.enterContext(
+            select_core_storage(self.home)
+        ).plugin_configuration_storage()
 
 
 @unittest.skipUnless(

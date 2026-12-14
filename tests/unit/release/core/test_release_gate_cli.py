@@ -9,6 +9,48 @@ from tools.core_release import release
 from tools.release_gate_runner.coordinates import RolePaths
 from tools.web_shell.acceptance.web_shell_acceptance import WebShellAcceptanceSpec
 
+_WHEELHOUSE = ("--dependency-wheelhouse", "/private/tmp/wheelhouse")
+_ARTIFACTS = ("--artifact-dir", "/private/tmp/artifacts")
+
+
+def _pinned_command(command: str, *options: tuple[str, str]) -> tuple[str, ...]:
+    return (command, "--runtime-pin", "a" * 40, *(part for pair in options for part in pair))
+
+
+_DEPENDENCY_INSTALL_ARGS = _pinned_command(
+    "install-dependencies", _WHEELHOUSE, ("--python", "/private/tmp/dev/bin/python")
+)
+
+
+def _server_install_args(lock: str) -> tuple[str, ...]:
+    return _pinned_command(
+        "install-server",
+        ("--compatibility-lock", lock),
+        _WHEELHOUSE,
+        _ARTIFACTS,
+        ("--python", "/private/tmp/server/bin/python"),
+    )
+
+
+def _gate_args(*, lock: str, python: str) -> tuple[str, ...]:
+    return _pinned_command(
+        "run-gate",
+        ("--gate", "core_non_live_test_suite"),
+        ("--compatibility-lock", lock),
+        ("--evidence-dir", "/private/tmp/evidence"),
+        ("--diagnostic-dir", "/private/tmp/diagnostics"),
+        _WHEELHOUSE,
+        ("--runtime-python", python),
+        ("--external-python", python),
+        ("--ollama-provider-repository", "/private/tmp/ollama"),
+        ("--openai-provider-repository", "/private/tmp/openai"),
+        ("--public-text-link-filter-repository", "/private/tmp/public-text-link-filter"),
+        ("--spatial-local-lexical-repository", "/private/tmp/spatial-local-lexical"),
+        ("--agentic-engine-repository", "/private/tmp/engine"),
+        ("--memory-repository", "/private/tmp/memory"),
+        ("--macos-computer-repository", "/private/tmp/computer"),
+    )
+
 
 class ReleaseGateCliTests(unittest.TestCase):
     def test_parallel_schedule_preserves_the_canonical_gate_owners(self) -> None:
@@ -58,56 +100,31 @@ class ReleaseGateCliTests(unittest.TestCase):
             dispatch([], 0, fail)
 
     def test_web_shell_acceptance_cli_is_fixed_and_has_no_caller_runner(self) -> None:
-        argv = (
+        argv = _pinned_command(
             "web-shell-acceptance",
-            "--runtime-pin",
-            "a" * 40,
-            "--compatibility-lock",
-            "/private/tmp/lock.json",
-            "--core-wheel",
-            "/private/tmp/core.whl",
-            "--core-artifact-directory",
-            "/private/tmp/artifacts",
-            "--dependency-wheelhouse",
-            "/private/tmp/wheelhouse",
-            "--shell-archive",
-            "/private/tmp/shell.tar.gz",
-            "--shell-compatibility",
-            "/private/tmp/shell-compatibility.json",
-            "--expected-shell-compatibility-sha256",
-            "sha256:" + ("b" * 64),
-            "--node-executable",
-            "/private/tmp/node",
-            "--npm-cli",
-            "/private/tmp/npm-cli.js",
-            "--npm-cache",
-            "/private/tmp/npm-cache",
-            "--integration-contract",
-            "/private/tmp/integration-v2.md",
-            "--accessibility-review",
-            "/private/tmp/accessibility.json",
-            "--accessibility-review-signature",
-            "/private/tmp/accessibility.sig",
-            "--rollback-record",
-            "/private/tmp/rollback.json",
-            "--diagnostic-dir",
-            "/private/tmp/diagnostics/cases",
-            "--ollama-provider-repository",
-            "/private/tmp/ollama",
-            "--openai-provider-repository",
-            "/private/tmp/openai",
-            "--public-text-link-filter-repository",
-            "/private/tmp/public-text",
-            "--spatial-local-lexical-repository",
-            "/private/tmp/spatial",
-            "--agentic-engine-repository",
-            "/private/tmp/agentic",
-            "--memory-repository",
-            "/private/tmp/memory",
-            "--macos-computer-repository",
-            "/private/tmp/computer",
-            "--result",
-            "/private/tmp/result.json",
+            ("--compatibility-lock", "/private/tmp/lock.json"),
+            ("--core-wheel", "/private/tmp/core.whl"),
+            ("--core-artifact-directory", "/private/tmp/artifacts"),
+            _WHEELHOUSE,
+            ("--shell-archive", "/private/tmp/shell.tar.gz"),
+            ("--shell-compatibility", "/private/tmp/shell-compatibility.json"),
+            ("--expected-shell-compatibility-sha256", "sha256:" + ("b" * 64)),
+            ("--node-executable", "/private/tmp/node"),
+            ("--npm-cli", "/private/tmp/npm-cli.js"),
+            ("--npm-cache", "/private/tmp/npm-cache"),
+            ("--integration-contract", "/private/tmp/integration-v2.md"),
+            ("--accessibility-review", "/private/tmp/accessibility.json"),
+            ("--accessibility-review-signature", "/private/tmp/accessibility.sig"),
+            ("--rollback-record", "/private/tmp/rollback.json"),
+            ("--diagnostic-dir", "/private/tmp/diagnostics/cases"),
+            ("--ollama-provider-repository", "/private/tmp/ollama"),
+            ("--openai-provider-repository", "/private/tmp/openai"),
+            ("--public-text-link-filter-repository", "/private/tmp/public-text"),
+            ("--spatial-local-lexical-repository", "/private/tmp/spatial"),
+            ("--agentic-engine-repository", "/private/tmp/agentic"),
+            ("--memory-repository", "/private/tmp/memory"),
+            ("--macos-computer-repository", "/private/tmp/computer"),
+            ("--result", "/private/tmp/result.json"),
         )
         with patch.object(
             release,
@@ -171,26 +188,19 @@ class ReleaseGateCliTests(unittest.TestCase):
         self.assertEqual(failure.exception.code, 2)
 
     def test_main_delegates_the_installed_agentic_engine_suite(self) -> None:
-        runtime_pin = "a" * 40
-        argv = (
+        argv = _pinned_command(
             "agentic-engine-tests",
-            "--runtime-pin",
-            runtime_pin,
-            "--dependency-wheelhouse",
-            "/private/tmp/wheelhouse",
-            "--openai-provider-repository",
-            "/private/tmp/openai",
-            "--ollama-provider-repository",
-            "/private/tmp/ollama",
-            "--artifact-dir",
-            "/private/tmp/artifacts",
+            _WHEELHOUSE,
+            ("--openai-provider-repository", "/private/tmp/openai"),
+            ("--ollama-provider-repository", "/private/tmp/ollama"),
+            _ARTIFACTS,
         )
 
         with patch.object(release, "run_agentic_engine_test_suite") as run:
             self.assertEqual(release.main(argv), 0)
 
         run.assert_called_once_with(
-            runtime_pin=runtime_pin,
+            runtime_pin="a" * 40,
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             artifact_directory=Path("/private/tmp/artifacts"),
             openai_provider_repository=Path("/private/tmp/openai"),
@@ -215,77 +225,38 @@ class ReleaseGateCliTests(unittest.TestCase):
         )
 
     def test_main_delegates_the_installed_macos_computer_suite(self) -> None:
-        runtime_pin = "a" * 40
-        argv = (
-            "macos-computer-tests",
-            "--runtime-pin",
-            runtime_pin,
-            "--dependency-wheelhouse",
-            "/private/tmp/wheelhouse",
-            "--artifact-dir",
-            "/private/tmp/artifacts",
-        )
+        argv = _pinned_command("macos-computer-tests", _WHEELHOUSE, _ARTIFACTS)
 
         with patch.object(release, "run_macos_computer_test_suite") as run:
             self.assertEqual(release.main(argv), 0)
 
         run.assert_called_once_with(
-            runtime_pin=runtime_pin,
+            runtime_pin="a" * 40,
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             artifact_directory=Path("/private/tmp/artifacts"),
         )
 
     def test_main_delegates_the_composite_plugin_boundary_suite(self) -> None:
-        runtime_pin = "a" * 40
-        argv = (
+        argv = _pinned_command(
             "plugin-boundary-tests",
-            "--runtime-pin",
-            runtime_pin,
-            "--public-text-link-filter-repository",
-            "/private/tmp/public-text-link-filter",
-            "--spatial-local-lexical-repository",
-            "/private/tmp/spatial-local-lexical",
+            ("--public-text-link-filter-repository", "/private/tmp/public-text-link-filter"),
+            ("--spatial-local-lexical-repository", "/private/tmp/spatial-local-lexical"),
         )
 
         with patch.object(release, "run_plugin_boundary_tests") as run:
             self.assertEqual(release.main(argv), 0)
 
         run.assert_called_once_with(
-            runtime_pin=runtime_pin,
+            runtime_pin="a" * 40,
             public_text_link_filter_repository=Path("/private/tmp/public-text-link-filter"),
             spatial_local_lexical_repository=Path("/private/tmp/spatial-local-lexical"),
         )
 
     def test_parser_exposes_the_closed_offline_install_surfaces(self) -> None:
         parser = release._build_parser()
-        runtime_pin = "a" * 40
 
-        dependencies = parser.parse_args(
-            (
-                "install-dependencies",
-                "--runtime-pin",
-                runtime_pin,
-                "--dependency-wheelhouse",
-                "/private/tmp/wheelhouse",
-                "--python",
-                "/private/tmp/dev/bin/python",
-            )
-        )
-        server = parser.parse_args(
-            (
-                "install-server",
-                "--runtime-pin",
-                runtime_pin,
-                "--compatibility-lock",
-                "/private/tmp/compatibility-lock.json",
-                "--dependency-wheelhouse",
-                "/private/tmp/wheelhouse",
-                "--artifact-dir",
-                "/private/tmp/artifacts",
-                "--python",
-                "/private/tmp/server/bin/python",
-            )
-        )
+        dependencies = parser.parse_args(_DEPENDENCY_INSTALL_ARGS)
+        server = parser.parse_args(_server_install_args("/private/tmp/compatibility-lock.json"))
 
         self.assertEqual(dependencies.command, "install-dependencies")
         self.assertEqual(dependencies.python, Path("/private/tmp/dev/bin/python"))
@@ -294,7 +265,6 @@ class ReleaseGateCliTests(unittest.TestCase):
         self.assertEqual(server.artifact_dir, Path("/private/tmp/artifacts"))
 
     def test_main_delegates_only_the_offline_install_coordinates(self) -> None:
-        runtime_pin = "a" * 40
         with (
             patch.object(
                 release,
@@ -307,46 +277,16 @@ class ReleaseGateCliTests(unittest.TestCase):
                 return_value=Path("/private/tmp/server/bin/python"),
             ) as install_server,
         ):
-            self.assertEqual(
-                release.main(
-                    (
-                        "install-dependencies",
-                        "--runtime-pin",
-                        runtime_pin,
-                        "--dependency-wheelhouse",
-                        "/private/tmp/wheelhouse",
-                        "--python",
-                        "/private/tmp/dev/bin/python",
-                    )
-                ),
-                0,
-            )
-            self.assertEqual(
-                release.main(
-                    (
-                        "install-server",
-                        "--runtime-pin",
-                        runtime_pin,
-                        "--compatibility-lock",
-                        "/private/tmp/lock.json",
-                        "--dependency-wheelhouse",
-                        "/private/tmp/wheelhouse",
-                        "--artifact-dir",
-                        "/private/tmp/artifacts",
-                        "--python",
-                        "/private/tmp/server/bin/python",
-                    )
-                ),
-                0,
-            )
+            self.assertEqual(release.main(_DEPENDENCY_INSTALL_ARGS), 0)
+            self.assertEqual(release.main(_server_install_args("/private/tmp/lock.json")), 0)
 
         install_dependencies.assert_called_once_with(
-            runtime_pin=runtime_pin,
+            runtime_pin="a" * 40,
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             python=Path("/private/tmp/dev/bin/python"),
         )
         install_server.assert_called_once_with(
-            runtime_pin=runtime_pin,
+            runtime_pin="a" * 40,
             compatibility_lock=Path("/private/tmp/lock.json"),
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             artifact_directory=Path("/private/tmp/artifacts"),
@@ -354,41 +294,12 @@ class ReleaseGateCliTests(unittest.TestCase):
         )
 
     def test_parser_exposes_the_closed_run_gate_surface(self) -> None:
-        runtime_pin = "a" * 40
         argv = (
-            "run-gate",
-            "--runtime-pin",
-            runtime_pin,
-            "--gate",
-            "core_non_live_test_suite",
-            "--compatibility-lock",
-            "/private/tmp/compatibility-lock.json",
-            "--evidence-dir",
-            "/private/tmp/evidence",
-            "--diagnostic-dir",
-            "/private/tmp/diagnostics",
-            "--dependency-wheelhouse",
-            "/private/tmp/wheelhouse",
-            "--runtime-python",
-            "/private/tmp/runtime/bin/python",
-            "--external-python",
-            "/private/tmp/runtime/bin/python",
-            "--ollama-provider-repository",
-            "/private/tmp/ollama",
-            "--openai-provider-repository",
-            "/private/tmp/openai",
-            "--public-text-link-filter-repository",
-            "/private/tmp/public-text-link-filter",
-            "--spatial-local-lexical-repository",
-            "/private/tmp/spatial-local-lexical",
-            "--agentic-engine-repository",
-            "/private/tmp/engine",
-            "--memory-repository",
-            "/private/tmp/memory",
-            "--macos-computer-repository",
-            "/private/tmp/computer",
-            "--artifact-dir",
-            "/private/tmp/artifacts",
+            *_gate_args(
+                lock="/private/tmp/compatibility-lock.json",
+                python="/private/tmp/runtime/bin/python",
+            ),
+            *_ARTIFACTS,
             "--verified-rebuild-dir",
             "/private/tmp/rebuild",
         )
@@ -396,7 +307,7 @@ class ReleaseGateCliTests(unittest.TestCase):
         args = parser.parse_args(argv)
 
         self.assertEqual(args.command, "run-gate")
-        self.assertEqual(args.runtime_pin, runtime_pin)
+        self.assertEqual(args.runtime_pin, "a" * 40)
         self.assertEqual(args.gate, "core_non_live_test_suite")
         self.assertEqual(args.diagnostic_dir, Path("/private/tmp/diagnostics"))
         self.assertEqual(args.dependency_wheelhouse, Path("/private/tmp/wheelhouse"))
@@ -414,39 +325,7 @@ class ReleaseGateCliTests(unittest.TestCase):
 
     def test_main_delegates_only_the_parsed_run_gate_coordinates(self) -> None:
         output = Path("/private/tmp/evidence/core_non_live_test_suite.json")
-        argv = (
-            "run-gate",
-            "--runtime-pin",
-            "a" * 40,
-            "--gate",
-            "core_non_live_test_suite",
-            "--compatibility-lock",
-            "/private/tmp/lock.json",
-            "--evidence-dir",
-            "/private/tmp/evidence",
-            "--diagnostic-dir",
-            "/private/tmp/diagnostics",
-            "--dependency-wheelhouse",
-            "/private/tmp/wheelhouse",
-            "--runtime-python",
-            "/private/tmp/python",
-            "--external-python",
-            "/private/tmp/python",
-            "--ollama-provider-repository",
-            "/private/tmp/ollama",
-            "--openai-provider-repository",
-            "/private/tmp/openai",
-            "--public-text-link-filter-repository",
-            "/private/tmp/public-text-link-filter",
-            "--spatial-local-lexical-repository",
-            "/private/tmp/spatial-local-lexical",
-            "--agentic-engine-repository",
-            "/private/tmp/engine",
-            "--memory-repository",
-            "/private/tmp/memory",
-            "--macos-computer-repository",
-            "/private/tmp/computer",
-        )
+        argv = _gate_args(lock="/private/tmp/lock.json", python="/private/tmp/python")
 
         with patch.object(release, "run_direct_acceptance_gate", return_value=output) as run:
             self.assertEqual(release.main(argv), 0)

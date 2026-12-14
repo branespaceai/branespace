@@ -392,7 +392,7 @@ class SelectedConsentContract(SelectedRecordToolFixture):
         )
         with self.assertRaises(RememberedConsentManagementUnavailable):
             self.service(expected_history=wrong).list(profile_id=self.preset.preset_id)
-        with provider.session() as first, provider.session() as second:
+        with provider.session() as first, self.reopen().session() as second:
             with first.transaction() as scope, self.assertRaises(TransactionScopeError):
                 second.tool_approvals.remembered.revoke(scope=scope, expected=None, now="invalid")
             with patch.object(

@@ -7,6 +7,29 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.substrate.objects import ObjectId
 
 
+def schedule_definition_payload(command, *, title, once=False):
+    return dict(
+        title=title,
+        provider_id="test.calendar",
+        conversation_mode="new",
+        family="ordinary",
+        rule=dict(
+            frequency="once" if once else "hourly",
+            timezone="Europe/Prague",
+            hour=9,
+            minute=31,
+            weekday=4,
+            monthday=17,
+            once_at="2030-01-01T00:00:00Z" if once else "",
+        ),
+        submission=dict(
+            preset_id=command.preset_id,
+            preset_revision=command.preset_revision,
+            goal=[dict(type="text", text="Synthetic scheduled command")],
+        ),
+    )
+
+
 class ScheduleDefinitionContract:
     def schedule_definition(self, *, title="Relational scheduled task", once=False):
         from tests.support.substrate.structured_content import create_managed_command
@@ -15,26 +38,7 @@ class ScheduleDefinitionContract:
             with self.provider.session() as session, session.transaction() as scope:
                 self._schedule_model = create_managed_command(session, scope)
 
-        return dict(
-            title=title,
-            provider_id="test.calendar",
-            conversation_mode="new",
-            family="ordinary",
-            rule=dict(
-                frequency="once" if once else "hourly",
-                timezone="Europe/Prague",
-                hour=9,
-                minute=31,
-                weekday=4,
-                monthday=17,
-                once_at="2030-01-01T00:00:00Z" if once else "",
-            ),
-            submission=dict(
-                preset_id=self._schedule_model.preset_id,
-                preset_revision=self._schedule_model.preset_revision,
-                goal=[dict(type="text", text="Synthetic scheduled command")],
-            ),
-        )
+        return schedule_definition_payload(self._schedule_model, title=title, once=once)
 
     def capture_schedule(self, definition, *, previous=None, schedule_id=None):
         with self.provider.session() as session, session.transaction() as scope:

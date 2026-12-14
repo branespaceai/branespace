@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
@@ -47,6 +48,9 @@ from tests.integration.substrate.restore.native.fixture import PostgreSQLRestore
 
 
 class SelectedQueryContract:
+    def independent_session(self):
+        return replace(self.storage, connection_owner=None).session()
+
     @staticmethod
     def fixture_execute(session, statement):
         session._connection.execute(statement)
@@ -227,7 +231,7 @@ class SelectedQueryContract:
             )
 
     def test_selected_session_refuses_foreign_query_participant_on_read_and_write(self):
-        with self.storage.session() as session, self.storage.session() as foreign:
+        with self.storage.session() as session, self.independent_session() as foreign:
             session.relevance_queries = foreign.relevance_queries
             with self.assertRaises(TransactionScopeError), session.transaction():
                 self.fail("foreign query participant admitted to writer")
@@ -320,7 +324,7 @@ class SelectedQueryContract:
                 )
 
     def test_availability_requires_same_owner_and_settlement_transaction(self):
-        with self.storage.session() as session, self.storage.session() as other:
+        with self.storage.session() as session, self.independent_session() as other:
             revision = session.relevance_queries.capture_availability_revision()
             foreign = other.relevance_queries.capture_availability_revision()
             with self.assertRaises((RelevanceQueryOperationConflict, TransactionScopeError)):
@@ -335,7 +339,7 @@ class SelectedQueryContract:
     def test_foreign_committed_change_back_invalidates_availability(self):
         with self.storage.session() as writer:
             record = self.create(writer)
-            with self.storage.session() as reader:
+            with self.independent_session() as reader:
                 revision = reader.relevance_queries.capture_availability_revision()
                 with writer.transaction():
                     self.fixture_execute(
@@ -488,7 +492,7 @@ class SQLiteSelectedQueryTests(SelectedQueryContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
 
 class PostgreSQLSelectedQueryTests(SelectedQueryContract, PostgreSQLRestoreFixture):

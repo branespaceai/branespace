@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import re
 import tempfile
 import tomllib
 import unittest
+from itertools import chain
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.onboarding.provider_catalog import onboarding_providers
 from tests.support.architecture.http_routes import registered_http_route_path_methods
 from tests.support.architecture.import_references import (
     imported_module_names,
@@ -155,43 +158,40 @@ class ModelInferenceArchitectureTests(unittest.TestCase):
 
 class FirstPartyProviderBoundaryArchitectureTests(unittest.TestCase):
     def test_concrete_provider_identities_stay_out_of_kernel_data_http_and_shell(self) -> None:
-        forbidden_terms = (
-            "ai.branespace.provider.openai.default",
-            "ai.branespace.provider.openai.embedding",
-            "ai.branespace.provider.openai.connection.account",
-            "ai.branespace.provider.ollama.local",
-            "ai.branespace.provider.ollama.embedding",
-            "ai.branespace.provider.ollama.connection.runtime",
+        # Keep the original examples active even when the host retires a release.
+        identities = {
+            f"ai.branespace.provider.{key}" for key in ("openai", "anthropic", "gemini", "ollama")
+        }
+        for row in onboarding_providers():
+            identities.update((row.plugin_id, row.connection_type_id))
+            identities.update(v for v in (row.model_provider_id, row.embedding_provider_id) if v)
+        terms = "|".join(map(re.escape, sorted(identities, key=len, reverse=True)))
+        pattern = re.compile(rf"(?<![\w-])(?:{terms})(?![\w-])")
+        core = (
+            (path.relative_to(PACKAGE_ROOT).as_posix(), path.read_text("utf-8", errors="ignore"))
+            for path in PACKAGE_ROOT.rglob("*")
+            if path.suffix in {".py", ".json", ".md", ".ts", ".tsx", ".js"}
+            and "__pycache__" not in path.parts
+            and path.is_file()
+        )
+        shell = (
+            (f"shell/web/src/{name}", source)
+            for name, source in shell_web_source_map(include_tests=False).items()
+            if "generated" not in Path(name).parts
         )
         offenders = []
-        for root in (
-            PACKAGE_ROOT / "kernel",
-            PACKAGE_ROOT / "data_layer",
-            HTTP_SURFACE_ROOT,
-        ):
-            if not root.exists():
+        bridge = "app/services/models/runtime_setup/values.py"
+        for name, source in chain(core, shell):
+            if name == "app/services/onboarding/provider_policy.json":
                 continue
-            for path in sorted(root.rglob("*")):
-                if (
-                    not path.is_file()
-                    or "__pycache__" in path.parts
-                    or path.suffix not in {".py", ".json", ".md", ".ts", ".tsx", ".js"}
-                ):
-                    continue
-                source = path.read_text(encoding="utf-8", errors="ignore")
-                for term in forbidden_terms:
-                    if term in source:
-                        offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
-
-        for relative_path, source in shell_web_source_map(include_tests=False).items():
-            if "generated" in Path(relative_path).parts:
-                continue
-            for term in forbidden_terms:
-                if term in source:
-                    offenders.append(
-                        f"{Path('shell') / 'web' / 'src' / relative_path} contains {term}"
-                    )
-
+            if name == bridge:
+                lines = source.splitlines()
+                declaration = 'PLUGIN_ID = "ai.branespace.provider.ollama"'
+                if declaration in lines:
+                    lines.remove(declaration)
+                source = "\n".join(lines)
+            if match := pattern.search(source):
+                offenders.append(f"{name} contains {match[0]}")
         self.assertEqual(offenders, [])
 
     def test_core_uses_only_public_boundaries_for_first_party_provider_snapshots(self) -> None:
@@ -245,44 +245,26 @@ class FirstPartyProviderBoundaryArchitectureTests(unittest.TestCase):
     def test_onboarding_catalog_expansion_and_shell_selection_hold_no_hardcoded_vendor_lists(
         self,
     ) -> None:
-        forbidden_vendor_literals = (
-            "ai.branespace.provider.openai",
-            "ai.branespace.provider.anthropic",
-            "ai.branespace.provider.gemini",
-            "ai.branespace.provider.ollama",
-            '"openai"',
-            '"anthropic"',
-            '"ollama"',
+        services = PACKAGE_ROOT / "app/services"
+        paths = (
+            services / "onboarding/provider_catalog.py",
+            services / "onboarding/commands.py",
+            services / "onboarding/command_values.py",
+            services / "onboarding/plugin_readiness.py",
+            services / "extensions/runtime/mounted/onboarding_expansion.py",
+            PROJECT_ROOT / "shell/web/src/host/onboarding/providers/providerSelection.ts",
         )
-        decoupled_paths = (
-            PACKAGE_ROOT / "app" / "services" / "onboarding" / "provider_catalog.py",
-            PACKAGE_ROOT / "app" / "services" / "onboarding" / "commands.py",
-            PACKAGE_ROOT / "app" / "services" / "onboarding" / "command_values.py",
-            PACKAGE_ROOT / "app" / "services" / "onboarding" / "plugin_readiness.py",
-            PACKAGE_ROOT
-            / "app"
-            / "services"
-            / "extensions"
-            / "runtime"
-            / "mounted"
-            / "onboarding_expansion.py",
-            PROJECT_ROOT
-            / "shell"
-            / "web"
-            / "src"
-            / "host"
-            / "onboarding"
-            / "providers"
-            / "providerSelection.ts",
+        # Everyday words like "inference" are valid host keys and also role labels.
+        historical = re.compile(r"""(["'\x60])(?:openai|anthropic|ollama)\1""")
+        comparison = re.compile(
+            r"\b(?:onboarding_provider_definition\s*\(|key\s*(?:[!=]==?|=)|"
+            r"(?:(?:inference_|embedding_)?provider_key|providerKey|policyKey)\s*(?:[!=]==?|:|=))"
+            r"""\s*(["'`])[a-z][a-z0-9_-]*\1"""
         )
-        offenders = [
-            f"{path.relative_to(PROJECT_ROOT)} contains {literal}"
-            for path in decoupled_paths
-            for source in (path.read_text(encoding="utf-8"),)
-            for literal in forbidden_vendor_literals
-            if literal in source
-        ]
-        self.assertEqual(offenders, [])
+        for path in paths:
+            source = path.read_text(encoding="utf-8")
+            if match := historical.search(source) or comparison.search(source):
+                self.fail(f"{path.relative_to(PROJECT_ROOT)} contains {match[0]}")
 
 
 if __name__ == "__main__":

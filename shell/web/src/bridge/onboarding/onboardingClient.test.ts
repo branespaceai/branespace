@@ -192,6 +192,26 @@ describe("onboarding trusted route client", () => {
     expect(client.get).toHaveBeenCalledTimes(1);
   });
 
+  test("keeps host preference keys distinct from plugin names, including an explicit empty choice", async () => {
+    const client = sharedDefaultClient(fixtureProfile());
+    const operations = createOnboardingOperations(client);
+    const snapshot = onboarding();
+    const providers = Array.from({ length: 16 }, (_, i) => ({
+      ...snapshot.providers[0]!, provider_key: `key-${i}`, plugin_id: `org.example.adapter_${i}`,
+      model_provider_id: `model.slot_${i}`, embedding_provider_id: `vector.slot_${i}`, connection_type_id: `connection.slot_${i}`,
+    }));
+    client.get.mockResolvedValueOnce({ ...snapshot, providers, suggested_inference_provider_key: "key-15", suggested_embedding_provider_key: "key-14" });
+    const data = await operations.inspectOnboarding();
+    expect(data.providers.map(row => row.providerKey)).toEqual(providers.map(row => row.provider_key));
+    expect(data).toMatchObject({ suggestedInferenceProviderKey: "key-15", suggestedEmbeddingProviderKey: "key-14" });
+    client.get.mockResolvedValueOnce({ ...snapshot, suggested_inference_provider_key: null });
+    const partial = await operations.inspectOnboarding();
+    expect([partial.suggestedInferenceProviderKey, partial.suggestedEmbeddingProviderKey]).toEqual([null, undefined]);
+    client.get.mockResolvedValueOnce({ ...snapshot, suggested_embedding_provider_key: null });
+    const mirror = await operations.inspectOnboarding();
+    expect([mirror.suggestedInferenceProviderKey, mirror.suggestedEmbeddingProviderKey]).toEqual([undefined, null]);
+  });
+
   test("reads the closed recommendation and submits credentials only in the onboarding body", async () => {
     const post = vi.fn(async (path: string, _options: TrustedRoutePostOptions) => {
       if (path === "/api/v1/onboarding/apply") {

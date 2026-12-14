@@ -51,288 +51,116 @@ class ReleaseToolCliTests(unittest.TestCase):
                 "bundle",
             ),
         )
-        runtime_pin = "a" * 40
-        self.assertEqual(
-            parser.parse_args(("validate", "--runtime-pin", runtime_pin)).command,
-            "validate",
+
+        def assert_command(command: str, *args: str) -> None:
+            self.assertEqual(parser.parse_args((command, *args)).command, command)
+
+        runtime = ("--runtime-pin", "a" * 40)
+        wheels = ("--dependency-wheelhouse", "/tmp/wheels")
+        artifacts = ("--artifact-dir", "/tmp/artifacts")
+        output = ("--output-dir", "/tmp/release-artifacts")
+        lock = "/tmp/compatibility-lock.json"
+        closeout = ("--closeout-repository", "/tmp/closeout", "--closeout-pin", "e" * 40)
+        ollama = ("--ollama-provider-repository", "/tmp/ollama")
+        openai = ("--openai-provider-repository", "/tmp/openai")
+        link_filter = ("--public-text-link-filter-repository", "/tmp/public-text-link-filter")
+        engine = ("--agentic-engine-repository", "/tmp/engine")
+        memory = ("--memory-repository", "/tmp/memory")
+        computer = ("--macos-computer-repository", "/tmp/computer")
+        spatial = ("--spatial-local-lexical-repository", "/tmp/spatial-local-lexical")
+        repositories = (*ollama, *openai, *link_filter, *engine, *memory, *computer, *spatial)
+        pinned_repositories = (
+            *ollama,
+            "--ollama-provider-pin",
+            "f" * 40,
+            *openai,
+            "--openai-provider-pin",
+            "9" * 40,
+            *link_filter,
+            "--public-text-link-filter-pin",
+            "1" * 40,
+            *engine,
+            "--agentic-engine-pin",
+            "b" * 40,
+            *memory,
+            "--memory-pin",
+            "c" * 40,
+            *computer,
+            "--macos-computer-pin",
+            "d" * 40,
+            *spatial,
+            "--spatial-local-lexical-pin",
+            "3" * 40,
         )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "non-live-tests",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--dependency-wheelhouse",
-                    "/tmp/wheels",
-                    "--artifact-dir",
-                    "/tmp/artifacts",
-                )
-            ).command,
-            "non-live-tests",
-        )
-        self.assertEqual(parser.parse_args(("regression",)).command, "regression")
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "build",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--dependency-wheelhouse",
-                    "/tmp/wheels",
-                    "--output-dir",
-                    "/tmp/release-artifacts",
-                )
-            ).command,
-            "build",
-        )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "all",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--dependency-wheelhouse",
-                    "/tmp/wheels",
-                    "--output-dir",
-                    "/tmp/release-artifacts",
-                )
-            ).command,
-            "all",
-        )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "smoke",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--dependency-wheelhouse",
-                    "/tmp/wheels",
-                    "/tmp/release-artifacts",
-                )
-            ).command,
-            "smoke",
-        )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "agentic-engine-tests",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--dependency-wheelhouse",
-                    "/tmp/wheels",
-                    "--openai-provider-repository",
-                    "/tmp/openai",
-                    "--ollama-provider-repository",
-                    "/tmp/ollama",
-                    "--artifact-dir",
-                    "/tmp/release-artifacts",
-                )
-            ).command,
+
+        assert_command("validate", *runtime)
+        assert_command("non-live-tests", *runtime, *wheels, *artifacts)
+        assert_command("regression")
+        assert_command("build", *runtime, *wheels, *output)
+        assert_command("all", *runtime, *wheels, *output)
+        assert_command("smoke", *runtime, *wheels, "/tmp/release-artifacts")
+        assert_command(
             "agentic-engine-tests",
+            *runtime,
+            *wheels,
+            *openai,
+            *ollama,
+            "--artifact-dir",
+            "/tmp/release-artifacts",
         )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "macos-computer-tests",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--dependency-wheelhouse",
-                    "/tmp/wheels",
-                    "--artifact-dir",
-                    "/tmp/release-artifacts",
-                )
-            ).command,
-            "macos-computer-tests",
+        assert_command(
+            "macos-computer-tests", *runtime, *wheels, "--artifact-dir", "/tmp/release-artifacts"
         )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "verify-rebuild",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--compatibility-lock",
-                    "/tmp/compatibility-lock.json",
-                    "--dependency-wheelhouse",
-                    "/tmp/wheels",
-                    "--output-dir",
-                    "/tmp/rebuild-artifacts",
-                )
-            ).command,
+        assert_command(
             "verify-rebuild",
+            *runtime,
+            "--compatibility-lock",
+            lock,
+            *wheels,
+            "--output-dir",
+            "/tmp/rebuild-artifacts",
         )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "create-lock",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--ollama-provider-repository",
-                    "/tmp/ollama",
-                    "--ollama-provider-pin",
-                    "f" * 40,
-                    "--openai-provider-repository",
-                    "/tmp/openai",
-                    "--openai-provider-pin",
-                    "9" * 40,
-                    "--public-text-link-filter-repository",
-                    "/tmp/public-text-link-filter",
-                    "--public-text-link-filter-pin",
-                    "1" * 40,
-                    "--agentic-engine-repository",
-                    "/tmp/engine",
-                    "--agentic-engine-pin",
-                    "b" * 40,
-                    "--memory-repository",
-                    "/tmp/memory",
-                    "--memory-pin",
-                    "c" * 40,
-                    "--macos-computer-repository",
-                    "/tmp/computer",
-                    "--macos-computer-pin",
-                    "d" * 40,
-                    "--spatial-local-lexical-repository",
-                    "/tmp/spatial-local-lexical",
-                    "--spatial-local-lexical-pin",
-                    "3" * 40,
-                    "--artifact-dir",
-                    "/tmp/artifacts",
-                    "--ollama-base-url",
-                    "http://127.0.0.1:11434",
-                    "--inference-model",
-                    "qwen3.6:27b",
-                    "--embedding-source-model",
-                    "qwen3-embedding:4b",
-                    "--embedding-target-model",
-                    "qwen3-embedding:0.6b",
-                    "--output",
-                    "/tmp/compatibility-lock.json",
-                )
-            ).command,
+        assert_command(
             "create-lock",
+            *runtime,
+            *pinned_repositories,
+            *artifacts,
+            "--ollama-base-url",
+            "http://127.0.0.1:11434",
+            "--inference-model",
+            "qwen3.6:27b",
+            "--embedding-source-model",
+            "qwen3-embedding:4b",
+            "--embedding-target-model",
+            "qwen3-embedding:0.6b",
+            "--output",
+            lock,
         )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "create-audit",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--compatibility-lock",
-                    "/tmp/compatibility-lock.json",
-                    "--evidence-dir",
-                    "/tmp/evidence",
-                    "--ollama-provider-repository",
-                    "/tmp/ollama",
-                    "--openai-provider-repository",
-                    "/tmp/openai",
-                    "--public-text-link-filter-repository",
-                    "/tmp/public-text-link-filter",
-                    "--agentic-engine-repository",
-                    "/tmp/engine",
-                    "--memory-repository",
-                    "/tmp/memory",
-                    "--macos-computer-repository",
-                    "/tmp/computer",
-                    "--spatial-local-lexical-repository",
-                    "/tmp/spatial-local-lexical",
-                    "--output",
-                    "/tmp/acceptance-audit.json",
-                )
-            ).command,
+        assert_command(
             "create-audit",
+            *runtime,
+            "--compatibility-lock",
+            lock,
+            "--evidence-dir",
+            "/tmp/evidence",
+            *repositories,
+            "--output",
+            "/tmp/acceptance-audit.json",
         )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "verify-lock",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--closeout-repository",
-                    "/tmp/closeout",
-                    "--closeout-pin",
-                    "e" * 40,
-                    "/tmp/compatibility-lock.json",
-                )
-            ).command,
-            "verify-lock",
-        )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "verify-bundle",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--closeout-repository",
-                    "/tmp/closeout",
-                    "--closeout-pin",
-                    "e" * 40,
-                    "--ollama-provider-repository",
-                    "/tmp/ollama",
-                    "--openai-provider-repository",
-                    "/tmp/openai",
-                    "--public-text-link-filter-repository",
-                    "/tmp/public-text-link-filter",
-                    "--agentic-engine-repository",
-                    "/tmp/engine",
-                    "--memory-repository",
-                    "/tmp/memory",
-                    "--macos-computer-repository",
-                    "/tmp/computer",
-                    "--spatial-local-lexical-repository",
-                    "/tmp/spatial-local-lexical",
-                    "/tmp/release-bundle",
-                )
-            ).command,
-            "verify-bundle",
-        )
-        self.assertEqual(
-            parser.parse_args(
-                (
-                    "bundle",
-                    "--runtime-pin",
-                    runtime_pin,
-                    "--closeout-repository",
-                    "/tmp/closeout",
-                    "--closeout-pin",
-                    "e" * 40,
-                    "--compatibility-lock",
-                    "/tmp/compatibility-lock.json",
-                    "--artifact-dir",
-                    "/tmp/artifacts",
-                    "--evidence-dir",
-                    "/tmp/evidence",
-                    "--ollama-provider-repository",
-                    "/tmp/ollama",
-                    "--ollama-provider-pin",
-                    "f" * 40,
-                    "--openai-provider-repository",
-                    "/tmp/openai",
-                    "--openai-provider-pin",
-                    "9" * 40,
-                    "--public-text-link-filter-repository",
-                    "/tmp/public-text-link-filter",
-                    "--public-text-link-filter-pin",
-                    "1" * 40,
-                    "--agentic-engine-repository",
-                    "/tmp/engine",
-                    "--agentic-engine-pin",
-                    "b" * 40,
-                    "--memory-repository",
-                    "/tmp/memory",
-                    "--memory-pin",
-                    "c" * 40,
-                    "--macos-computer-repository",
-                    "/tmp/computer",
-                    "--macos-computer-pin",
-                    "d" * 40,
-                    "--spatial-local-lexical-repository",
-                    "/tmp/spatial-local-lexical",
-                    "--spatial-local-lexical-pin",
-                    "3" * 40,
-                    "--output-dir",
-                    "/tmp/bundle",
-                )
-            ).command,
+        assert_command("verify-lock", *runtime, *closeout, lock)
+        assert_command("verify-bundle", *runtime, *closeout, *repositories, "/tmp/release-bundle")
+        assert_command(
             "bundle",
+            *runtime,
+            *closeout,
+            "--compatibility-lock",
+            lock,
+            *artifacts,
+            "--evidence-dir",
+            "/tmp/evidence",
+            *pinned_repositories,
+            "--output-dir",
+            "/tmp/bundle",
         )
 
     def test_first_stable_non_live_scopes_execute_only_their_registered_phases(self) -> None:

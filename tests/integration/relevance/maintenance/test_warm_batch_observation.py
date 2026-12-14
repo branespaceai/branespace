@@ -8,6 +8,7 @@ from branespace.app.services.relevance.maintenance import materialization, worke
 from branespace.app.services.relevance.maintenance import service as service_module
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.relevance.runtime import test_selected_worker as workers
+from tests.integration.relevance.storage.content_reads import check_lookahead, compare_content_reads
 
 
 class WarmBatchObservationTests(unittest.TestCase):
@@ -104,88 +105,32 @@ class WarmBatchObservationTests(unittest.TestCase):
         self.assertFalse(case.call_log.exists())
 
     def test_text_content_probes_keep_batch_digest_and_scalar_fallback(self):
-        from branespace.data_layer.sqlite.substrate.content.store import (
-            SQLiteStructuredContentStore,
-        )
-
         case, service, record, prepared = self.prepared_text(
             texts=tuple(f"Batched canonical input {index}" for index in range(32))
         )
-        calls = []
-        original = SQLiteStructuredContentStore.read_batch
-
-        def bounded(store, requests, *, max_bytes):
-            calls.append((len(requests), max_bytes))
-            return original(store, requests, max_bytes=max_bytes)
-
-        with patch.object(SQLiteStructuredContentStore, "read_batch", bounded):
-            batch = service._build_batch(record=record, prepared=prepared)
+        batch = compare_content_reads(
+            self, lambda: service._build_batch(record=record, prepared=prepared)
+        )
         self.assertEqual(len(batch.items), 33)
-        self.assertEqual(calls, [(16, 65_536), (16, 65_536)])
-        with patch.object(SQLiteStructuredContentStore, "read_batch", None):
-            self.assertEqual(service._build_batch(record=record, prepared=prepared), batch)
         self.assertFalse(case.call_log.exists())
 
     def test_consumed_lookahead_error_is_preserved_but_unconsumed_suffix_is_lazy(self):
-        from branespace.data_layer.sqlite.substrate.content.store import (
-            SQLiteStructuredContentStore,
-        )
-        from branespace.kernel.domain.substrate.objects import (
-            ObjectStoreIntegrityError,
-            StructuredContentReadResult,
-            StructuredContentReadState,
-        )
-
         case, service, record, prepared = self.prepared_text(
             texts=tuple(f"Lookahead input {index}" for index in range(65))
         )
         with service._read_storage() as storage:
             changes = materialization._read_batch_changes(service, record, prepared, storage)
         self.assertEqual(len(changes), 66)
-        original, scalar = (
-            SQLiteStructuredContentStore.read_batch,
-            SQLiteStructuredContentStore.read,
-        )
         clean = service._build_batch(record=record, prepared=prepared)
         self.assertEqual(len(clean.items), 64)
         self.assertEqual(clean.through_revision, changes[63].corpus_revision)
-        for position in (65, 64):
-            selected = changes[position].source.message_id
-
-            def fail_batch(store, requests, *, max_bytes, selected=selected):
-                for result in original(store, requests, max_bytes=max_bytes):
-                    yield (
-                        StructuredContentReadResult(
-                            result.request, StructuredContentReadState.INVALID
-                        )
-                        if result.request.brane_id == selected
-                        else result
-                    )
-
-            def fail_scalar(store, *, brane_id, selected=selected, **values):
-                if brane_id == selected:
-                    raise ObjectStoreIntegrityError("Synthetic canonical payload mismatch")
-                return scalar(store, brane_id=brane_id, **values)
-
-            for batched in (True, False):
-                with (
-                    self.subTest(position=position, batched=batched),
-                    patch.object(
-                        SQLiteStructuredContentStore,
-                        "read_batch",
-                        fail_batch if batched else None,
-                    ),
-                    patch.object(
-                        SQLiteStructuredContentStore, "read", scalar if batched else fail_scalar
-                    ),
-                ):
-                    if position == 64:
-                        with self.assertRaises(ObjectStoreIntegrityError):
-                            service._build_batch(record=record, prepared=prepared)
-                    else:
-                        self.assertEqual(
-                            service._build_batch(record=record, prepared=prepared), clean
-                        )
+        check_lookahead(
+            self,
+            lambda: service._build_batch(record=record, prepared=prepared),
+            clean,
+            [change.source.message_id for change in changes],
+            64,
+        )
         self.assertFalse(case.call_log.exists())
 
     def test_text_batch_rejects_missing_misaligned_or_changed_source_before_content(self):

@@ -371,7 +371,7 @@ class SQLiteSelectedSettingsHistoryTests(SelectedSettingsHistoryContract, unitte
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
     def reader_module(self):
         from branespace.data_layer.sqlite.relevance.projections import source_settings

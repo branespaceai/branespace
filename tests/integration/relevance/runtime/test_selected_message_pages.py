@@ -25,6 +25,7 @@ from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.relevance.custody import test_selected_sources as sources
 from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
 from tests.integration.relevance.runtime import test_selected_retrieval as retrieval
+from tests.integration.relevance.storage.content_reads import no_content_reads
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
@@ -167,13 +168,15 @@ class SelectedMessagePagesContract:
         self.prepare_pages()
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             store_type = type(session.structured_content)
-        original, calls = store_type.read_batch, []
+        original, calls = store_type.read_set, []
 
         def batch(store, requests, *, max_bytes):
-            calls.append((len(requests), max_bytes))
-            return original(store, requests, max_bytes=max_bytes)
+            values = original(store, requests, max_bytes=max_bytes)
+            if values is not None:
+                calls.append((len(requests), max_bytes))
+            return values
 
-        with patch.object(store_type, "read_batch", batch):
+        with patch.object(store_type, "read_set", batch):
             response = self.page(page_size=24)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIn((4, 65_536), calls)
@@ -209,22 +212,17 @@ class SelectedMessagePagesContract:
 
     def test_page_authorizes_all_content_selectors_before_batch_read(self):
         self.prepare_pages()
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            store_type = type(session.structured_content)
         read = self.endpoint._message_facts
 
-        def missing_ownership(*args):
-            return replace(read(*args), conversations=())
+        def missing_ownership(source, *args):
+            # The provider reads its own focus before the endpoint selects page bodies.
+            self.enterContext(no_content_reads(type(source.session.structured_content)))
+            return replace(read(source, *args), conversations=())
 
-        with (
-            patch.object(self.endpoint, "_message_facts", missing_ownership),
-            patch.object(
-                store_type, "read_batch", side_effect=AssertionError("Unowned body probe")
-            ) as batch,
-        ):
+        with patch.object(self.endpoint, "_message_facts", side_effect=missing_ownership) as facts:
             response = self.page(page_size=24)
+        facts.assert_called_once()
         self.assertEqual(response.status_code, 409, response.text)
-        batch.assert_not_called()
         self.assertNotIn("nodes", response.json())
 
     def cursor(self):

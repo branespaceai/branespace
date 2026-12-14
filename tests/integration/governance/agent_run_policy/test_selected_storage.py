@@ -273,11 +273,16 @@ class SelectedPolicyContract:
                     getattr(session, field).inspect()
                 with self.assertRaises((ValueError, TransactionScopeError)):
                     getattr(session, field).replace_policy(expected_revision=None, policy=policy)
+        foreign = self.storage
+        if getattr(foreign, "connection_owner", None) is not None:
+            foreign = replace(foreign, connection_owner=None)
         with (
             self.storage.session() as first,
             first.transaction() as scope,
-            self.storage.session() as other,
+            foreign.session() as other,
         ):
+            self.assertIsNot(first._connection, other._connection)
+            first.require_active(scope)
             with self.assertRaises((ValueError, TransactionScopeError)):
                 other.computer_delegation_policy.initialize(scope=scope)
             for field, _, policy, _, _ in CONFIGURATIONS:

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -30,6 +30,21 @@ from tools.release_lock_creation import orchestration as lock_creation
 from tools.release_lock_creation import publication as lock_publication
 from tools.release_support import bundle as release_bundle
 from tools.release_support.identity import ReleaseValidationError
+
+
+@contextmanager
+def _publication_workspace():
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        source = root / "source"
+        artifacts = root / "artifacts"
+        source.mkdir()
+        artifacts.mkdir()
+
+        def make_snapshot(lock, *, currentness_sha256="sha256:" + "1" * 64):
+            return lock_creation.LockSnapshot(lock, currentness_sha256, (source,), artifacts)
+
+        yield root, make_snapshot
 
 
 class CompatibilityLockCreationTests(unittest.TestCase):
@@ -182,19 +197,9 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             self.assertEqual(stage.call_args.args[0], canonical)
 
     def test_create_lock_runs_both_real_loaders_on_stage_and_final(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "source"
-            artifacts = root / "artifacts"
-            source.mkdir()
-            artifacts.mkdir()
+        with _publication_workspace() as (root, make_snapshot):
             output = root / "compatibility-lock.json"
-            snapshot = lock_creation.LockSnapshot(
-                lock=lock_fixture(),
-                currentness_sha256="sha256:" + "1" * 64,
-                source_roots=(source,),
-                artifact_root=artifacts,
-            )
+            snapshot = make_snapshot(lock_fixture())
             with patch.object(
                 lock_creation,
                 "_capture_lock_snapshot",
@@ -210,19 +215,9 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             )
 
     def test_create_lock_publishes_canonical_absent_file_from_two_equal_snapshots(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "source"
-            artifacts = root / "artifacts"
-            source.mkdir()
-            artifacts.mkdir()
+        with _publication_workspace() as (root, make_snapshot):
             output = root / "compatibility-lock.json"
-            snapshot = lock_creation.LockSnapshot(
-                lock={"schema_id": "test", "schema_version": 1},
-                currentness_sha256="sha256:" + "1" * 64,
-                source_roots=(source,),
-                artifact_root=artifacts,
-            )
+            snapshot = make_snapshot({"schema_id": "test", "schema_version": 1})
             with (
                 patch.object(
                     lock_creation,
@@ -243,24 +238,9 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             self.assertFalse((root / ".compatibility-lock.json.pending").exists())
 
     def test_create_lock_rejects_second_snapshot_drift_and_removes_private_stage(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "source"
-            artifacts = root / "artifacts"
-            source.mkdir()
-            artifacts.mkdir()
-            first = lock_creation.LockSnapshot(
-                {"value": 1},
-                "sha256:" + "1" * 64,
-                (source,),
-                artifacts,
-            )
-            second = lock_creation.LockSnapshot(
-                {"value": 1},
-                "sha256:" + "2" * 64,
-                (source,),
-                artifacts,
-            )
+        with _publication_workspace() as (root, make_snapshot):
+            first = make_snapshot({"value": 1})
+            second = make_snapshot({"value": 1}, currentness_sha256="sha256:" + "2" * 64)
             output = root / "lock.json"
             with (
                 patch.object(
@@ -276,21 +256,11 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             self.assertFalse((root / ".lock.json.pending").exists())
 
     def test_create_lock_never_replaces_an_existing_output(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "source"
-            artifacts = root / "artifacts"
-            source.mkdir()
-            artifacts.mkdir()
+        with _publication_workspace() as (root, make_snapshot):
             output = root / "lock.json"
             output.write_bytes(b"owned\n")
             os.chmod(output, 0o600)
-            snapshot = lock_creation.LockSnapshot(
-                {"value": 1},
-                "sha256:" + "1" * 64,
-                (source,),
-                artifacts,
-            )
+            snapshot = make_snapshot({"value": 1})
             with (
                 patch.object(lock_creation, "_capture_lock_snapshot", return_value=snapshot),
                 self.assertRaisesRegex(ReleaseValidationError, "already exists"),
@@ -299,19 +269,9 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), b"owned\n")
 
     def test_create_lock_cleans_its_pending_when_atomic_publication_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "source"
-            artifacts = root / "artifacts"
-            source.mkdir()
-            artifacts.mkdir()
+        with _publication_workspace() as (root, make_snapshot):
             output = root / "lock.json"
-            snapshot = lock_creation.LockSnapshot(
-                {"value": 1},
-                "sha256:" + "1" * 64,
-                (source,),
-                artifacts,
-            )
+            snapshot = make_snapshot({"value": 1})
             with (
                 patch.object(
                     lock_creation,
@@ -331,23 +291,13 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             self.assertFalse((root / ".lock.json.pending").exists())
 
     def test_create_lock_recognizes_an_exact_private_final_idempotently(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "source"
-            artifacts = root / "artifacts"
-            source.mkdir()
-            artifacts.mkdir()
+        with _publication_workspace() as (root, make_snapshot):
             output = root / "lock.json"
             expected = b'{"value":1}'
             output.write_bytes(expected)
             os.chmod(output, 0o600)
             identity = (output.stat().st_dev, output.stat().st_ino)
-            snapshot = lock_creation.LockSnapshot(
-                {"value": 1},
-                "sha256:" + "1" * 64,
-                (source,),
-                artifacts,
-            )
+            snapshot = make_snapshot({"value": 1})
             with (
                 patch.object(
                     lock_creation,
@@ -364,22 +314,12 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             self.assertEqual(validate.call_count, 3)
 
     def test_create_lock_replaces_safe_partial_pending_then_publishes(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "source"
-            artifacts = root / "artifacts"
-            source.mkdir()
-            artifacts.mkdir()
+        with _publication_workspace() as (root, make_snapshot):
             output = root / "lock.json"
             pending = root / ".lock.json.pending"
             pending.write_bytes(b"partial")
             os.chmod(pending, 0o600)
-            snapshot = lock_creation.LockSnapshot(
-                {"value": 1},
-                "sha256:" + "1" * 64,
-                (source,),
-                artifacts,
-            )
+            snapshot = make_snapshot({"value": 1})
             with (
                 patch.object(
                     lock_creation,

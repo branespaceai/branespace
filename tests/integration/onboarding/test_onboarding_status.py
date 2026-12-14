@@ -32,7 +32,11 @@ from branespace.app.services.models.embedding_presets import (
 )
 from branespace.app.services.onboarding import inspect_onboarding
 from branespace.app.services.onboarding.observation import acquire_onboarding_observation
-from branespace.app.services.onboarding.provider_catalog import onboarding_providers
+from branespace.app.services.onboarding.provider_catalog import (
+    _read_onboarding_provider_policy_bytes,
+    onboarding_providers,
+    parse_onboarding_provider_policy,
+)
 from branespace.app.services.onboarding.queries import (
     OnboardingQueryError,
     _project_onboarding_status,
@@ -240,14 +244,25 @@ class OnboardingStatusTests(unittest.TestCase):
                     "/usr/local/bin/ollama" if name == "ollama" else None
                 ),
             )
-            projection = self.enterContext(
+            doc = json.loads(_read_onboarding_provider_policy_bytes())
+            doc["initial_preferences"].update(
+                inference_provider_key="anthropic", embedding_provider_key="google"
+            )
+            with (
+                patch(
+                    "branespace.app.services.onboarding.queries.onboarding_provider_policy",
+                    return_value=parse_onboarding_provider_policy(json.dumps(doc).encode()),
+                ),
                 AppOnboardingReader(
                     app_home=home,
                     plugin_source_roots=(Path("plugins"),),
                     runtime_loaded_plugin_ids=(),
-                )
-            ).inspect()
-            response = OnboardingResponse.from_result(projection)
+                ) as reader,
+            ):
+                response = OnboardingResponse.from_result(reader.inspect())
+
+        self.assertEqual(response.suggested_inference_provider_key, "anthropic")
+        self.assertEqual(response.suggested_embedding_provider_key, "google")
 
         self.assertEqual(result.state, "needs_setup")
         self.assertFalse(result.has_default_preset)

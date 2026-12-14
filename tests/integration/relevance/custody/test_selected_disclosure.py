@@ -85,6 +85,7 @@ class SelectedDisclosureContract:
             semantic_facets=(
                 replace(
                     original.semantic_facets[0],
+                    facet_id="message.text",
                     stable_brane_type="core.message",
                     version_brane_type="core.message",
                     has_version_relation_type=None,
@@ -375,18 +376,33 @@ class SelectedDisclosureContract:
             )
 
     def test_revocation_during_object_read_discards_the_unreturned_page(self):
-        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+        from branespace.app.services.agents.conversations.messages.content import (
+            MessageContentReader,
+        )
 
         self.prepare()
-        get = LocalObjectStore.get_bounded
+        storage = RelevanceQuerySourceAccess._storage
+        revoked = []
 
-        def revoke_after_read(store, *args, **kwargs):
-            value = get(store, *args, **kwargs)
+        @contextmanager
+        def revoke_after_read(access):
+            with storage(access) as owner:
+                yield owner
+            # Revoke after the selected snapshot closes, before the page is returned.
             self.revoke()
-            return value
+            revoked.append(content_read.call_count)
 
-        with patch.object(LocalObjectStore, "get_bounded", revoke_after_read):
+        with (
+            patch.object(
+                MessageContentReader,
+                "get_bounded",
+                autospec=True,
+                side_effect=MessageContentReader.get_bounded,
+            ) as content_read,
+            patch.object(RelevanceQuerySourceAccess, "_storage", revoke_after_read),
+        ):
             result = self.invoke()
+        self.assertEqual(revoked, [1])
         self.assertIsNot(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
         self.assertIsNone(result.response)
         self.assertEqual(self.pages, [])
@@ -451,7 +467,7 @@ class SQLiteSelectedDisclosureTests(SelectedDisclosureContract, unittest.TestCas
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
     def no_core_fallback(self):
         return nullcontext()

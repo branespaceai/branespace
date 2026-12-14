@@ -213,7 +213,7 @@ class ContextualTurnContract:
             session.personal_turns.first_appearance_attachment_versions(
                 replace(turn, reason="stale projection"), **self.args()
             )
-        with self.storage.session() as session, self.storage.session() as other:
+        with self.storage.session() as session, self.storage.session(readonly=True) as other:
             session.personal_turns._turns = other.turns
             with self.assertRaises(TransactionScopeError):
                 session.personal_turns.first_appearance_attachment_versions(turn, **self.args())
@@ -240,7 +240,7 @@ class SQLiteContextualTurnTests(ContextualTurnContract, unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize()
 
 

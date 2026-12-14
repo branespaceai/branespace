@@ -4,6 +4,7 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from threading import Barrier, Event
 from unittest.mock import patch
 
@@ -205,14 +206,19 @@ class ResponseSelectionRouteContract:
     def test_missing_snapshot_and_foreign_participants_or_scope_are_rejected(self):
         with self.provider.session() as session, self.assertRaises(ValueError):
             session.response_construction_selection.inspect()
-        with self.provider.session() as first, self.provider.session() as other:
-            with (
-                first.transaction() as scope,
-                self.assertRaises((ValueError, TransactionScopeError)),
-            ):
-                other.response_construction_selection.replace_selection(
-                    expected_revision=None, selection=ResponseConstructionSelection(()), scope=scope
-                )
+        foreign = self.provider
+        if getattr(foreign, "connection_owner", None) is not None:
+            foreign = replace(foreign, connection_owner=None)
+        with self.provider.session() as first, foreign.session() as other:
+            self.assertIsNot(first._connection, other._connection)
+            with first.transaction() as scope:
+                first.require_active(scope)
+                with self.assertRaises((ValueError, TransactionScopeError)):
+                    other.response_construction_selection.replace_selection(
+                        expected_revision=None,
+                        selection=ResponseConstructionSelection(()),
+                        scope=scope,
+                    )
             first.response_construction_selection = other.response_construction_selection
             with self.assertRaises(TransactionScopeError), first.read_snapshot():
                 self.fail("foreign participant was read")

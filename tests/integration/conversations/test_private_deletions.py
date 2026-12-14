@@ -311,16 +311,15 @@ class PrivateDeletionContract:
 
     seed_intake = DirectTurnContract.seed_intake
 
-    def insert(self, session, table, record):
-        marker = "%s" if hasattr(self.provider, "destination") else "?"
-        session._connection.execute(
-            f"INSERT INTO {table} ({', '.join(record)}) VALUES ({', '.join(marker for _ in record)})",
-            tuple(record.values()),
-        )
-
     def test_active_or_missing_routing_projection_cannot_hide_work(self):
+        from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
+
         with self.provider.session() as session, session.transaction() as scope:
-            self.seed_intake(session, scope, self.conversation, "routing", projection=False)
+            digest = self.seed_intake(
+                session, scope, self.conversation, "routing", projection=False
+            )
+            with self.assertRaises(RoutingAttemptConflict):
+                session.routing_attempts.by_request(digest)
         with self.assertRaises(AgentSessionBusy):
             self.delete()
 
@@ -477,24 +476,25 @@ class LocalDeletionOutcomeTests(unittest.TestCase):
         )
         from tests.support.agents.runs.session_service import configured_service
 
-        with tempfile.TemporaryDirectory() as directory:
-            service, _, _ = configured_service(Path(directory))
-            arguments = dict(command_origin="local.http", authority_scope="local-delete")
-            conversation = service.create_session(
-                **arguments, idempotency_key="create"
-            ).session.session_id
-            service.archive_session(session_id=conversation, **arguments, idempotency_key="archive")
-            with patch(
-                "branespace.app.services.agents.sessions.lifecycle.session_mutations.reconcile_pending_content_deletions",
-                side_effect=AgentSessionOutcomeUnknown,
-            ):
-                result = service.delete_archived_session(
-                    session_id=conversation, **arguments, idempotency_key="delete"
-                )
-            self.assertFalse(result.duplicate)
-            self.assertTrue(result.content_cleanup_pending)
-            self.assertTrue(
-                service.delete_archived_session(
-                    session_id=conversation, **arguments, idempotency_key="delete"
-                ).duplicate
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        service, _, _ = configured_service(Path(directory))
+        self.addCleanup(service.close)
+        arguments = dict(command_origin="local.http", authority_scope="local-delete")
+        conversation = service.create_session(
+            **arguments, idempotency_key="create"
+        ).session.session_id
+        service.archive_session(session_id=conversation, **arguments, idempotency_key="archive")
+        with patch(
+            "branespace.app.services.agents.sessions.lifecycle.session_mutations.reconcile_pending_content_deletions",
+            side_effect=AgentSessionOutcomeUnknown,
+        ):
+            result = service.delete_archived_session(
+                session_id=conversation, **arguments, idempotency_key="delete"
             )
+        self.assertFalse(result.duplicate)
+        self.assertTrue(result.content_cleanup_pending)
+        self.assertTrue(
+            service.delete_archived_session(
+                session_id=conversation, **arguments, idempotency_key="delete"
+            ).duplicate
+        )

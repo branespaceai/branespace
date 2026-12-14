@@ -808,15 +808,15 @@ class PersonalTurnContract:
                 )
 
     def test_other_session_participant_is_not_accepted(self):
-        # Reject the foreign participant and require the poisoned lease to fail cleanup.
         with (
-            self.assertRaises(TransactionScopeError),
+            self.assertRaisesRegex(TransactionScopeError, "Personal turn participant"),
             self.storage.session() as first,
-            self.storage.session() as other,
+            self.storage.session(readonly=True) as other,
         ):
             first.personal_turns._identities = other.local_identity
-            with self.assertRaises(TransactionScopeError):
-                first.personal_turns.next_queued(**self.args())
+            first.personal_turns.next_queued(**self.args())
+        with self.assertRaises(TransactionScopeError):
+            first.local_identity.read()
         with self.storage.session() as fresh:
             self.assertIsNone(fresh.personal_turns.next_queued(**self.args()))
 
