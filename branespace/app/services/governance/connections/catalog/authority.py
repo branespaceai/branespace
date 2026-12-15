@@ -566,6 +566,9 @@ class RemoteCatalogAuthority:
             duplicate,
         )
 
+    def _current_generation(self):
+        return self._mounted.loading_result_for_host(app_home=self._home, source_roots=self._roots)
+
     def _derive(
         self,
         *,
@@ -584,9 +587,7 @@ class RemoteCatalogAuthority:
                     **({"_with_authorization": True} if _with_authorization else {}),
                     **query,
                 )
-        generation = self._mounted.loading_result_for_host(
-            app_home=self._home, source_roots=self._roots
-        )
+        generation = self._current_generation()
         from branespace.app.services.agents.tools.authority.binding_observation import (
             _original_dispatch,
         )
@@ -815,10 +816,7 @@ class RemoteCatalogAuthority:
             authority.schema_id,
             authority.digest,
         )
-        if (
-            self._mounted.loading_result_for_host(app_home=self._home, source_roots=self._roots)
-            is not generation
-        ):
+        if self._current_generation() is not generation:
             raise ValueError
         return authority, grant, recipient
 

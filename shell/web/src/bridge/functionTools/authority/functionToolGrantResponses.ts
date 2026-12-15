@@ -23,6 +23,10 @@ import {
 const digest = (value: unknown) =>
   requirePattern(value, /^sha256:[0-9a-f]{64}$/, "Grant scope digest");
 
+export function modelEffectMismatch(item: { readonly effectClass: string | null }) {
+  return item.effectClass !== "model_inference";
+}
+
 function requirement(value: unknown): FunctionToolGrantRequirement {
   const r = requireExactRecord(value, [
     "requirement_id",
@@ -123,7 +127,7 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
       item.toolBindingId !== null ||
       item.operationApprovalClass !== null ||
       item.authenticationClass !== null ||
-      item.effectClass !== "model_inference"
+      modelEffectMismatch(item)
     )
       invalid();
   } else if (item.role === "context_compaction" || item.role === "compaction_summary") {
@@ -133,7 +137,7 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
         item.grant.riskClass !== "high" || item.toolBindingId !== null ||
         item.operationApprovalClass !== null || item.authenticationClass !== null ||
         (retention && item.effectClass !== "private_context_retention") ||
-        (!retention && item.effectClass !== "model_inference") ||
+        (!retention && modelEffectMismatch(item)) ||
         (retention && item.dataEgressClass !== "none")) invalid();
   } else if (item.role === "native_image_generation" || item.role === "native_web_search") {
     const image = item.role === "native_image_generation";

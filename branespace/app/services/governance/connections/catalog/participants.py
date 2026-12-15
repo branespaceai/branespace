@@ -55,9 +55,7 @@ def _preview(owner, options, choice):
         previous = {k: old[k] for k in ("activated_manifest_digest", "runtime_artifact_revision")}
         if all(selection.client_binding.payload[k] == v for k, v in previous.items()):
             return None
-        generation = owner._mounted.loading_result_for_host(
-            app_home=owner._home, source_roots=owner._roots
-        )
+        generation = owner._current_generation()
         client = resolve_remote_tool_client(
             generation, client_id=match.client_id, connection_type_id=old["connection_type_id"]
         )

@@ -1,4 +1,5 @@
 import type { RenewedDestination, UpdatePermissionEntry, UpdatePermissionRequirement, UpdatePermissionReview } from "../../../contracts/plugins/updateSetup";
+import { modelEffectMismatch } from "../../../bridge/functionTools/authority/functionToolGrantResponses";
 import { renewingGateway, type ProfileRenewal } from "./profileRenewal";
 
 type Entry = UpdatePermissionEntry;
@@ -26,25 +27,26 @@ function sameAgent(plan: ProfileRenewal, rows: readonly UpdatePermissionRequirem
   const agent = profile.agentProviderPluginId;
   const model = profile.modelProviderId + ":" + profile.modelId;
   const pending = rows.filter(r => r.grantStatus !== "active");
-  function match(capability: string, recipient: string, risk: string, effect: string,
+  function match(capability: string, recipient: string, risk: string, hasEffect: (row: UpdatePermissionRequirement) => boolean,
     egress: string, caller = agent, tool?: string) {
     const i = pending.findIndex(r => r.capabilityName === capability && r.callerPluginId === caller &&
-      r.recipient === recipient && r.riskClass === risk && r.effectClass === effect && r.dataEgressClass === egress &&
+      r.recipient === recipient && r.riskClass === risk && hasEffect(r) && r.dataEgressClass === egress &&
       (!tool || r.disclosures[0] === tool));
     if (i !== -1) pending.splice(i, 1);
   }
   // One model grant for definitions and one for the profile's conversation context.
-  for (let i = 0; i < 2; i++) match("model.infer", model, "high", "model_inference", plan.modelEgress);
+  for (let i = 0; i < 2; i++) match("model.infer", model, "high", r => !modelEffectMismatch(r), plan.modelEgress);
   if (profile.compactionProviderId && profile.compactionProviderPluginId) {
-    match("context.compact", profile.compactionProviderId, "high", "private_context_retention", "none");
+    match("context.compact", profile.compactionProviderId, "high", r => r.effectClass === "private_context_retention", "none");
   }
   for (const tool of profile.functionToolBindings) {
     const remote = tool.sourceClass === "remote_mcp";
     const destination = remote ? plan.catalogs.find(c => c.sourceId === tool.sourceId &&
       c.connectionId === tool.connectionId)?.access.endpoint : tool.providerId;
     if (!destination) return false;
-    match("agent.run.tool_use", destination, "critical", tool.effectClass, tool.dataEgressClass, agent, tool.publicName);
-    if (remote && renewingGateway(plan)) match("mcp.tool.invoke", destination, "critical", tool.effectClass, tool.dataEgressClass, agent, tool.publicName);
+    const sameEffect = (row: UpdatePermissionRequirement) => row.effectClass === tool.effectClass;
+    match("agent.run.tool_use", destination, "critical", sameEffect, tool.dataEgressClass, agent, tool.publicName);
+    if (remote && renewingGateway(plan)) match("mcp.tool.invoke", destination, "critical", sameEffect, tool.dataEgressClass, agent, tool.publicName);
   }
   // Existing local tool, computer, memory and native grants are independent.
   // Never pick up new access to any of them from a gateway renewal.

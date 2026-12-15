@@ -326,7 +326,7 @@ describe("combined update permission consent", () => {
     return { remote, tool, target, access };
   }
 
-  test.each(["unchanged", "new description", "prior access unknown", "access withdrawn", "new recipient", "changed tool grant", "changed router"])("one gateway update reviews the saved profile and router together (%s)", async scenario => {
+  test.each(["unchanged", "new description", "prior access unknown", "access withdrawn", "new recipient", "changed tool grant", "changed model effect", "changed router"])("one gateway update reviews the saved profile and router together (%s)", async scenario => {
     const { remote, target, tool, access } = mcpCatalog(1);
     const preview = { ...access, requirementId: "inert", grantStatus: "missing" as const, grantRevision: null, selectionRevision: 2 };
     const gateway = { clientId: access.clientId, providerPluginId: access.providerPluginId, optionId: "same", publicName: "Gateway" };
@@ -377,7 +377,7 @@ describe("combined update permission consent", () => {
     const model = { ...entry("model").requirements[0]!, callerPluginId: saved.agentProviderPluginId, capabilityName: "model.infer",
       recipient: `${saved.modelProviderId}:${saved.modelId}`, effectClass: "model_inference", dataEgressClass: "none", riskClass: "high" };
     const leaf: UpdatePermissionEntry = { ...profile, state: "eligible", reasonCode: null, target: { ...profile.target, profileRevision: "new-revision" },
-      requirements: [model, { ...model, key: "history" }, ...["agent.run.tool_use", "mcp.tool.invoke"].map(capabilityName => ({
+      requirements: [model, { ...model, key: "history", effectClass: scenario === "changed model effect" ? "image_generation" : model.effectClass }, ...["agent.run.tool_use", "mcp.tool.invoke"].map(capabilityName => ({
         ...model, key: capabilityName, capabilityName, recipient: scenario === "changed tool grant" ? "https://other.test" : access.endpoint,
         riskClass: tool.riskClass, effectClass: tool.effectClass,
         dataEgressClass: tool.dataEgressClass, disclosures: [tool.publicName] }))] };
