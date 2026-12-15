@@ -1,13 +1,13 @@
 import { render } from "solid-js/web";
 import { GRANT_PROFILE } from "../../../../test-support/functionToolGrants";
-import { CHOICES, OPTIONS } from "../../../../test-support/functionTools";
+import { CHOICES, OPTIONS, TOOL_OPTIONS } from "../../../../test-support/functionTools";
 import type { ConnectionOperations } from "../../../contracts/connections/connections";
 import type { RemoteToolOperations } from "../../../contracts/connections/remoteTools";
 import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
-import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
+import { OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS, type FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
 import { SystemSurface } from "./SystemSurface";
 import { describe, expect, test, vi } from "vitest";
-import { openNativeModels, chooseProfileOption, profileControl, profileOptions, profileStep, profileValue } from "../profiles/configuration/profileTestControls";
+import { nativeModelRow, openNativeModels, chooseProfileOption, profileControl, profileOptions, profileStep, profileValue } from "../profiles/configuration/profileTestControls";
 import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
 import type { OnboardingOperations } from "../../../contracts/onboarding/onboarding";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
@@ -15,29 +15,65 @@ import {
   activeDisposers, buttonByLabel, clickButton, fetchMock, jsonResponse, onboardingOperations,
   readProjection, renderSystem, sequentialCompositionOptions, finishProfileWizard,
   sequentialCompositionPreset, setInputValue, setupSystemSurfaceFixtures, waitFor,
-  SEQUENTIAL_AGENT_PROVIDER_ID,
+  COMPACTION_SELECTION, COMPUTER_SELECTION_ID, DIGEST, SEQUENTIAL_AGENT_PROVIDER_ID,
 } from "./systemSurfaceFixtures";
 
 describe("saved Agent model selection", () => {
   setupSystemSurfaceFixtures();
 
-  test("a new Agent refreshes its open tool picker after the checked model becomes available", async () => {
+  test.each([
+    { name: "text and files", contracts: ["model.infer.contextual_tools.v2"], mode: OPTIONAL_CONTEXT_FUNCTION_TOOLS },
+    { name: "text only", contracts: ["model.infer.tools.v1"], mode: TEXT_FUNCTION_TOOLS },
+    { name: "text-only engine", contracts: ["model.infer.tools.v1", "model.infer.contextual_tools.v2"], mode: TEXT_FUNCTION_TOOLS, textEngine: true },
+    { name: "stale inventory", contracts: ["model.infer.v1"], mode: TEXT_FUNCTION_TOOLS, stale: true },
+    { name: "truncated inventory", contracts: ["model.infer.v1"], mode: TEXT_FUNCTION_TOOLS, omitted: 1 },
+    { name: "uncertain check", uncertain: true, contracts: ["model.infer.contextual_tools.v4"], mode: UNIFIED_FUNCTION_TOOLS },
+    { name: "unified without native tools", contracts: ["model.infer.contextual_tools.v2", "model.infer.contextual_tools.v4"], mode: UNIFIED_FUNCTION_TOOLS },
+    { name: "edit with native web and image", withNative: true, edit: true, delayed: true, contracts: ["model.infer.tools.v1", "model.infer.contextual_tools.v4"], mode: UNIFIED_FUNCTION_TOOLS },
+    { name: "native web and image", withNative: true, contracts: ["model.infer.tools.v1", "model.infer.contextual_tools.v4"], mode: UNIFIED_FUNCTION_TOOLS },
+    { name: "manual choice", contracts: ["model.infer.tools.v1", "model.infer.contextual_tools.v2"], mode: TEXT_FUNCTION_TOOLS, manual: true },
+    { name: "no tool support", contracts: ["model.infer.v1"], mode: undefined },
+  ])("an Agent offers matching tool checks without prelisted models ($name)", async ({ contracts, mode, manual, textEngine, stale, omitted = 0, withNative, delayed, edit, uncertain }) => {
+    const unified = mode === UNIFIED_FUNCTION_TOOLS;
+    const native = [
+      { label: "Image generation", capabilityName: "image.generate", modelId: "image-one" },
+      { label: "Web search", capabilityName: "web.search", modelId: "web-one" },
+    ];
     const choices = sequentialCompositionOptions(), list = vi.fn().mockResolvedValue(choices);
     const review = vi.fn<NonNullable<OnboardingOperations["reviewFunctionModel"]>>().mockImplementation(async target =>
       ({ ...target, connectionId: "checked-route", scopeDigest: `sha256:${"7".repeat(64)}` }));
     const check = vi.fn<NonNullable<OnboardingOperations["checkFunctionModel"]>>().mockImplementation(async ({ operationId }) =>
-      ({ operationId, state: "supported" }));
-    fetchMock.mockImplementation(async input => jsonResponse(readProjection(String(input))));
+      ({ operationId, state: uncertain ? "outcome_unknown" : "supported" }));
+    const preset = sequentialCompositionPreset();
+    const engine = textEngine ? [TEXT_FUNCTION_TOOLS] : [TEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS];
+    const sidecars = [...contracts, ...engine].map(contract_id => {
+      const agent = contract_id.startsWith("agent.");
+      return { contract_id, contract_digest: DIGEST, activated_manifest_digest: DIGEST, runtime_artifact_revision: COMPUTER_SELECTION_ID,
+        capability_name: agent ? "agent.run" : "model.infer", provider_id: agent ? preset.agentProviderId : preset.modelProviderId,
+        provider_plugin_id: agent ? preset.agentProviderPluginId : preset.modelProviderPluginId,
+        steward_plugin_id: agent ? "ai.branespace.core.agent_runtime" : "ai.branespace.core.models" };
+    });
+    fetchMock.mockImplementation(async input => {
+      const result = readProjection(String(input));
+      return jsonResponse(String(input) === "/api/v1/plugins/runtime" ? { ...result as object, runtime_generation_id: stale ? CHOICES.hostGenerationId : choices.hostGenerationId,
+        provider_contract_sidecars: sidecars, provider_contract_sidecar_count: sidecars.length + omitted, provider_contract_sidecar_omitted_count: omitted } : result);
+    });
     const createPreset = vi.fn<OnboardingOperations["createSequentialCompositionPreset"]>();
-    const operations = { ...onboardingOperations({ listSequentialCompositionOptions: list, createSequentialCompositionPreset: createPreset }),
-      reviewFunctionModel: review, checkFunctionModel: check };
+    const operations = { ...onboardingOperations({ listSequentialCompositionOptions: list, createSequentialCompositionPreset: createPreset,
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ defaultPresetId: null, presets: [] }),
+      listSequentialCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: null, presets: edit ? [preset] : [] }) }),
+      reviewFunctionModel: review, checkFunctionModel: check,
+      listNativeToolOptions: vi.fn().mockResolvedValue({ catalogDigest: `sha256:${"a".repeat(64)}`, nextCursor: null,
+        options: native.map(item => ({ ...item, providerId: "fixture.native", providerPluginId: "fixture.provider", compatibility: "supported" })) }) };
     const selectedModel = choices.modelOptions[0]!;
+    let available = !delayed;
     const toolChoices = vi.fn().mockImplementation(async query => ({
-      ...CHOICES, executionProfile: query.executionProfile,
-      agentOptions: [{ providerId: SEQUENTIAL_AGENT_PROVIDER_ID, providerPluginId: "fixture.agent" }],
-      modelOptions: check.mock.calls.length ? [{ ...CHOICES.modelOptions[0]!, providerId: selectedModel.modelProviderId, modelId: selectedModel.modelId }] : [],
+      ...CHOICES, executionProfile: query.executionProfile, hostGenerationId: choices.hostGenerationId,
+      agentOptions: engine.includes(query.executionProfile) ? [{ providerId: SEQUENTIAL_AGENT_PROVIDER_ID, providerPluginId: preset.agentProviderPluginId }] : [],
+      modelOptions: available && check.mock.calls.length && query.executionProfile === mode ? [{ ...CHOICES.modelOptions[0]!,
+        providerId: selectedModel.modelProviderId, providerPluginId: preset.modelProviderPluginId, modelId: selectedModel.modelId }] : [],
     }));
-    const availableTools = vi.fn().mockResolvedValue({ ...OPTIONS, options: [] });
+    const availableTools = vi.fn().mockResolvedValue({ ...OPTIONS, options: [TOOL_OPTIONS[0]!] });
     const profiles = { listFunctionToolProfiles: vi.fn().mockResolvedValue({ presets: [], nextAfterPresetId: null }),
       listFunctionToolCompositionOptions: toolChoices, listFunctionToolOptions: availableTools } as unknown as FunctionToolProfileOperations;
     const host = document.createElement("div");
@@ -45,32 +81,113 @@ describe("saved Agent model selection", () => {
     activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined} pluginSettings={undefined}
       compositionPresets={operations} functionToolProfiles={profiles} />, host));
     clickButton(host, "Profiles");
-    await waitFor(() => !buttonByLabel(document, "Create profile").disabled);
-    clickButton(host, "Create profile");
-    document.querySelector<HTMLInputElement>('input[aria-label="Agent"]')!.click();
-    setInputValue(profileControl(document, "Profile name") as HTMLInputElement, "Checked local Agent");
-    chooseProfileOption(profileControl(document, "Agent provider"), SEQUENTIAL_AGENT_PROVIDER_ID);
+    if (edit) {
+      await waitFor(() => document.body.textContent?.includes(preset.displayName));
+      clickButton(host, `Edit ${preset.displayName}`);
+    } else {
+      await waitFor(() => !buttonByLabel(document, "Create profile").disabled);
+      clickButton(host, "Create profile");
+      document.querySelector<HTMLInputElement>('input[aria-label="Agent"]')!.click();
+      setInputValue(profileControl(document, "Profile name") as HTMLInputElement, "Checked local Agent");
+      chooseProfileOption(profileControl(document, "Agent provider"), SEQUENTIAL_AGENT_PROVIDER_ID);
+    }
     await waitFor(() => list.mock.calls.length === 1 && !buttonByLabel(document, "Next").disabled);
     clickButton(document, "Next");
     await waitFor(() => document.querySelector('h3')?.textContent === "Agent & model" ||
       document.querySelector('[role="dialog"] h3')?.textContent === "Agent & model");
+    const initial = profileControl(document, "Input support to check");
+    expect(initial.closest(".profile-disclosure, [hidden]")).toBeNull();
+    expect(profileOptions(initial)).toHaveLength(stale || omitted ? 4 : !mode ? 0 : textEngine ? 1 : contracts.length);
+    initial.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    if (unified) expect(profileValue(initial)).toBe(UNIFIED_FUNCTION_TOOLS);
+    if (manual) {
+      chooseProfileOption(initial, TEXT_FUNCTION_TOOLS);
+      clickButton(document, "Previous");
+      clickButton(document, "Next");
+      expect(profileValue(profileControl(document, "Input support to check"))).toBe(TEXT_FUNCTION_TOOLS);
+    }
+    if (!mode) expect(buttonByLabel(document, "Review model check").disabled).toBe(true);
+    expect(review).not.toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
+    chooseProfileOption(profileControl(document, "Context compaction"), COMPACTION_SELECTION.compactionProviderId);
     profileStep(document, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    if (withNative) for (const { label, modelId } of native) {
+      openNativeModels(document, label);
+      await waitFor(() => !buttonByLabel(document, "Refresh models").disabled);
+      chooseProfileOption(profileControl(document, label), JSON.stringify(["fixture.native", "fixture.provider", modelId]));
+      clickButton(document, "Use model");
+    }
     clickButton(document, "Browse tools");
-    await waitFor(() => document.body.textContent?.includes("Review this model"));
-    clickButton(document, "Review this model");
+    if (!mode) {
+      await waitFor(() => document.body.textContent?.includes("don’t share a tool mode"));
+      expect(document.body.textContent).not.toContain("Review model check");
+      expect(review).not.toHaveBeenCalled();
+      expect(check).not.toHaveBeenCalled();
+      return;
+    }
+    await waitFor(() => document.body.textContent?.includes("Review model check"));
+    expect(buttonByLabel(document, "Review model check").closest("[hidden]")).toBeNull();
+    const inputs = () => profileControl(document, "Conversation inputs for tools");
+    expect(profileValue(inputs())).toBe(mode);
+    if (edit) {
+      clickButton(document, "Review model check");
+      await waitFor(() => document.body.textContent?.includes("Allow one model check"));
+      chooseProfileOption(inputs(), TEXT_FUNCTION_TOOLS);
+      await waitFor(() => document.body.textContent?.includes("Review model check") && !buttonByLabel(document, "Next").disabled);
+      expect(document.body.textContent).not.toContain("Allow one model check");
+      expect(check).not.toHaveBeenCalled();
+      profileStep(document, "Agent & model").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const input = profileControl(document, "Input support to check");
+      expect(profileValue(input)).toBe(TEXT_FUNCTION_TOOLS);
+      chooseProfileOption(input, UNIFIED_FUNCTION_TOOLS);
+      profileStep(document, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await waitFor(() => document.body.textContent?.includes("Review model check") && !buttonByLabel(document, "Next").disabled);
+      expect(profileValue(inputs())).toBe(UNIFIED_FUNCTION_TOOLS);
+      expect(toolChoices).toHaveBeenLastCalledWith(expect.objectContaining({ executionProfile: UNIFIED_FUNCTION_TOOLS }));
+    }
+    if (unified) expect(document.body.textContent).toContain("Unified tools, text and files");
+    expect(review).toHaveBeenCalledTimes(edit ? 1 : 0);
     const selected = profileValue(profileControl(document, "Autonomous inference model"));
     expect(selected).toBeTruthy();
     clickButton(document, "Review model check");
     await waitFor(() => document.body.textContent?.includes("checked-route"));
-    expect(review).toHaveBeenCalledWith(expect.objectContaining({ modelId: selected, contractId: "model.infer.contextual_tools.v2" }));
+    expect(document.querySelector(".profile-wizard__intro h3")?.textContent).toBe("Tools & connections");
+    expect(document.body.textContent).toContain("may charge");
+    expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ modelId: selected, contractId: mode === TEXT_FUNCTION_TOOLS ? "model.infer.tools.v1" : contracts.at(-1) }));
     expect(check).not.toHaveBeenCalled();
+    if (uncertain) {
+      clickButton(document, "Allow one model check");
+      await waitFor(() => document.body.textContent?.includes("outcome is unknown"));
+      expect(document.body.textContent).not.toContain("Review model check");
+      expect(availableTools).not.toHaveBeenCalled();
+      clickButton(document, "Refresh availability");
+      await waitFor(() => availableTools.mock.calls.length === 1);
+      expect(check).toHaveBeenCalledOnce();
+      return;
+    }
     let finishDiscovery!: (value: typeof choices) => void;
     list.mockImplementationOnce(() => new Promise(resolve => { finishDiscovery = resolve; }));
     clickButton(document, "Allow one model check");
     await waitFor(() => list.mock.calls.length === 2);
     expect(availableTools).not.toHaveBeenCalled();
     finishDiscovery(choices);
+    if (delayed) {
+      await waitFor(() => document.body.textContent?.includes("The model check succeeded"));
+      expect(document.body.textContent).not.toContain("Review model check");
+      expect(availableTools).not.toHaveBeenCalled();
+      available = true;
+      clickButton(document, "Refresh availability");
+    }
     await waitFor(() => availableTools.mock.calls.length === 1);
+    expect(availableTools).toHaveBeenCalledWith(expect.objectContaining({ executionProfile: mode, modelId: selected }));
+    expect(document.body.textContent).not.toContain("Review model check");
+    const tool = document.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!;
+    expect(tool.closest("[hidden]")).toBeNull();
+    tool.click();
+    expect(document.body.textContent).toContain("1 selected · 1 available");
+    expect(document.querySelector(".profile-wizard__intro h3")?.textContent).toBe("Tools & connections");
+    expect(profileValue(profileControl(document, "Profile name"))).toBe(edit ? preset.displayName : "Checked local Agent");
+    if (withNative) for (const { label, modelId } of native) expect(nativeModelRow(document, label).textContent).toContain(modelId);
     expect(check).toHaveBeenCalledOnce();
     expect(profileValue(profileControl(document, "Autonomous inference model"))).toBe(selected);
     expect(createPreset).not.toHaveBeenCalled();
@@ -329,7 +446,7 @@ describe("MCP connection and profile navigation", () => {
       listRemoteSources: vi.fn().mockResolvedValue({ sources: [{ sourceId, connectionId, connectionTypeId: "fixture.mcp",
         state: "active", revision: 1, authenticationClass: "none", publicName: "Exact MCP source" }], nextAfterSourceId: null }),
       inspectRemoteClientSelection: vi.fn().mockResolvedValue({ state: discovered ? "selected" : "unselected", revision: 1, clientId: "gateway" }),
-      listRemoteClientOptions: vi.fn().mockResolvedValue({ options: discovered ? [{ clientId: "gateway", optionId: "gateway", publicName: "Test gateway" }] : [], expiresInSeconds: 60 }),
+      listRemoteClientOptions: vi.fn().mockResolvedValue({ options: discovered ? [{ clientId: "gateway", optionId: "gateway", publicName: "Test gateway" }] : [], selectionRevision: 1, expiresInSeconds: 60 }),
       inspectLatestRemoteCatalog: vi.fn().mockResolvedValue({ operation: discovered ? { sourceId, connectionId,
         operationId: "current", status: "observed", catalogAvailable: true, dispatchStatus: "started",
         acceptedCount: 4, expiresAtEpochMs: Date.now() + 300_000 } : null }),

@@ -94,6 +94,7 @@ class FunctionToolOption:
     selection_key: str
     review_digest: str
     tool_scope_digest: str
+    gateway_renewal_digest: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

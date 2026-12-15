@@ -4,9 +4,10 @@ import type { UpdatePermissionOperations, UpdateSetupItem, UpdateSetupSnapshot }
 import type { OpenRoutingProfileDetails } from "../../contracts/routing/profileNavigation";
 import { ProductSurfaceHost } from "./SurfaceHost";
 
+type WorkspaceNavigation = { onOpenRoutingProfileDetails: OpenRoutingProfileDetails; onOpenPlugins: () => void };
 const captured = vi.hoisted(() => ({ settings: undefined as Record<string, unknown> | undefined, modules: undefined as Record<string, unknown> | undefined,
-  workspace: undefined as { onOpenRoutingProfileDetails: OpenRoutingProfileDetails } | undefined }));
-vi.mock("../workspace/composition/ShellCompositionWorkspace", () => ({ ShellCompositionWorkspace: (props: { onOpenRoutingProfileDetails: OpenRoutingProfileDetails }) => {
+  workspace: undefined as WorkspaceNavigation | undefined }));
+vi.mock("../workspace/composition/ShellCompositionWorkspace", () => ({ ShellCompositionWorkspace: (props: WorkspaceNavigation) => {
   captured.workspace = props;
   const node = document.createElement("textarea"); node.value = "Preserved draft"; node.dataset.workspace = ""; return node;
 } }));
@@ -41,6 +42,20 @@ function click(label: string) {
 }
 
 describe("update setup navigation", () => {
+  test.each(["ready", "permissions"] as const)("automatic %s checks keep Plugins Manager open", async state => {
+    const { inspectUpdateSetup } = mount({ ...profile, state }, false);
+    captured.workspace!.onOpenPlugins();
+    const manager = document.querySelector(".system-modal");
+    expect(manager).not.toBeNull();
+    (captured.settings!.onPluginChangesSettled as (ids: readonly string[]) => void)(["updated.provider"]);
+    await tick();
+    expect(inspectUpdateSetup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ updatedPluginIds: ["updated.provider"] }));
+    if (state === "permissions") click("Later");
+    await tick();
+    expect(document.querySelector(".system-modal")).toBe(manager);
+    expect(captured.settings!.sectionRequest).toMatchObject({ section: "plugins" });
+  });
+
   test("a router can recover from the composer after reload without a remembered update or sending the draft", async () => {
     const review = vi.fn<UpdatePermissionOperations["review"]>(async () => ({ reviewId: "fresh", entries: [], expiresInSeconds: 300 }));
     const authorize = vi.fn<UpdatePermissionOperations["authorize"]>();
@@ -60,7 +75,17 @@ describe("update setup navigation", () => {
     const changed: UpdateSetupItem = { ...profile, ownerKind: "agent_profile", state: "profile_review",
       reasonCodes: ["profile_binding_changed"], target: { ...profile.target, kind: "agent_profile",
         profileId: "weather-agent", family: "agent.run.composition_preset.sequential_function_tools_trusted_host.v1" } };
-    mount(changed); await tick(); click("Review tools"); await tick();
+    const { host } = mount(changed, false);
+    // Let Kobalte hold the closing frame, as it does during the CSS exit animation.
+    host.appendChild(document.createElement("style")).textContent = ".system-modal { animation-name: br-dialog-out; }";
+    captured.workspace!.onOpenPlugins();
+    await tick();
+    const settings = document.querySelector(".system-modal p");
+    expect(settings).not.toBeNull();
+    (captured.settings!.onPluginChangesSettled as (ids: readonly string[]) => void)(["updated.provider"]);
+    await tick(); click("Review tools"); await tick();
+    expect(document.querySelector(".system-modal p")).toBe(settings);
+    expect(captured.settings!.visible).toBe(true);
     expect(captured.settings!.sectionRequest).toMatchObject({ section: "profiles", setupProfileRequest: {
       profileId: "weather-agent", expectedRevision: "revision-1", mode: "edit", initialStep: "tools",
     } });

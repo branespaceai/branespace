@@ -137,9 +137,11 @@ export function parseRemoteSourceMutation(value: unknown): RemoteSourceMutation 
   return { source, duplicate: remoteBoolean(record.duplicate) };
 }
 
-export function parseRemoteClientOptions(value: unknown): RemoteClientOptions {
+export function parseRemoteClientOptions(value: unknown, includeRenewal = false): RemoteClientOptions {
+  const hasRenewal = includeRenewal && typeof value === "object" && value !== null && Object.hasOwn(value, "renewal");
   const record = remoteRecord(value, ["schema_id", "remote_client_options_snapshot_id", "source_id",
-    "connection_id", "source_public_name", "authentication_class", "options", "selection_revision", "expires_in_seconds"]);
+    "connection_id", "source_public_name", "authentication_class", "options", "selection_revision", "expires_in_seconds",
+    ...(hasRenewal ? ["renewal"] : [])]);
   remoteOneOf(record.schema_id, ["agent.tool.remote_client_options.v1"]);
   const options = collection(record.options, 256).map((value) => {
     const option = remoteRecord(value, ["option_id", "client_id", "public_name", "provider_plugin_id"]);
@@ -148,9 +150,15 @@ export function parseRemoteClientOptions(value: unknown): RemoteClientOptions {
   });
   if (new Set(options.map((option) => option.optionId)).size !== options.length ||
       new Set(options.map((option) => option.clientId)).size !== options.length) return invalidRemoteResponse();
-  return { ...target(record), snapshotId: remoteIdentity(record.remote_client_options_snapshot_id),
+  const result = { ...target(record), snapshotId: remoteIdentity(record.remote_client_options_snapshot_id),
     sourcePublicName: remoteString(record.source_public_name, 128), authenticationClass: remoteOneOf(record.authentication_class, AUTH),
     options, selectionRevision: remoteInteger(record.selection_revision), expiresInSeconds: remoteInteger(record.expires_in_seconds, 0, 60) };
+  if (!hasRenewal || record.renewal === null) return result;
+  const renewal = matchRemoteTarget(parseRemoteCatalogAccess(record.renewal), result);
+  if (renewal.authenticationClass === "static_bearer" || renewal.authenticationClass !== result.authenticationClass ||
+      !result.selectionRevision || renewal.selectionRevision !== result.selectionRevision + 1 ||
+      !options.some(option => option.clientId === renewal.clientId && option.providerPluginId === renewal.providerPluginId)) return invalidRemoteResponse();
+  return { ...result, renewal };
 }
 
 export function parseRemoteClientSelection(value: unknown): RemoteClientSelection {

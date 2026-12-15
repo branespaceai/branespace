@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../../../../test-support/functionToolGrants";
 import { CHOICES, OPTIONS, PRESET_ID, REVISION, TOOL_OPTIONS, UUID, fixtureProfile } from "../../../../../test-support/functionTools";
 import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations, type FunctionToolGrantRequirement } from "../../../../contracts/functionTools/functionToolGrants";
-import { OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, type FunctionToolProfile, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
+import { UNIFIED_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, type FunctionToolProfile, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { NativeToolOption, OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
@@ -66,6 +66,10 @@ function fixture(options: {
     revokeRememberedToolConsent: vi.fn(),
   } satisfies FunctionToolGrantOperations;
   const nativeToolOperations = {
+    reviewFunctionModel: vi.fn<NonNullable<OnboardingOperations["reviewFunctionModel"]>>()
+      .mockImplementation(async input => ({ ...input, connectionId: UUID("1"), scopeDigest: `sha256:${"a".repeat(64)}` })),
+    checkFunctionModel: vi.fn<NonNullable<OnboardingOperations["checkFunctionModel"]>>()
+      .mockImplementation(async input => ({ operationId: input.operationId, state: "supported" })),
     listNativeToolOptions: vi.fn().mockResolvedValue({ options: [], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null }),
     checkNativeToolCompatibility: vi.fn<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>()
       .mockImplementation(async input => ({ operationId: input.operationId, state: "supported" })),
@@ -97,7 +101,8 @@ function fixture(options: {
     <FunctionToolProfileDetailsNavigation request={request()} operations={currentOperations()}
       grants={grants} defaultPresetId={PRESET_ID} onClose={onClose}
       nativeToolOperations={nativeToolOperations}
-      providers={COMPACTION_CATALOG}
+      providers={{ ...COMPACTION_CATALOG, modelProviders: CHOICES.modelOptions.map(p =>
+        ({ providerId: p.providerId, providerPluginId: p.providerPluginId, capabilityName: "model.infer", riskClass: "high" })) }}
       onSaved={onSaved} onReviewFinished={onReviewFinished} onInspectSaved={onInspectSaved}
       runControls={runControls} onOpenRunControls={openSettings} onOpenConnectionTools={openConnectionTools} />
   );
@@ -384,6 +389,35 @@ describe("conversation navigation to exact tool profile details", () => {
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(current.host.textContent).not.toContain("Profile changes saved.");
     if (scenario === "unknown save") expect(current.host.textContent).toContain("Core may have saved this change.");
+  });
+
+  test("a missing saved model can be checked in Tools before saving the exact inputs", async () => {
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, executionProfile: UNIFIED_FUNCTION_TOOLS,
+      functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const current = fixture({ inspection: Promise.resolve(profile) });
+    current.operations.listFunctionToolCompositionOptions.mockResolvedValueOnce({
+      ...CHOICES, executionProfile: profile.executionProfile, modelOptions: [],
+    });
+    current.grants.inspectFunctionToolGrants.mockRejectedValueOnce(new FunctionToolProfileToolsChangedError());
+    await vi.waitFor(() => button(current.host, "Review current permissions").click());
+    await vi.waitFor(() => button(current.host, "Review profile tools").click());
+    await vi.waitFor(() => button(current.host, "Review model check").click());
+    await vi.waitFor(() => expect(current.host.textContent).toContain("The provider may charge for this check."));
+    expect(current.nativeToolOperations.checkFunctionModel).not.toHaveBeenCalled();
+    button(current.host, "Allow one model check").click();
+    await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
+    expect(current.nativeToolOperations.checkFunctionModel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      providerId: profile.modelProviderId, providerPluginId: profile.modelProviderPluginId, modelId: profile.modelId,
+      contractId: "model.infer.contextual_tools.v4", allowBillableCheck: true,
+    }));
+    expect(current.operations.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    const saved = { ...profile, revision: `rev_${"b".repeat(32)}` };
+    current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
+    button(current.host, "Next").click();
+    button(current.host, "Save and review permissions").click();
+    await vi.waitFor(() => expect(current.onSaved).toHaveBeenCalledExactlyOnceWith(saved));
+    expect(current.grants.inspectFunctionToolGrants).toHaveBeenLastCalledWith(expect.objectContaining({ expectedRevision: saved.revision }));
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
 
   test("provider-change recovery shows each saved model needing review and checks only on approval", async () => {

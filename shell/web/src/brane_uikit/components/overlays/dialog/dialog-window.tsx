@@ -52,6 +52,9 @@ export function DialogWindow(props: DialogWindowProps) {
         <Show when={!isOpen()}>{retainedContent?.()}</Show>
       </div>
     </Show>
+    {/* A retained body moves out immediately on close. Its empty focus scope
+        must not survive the exit animation and get reused on a quick reopen. */}
+    <Show when={!retainedContent || isOpen()}>
     <Dialog open={isOpen()} modal onOpenChange={open => { if (!open) close(); }}>
     <Dialog.Portal>
       <Dialog.Overlay class="br-overlay" />
@@ -112,5 +115,6 @@ export function DialogWindow(props: DialogWindowProps) {
       </div>
     </Dialog.Portal>
     </Dialog>
+    </Show>
   </>;
 }

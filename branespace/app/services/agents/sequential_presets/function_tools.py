@@ -53,6 +53,7 @@ from branespace.kernel.domain.governance.commands import CommandDescriptor, Comm
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.tools.agent.authority.scopes import ToolUseAuthorityScope
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
@@ -190,20 +191,74 @@ class FunctionToolPresetService:
             return preset_result(_required(storage.agent_profile_presets, preset_id))
 
     def inspect_with_connections(self, preset_id):
-        """Profile and inert saved-account labels from one owned snapshot."""
+        """Profile, saved-account labels and renewal eligibility in one snapshot."""
         from branespace.app.services.agents.tools.preparation.selection import (
-            saved_tool_connection_ids,
+            historical_tool_catalogs,
         )
 
         with _errors(), self._read() as storage:
-            result = preset_result(_required(storage.agent_profile_presets, preset_id))
-            connections = saved_tool_connection_ids(
-                home=self._home,
-                bindings=result.function_tool_bindings,
-                storage_provider=self._storage,
-                storage_session=storage,
+            record = _required(storage.agent_profile_presets, preset_id)
+            result = preset_result(record)
+            remote = [b for b in result.function_tool_bindings if b["source_class"] == "remote_mcp"]
+            if not remote:
+                return result, {}, set()
+            storage.require_coherent_read()
+            catalogs = historical_tool_catalogs(storage.catalog_operations, remote)
+            connections = {key: value.payload["connection_id"] for key, value in catalogs.items()}
+            return result, connections, self._renewable_bindings(storage, record.document, catalogs)
+
+    def _renewable_bindings(self, storage, document, catalogs):
+        """A missing new scope cannot establish that the previous permissions were active."""
+        from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
+
+        if not catalogs or self._mounted is None:
+            return set()
+        try:
+            generation = self._mounted.loading_result_for_host(
+                app_home=self._home, source_roots=self._roots
             )
-            return result, connections
+            if generation is None:
+                return set()
+            caller = document.agent_provider_plugin_id
+            (agent,) = (a for a in generation.activated_manifest_digests if a.plugin_id == caller)
+            required, typed = {}, []
+            for binding in document.function_tool_bindings.bindings:
+                key = binding.payload["binding_id"]
+                use = ToolUseAuthorityScope.from_binding_set(
+                    execution_profile=document.execution_profile,
+                    agent_provider={
+                        "provider_id": document.agent_provider_id,
+                        "provider_plugin_id": caller,
+                        "runtime_artifact_revision": agent.runtime_artifact_revision,
+                    },
+                    bindings=document.function_tool_bindings,
+                    binding_id=key,
+                )
+                grant = ScopedPermissionGrant(
+                    caller, "agent.run.tool_use", RiskClass.CRITICAL, use.schema_id, use.digest
+                )
+                if key in catalogs:
+                    required[key] = (
+                        catalogs[key].grant,
+                        _saved_leaf_grant(document, binding),
+                        grant,
+                    )
+                elif binding.payload["source_class"] == "typed_capability":
+                    # The whole binding set changes the agent-use key, even for an unchanged tool.
+                    typed.append(grant)
+            grants = tuple(typed) + tuple(grant for group in required.values() for grant in group)
+            states = read_current_grant_set(storage.scoped_permissions, grants)
+            active = {
+                grant
+                for grant, (record, _) in zip(grants, states, strict=True)
+                if record is not None and record.status.value == "active"
+            }
+            if not active.issuperset(typed):
+                return set()
+            return {key for key, group in required.items() if active.issuperset(group)}
+        except Exception:
+            # Keep the original account visible for repair, even if its grants cannot be read.
+            return set()
 
     def list(
         self, *, limit: int = 50, after_preset_id: str | None = None
@@ -255,16 +310,7 @@ class FunctionToolPresetService:
                 raise FunctionToolPresetNotFound
             if binding.payload["source_class"] != "remote_mcp":
                 raise FunctionToolPresetUnavailable
-            authority = remote_tool_invocation_scope(binding)
-            # MCP's registered contract fixes critical risk. This reconstructs
-            # historical permission metadata; it neither prepares nor grants it.
-            grant = ScopedPermissionGrant(
-                record.document.agent_provider_plugin_id,
-                "mcp.tool.invoke",
-                RiskClass.CRITICAL,
-                authority.schema_id,
-                authority.digest,
-            )
+            grant = _saved_leaf_grant(record.document, binding)
             return FunctionToolSavedLeafDependents(
                 record.preset_id,
                 record.revision,
@@ -541,6 +587,17 @@ class FunctionToolPresetService:
     def close(self) -> None:
         if self._catalog is not None:
             self._catalog.close()
+
+
+def _saved_leaf_grant(document, binding):
+    authority = remote_tool_invocation_scope(binding)
+    return ScopedPermissionGrant(
+        document.agent_provider_plugin_id,
+        "mcp.tool.invoke",
+        RiskClass.CRITICAL,
+        authority.schema_id,
+        authority.digest,
+    )
 
 
 def _model_contract(execution_profile: object) -> str:

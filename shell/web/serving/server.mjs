@@ -4,7 +4,7 @@ import { access, realpath } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { dirname, extname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { validPreparationHeader } from "./preparationHeader.mjs";
+import { validPreparationHeader, validSetupPreference } from "./preparationHeader.mjs";
 
 const SCRIPT_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const DIST_DIRECTORY = resolve(process.env.BRANESPACE_SHELL_DIST || join(SCRIPT_DIRECTORY, "../dist"));
@@ -98,9 +98,7 @@ function proxyCore(incoming, outgoing, url) {
     const value = incoming.headers[name];
     if (value !== undefined) headers[name] = value;
   }
-  if (url.pathname === "/api/v1/update-setup/permissions/review" && incoming.headers.prefer === "include-setup-readiness") {
-    headers.prefer = incoming.headers.prefer;
-  }
+  if (validSetupPreference(incoming)) headers.prefer = incoming.headers.prefer;
   const upstream = httpRequest({
     protocol: CORE_ORIGIN.protocol,
     hostname: CORE_ORIGIN.hostname,

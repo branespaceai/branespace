@@ -182,7 +182,14 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             self.assertEqual(self.presenter.submit_decision(**wrong).state, "rejected")
             with self.assertRaises(FunctionToolPresenterUnavailable):
                 self.presenter.submit_decision(**valid)
-            good = valid | {"idempotency_key": str(uuid4())}
+            fresh = self.presenter.wait_for_approval(
+                **self.selectors, after_revision=snapshot.approval_revision, wait_ms=5000
+            )
+            self.assertGreater(fresh.approval_revision, snapshot.approval_revision)
+            self.assertEqual(fresh.review, snapshot.review)
+            with self.assertRaises(FunctionToolPresenterUnavailable):
+                self.presenter.submit_decision(**(valid | {"idempotency_key": str(uuid4())}))
+            good = self.command(fresh)
             initial = self.presenter.submit_decision(**(good | {"wait_ms": 0}))
             self.assertIn(initial.state, ("pending", "approved"))
             self.assertEqual(self.presenter.submit_decision(**good).state, "approved")

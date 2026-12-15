@@ -50,6 +50,9 @@ class RemoteClientOptionsResponse(BaseModel):
     options: list[RemoteClientOptionResponse] = Field(max_length=256)
     selection_revision: int = Field(ge=0, lt=2**63)
     expires_in_seconds: int = Field(ge=0, le=60)
+    renewal: RemoteCatalogGrantResponse | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class RemoteClientChoiceResponse(BaseModel):

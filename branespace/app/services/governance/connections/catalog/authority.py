@@ -11,9 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import FunctionType as _FunctionType
 
-from branespace.app.services.extensions.runtime import (
-    MountedPluginRuntime,
-)
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.governance.connections.catalog.client_options import (
     MAX_SNAPSHOTS,
     SNAPSHOT_LIFETIME_SECONDS,
@@ -22,9 +20,6 @@ from branespace.app.services.governance.connections.catalog.client_options impor
 from branespace.app.services.governance.connections.catalog.recipient_review import (
     prepare_static_recipient,
     recipient_review,
-)
-from branespace.app.services.governance.connections.catalog.runtime_observation import (
-    _catalog_read_session,
 )
 from branespace.app.services.governance.connections.lifecycle.storage import (
     connection_storage,
@@ -72,6 +67,7 @@ from .runtime_observation import _POLICY as _POLICY
 from .runtime_observation import (
     _admit,
     _boundary,
+    _catalog_read_session,
     _grant_writer,
     _Requirement,
     completed_catalog_grant,
@@ -623,13 +619,17 @@ class RemoteCatalogAuthority:
         )
         if _with_authorization:
             derived, authorization = derived
+        requirement = self._new_requirement(selection, generation, saved_selection, derived)
+        return (requirement, authorization) if _with_authorization else requirement
+
+    def _new_requirement(self, selection, generation, saved_selection, derived):
         authority, grant, recipient, refresh_at_ms = derived
         deadline = min(
             self._clock() + SNAPSHOT_LIFETIME_SECONDS,
             self._options._deadline_for_selection(selection),
         )
         now = datetime.now(UTC).replace(microsecond=0)
-        requirement = _Requirement(
+        return _Requirement(
             str(uuid.uuid4()),
             selection,
             authority,
@@ -644,8 +644,6 @@ class RemoteCatalogAuthority:
             ),
             refresh_at_ms,
         )
-
-        return (requirement, authorization) if _with_authorization else requirement
 
     def _derive_authority(
         self,

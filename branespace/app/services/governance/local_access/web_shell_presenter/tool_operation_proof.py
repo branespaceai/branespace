@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +14,7 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
     tool_value_digest,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import (
+    MAX_OPERATION_APPROVAL_SECONDS,
     require_correlation_id,
     require_digest,
 )
@@ -26,6 +28,35 @@ from .dtos import (
     _text,
     _timestamp,
 )
+from .session_records import WebShellPresenterProofRejectedError
+
+
+class ToolProofExpiredBeforeWrite(WebShellPresenterProofRejectedError):
+    """The owner refused the click before attempting any mutation."""
+
+
+def apply_tool_decision(record, used, proof, approval, timestamp, cas, rejected):
+    """Both presenters hold the registry lock through verification and the owner's CAS."""
+    try:
+        replacement = proof.decision_record(
+            approval=approval, binding=record.binding, now=timestamp
+        )
+    except ValueError, TypeError:
+        raise rejected() from None
+    computed = hmac.digest(bytes(record.key), proof.mac_preimage(), "sha256")
+    supplied = bytes.fromhex(proof.payload["mac"].removeprefix("hmac-sha256:"))
+    if not hmac.compare_digest(computed, supplied):
+        raise rejected()
+    nonce = proof.payload["presenter_nonce"]
+    used.add(nonce)
+    try:
+        return cas(approval, replacement, timestamp)
+    except ToolProofExpiredBeforeWrite:
+        # Only a proven pre-write refusal permits a new click on this challenge.
+        # Unknown outcomes must keep the nonce spent.
+        used.discard(nonce)
+        raise
+
 
 TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID = "agent.run.web_shell_tool_operation_presenter_proof.v1"
 TOOL_REMEMBERED_PRESENTER_PROOF_SCHEMA_ID = "agent.run.web_shell_tool_operation_presenter_proof.v2"
@@ -97,9 +128,9 @@ class ToolOperationPresenterProof:
             _authority_scope(value["authority_scope"])
             _shell_origin(value["shell_origin"])
             _hmac_sha256("mac", value["mac"])
-            if _timestamp("issued_at", value["issued_at"]) >= _timestamp(
-                "expires_at", value["expires_at"]
-            ):
+            issued = _timestamp("issued_at", value["issued_at"])
+            expires = _timestamp("expires_at", value["expires_at"])
+            if not 0 < (expires - issued).total_seconds() <= MAX_OPERATION_APPROVAL_SECONDS:
                 raise ValueError
         except ValueError, TypeError, KeyError:
             raise WebShellPresenterValidationError(

@@ -33,6 +33,7 @@ from branespace.app.services.agents.sessions.context.operation_workspace import 
     AgentSessionOperationWorkspace,
 )
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
+    AgentSessionSequentialRunResult,
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.extensions.runtime.computer.computer_mount_state import (
@@ -149,14 +150,39 @@ class SequentialPresenterBindingTests(unittest.TestCase):
         self.quarantine_snapshot.stop()
         self.registry.close()
 
+    def _resolve_submission(
+        self,
+        *,
+        delegation_lifetime_seconds: int,
+        shell_origin: str = SHELL_ORIGIN,
+        authority_scope: str = AUTHORITY_SCOPE,
+    ) -> str | None:
+        return self.runner.resolve_presenter_session_for_turn_submission(
+            web_presenter_session_id=PRESENTER_SESSION_ID,
+            shell_origin=shell_origin,
+            authority_scope=authority_scope,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+        )
+
+    def _invoke_text_turn(
+        self,
+        claimed: SimpleNamespace,
+        workspace: AgentSessionOperationWorkspace,
+        *,
+        goal: str = "Hello.",
+    ) -> AgentSessionSequentialRunResult:
+        return self.runner.invoke(
+            claimed=claimed,  # type: ignore[arg-type]
+            goal_text_blocks=(goal,),
+            artifact_blocks=(),
+            conversation_history=AgentRunConversationHistorySource(messages=(), truncated=False),
+            workspace=workspace,
+            activity_sink=lambda _kind, _payload: None,
+        )
+
     def test_submission_preflight_binds_exact_session_or_authenticated_successor(self) -> None:
         self.assertEqual(
-            self.runner.resolve_presenter_session_for_turn_submission(
-                web_presenter_session_id=PRESENTER_SESSION_ID,
-                shell_origin=SHELL_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                delegation_lifetime_seconds=1800,
-            ),
+            self._resolve_submission(delegation_lifetime_seconds=1800),
             PRESENTER_SESSION_ID,
         )
 
@@ -169,32 +195,15 @@ class SequentialPresenterBindingTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            self.runner.resolve_presenter_session_for_turn_submission(
-                web_presenter_session_id=PRESENTER_SESSION_ID,
-                shell_origin=SHELL_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                delegation_lifetime_seconds=1800,
-            ),
+            self._resolve_submission(delegation_lifetime_seconds=1800),
             successor.presenter_session_id,
         )
 
     def test_presenter_runway_uses_the_captured_delegation_lifetime(self) -> None:
         self.clock.value = datetime(2026, 8, 28, 17, 0, 1, tzinfo=UTC)
-        selection = dict(
-            web_presenter_session_id=PRESENTER_SESSION_ID,
-            shell_origin=SHELL_ORIGIN,
-            authority_scope=AUTHORITY_SCOPE,
-        )
-        self.assertIsNone(
-            self.runner.resolve_presenter_session_for_turn_submission(
-                **selection, delegation_lifetime_seconds=3600
-            )
-        )
+        self.assertIsNone(self._resolve_submission(delegation_lifetime_seconds=3600))
         self.assertEqual(
-            self.runner.resolve_presenter_session_for_turn_submission(
-                **selection, delegation_lifetime_seconds=900
-            ),
-            PRESENTER_SESSION_ID,
+            self._resolve_submission(delegation_lifetime_seconds=900), PRESENTER_SESSION_ID
         )
 
     def test_worker_uses_only_canonical_captured_limits(self) -> None:
@@ -225,30 +234,17 @@ class SequentialPresenterBindingTests(unittest.TestCase):
 
     def test_submission_preflight_rejects_wrong_context_or_insufficient_runway(self) -> None:
         self.assertIsNone(
-            self.runner.resolve_presenter_session_for_turn_submission(
-                web_presenter_session_id=PRESENTER_SESSION_ID,
-                shell_origin="http://localhost:5173",
-                authority_scope=AUTHORITY_SCOPE,
-                delegation_lifetime_seconds=1800,
+            self._resolve_submission(
+                shell_origin="http://localhost:5173", delegation_lifetime_seconds=1800
             )
         )
         self.assertIsNone(
-            self.runner.resolve_presenter_session_for_turn_submission(
-                web_presenter_session_id=PRESENTER_SESSION_ID,
-                shell_origin=SHELL_ORIGIN,
-                authority_scope="app_home:/tmp/other",
-                delegation_lifetime_seconds=1800,
+            self._resolve_submission(
+                authority_scope="app_home:/tmp/other", delegation_lifetime_seconds=1800
             )
         )
         self.clock.value = datetime(2026, 8, 28, 17, 25, 1, tzinfo=UTC)
-        self.assertIsNone(
-            self.runner.resolve_presenter_session_for_turn_submission(
-                web_presenter_session_id=PRESENTER_SESSION_ID,
-                shell_origin=SHELL_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                delegation_lifetime_seconds=1800,
-            )
-        )
+        self.assertIsNone(self._resolve_submission(delegation_lifetime_seconds=1800))
 
     def test_worker_never_substitutes_the_sole_unrelated_active_session(self) -> None:
         result = self.runner.invoke(
@@ -283,36 +279,13 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             ),
         )
         self.runner._challenge_custody = custody
-        claimed = SimpleNamespace(
-            web_presenter_session_id=PRESENTER_SESSION_ID,
+        claimed = _turn_input(
             execution_profile=AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
-            turn_id="30000000-0000-4000-8000-000000000001",
-            conversation_id="30000000-0000-4000-8000-000000000002",
-            selection=_accepted_selection(),
-            conversation_authority_agent_provider_id="agent.test",
-            conversation_authority_agent_provider_plugin_id="plugin.agent.test",
-            accepted_event_id="30000000-0000-4000-8000-000000000003",
-            claimed_generation_id="30000000-0000-4000-8000-000000000004",
         )
-        preset = SimpleNamespace(
-            document=_preset_document_v5(),
-        )
+        preset = SimpleNamespace(document=_preset_document_v5())
 
         with TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            inputs = root / "inputs"
-            work = root / "work"
-            outputs = root / "outputs"
-            for directory in (inputs, work, outputs):
-                directory.mkdir()
-            workspace = AgentSessionOperationWorkspace(
-                root=root,
-                inputs=inputs,
-                work=work,
-                outputs=outputs,
-                _outputs_device=0,
-                _outputs_inode=0,
-            )
+            workspace = _workspace(Path(temporary_directory))
             artifact_content = b"i" * 1_725_839
             with patch.object(self.runner, "_current_preset", return_value=preset):
                 result = self.runner.invoke(
@@ -400,17 +373,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
     def test_worker_prepares_accepted_model_override_with_preset_native_tools(self) -> None:
         custody = _CapturePreparationCustody()
         self.runner._challenge_custody = custody
-        claimed = SimpleNamespace(
-            web_presenter_session_id=PRESENTER_SESSION_ID,
-            execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-            turn_id="30000000-0000-4000-8000-000000000001",
-            conversation_id="30000000-0000-4000-8000-000000000002",
-            selection=_accepted_selection(model_id="model-override"),
-            conversation_authority_agent_provider_id="agent.test",
-            conversation_authority_agent_provider_plugin_id="plugin.agent.test",
-            accepted_event_id="30000000-0000-4000-8000-000000000003",
-            claimed_generation_id="30000000-0000-4000-8000-000000000004",
-        )
+        claimed = _turn_input(selection=_accepted_selection(model_id="model-override"))
         native_tool_selection = {
             "image_generation_provider_id": "fixture.image",
             "image_generation_provider_plugin_id": "plugin.image.test",
@@ -426,17 +389,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
         with TemporaryDirectory() as temporary_directory:
             workspace = _workspace(Path(temporary_directory))
             with patch.object(self.runner, "_current_preset", return_value=preset):
-                result = self.runner.invoke(
-                    claimed=claimed,  # type: ignore[arg-type]
-                    goal_text_blocks=("Hello.",),
-                    artifact_blocks=(),
-                    conversation_history=AgentRunConversationHistorySource(
-                        messages=(),
-                        truncated=False,
-                    ),
-                    workspace=workspace,
-                    activity_sink=lambda _kind, _payload: None,
-                )
+                result = self._invoke_text_turn(claimed, workspace)
 
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(
@@ -458,48 +411,13 @@ class SequentialPresenterBindingTests(unittest.TestCase):
     def test_invalid_predispatch_envelope_is_a_known_failure(self) -> None:
         custody = _UnexpectedPreparationCustody()
         self.runner._challenge_custody = custody
-        claimed = SimpleNamespace(
-            web_presenter_session_id=PRESENTER_SESSION_ID,
-            execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-            turn_id="30000000-0000-4000-8000-000000000001",
-            conversation_id="30000000-0000-4000-8000-000000000002",
-            selection=_accepted_selection(),
-            conversation_authority_agent_provider_id="agent.test",
-            conversation_authority_agent_provider_plugin_id="plugin.agent.test",
-            accepted_event_id="30000000-0000-4000-8000-000000000003",
-            claimed_generation_id="30000000-0000-4000-8000-000000000004",
-        )
-        preset = SimpleNamespace(
-            document=_preset_document_v5(),
-        )
+        claimed = _turn_input()
+        preset = SimpleNamespace(document=_preset_document_v5())
 
         with TemporaryDirectory() as temporary_directory:
-            root = Path(temporary_directory)
-            inputs = root / "inputs"
-            work = root / "work"
-            outputs = root / "outputs"
-            for directory in (inputs, work, outputs):
-                directory.mkdir()
-            workspace = AgentSessionOperationWorkspace(
-                root=root,
-                inputs=inputs,
-                work=work,
-                outputs=outputs,
-                _outputs_device=0,
-                _outputs_inode=0,
-            )
+            workspace = _workspace(Path(temporary_directory))
             with patch.object(self.runner, "_current_preset", return_value=preset):
-                result = self.runner.invoke(
-                    claimed=claimed,  # type: ignore[arg-type]
-                    goal_text_blocks=("invalid \ud800 text",),
-                    artifact_blocks=(),
-                    conversation_history=AgentRunConversationHistorySource(
-                        messages=(),
-                        truncated=False,
-                    ),
-                    workspace=workspace,
-                    activity_sink=lambda _kind, _payload: None,
-                )
+                result = self._invoke_text_turn(claimed, workspace, goal="invalid \ud800 text")
 
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
@@ -523,17 +441,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     self.runner._challenge_custody = custody
                     self.runner._computer_resources = computer_resources
                     with patch.object(self.runner, "_current_preset", return_value=preset):
-                        result = self.runner.invoke(
-                            claimed=claimed,  # type: ignore[arg-type]
-                            goal_text_blocks=("Hello.",),
-                            artifact_blocks=(),
-                            conversation_history=AgentRunConversationHistorySource(
-                                messages=(),
-                                truncated=False,
-                            ),
-                            workspace=workspace,
-                            activity_sink=lambda _kind, _payload: None,
-                        )
+                        result = self._invoke_text_turn(claimed, workspace)
 
                     self.assertEqual(result.state, "unavailable")
                     self.assertEqual(
@@ -558,17 +466,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
         with TemporaryDirectory() as temporary_directory:
             workspace = _workspace(Path(temporary_directory))
             with patch.object(self.runner, "_current_preset", return_value=preset):
-                result = self.runner.invoke(
-                    claimed=claimed,  # type: ignore[arg-type]
-                    goal_text_blocks=("Hello.",),
-                    artifact_blocks=(),
-                    conversation_history=AgentRunConversationHistorySource(
-                        messages=(),
-                        truncated=False,
-                    ),
-                    workspace=workspace,
-                    activity_sink=lambda _kind, _payload: None,
-                )
+                result = self._invoke_text_turn(claimed, workspace)
 
         self.assertEqual(
             result.reason_code,
@@ -599,17 +497,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     return_value=COMPUTER_SELECTION_ID,
                 ) as resolve_lineage,
             ):
-                result = self.runner.invoke(
-                    claimed=claimed,  # type: ignore[arg-type]
-                    goal_text_blocks=("Hello.",),
-                    artifact_blocks=(),
-                    conversation_history=AgentRunConversationHistorySource(
-                        messages=(),
-                        truncated=False,
-                    ),
-                    workspace=workspace,
-                    activity_sink=lambda _kind, _payload: None,
-                )
+                result = self._invoke_text_turn(claimed, workspace)
 
         self.assertEqual(
             result.reason_code,
@@ -648,17 +536,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     ),
                 ),
             ):
-                result = self.runner.invoke(
-                    claimed=claimed,  # type: ignore[arg-type]
-                    goal_text_blocks=("Hello.",),
-                    artifact_blocks=(),
-                    conversation_history=AgentRunConversationHistorySource(
-                        messages=(),
-                        truncated=False,
-                    ),
-                    workspace=workspace,
-                    activity_sink=lambda _kind, _payload: None,
-                )
+                result = self._invoke_text_turn(claimed, workspace)
 
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
@@ -691,7 +569,8 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                 )
             session = Mock()
             session.sequential_presets.get.return_value = preset
-            with patch.object(self.runner, "_require_turn", return_value=claimed):
+
+            def revalidate() -> None:
                 self.runner._revalidate_turn(
                     session,
                     scope=object(),
@@ -700,57 +579,29 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     conversation_history=history,
                     workspace=workspace,
                 )
+
+            with patch.object(self.runner, "_require_turn", return_value=claimed):
+                revalidate()
                 self.run_limits.return_value = SequentialConversationRunLimits(1, 900)
                 with self.assertRaisesRegex(
                     RuntimeError, "durable conversation turn selection changed"
                 ):
-                    self.runner._revalidate_turn(
-                        session,
-                        scope=object(),
-                        claimed=claimed,
-                        prepare_request=custody.request,
-                        conversation_history=history,
-                        workspace=workspace,
-                    )
+                    revalidate()
                 self.run_limits.return_value = SequentialConversationRunLimits(16, 1800)
                 self.runner._computer_resources = _ChangedComputerResources()
                 with self.assertRaisesRegex(
                     RuntimeError,
                     "durable conversation turn selection changed",
                 ):
-                    self.runner._revalidate_turn(
-                        session,
-                        scope=object(),
-                        claimed=claimed,  # type: ignore[arg-type]
-                        prepare_request=custody.request,
-                        conversation_history=history,
-                        workspace=workspace,
-                    )
+                    revalidate()
                 self.runner._computer_resources = _UnavailableComputerResources()
                 with self.assertRaises(MountedComputerResourcesUnavailable):
-                    self.runner._revalidate_turn(
-                        session,
-                        scope=object(),
-                        claimed=claimed,  # type: ignore[arg-type]
-                        prepare_request=custody.request,
-                        conversation_history=history,
-                        workspace=workspace,
-                    )
+                    revalidate()
 
     def test_retained_v2_preset_cannot_reach_challenge_custody(self) -> None:
         custody = _UnexpectedPreparationCustody()
         self.runner._challenge_custody = custody
-        claimed = SimpleNamespace(
-            web_presenter_session_id=PRESENTER_SESSION_ID,
-            execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-            turn_id="30000000-0000-4000-8000-000000000001",
-            conversation_id="30000000-0000-4000-8000-000000000002",
-            selection=_accepted_selection(),
-            conversation_authority_agent_provider_id="agent.test",
-            conversation_authority_agent_provider_plugin_id="plugin.agent.test",
-            accepted_event_id="30000000-0000-4000-8000-000000000003",
-            claimed_generation_id="30000000-0000-4000-8000-000000000004",
-        )
+        claimed = _turn_input()
         preset = SimpleNamespace(
             document=SequentialAgentRunCompositionPresetDocumentV2(
                 **_preset_document_fields(),
@@ -760,17 +611,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
         with TemporaryDirectory() as temporary_directory:
             workspace = _workspace(Path(temporary_directory))
             with patch.object(self.runner, "_current_preset", return_value=preset):
-                result = self.runner.invoke(
-                    claimed=claimed,  # type: ignore[arg-type]
-                    goal_text_blocks=("Hello.",),
-                    artifact_blocks=(),
-                    conversation_history=AgentRunConversationHistorySource(
-                        messages=(),
-                        truncated=False,
-                    ),
-                    workspace=workspace,
-                    activity_sink=lambda _kind, _payload: None,
-                )
+                result = self._invoke_text_turn(claimed, workspace)
 
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(result.reason_code, "sequential_run_preparation_unavailable")
@@ -918,19 +759,28 @@ def _accepted_selection(*, model_id: str = "model-1") -> SimpleNamespace:
     )
 
 
-def _claimed_turn() -> SimpleNamespace:
+def _turn_input(
+    *,
+    execution_profile: str = AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+    selection: SimpleNamespace | None = None,
+) -> SimpleNamespace:
     return SimpleNamespace(
         web_presenter_session_id=PRESENTER_SESSION_ID,
-        execution_profile=AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+        execution_profile=execution_profile,
         turn_id="30000000-0000-4000-8000-000000000001",
         conversation_id="30000000-0000-4000-8000-000000000002",
-        selection=_accepted_selection(),
+        selection=_accepted_selection() if selection is None else selection,
         conversation_authority_agent_provider_id="agent.test",
         conversation_authority_agent_provider_plugin_id="plugin.agent.test",
         accepted_event_id="30000000-0000-4000-8000-000000000003",
         claimed_generation_id="30000000-0000-4000-8000-000000000004",
-        state=AgentSessionTurnState.RUNNING,
     )
+
+
+def _claimed_turn() -> SimpleNamespace:
+    turn = _turn_input()
+    turn.state = AgentSessionTurnState.RUNNING
+    return turn
 
 
 def _preset_document_fields() -> dict[str, object]:

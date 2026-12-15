@@ -149,9 +149,12 @@ export function createRemoteToolOperations(client: TrustedRouteClient, recipient
     },
     disableRemoteSource(options: RemoteSourceTransition) { return transition(options, "disable"); },
     deleteRemoteSource(options: RemoteSourceTransition) { return transition(options, "delete"); },
-    listRemoteClientOptions(options: RemoteTargetRequest) {
-      return get(targetPath(options, "remote-client-options"), options,
-        (value) => matchRemoteTarget(parseRemoteClientOptions(value), options));
+    listRemoteClientOptions(options: Options<"listRemoteClientOptions">) {
+      const includeRenewal = options.includeGatewayRenewal === true;
+      return client.get(targetPath(options, "remote-client-options"), {
+        signal: options.signal, maxResponseBytes: MAX_RESPONSE_BYTES,
+        ...(includeRenewal && { headers: { Prefer: "include-gateway-renewal" } }),
+      }).then(value => matchRemoteTarget(parseRemoteClientOptions(value, includeRenewal), options));
     },
     inspectRemoteClientSelection(options: RemoteTargetRequest) {
       return get(targetPath(options, "remote-client-binding"), options,

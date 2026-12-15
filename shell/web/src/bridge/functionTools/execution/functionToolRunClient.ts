@@ -81,6 +81,7 @@ interface OwnedTurn {
   runId: string | null;
   initialRevision: number;
   operationRevision: number;
+  pendingClick?: { id: string; revision: number };
   initial: InitialConsentMaterial | null;
   operation: OperationConsentMaterial | null;
   artifact: ComputerArtifactApprovalState;
@@ -117,16 +118,8 @@ const INITIAL_DECISION_STATES = [
   "already_decided", "unavailable", "outcome_unknown",
 ] as const;
 const DECISION_STATES = [
-  "pending",
-  "rejected",
-  "initialized",
-  "approved",
-  "denied",
-  "expired",
-  "invalidated",
-  "already_decided",
-  "unavailable",
-  "outcome_unknown",
+  "pending", "rejected", "initialized", "approved", "denied", "expired",
+  "invalidated", "already_decided", "unavailable", "outcome_unknown",
 ] as const;
 
 export function createFunctionToolConversationHost(
@@ -657,11 +650,7 @@ export function createFunctionToolConversationHost(
               maxResponseBytes: 524_288,
             });
             stillCurrent(turn);
-            const parsed = await parseFunctionToolOperation(
-              value,
-              descriptor,
-              turn.runId,
-            );
+            const parsed = await parseFunctionToolOperation(value, descriptor, turn.runId);
             stillCurrent(turn);
             if (
               turn.descriptor !== descriptor ||
@@ -670,6 +659,12 @@ export function createFunctionToolConversationHost(
               throw unavailable();
             turn.operationRevision = parsed.observation.revision;
             turn.operation = parsed.material;
+            // Only a newer reissued review can supersede a pending or rejected receipt.
+            const click = turn.pendingClick;
+            if (click && click.id === parsed.observation.review?.reviewId && turn.operationRevision > click.revision) {
+              turn.decisions.delete(click.id);
+              turn.pendingClick = undefined;
+            }
             if (
               parsed.observation.review &&
               turn.decisions.has(parsed.observation.review.reviewId)
@@ -692,13 +687,9 @@ export function createFunctionToolConversationHost(
         },
         async decideOperation(options): Promise<FunctionToolDecisionState> {
           const turn = turnFor(options);
-          const material = turn.operation,
-            key = turn.key,
-            descriptor = turn.descriptor;
-          const decision = oneOf(options.decision, [
-            "approve",
-            "deny",
-          ] as const);
+          const { operation: material, key, descriptor } = turn;
+          const decision = oneOf(options.decision, ["approve", "deny"] as const);
+          const issued = Math.floor(Date.now() / 1000) * 1000;
           if (
             material === null ||
             key === null ||
@@ -706,24 +697,35 @@ export function createFunctionToolConversationHost(
             material.unsigned.approval_id !== options.reviewId ||
             (options.rememberScope !== undefined &&
               (decision !== "approve" || !material.rememberScopes.includes(options.rememberScope))) ||
-            Date.parse(material.unsigned.expires_at) <= Date.now()
+            issued < Date.parse(material.unsigned.issued_at) ||
+            issued >= Date.parse(material.unsigned.expires_at)
           )
             throw unavailable();
           reserveDecision(turn, options.reviewId);
           turn.operation = null;
           let dispatched = false;
           try {
+            // A review can wait longer than a proof. Sign only on decision.
+            const expires = Math.min(issued + 120_000, Date.parse(material.unsigned.expires_at));
+            const unsigned = {
+              ...material.unsigned, decision,
+              issued_at: new Date(issued).toISOString().replace(".000Z", "Z"),
+              expires_at: new Date(expires).toISOString().replace(".000Z", "Z"),
+            };
             const proof = await signToolOperationProof(
-              options.rememberScope === undefined ? { ...material.unsigned, decision } : {
-                ...material.unsigned, decision,
+              options.rememberScope === undefined ? unsigned : {
+                ...unsigned,
                 schema_id: "agent.run.web_shell_tool_operation_presenter_proof.v2",
                 remember_scope: oneOf(options.rememberScope, ["request", "request_connection", "conversation", "profile"] as const),
               },
               key,
             );
             stillCurrent(turn);
-            if (turn.key !== key || turn.descriptor !== descriptor)
-              throw unavailable();
+            if (turn.key !== key || turn.descriptor !== descriptor) throw unavailable();
+            if (expires <= Date.now()) {
+              turn.decisions.delete(options.reviewId);
+              return "rejected";
+            }
             const commandHeaders = {
               ...headers(true),
               "Idempotency-Key": crypto.randomUUID(),
@@ -757,6 +759,9 @@ export function createFunctionToolConversationHost(
             )
               throw unavailable();
             const state = oneOf(response.state, DECISION_STATES);
+            if ((state === "pending" || state === "rejected") &&
+              material.approvalRevision > (turn.pendingClick?.revision ?? 0))
+              turn.pendingClick = { id: options.reviewId, revision: material.approvalRevision };
             turn.decisions.set(options.reviewId, state);
             return state;
           } catch (error) {

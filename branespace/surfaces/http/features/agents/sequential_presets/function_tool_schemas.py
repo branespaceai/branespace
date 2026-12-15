@@ -214,6 +214,9 @@ class FunctionToolOptionResponse(BaseModel):
     selection_key: Digest
     review_digest: Digest
     tool_scope_digest: Digest
+    gateway_renewal_digest: Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     source_class: Literal["typed_capability", "remote_mcp"]
     source_id: str
     public_name: str
@@ -241,8 +244,10 @@ class FunctionToolOptionResponse(BaseModel):
         typed = self.source_class == "typed_capability"
         if (self.projection_id is not None) != typed or (self.remote_tool_id is None) != typed:
             raise ValueError("Tool source identity is inconsistent.")
-        if typed and self.catalog_operation_id is not None:
-            raise ValueError("Typed tools have no remote catalog origin.")
+        if typed and (
+            self.catalog_operation_id is not None or self.gateway_renewal_digest is not None
+        ):
+            raise ValueError("Typed tools have no remote catalog or gateway.")
         if (
             typed
             and self.connection_id is not None

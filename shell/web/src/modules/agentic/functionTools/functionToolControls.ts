@@ -46,6 +46,7 @@ export class FunctionToolRunControls {
   #retryInitialOnRunBinding = false;
   #initialRecoveryUsed = false;
   #operationRevision = 0;
+  #reviewReading = false;
   #operationStarted = false;
   #initialTask: Promise<void> | undefined;
   #operationTask: Promise<void> | undefined;
@@ -144,7 +145,19 @@ export class FunctionToolRunControls {
     return turnId !== undefined && turnId !== null && turnId === this.#turnId;
   }
 
+  get pending(): boolean {
+    return this.#artifactAttention || (this.#toolAttention && this.#review !== undefined);
+  }
+
   setActive(active: boolean): void {
+    // Switching views cancels the read and can discard its signing material.
+    // Ask for the current review before enabling another click.
+    if (active !== this.#active && this.#reviewReading && this.#review && !this.#deciding) {
+      if (this.#review.stage === "initial") this.#initialRevision = 0;
+      else this.#operationRevision = 0;
+      this.clearReview();
+      this.hide();
+    }
     this.#active = active;
     this.#observations.setActive(active);
     this.#artifact.setActive(active);
@@ -279,6 +292,7 @@ export class FunctionToolRunControls {
           }
           this.#recoverQueued = false;
         }
+        this.#reviewReading = true;
         const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeInitial({
           ...this.coordinates(),
           afterRevision: this.#initialRevision,
@@ -286,6 +300,7 @@ export class FunctionToolRunControls {
           signal: boundedSignal(requestSignal, 30_000),
         }));
         if (signal.aborted) return;
+        this.#reviewReading = false;
         this.#retryInitialOnRunBinding = false;
         retryingRead = false;
         this.#initialRevision = observed.revision;
@@ -327,6 +342,7 @@ export class FunctionToolRunControls {
         await this.#observations.pause(signal, observed.state === "preparing" ? 500 : 0);
       } catch (error) {
         if (signal.aborted || this.#issue) return;
+        this.#reviewReading = false;
         if (isTransientReadFailure(error)) {
           if (!retryingRead && !this.#review && !this.#deciding) {
             retryingRead = true;
@@ -345,15 +361,19 @@ export class FunctionToolRunControls {
   }
 
   private async observeOperation(signal: AbortSignal): Promise<void> {
+    let retryingRead = false;
     while (!signal.aborted && this.#turnId) {
       try {
+        this.#reviewReading = true;
         const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeOperation({
           ...this.coordinates(),
-          afterRevision: this.#operationRevision,
+          afterRevision: retryingRead ? 0 : this.#operationRevision,
           waitMilliseconds,
           signal: boundedSignal(requestSignal, 30_000),
         }));
         if (signal.aborted) return;
+        this.#reviewReading = false;
+        retryingRead = false;
         this.#operationRevision = observed.revision;
         if (observed.review) this.showReview("operation", observed.review);
         else if (observed.state === "outcome_unknown" && !this.#deciding) {
@@ -364,15 +384,21 @@ export class FunctionToolRunControls {
         } else if (observed.state !== "pending" && !this.#deciding) {
           this.clearReview();
           this.hide();
-          if (
-            ["closed", "unavailable", "invalidated", "expired"].includes(
-              observed.state,
-            )
-          )
-            return;
+          // Expiry settles only this request. The same Run may present another.
+          if (["closed", "unavailable", "invalidated"].includes(observed.state)) return;
         }
         await this.#observations.pause(signal);
       } catch (error) {
+        if (!signal.aborted) this.#reviewReading = false;
+        // A dropped long poll discards the bridge's decision material. Get a
+        // fresh snapshot once, with no stale buttons or decision resubmission.
+        if (!signal.aborted && !retryingRead && !this.#deciding && !this.#issue && isTransientReadFailure(error)) {
+          retryingRead = true;
+          this.clearReview();
+          this.hide();
+          await this.#observations.pause(signal, 250);
+          continue;
+        }
         if (!signal.aborted)
           this.unavailable(
             "Tool approval status could not be confirmed. " + queryError(error),
@@ -495,6 +521,11 @@ export class FunctionToolRunControls {
     if (this.#decisionReviewId !== review.value.reviewId) return;
     this.#decisionReviewId = undefined;
     this.#deciding = false;
+    if (review.stage === "operation" && outcome === "rejected") {
+      // Re-read the current challenge. Never repeat the user's decision.
+      await this.resume();
+      return;
+    }
     if (review.stage === "initial" && (outcome === "pending" || outcome === "initialized")) {
       this.recoverInitialReadAfterRunBinding();
     }

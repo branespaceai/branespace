@@ -89,6 +89,36 @@ describe("remote tool trusted routes", () => {
     expect(client.post).not.toHaveBeenCalled();
   });
 
+  test("requests an inert gateway renewal only on opt-in and accepts a legacy reply", async () => {
+    const { client, operations } = bridge();
+    const request = { ...TARGET, includeGatewayRenewal: true, signal: new AbortController().signal };
+    const reply = { ...options(), selection_revision: 4, authentication_class: "oauth_bearer",
+      renewal: access({ authentication_class: "oauth_bearer", selection_revision: 5, recipient_review: null }) };
+    client.get.mockResolvedValueOnce(reply).mockResolvedValueOnce(options()).mockResolvedValueOnce(reply);
+    await expect(operations.listRemoteClientOptions(request)).resolves.toMatchObject({ selectionRevision: 4,
+      renewal: { ...TARGET, selectionRevision: 5, authenticationClass: "oauth_bearer", providerPluginId: "fixture.provider" } });
+    expect(client.get).toHaveBeenCalledExactlyOnceWith(`${ROOT}/remote-client-options?connection_id=${CONNECTION}`,
+      { headers: { Prefer: "include-gateway-renewal" }, signal: request.signal, maxResponseBytes: 262_144 });
+    await expect(operations.listRemoteClientOptions(request)).resolves.not.toHaveProperty("renewal");
+    await expect(operations.listRemoteClientOptions(TARGET)).rejects.toThrow("Remote tool response is invalid.");
+    expect(client.get.mock.calls.at(-1)?.[1]?.headers).toBeUndefined();
+    expect(client.put).not.toHaveBeenCalled();
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("gateway disclosure matches the exact connection, next revision and offered client", async () => {
+    const { client, operations } = bridge();
+    const request = { ...TARGET, includeGatewayRenewal: true };
+    const reply = { ...options(), selection_revision: 1, renewal: access({ selection_revision: 2 }) };
+    client.get.mockResolvedValueOnce(reply);
+    await expect(operations.listRemoteClientOptions(request)).resolves.toMatchObject({ renewal: { clientId: "fixture.gateway" } });
+    for (const change of [{ source_id: "another" }, { connection_id: `conn_${"b".repeat(32)}` }, { selection_revision: 1 },
+      { authentication_class: "oauth_bearer" }, { client_id: "other" }, { provider_plugin_id: "other" }, { recipient_review: {} }]) {
+      client.get.mockResolvedValueOnce({ ...reply, renewal: { ...reply.renewal, ...change } });
+      await expect(operations.listRemoteClientOptions(request)).rejects.toThrow("Remote tool response is invalid.");
+    }
+  });
+
   test("uses closed idempotent source commands and retains current metadata on duplicates", async () => {
     const { client, operations } = bridge();
     const draft = { connectionId: CONNECTION, publicName: "Fixture tools", endpointSettingField: "endpoint",

@@ -22,7 +22,7 @@ from .dtos import (
     _uuid,
 )
 from .session_records import notify_retirement
-from .tool_operation_proof import MAX_TOOL_OPERATION_PRESENTER_DECISIONS
+from .tool_operation_proof import MAX_TOOL_OPERATION_PRESENTER_DECISIONS, apply_tool_decision
 
 MAX_TOOL_OPERATION_PRESENTER_SESSIONS = 32
 MAX_ISSUED_TOOL_OPERATION_PRESENTER_SESSIONS = 4096
@@ -244,18 +244,9 @@ class _ToolOperationPresenterSessions:
         ):
             raise _rejected()
         timestamp = _format_timestamp(now)
-        try:
-            replacement = proof.decision_record(
-                approval=approval, binding=record.binding, now=timestamp
-            )
-        except ValueError, TypeError:
-            raise _rejected() from None
-        computed = hmac.digest(bytes(record.key), proof.mac_preimage(), "sha256")
-        supplied = bytes.fromhex(proof.payload["mac"].removeprefix("hmac-sha256:"))
-        if not hmac.compare_digest(computed, supplied):
-            raise _rejected()
-        record.used_nonces.add(proof.payload["presenter_nonce"])
-        return approval_cas(approval, replacement, timestamp)
+        return apply_tool_decision(
+            record, record.used_nonces, proof, approval, timestamp, approval_cas, _rejected
+        )
 
     def _retire_locked(self, identity):
         record = self._records.pop(identity, None)

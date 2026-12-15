@@ -60,6 +60,7 @@ from .session_records import _wipe as _wipe
 from .tool_operation_proof import (
     MAX_TOOL_OPERATION_PRESENTER_DECISIONS,
     ToolOperationPresenterProof,
+    apply_tool_decision,
 )
 from .tool_operation_sessions import _ToolOperationPresenterSessions
 
@@ -743,18 +744,15 @@ class InMemoryWebShellPresenterRegistry:
             ):
                 raise _proof_rejected()
             timestamp = _format_timestamp(now)
-            try:
-                replacement = exact.decision_record(
-                    approval=target, binding=record.binding, now=timestamp
-                )
-            except ValueError, TypeError:
-                raise _proof_rejected() from None
-            computed = hmac.digest(bytes(record.key), exact.mac_preimage(), "sha256")
-            supplied = bytes.fromhex(exact.payload["mac"].removeprefix("hmac-sha256:"))
-            if not hmac.compare_digest(computed, supplied):
-                raise _proof_rejected()
-            record.used_tool_nonces.add(exact.payload["presenter_nonce"])
-            return approval_cas(target, replacement, timestamp)
+            return apply_tool_decision(
+                record,
+                record.used_tool_nonces,
+                exact,
+                target,
+                timestamp,
+                approval_cas,
+                _proof_rejected,
+            )
 
     def apply_verified_static_mcp_recipient_proof(self, *, proof, review, acceptance_cas):
         with plugin_runtime_callback_gate():

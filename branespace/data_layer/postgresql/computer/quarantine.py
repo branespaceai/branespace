@@ -6,6 +6,7 @@ from collections.abc import Iterator
 
 from psycopg import Error
 
+from branespace.data_layer.common.agent_custody.computer.execution_records import recorded_job_actor
 from branespace.data_layer.common.agent_custody.graph_sets.observations import (
     read_canonical_inventory,
 )
@@ -21,8 +22,6 @@ from branespace.data_layer.postgresql.computer.records import (
     _canonical_event_from_row,
     _operation_from_row,
     _require_uuid,
-    decode_json,
-    encode_canonical_json,
 )
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
@@ -36,12 +35,6 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SequentialRunComputerOperationState,
     create_intent_sequential_run_computer_operation,
     validate_sequential_run_computer_execution_terminal_intent,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
-    validate_recorded_sequential_agent_run_job_metadata,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    SequentialAgentSessionMetadataValidationError,
 )
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
@@ -383,47 +376,12 @@ class PostgreSQLComputerQuarantineReader:
             raise ComputerExecutionPersistenceError(
                 "run-delegated computer intent Job lineage could not be read."
             ) from exc
-        if row is None or row["job_type"] != "agent.run.v1":
-            return None
-        try:
-            metadata = validate_recorded_sequential_agent_run_job_metadata(
-                decode_json(row["payload_json"])
-            )
-        except ValueError, SequentialAgentSessionMetadataValidationError:
-            return None
-        if row["payload_json"] != encode_canonical_json(dict(metadata)):
-            return None
-        created_matches = self._canonical_job_created_events(job_id=intent.payload["job_id"])
-        if len(created_matches) != 1:
-            return None
-        created_event = created_matches[0]
-        expected_created_payload = {
-            "job_id": row["id"],
-            "job_type": row["job_type"],
-            "state": "queued",
-            "payload": dict(metadata),
-        }
-        if (
-            created_event.sequence >= intent_event.sequence
-            or created_event.actor_id != metadata["initiator"]["actor_id"]
-            or created_event.payload != expected_created_payload
-        ):
-            return None
-        actor_id = metadata.get("agent_provider_plugin_id")
-        expected_lineage = (
-            (metadata.get("invocation_id"), intent.payload["invocation_id"]),
-            (metadata.get("delegation_id"), intent.payload["delegation_id"]),
-            (
-                metadata.get("delegation_scope_digest"),
-                intent.payload["delegation_scope_digest"],
-            ),
-            (metadata.get("plan_commitment"), intent.payload["plan_commitment"]),
-            (metadata.get("binding_digest"), intent.payload["agent_binding_digest"]),
+        return recorded_job_actor(
+            row,
+            intent=intent,
+            intent_event=intent_event,
+            read_created=self._canonical_job_created_events,
         )
-        if any(actual != expected for actual, expected in expected_lineage):
-            return None
-        assert type(actor_id) is str
-        return actor_id
 
     def _canonical_job_created_events(self, *, job_id: str) -> tuple[Event, ...]:
         """Read at most two matching events; two already disproves uniqueness."""

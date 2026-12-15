@@ -5,6 +5,7 @@ import type { FunctionToolConversationOperations } from "../functionTools/functi
 import type { RunRequestControls } from "./runRequestControls";
 
 export interface AgenticProvider {
+  readonly contractIds?: readonly string[];
   readonly providerId: string;
   readonly providerPluginId: string;
   readonly capabilityName:
@@ -19,6 +20,7 @@ export interface AgenticProvider {
 }
 
 export interface AgenticProviderCatalog {
+  readonly runtimeGenerationId?: string;
   readonly runtimeStarted: boolean;
   readonly lifecycleError: string | null;
   readonly activationError: string | null;

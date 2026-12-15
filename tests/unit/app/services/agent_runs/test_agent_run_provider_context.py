@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 import unittest
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from branespace.app.services.agents.runs.core.context import (
@@ -114,13 +114,64 @@ def protected_contextual_history_payload(history) -> dict[str, object]:
     return payload
 
 
+class CountingHost:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(self, _payload: object) -> AgentRunBoundModelAttemptResult:
+        self.calls += 1
+        return successful_attempt()
+
+
+def single_move_context(
+    host_attempt: Callable[[object], AgentRunBoundModelAttemptResult],
+) -> AgentRunProviderInvocationContext:
+    return AgentRunProviderInvocationContext(
+        operation_binding_context=binding_context(),
+        controller=BoundModelAttemptController(host_attempt),
+    )
+
+
+def history_context(
+    host_attempt: Callable[[object], AgentRunBoundModelAttemptResult],
+    *,
+    source=bounded_history_source,
+    materialization_authority=lambda _connection: None,
+    custody_authority=lambda: None,
+    execution_profile: str = AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+    current_request_blocks: tuple[Mapping[str, object], ...] = (CURRENT_GOAL_BLOCK,),
+) -> AgentRunProviderInvocationContext:
+    return AgentRunProviderInvocationContext(
+        operation_binding_context=binding_context(execution_profile),
+        controller=BoundModelAttemptController(
+            host_attempt,
+            execution_profile=execution_profile,
+            conversation_history_source=source,
+            conversation_history_materialization_authority_revalidator=materialization_authority,
+            conversation_history_authority_revalidator=custody_authority,
+            conversation_history_current_request_blocks=current_request_blocks,
+        ),
+    )
+
+
+def invoke_from_foreign_thread(context: AgentRunProviderInvocationContext) -> list[BaseException]:
+    errors: list[BaseException] = []
+
+    def invoke() -> None:
+        try:
+            context.invoke_bound_model_inference({})
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=invoke)
+    thread.start()
+    thread.join()
+    return errors
+
+
 class AgentRunProviderInvocationContextTests(unittest.TestCase):
     def test_context_exposes_only_binding_and_bound_model_operation(self) -> None:
-        controller = BoundModelAttemptController(lambda _payload: successful_attempt())
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(),
-            controller=controller,
-        )
+        context = single_move_context(lambda _payload: successful_attempt())
 
         self.assertEqual(context.operation_binding_context.binding_digest, BINDING_DIGEST)
         self.assertTrue(callable(context.invoke_bound_model_inference))
@@ -140,12 +191,8 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
 
     def test_one_active_scope_attempt_reaches_host_once(self) -> None:
         payloads: list[object] = []
-        controller = BoundModelAttemptController(
+        context = single_move_context(
             lambda payload: payloads.append(payload) or successful_attempt()
-        )
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(),
-            controller=controller,
         )
 
         result = context.invoke_bound_model_inference({"input": "transient"})
@@ -158,90 +205,40 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         self.assertEqual(snapshot.attempt, successful_attempt())
 
     def test_second_active_scope_attempt_poisoned_without_second_host_call(self) -> None:
-        call_count = 0
-
-        def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-            nonlocal call_count
-            call_count += 1
-            return successful_attempt()
-
-        controller = BoundModelAttemptController(host_attempt)
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(),
-            controller=controller,
-        )
+        host = CountingHost()
+        context = single_move_context(host)
         context.invoke_bound_model_inference({})
 
         with self.assertRaisesRegex(AgentRunContextUnavailable, "unavailable"):
             context.invoke_bound_model_inference({})
 
         snapshot = context._freeze_and_revoke()
-        self.assertEqual(call_count, 1)
+        self.assertEqual(host.calls, 1)
         self.assertEqual(snapshot.callback_attempt_count, 1)
         self.assertTrue(snapshot.cardinality_violated)
 
     def test_cross_thread_active_attempt_poisoned_without_host_work(self) -> None:
-        call_count = 0
-
-        def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-            nonlocal call_count
-            call_count += 1
-            return successful_attempt()
-
-        controller = BoundModelAttemptController(host_attempt)
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(),
-            controller=controller,
-        )
-        errors: list[BaseException] = []
-
-        def invoke() -> None:
-            try:
-                context.invoke_bound_model_inference({})
-            except BaseException as exc:
-                errors.append(exc)
-
-        thread = threading.Thread(target=invoke)
-        thread.start()
-        thread.join()
+        host = CountingHost()
+        context = single_move_context(host)
+        errors = invoke_from_foreign_thread(context)
 
         snapshot = context._freeze_and_revoke()
-        self.assertEqual(call_count, 0)
+        self.assertEqual(host.calls, 0)
         self.assertEqual(len(errors), 1)
         self.assertIsInstance(errors[0], AgentRunContextUnavailable)
         self.assertEqual(snapshot.callback_attempt_count, 0)
         self.assertTrue(snapshot.cardinality_violated)
 
     def test_cross_thread_violation_prevents_later_owner_thread_host_work(self) -> None:
-        call_count = 0
-
-        def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-            nonlocal call_count
-            call_count += 1
-            return successful_attempt()
-
-        controller = BoundModelAttemptController(host_attempt)
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(),
-            controller=controller,
-        )
-        errors: list[BaseException] = []
-
-        def invoke_from_foreign_thread() -> None:
-            try:
-                context.invoke_bound_model_inference({})
-            except BaseException as exc:
-                errors.append(exc)
-
-        thread = threading.Thread(target=invoke_from_foreign_thread)
-        thread.start()
-        thread.join()
+        host = CountingHost()
+        context = single_move_context(host)
+        errors = invoke_from_foreign_thread(context)
 
         with self.assertRaises(AgentRunContextUnavailable):
             context.invoke_bound_model_inference({})
 
         snapshot = context._freeze_and_revoke()
-        self.assertEqual(call_count, 0)
+        self.assertEqual(host.calls, 0)
         self.assertEqual(len(errors), 1)
         self.assertEqual(snapshot.callback_attempt_count, 0)
         self.assertTrue(snapshot.cardinality_violated)
@@ -270,18 +267,8 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         self.assertTrue(snapshot.cardinality_violated)
 
     def test_post_revoke_attempt_is_side_effect_free_and_cannot_change_snapshot(self) -> None:
-        call_count = 0
-
-        def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-            nonlocal call_count
-            call_count += 1
-            return successful_attempt()
-
-        controller = BoundModelAttemptController(host_attempt)
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(),
-            controller=controller,
-        )
+        host = CountingHost()
+        context = single_move_context(host)
         context.invoke_bound_model_inference({})
         before = context._freeze_and_revoke()
 
@@ -289,15 +276,12 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
             context.invoke_bound_model_inference({"retained": True})
         after = context._freeze_and_revoke()
 
-        self.assertEqual(call_count, 1)
+        self.assertEqual(host.calls, 1)
         self.assertIs(before, after)
         self.assertFalse(after.cardinality_violated)
 
     def test_zero_call_snapshot_remains_distinct_from_cardinality_violation(self) -> None:
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(),
-            controller=BoundModelAttemptController(lambda _payload: successful_attempt()),
-        )
+        context = single_move_context(lambda _payload: successful_attempt())
 
         snapshot = context._freeze_and_revoke()
 
@@ -340,21 +324,9 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
             source_reads += 1
             return bounded_history_source()
 
-        controller = BoundModelAttemptController(
+        context = history_context(
             lambda payload: host_payloads.append(payload) or successful_attempt(),
-            execution_profile=(
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-            ),
-            conversation_history_source=read_source,
-            conversation_history_materialization_authority_revalidator=(lambda _connection: None),
-            conversation_history_authority_revalidator=lambda: None,
-            conversation_history_current_request_blocks=(CURRENT_GOAL_BLOCK,),
-        )
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-            ),
-            controller=controller,
+            source=read_source,
         )
 
         history = context.read_bounded_conversation_history()
@@ -386,31 +358,13 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         )
 
     def test_history_profile_accepts_proved_empty_selection(self) -> None:
-        host_calls = 0
-
-        def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-            nonlocal host_calls
-            host_calls += 1
-            return successful_attempt()
-
-        controller = BoundModelAttemptController(
-            host_attempt,
-            execution_profile=(
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-            ),
-            conversation_history_source=lambda authority_revalidator: (
+        host = CountingHost()
+        context = history_context(
+            host,
+            source=lambda authority_revalidator: (
                 authority_revalidator(object())
                 or AgentRunConversationHistorySource(messages=(), truncated=False)
             ),
-            conversation_history_materialization_authority_revalidator=(lambda _connection: None),
-            conversation_history_authority_revalidator=lambda: None,
-            conversation_history_current_request_blocks=(CURRENT_GOAL_BLOCK,),
-        )
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-            ),
-            controller=controller,
         )
 
         history = context.read_bounded_conversation_history()
@@ -421,7 +375,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         frozen = context._freeze_and_revoke()
 
         self.assertEqual(history.messages, ())
-        self.assertEqual(host_calls, 1)
+        self.assertEqual(host.calls, 1)
         self.assertTrue(frozen.conversation_history_read)
         self.assertEqual(frozen.conversation_history_message_ids, ())
 
@@ -448,22 +402,11 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
             checks.append("host")
             return successful_attempt()
 
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-            ),
-            controller=BoundModelAttemptController(
-                host_attempt,
-                execution_profile=(
-                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-                ),
-                conversation_history_source=source,
-                conversation_history_materialization_authority_revalidator=(
-                    materialization_authority
-                ),
-                conversation_history_authority_revalidator=custody_authority,
-                conversation_history_current_request_blocks=(CURRENT_GOAL_BLOCK,),
-            ),
+        context = history_context(
+            host_attempt,
+            source=source,
+            materialization_authority=materialization_authority,
+            custody_authority=custody_authority,
         )
 
         history = context.read_bounded_conversation_history()
@@ -486,7 +429,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
 
     def test_history_profile_revalidates_before_returning_snapshot_custody(self) -> None:
         revoked = False
-        host_calls = 0
+        host = CountingHost()
 
         def source(authority_revalidator) -> AgentRunConversationHistorySource:
             nonlocal revoked
@@ -499,34 +442,13 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
             if revoked:
                 raise RuntimeError("revoked after materialization")
 
-        def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-            nonlocal host_calls
-            host_calls += 1
-            return successful_attempt()
-
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-            ),
-            controller=BoundModelAttemptController(
-                host_attempt,
-                execution_profile=(
-                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-                ),
-                conversation_history_source=source,
-                conversation_history_materialization_authority_revalidator=(
-                    lambda _connection: None
-                ),
-                conversation_history_authority_revalidator=custody_authority,
-                conversation_history_current_request_blocks=(CURRENT_GOAL_BLOCK,),
-            ),
-        )
+        context = history_context(host, source=source, custody_authority=custody_authority)
 
         with self.assertRaises(AgentRunContextUnavailable):
             context.read_bounded_conversation_history()
         frozen = context._freeze_and_revoke()
 
-        self.assertEqual(host_calls, 0)
+        self.assertEqual(host.calls, 0)
         self.assertFalse(frozen.cardinality_violated)
         self.assertEqual(frozen.conversation_history_failure_state, "unavailable")
         self.assertTrue(frozen.conversation_history_read)
@@ -539,7 +461,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
             (AgentRunConversationHistoryAuthorityDenied(), "authority_denied"),
         ):
             with self.subTest(failure=type(failure).__name__):
-                host_calls = 0
+                host = CountingHost()
                 source_calls = 0
 
                 def source(_authority_revalidator, error=failure):
@@ -547,13 +469,8 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
                     source_calls += 1
                     raise error
 
-                def host_attempt(_payload):
-                    nonlocal host_calls
-                    host_calls += 1
-                    return successful_attempt()
-
                 controller = BoundModelAttemptController(
-                    host_attempt,
+                    host,
                     execution_profile=(
                         AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
                     ),
@@ -575,7 +492,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
                     provider_result_valid=True,
                 )
                 self.assertEqual(source_calls, 1)
-                self.assertEqual(host_calls, 0)
+                self.assertEqual(host.calls, 0)
                 self.assertEqual(snapshot.callback_attempt_count, 0)
                 self.assertIsNone(snapshot.attempt)
                 self.assertFalse(snapshot.cardinality_violated)
@@ -583,13 +500,8 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
                 self.assertEqual(outcome.failure_reason, f"bound_model_{expected}")
 
     def test_history_profile_fails_closed_when_custody_authority_changes(self) -> None:
-        host_calls = 0
+        host = CountingHost()
         custody_checks = 0
-
-        def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-            nonlocal host_calls
-            host_calls += 1
-            return successful_attempt()
 
         def deny_custody() -> None:
             nonlocal custody_checks
@@ -597,23 +509,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
             if custody_checks > 1:
                 raise RuntimeError("revoked")
 
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-            ),
-            controller=BoundModelAttemptController(
-                host_attempt,
-                execution_profile=(
-                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-                ),
-                conversation_history_source=bounded_history_source,
-                conversation_history_materialization_authority_revalidator=(
-                    lambda _connection: None
-                ),
-                conversation_history_authority_revalidator=deny_custody,
-                conversation_history_current_request_blocks=(CURRENT_GOAL_BLOCK,),
-            ),
-        )
+        context = history_context(host, custody_authority=deny_custody)
 
         history = context.read_bounded_conversation_history()
         result = context.invoke_bound_model_inference(
@@ -622,35 +518,13 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         )
 
         self.assertEqual(result.invocation_state, "unavailable")
-        self.assertEqual(host_calls, 0)
+        self.assertEqual(host.calls, 0)
 
     def test_history_profile_rejects_any_non_exact_handle_tuple_before_host_work(self) -> None:
         for variant in ("missing", "reordered", "duplicated"):
             with self.subTest(variant=variant):
-                host_calls = 0
-
-                def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-                    nonlocal host_calls
-                    host_calls += 1
-                    return successful_attempt()
-
-                context = AgentRunProviderInvocationContext(
-                    operation_binding_context=binding_context(
-                        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-                    ),
-                    controller=BoundModelAttemptController(
-                        host_attempt,
-                        execution_profile=(
-                            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-                        ),
-                        conversation_history_source=bounded_history_source,
-                        conversation_history_materialization_authority_revalidator=(
-                            lambda _connection: None
-                        ),
-                        conversation_history_authority_revalidator=lambda: None,
-                        conversation_history_current_request_blocks=(CURRENT_GOAL_BLOCK,),
-                    ),
-                )
+                host = CountingHost()
+                context = history_context(host)
                 history = context.read_bounded_conversation_history()
                 exact = tuple(message.handle for message in history.messages)
                 supplied = {
@@ -666,7 +540,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
                     )
                 frozen = context._freeze_and_revoke()
 
-                self.assertEqual(host_calls, 0)
+                self.assertEqual(host.calls, 0)
                 self.assertTrue(frozen.cardinality_violated)
                 self.assertIsNone(frozen.attempt)
                 self.assertEqual(frozen.conversation_history_message_ids, ())
@@ -682,32 +556,11 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
             "attachment_duplicated",
         ):
             with self.subTest(variant=variant):
-                host_calls = 0
-
-                def host_attempt(_payload: object) -> AgentRunBoundModelAttemptResult:
-                    nonlocal host_calls
-                    host_calls += 1
-                    return successful_attempt()
-
-                context = AgentRunProviderInvocationContext(
-                    operation_binding_context=binding_context(
-                        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
-                    ),
-                    controller=BoundModelAttemptController(
-                        host_attempt,
-                        execution_profile=(
-                            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
-                        ),
-                        conversation_history_source=bounded_history_source,
-                        conversation_history_materialization_authority_revalidator=(
-                            lambda _connection: None
-                        ),
-                        conversation_history_authority_revalidator=lambda: None,
-                        conversation_history_current_request_blocks=(
-                            CURRENT_GOAL_BLOCK,
-                            CURRENT_ATTACHMENT_BLOCK,
-                        ),
-                    ),
+                host = CountingHost()
+                context = history_context(
+                    host,
+                    execution_profile=AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+                    current_request_blocks=(CURRENT_GOAL_BLOCK, CURRENT_ATTACHMENT_BLOCK),
                 )
                 history = context.read_bounded_conversation_history()
                 exact_handles = tuple(message.handle for message in history.messages)
@@ -761,7 +614,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
                     )
                 frozen = context._freeze_and_revoke()
 
-                self.assertEqual(host_calls, 0)
+                self.assertEqual(host.calls, 0)
                 self.assertTrue(frozen.cardinality_violated)
                 self.assertIsNone(frozen.attempt)
 
@@ -774,23 +627,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
             source_reads += 1
             return bounded_history_source()
 
-        context = AgentRunProviderInvocationContext(
-            operation_binding_context=binding_context(
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-            ),
-            controller=BoundModelAttemptController(
-                lambda _payload: successful_attempt(),
-                execution_profile=(
-                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-                ),
-                conversation_history_source=read_source,
-                conversation_history_materialization_authority_revalidator=(
-                    lambda _connection: None
-                ),
-                conversation_history_authority_revalidator=lambda: None,
-                conversation_history_current_request_blocks=(CURRENT_GOAL_BLOCK,),
-            ),
-        )
+        context = history_context(lambda _payload: successful_attempt(), source=read_source)
         context.read_bounded_conversation_history()
 
         with self.assertRaises(AgentRunContextUnavailable):

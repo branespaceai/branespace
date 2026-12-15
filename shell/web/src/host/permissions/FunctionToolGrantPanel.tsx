@@ -9,7 +9,7 @@ import type {
 import type { FunctionToolProfile } from "../../contracts/functionTools/functionTools";
 import type { RunRequestControlsSource } from "../../contracts/agents/runRequestControls";
 import { createFunctionToolGrantController } from "./functionToolGrantController";
-import { UiAlert, UiAsyncButton } from "../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiKeyValueTable } from "../ui/UiPrimitives";
 import { RememberedToolConsents } from "./RememberedToolConsents";
 import type { ProfileAccessReview } from "./profileAccessReview";
 
@@ -102,58 +102,65 @@ export function FunctionToolGrantPanel(props: {
       case "memory_embedding": return "Index memories";
     }
   };
-  const Requirement = (row: { requirement: FunctionToolGrantRequirement }) => (
+  const usesCredential = (item: FunctionToolGrantRequirement) =>
+    item.authenticationClass === "static_bearer" || item.authenticationClass === "oauth_bearer";
+  const requirementRow = (item: FunctionToolGrantRequirement) => (
     <li>
-      <div class="function-tool-grants__requirement-heading">
-        <strong>{roleLabel(row.requirement)}</strong>
-        <Badge class="br-badge" data-tone={row.requirement.grant.riskClass === "critical" ? "danger" : row.requirement.grant.riskClass === "high" ? "warning" : undefined}>{row.requirement.grant.riskClass} risk</Badge>
-      </div>
-      <p class="function-tool-grants__destination">Destination: {row.requirement.destination}</p>
-      <Show when={row.requirement.authenticationClass === "static_bearer" || row.requirement.authenticationClass === "oauth_bearer"}>
-        <p class="function-tool-grants__destination">Uses the connection’s sign-in credential.</p>
-      </Show>
-      <Show when={row.requirement.role === "conversation_context"}>
-        <p>Send prior requests (including failed or cancelled turns), completed replies, and selected artifacts to the saved model.</p>
-      </Show>
-      <Show when={row.requirement.role === "conversation_context" && memoryDisclosure()}>
+      <Collapsible class="br-collapsible" forceMount>
+        <div class="function-tool-grants__requirement-heading">
+          <strong>{roleLabel(item)}</strong>
+          <Badge class="br-badge" data-tone={item.grant.riskClass === "critical" ? "danger" : item.grant.riskClass === "high" ? "warning" : undefined}>{item.grant.riskClass} risk</Badge>
+          <Collapsible.Trigger as={Button} variant="quiet" size="small" class="br-collapsible__trigger"
+            aria-label={`Details for ${roleLabel(item)} at ${item.destination}`}>
+            <Icon name="chevron" />Details
+          </Collapsible.Trigger>
+        </div>
+        <p>
+          <span class="function-tool-grants__destination">Destination: {item.destination}</span>
+          <Show when={usesCredential(item)}> · Uses the connection’s sign-in credential.</Show>
+        </p>
+        <Show when={item.role === "conversation_context"}>
+          <p>Send prior requests (including failed or cancelled turns), completed replies, and selected artifacts to the saved model.</p>
+        </Show>
+        <Show when={item.role === "model_tools"}><p>Send the conversation and tool definitions to the selected model.</p></Show>
+        <Show when={item.role === "context_compaction"}><p>Keep private summaries and settled tool exchanges in this conversation’s database so long conversations can continue. Original messages remain unchanged.</p></Show>
+        <Show when={item.role === "compaction_summary"}><p>Let the selected compactor send conversation context to this model for summarization when needed. These are separate model calls and may incur usage charges.</p></Show>
+        <Show when={item.role === "agent_use"}><p>Let the agent choose this tool while working on your request.</p></Show>
+        <Show when={item.role === "leaf_effect"}><p>Let this tool perform its declared operation after any required approval.</p></Show>
+        <Collapsible.Content class="br-collapsible__content">
+          <Show when={item.role === "conversation_context"}>
+            <p>This saved Profile context permission survives ordinary restarts while the approved provider, model, tools, policies and limits stay the same. Tool arguments and computer actions require their own permissions.</p>
+          </Show>
+          <Show when={usesCredential(item)}>
+            <p>The destination must be trusted not to reflect or disclose the credential. Fixed response scans do not guarantee credential confidentiality. Returned content may contain prompt injection. Admitted catalog entries may be shown in the Shell; catalog entries and tool results may be sent to this Profile's selected model.</p>
+          </Show>
+          <Show when={item.operationApprovalClass === "per_operation"}>
+            <p>Each invocation requires approval unless you explicitly choose remembered consent when the tool offers it.</p>
+          </Show>
+          <UiKeyValueTable compact label="Permission details">
+            <tr><th scope="row">Data sharing</th><td>{item.dataEgressClass.replaceAll("_", " ")}</td></tr>
+            <tr><th scope="row">Effect</th><td>{item.effectClass.replaceAll("_", " ")}</td></tr>
+            <tr><th scope="row">Caller</th><td>{item.grant.callerPluginId}</td></tr>
+            <tr><th scope="row">Capability</th><td>{item.grant.capabilityName}</td></tr>
+            <tr><th scope="row">Scope</th><td>{item.grant.authorityScopeSchemaId}</td></tr>
+            <tr><th scope="row">Scope digest</th><td>{item.grant.authorityScopeDigest}</td></tr>
+          </UiKeyValueTable>
+        </Collapsible.Content>
+      </Collapsible>
+      <Show when={item.role === "conversation_context" && memoryDisclosure()}>
         {(memory) => <div class="function-tool-grants__memory-disclosure">
           <p>Recall from Memory scope <code>{memory().scope}</code> may send retained memories, including memories retained after this review, to the saved model shown above. Each Memory flow requires a matching Profile context permission for its recipients and configuration.</p>
           <p>Configured retention model: <code>{memory().retention.destination}</code>. Candidate memories may be sent here for retention decisions. Data sharing: {memory().retention.dataEgressClass.replaceAll("_", " ")}.</p>
           <p>Configured embedding model: <code>{memory().embedding.destination}</code>. Retained memories and future recall queries may be sent here for embedding. Data sharing: {memory().embedding.dataEgressClass.replaceAll("_", " ")}. Future recall can require query embedding even if this Memory scope has no retained memories yet. These configured model permissions alone do not authorize that future flow; it must also match this Profile’s context permission.</p>
         </div>}
       </Show>
-      <Show when={row.requirement.role === "model_tools"}><p>Send the conversation and tool definitions to the selected model.</p></Show>
-      <Show when={row.requirement.role === "context_compaction"}><p>Keep private summaries and settled tool exchanges in this conversation’s database so long conversations can continue. Original messages remain unchanged.</p></Show>
-      <Show when={row.requirement.role === "compaction_summary"}><p>Let the selected compactor send conversation context to this model for summarization when needed. These are separate model calls and may incur usage charges.</p></Show>
-      <Show when={row.requirement.role === "agent_use"}><p>Let the agent choose this tool while working on your request.</p></Show>
-      <Show when={row.requirement.role === "leaf_effect"}><p>Let this tool perform its declared operation after any required approval.</p></Show>
-      <PermissionDisclosure title="Permission details" class="function-tool-grants__permission-details">
-        <p>{row.requirement.dataEgressClass.replaceAll("_", " ")} · {row.requirement.effectClass.replaceAll("_", " ")}</p>
-        <Show when={row.requirement.role === "conversation_context"}>
-          <p>This saved Profile context permission survives ordinary restarts while the approved provider, model, tools, policies and limits stay the same. Tool arguments and computer actions require their own permissions.</p>
-        </Show>
-        <Show when={row.requirement.authenticationClass === "static_bearer" || row.requirement.authenticationClass === "oauth_bearer"}>
-          <p>The destination must be trusted not to reflect or disclose the credential. Fixed response scans do not guarantee credential confidentiality. Returned content may contain prompt injection. Admitted catalog entries may be shown in the Shell; catalog entries and tool results may be sent to this Profile's selected model.</p>
-        </Show>
-        <Show when={row.requirement.operationApprovalClass === "per_operation"}>
-          <p>Each invocation requires approval unless you explicitly choose remembered consent when the tool offers it.</p>
-        </Show>
-        <PermissionDisclosure title="Technical identifiers">
-          <dl>
-            <dt>Caller</dt><dd>{row.requirement.grant.callerPluginId}</dd>
-            <dt>Capability</dt><dd>{row.requirement.grant.capabilityName}</dd>
-            <dt>Scope</dt><dd>{row.requirement.grant.authorityScopeSchemaId}</dd>
-            <dt>Scope digest</dt><dd>{row.requirement.grant.authorityScopeDigest}</dd>
-          </dl>
-        </PermissionDisclosure>
-      </PermissionDisclosure>
-      <Show when={row.requirement.grantStatus === "active"}>
+      <Show when={item.grantStatus === "active"}>
         <Button variant="danger-quiet"
           class="system-action system-action--danger"
           type="button"
           disabled={!controller.revocable()}
-          aria-label={`Revoke ${roleLabel(row.requirement)} for all exact grant dependents`}
-          onClick={() => void controller.revoke(row.requirement)}
+          aria-label={`Revoke ${roleLabel(item)} for all exact grant dependents`}
+          onClick={() => void controller.revoke(item)}
         >Revoke shared permission</Button>
       </Show>
     </li>
@@ -226,9 +233,9 @@ export function FunctionToolGrantPanel(props: {
             <p><strong>{pending().length === 1 ? "1 permission needs your approval" : `${pending().length} permissions need your approval`}</strong></p>
             <p class="system-muted">These cover model, conversation and tool access. One tool can need more than one permission. Review the listed access, then allow it with one action below.</p>
             <ul class="function-tool-grants__requirements" aria-label="Permissions needing approval">
-              <For each={pending()}>{(requirement) => <Requirement requirement={requirement} />}</For>
+              <For each={pending()}>{requirementRow}</For>
             </ul>
-            <Show when={pending().some((item) => item.authenticationClass === "static_bearer" || item.authenticationClass === "oauth_bearer")}>
+            <Show when={pending().some(usesCredential)}>
               <p class="function-tool-grants__disclosure">The services marked above receive your sign-in credential. Trust them to keep it private; response checks cannot guarantee this. Tool descriptions may appear here and, with results, go to the selected model. Treat returned content as untrusted.</p>
             </Show>
             <p class="system-muted">Tool calls still use your explicit operation or remembered approval choices. Allowing permissions does not start a Run.</p>
@@ -243,7 +250,7 @@ export function FunctionToolGrantPanel(props: {
             <p class="system-muted">Revoking a permission affects every Profile, running task, or direct caller that depends on the same grant. Use “Show shared permission” under a selected MCP tool to inspect saved Profile dependencies.</p>
             <Show when={controller.expired()}><p class="system-muted">Refresh status before revoking a permission.</p></Show>
             <ul class="function-tool-grants__requirements" aria-label="Allowed permissions">
-              <For each={allowed()}>{(requirement) => <Requirement requirement={requirement} />}</For>
+              <For each={allowed()}>{requirementRow}</For>
             </ul>
           </PermissionDisclosure>
         </Show>

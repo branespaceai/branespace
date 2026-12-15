@@ -4,7 +4,7 @@ import base64
 import hashlib
 import tempfile
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -112,30 +112,13 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
         current = _current(prepared)
         with (
             tempfile.TemporaryDirectory() as tmpdir,
-            patch.object(
-                bound_invocations,
-                "_inspect_current_native_tool",
-                return_value=current,
-            ) as inspect_current,
-            patch.object(
-                bound_invocations,
-                "_invoke_provider_handler_membrane",
-                side_effect=invoke_membrane,
-            ),
+            _mock_provider(current, invoke_membrane) as inspect_current,
         ):
             result = invoke_bound_image_generation(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                mounted_runtime=object.__new__(MountedPluginRuntime),
-                prepared=prepared,
+                **_invocation_args(tmpdir, prepared),
                 invocation_id=_IMAGE_INVOCATION_ID,
-                bound_agent_provider_plugin_id=_CALLER_PLUGIN_ID,
-                caller_plugin_id=_CALLER_PLUGIN_ID,
                 prompt="Draw one blue circle.",
                 display_name="circle.png",
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=None,
-                pre_provider_revalidation=lambda: None,
             )
 
         self.assertIs(type(result), BoundImageGenerationInvocationResult)
@@ -167,29 +150,12 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmpdir,
-            patch.object(
-                bound_invocations,
-                "_inspect_current_native_tool",
-                return_value=_current(prepared),
-            ),
-            patch.object(
-                bound_invocations,
-                "_invoke_provider_handler_membrane",
-                side_effect=invoke_membrane,
-            ),
+            _mock_provider(_current(prepared), invoke_membrane),
         ):
             result = invoke_bound_web_search(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                mounted_runtime=object.__new__(MountedPluginRuntime),
-                prepared=prepared,
+                **_invocation_args(tmpdir, prepared),
                 invocation_id=_WEB_INVOCATION_ID,
-                bound_agent_provider_plugin_id=_CALLER_PLUGIN_ID,
-                caller_plugin_id=_CALLER_PLUGIN_ID,
                 query="What changed?",
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=None,
-                pre_provider_revalidation=lambda: None,
             )
 
         self.assertIs(type(result), BoundWebSearchInvocationResult)
@@ -215,30 +181,13 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmpdir,
-            patch.object(
-                bound_invocations,
-                "_inspect_current_native_tool",
-                return_value=_current(prepared),
-            ),
-            patch.object(
-                bound_invocations,
-                "_invoke_provider_handler_membrane",
-                side_effect=invoke_membrane,
-            ),
+            _mock_provider(_current(prepared), invoke_membrane),
         ):
             result = invoke_bound_image_generation(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                mounted_runtime=object.__new__(MountedPluginRuntime),
-                prepared=prepared,
+                **_invocation_args(tmpdir, prepared),
                 invocation_id=_IMAGE_INVOCATION_ID,
-                bound_agent_provider_plugin_id=_CALLER_PLUGIN_ID,
-                caller_plugin_id=_CALLER_PLUGIN_ID,
                 prompt="Draw safely.",
                 display_name="circle.png",
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=None,
-                pre_provider_revalidation=lambda: None,
             )
 
         self.assertEqual(result.invocation_state, "response_invalid")
@@ -256,29 +205,12 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmpdir,
-            patch.object(
-                bound_invocations,
-                "_inspect_current_native_tool",
-                return_value=_current(prepared),
-            ),
-            patch.object(
-                bound_invocations,
-                "_invoke_provider_handler_membrane",
-                side_effect=invoke_membrane,
-            ),
+            _mock_provider(_current(prepared), invoke_membrane),
         ):
             result = invoke_bound_web_search(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                mounted_runtime=object.__new__(MountedPluginRuntime),
-                prepared=prepared,
+                **_invocation_args(tmpdir, prepared),
                 invocation_id=_WEB_INVOCATION_ID,
-                bound_agent_provider_plugin_id=_CALLER_PLUGIN_ID,
-                caller_plugin_id=_CALLER_PLUGIN_ID,
                 query="Search safely.",
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=None,
-                pre_provider_revalidation=lambda: None,
             )
 
         self.assertEqual(result.invocation_state, "response_invalid")
@@ -297,29 +229,12 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmpdir,
-            patch.object(
-                bound_invocations,
-                "_inspect_current_native_tool",
-                return_value=_current(prepared),
-            ),
-            patch.object(
-                bound_invocations,
-                "_invoke_provider_handler_membrane",
-                side_effect=invoke_membrane,
-            ),
+            _mock_provider(_current(prepared), invoke_membrane),
         ):
             result = invoke_bound_web_search(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                mounted_runtime=object.__new__(MountedPluginRuntime),
-                prepared=prepared,
+                **_invocation_args(tmpdir, prepared),
                 invocation_id=_WEB_INVOCATION_ID,
-                bound_agent_provider_plugin_id=_CALLER_PLUGIN_ID,
-                caller_plugin_id=_CALLER_PLUGIN_ID,
                 query="Search once.",
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=None,
-                pre_provider_revalidation=lambda: None,
             )
 
         self.assertEqual(result.invocation_state, "outcome_unknown")
@@ -357,17 +272,9 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
             ),
         ):
             result = invoke_bound_web_search(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                mounted_runtime=object.__new__(MountedPluginRuntime),
-                prepared=prepared,
+                **_invocation_args(tmpdir, prepared),
                 invocation_id=_WEB_INVOCATION_ID,
-                bound_agent_provider_plugin_id=_CALLER_PLUGIN_ID,
-                caller_plugin_id=_CALLER_PLUGIN_ID,
                 query="Search once.",
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=None,
-                pre_provider_revalidation=lambda: None,
             )
 
         self.assertEqual(calls, 1)
@@ -518,11 +425,7 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
                     granted_by="local-operator",
                     granted_at="2026-08-29T00:00:00Z",
                 )
-                session = Mock(
-                    scoped_permissions=Mock(
-                        get_current_with_event_revision=Mock(return_value=(record, 1))
-                    )
-                )
+                session = _grant_session(record)
                 values = dict(
                     app_home=Path("/tmp/example-home"),
                     source_roots=(),
@@ -585,13 +488,7 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
                 with patch.object(
                     bound_invocations,
                     "profile_read_session",
-                    return_value=nullcontext(
-                        Mock(
-                            scoped_permissions=Mock(
-                                get_current_with_event_revision=Mock(return_value=(record, 1)),
-                            )
-                        )
-                    ),
+                    return_value=nullcontext(_grant_session(record)),
                 ):
                     self.assertIs(
                         _exact_grant_state(
@@ -610,13 +507,7 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
                 with patch.object(
                     bound_invocations,
                     "profile_read_session",
-                    return_value=nullcontext(
-                        Mock(
-                            scoped_permissions=Mock(
-                                get_current_with_event_revision=Mock(return_value=(revoked, 1)),
-                            )
-                        )
-                    ),
+                    return_value=nullcontext(_grant_session(revoked)),
                 ):
                     self.assertIs(
                         _exact_grant_state(
@@ -651,6 +542,38 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
                     _dedicated_non_generic_trace_capability_name(denied),
                     capability_name,
                 )
+
+
+@contextmanager
+def _mock_provider(current: _CurrentNativeTool, invoke_membrane):
+    with (
+        patch.object(
+            bound_invocations, "_inspect_current_native_tool", return_value=current
+        ) as inspect_current,
+        patch.object(
+            bound_invocations, "_invoke_provider_handler_membrane", side_effect=invoke_membrane
+        ),
+    ):
+        yield inspect_current
+
+
+def _invocation_args(tmpdir: str, prepared: PreparedSequentialNativeTool):
+    return dict(
+        app_home=Path(tmpdir),
+        plugin_source_roots=(),
+        mounted_runtime=object.__new__(MountedPluginRuntime),
+        prepared=prepared,
+        bound_agent_provider_plugin_id=_CALLER_PLUGIN_ID,
+        caller_plugin_id=_CALLER_PLUGIN_ID,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        vault=None,
+        pre_provider_revalidation=lambda: None,
+    )
+
+
+def _grant_session(record: ScopedPermissionGrantRecord) -> Mock:
+    read = Mock(return_value=(record, 1))
+    return Mock(scoped_permissions=Mock(get_current_with_event_revision=read))
 
 
 def _prepared(capability_name: str) -> PreparedSequentialNativeTool:

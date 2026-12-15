@@ -56,12 +56,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000155",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000155")
             (workspace.outputs / "empty.txt").write_bytes(b"")
             (workspace.outputs / "result.txt").write_bytes(b"safe")
 
@@ -72,12 +67,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
     def test_output_budget_inspection_stops_at_count_limit_before_stat_loop(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000156",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000156")
             for ordinal in range(operation_workspace.MAX_WORKSPACE_OUTPUT_FILES + 1):
                 (workspace.outputs / f"result-{ordinal}.txt").write_bytes(b"safe")
 
@@ -89,12 +79,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
     def test_output_budget_inspection_rejects_noncanonical_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000157",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000157")
             (workspace.outputs / "e\u0301.txt").write_bytes(b"safe")
 
             with self.assertRaisesRegex(
@@ -105,12 +90,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
     def test_workspace_image_output_does_not_gain_native_image_size_privileges(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000158",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000158")
             (workspace.outputs / "generated.png").write_bytes(
                 _png_of_size(operation_workspace.MAX_WORKSPACE_OUTPUT_FILE_BYTES + 1)
             )
@@ -120,12 +100,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
     def test_rejects_a_symlink_output_instead_of_following_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000148",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000148")
             outside = Path(tmpdir) / "outside.txt"
             outside.write_text("private", encoding="utf-8")
             os.symlink(outside, workspace.outputs / "result.txt")
@@ -137,12 +112,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000149",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000149")
             original_outputs = workspace.root / "detached-outputs"
             workspace.outputs.rename(original_outputs)
             outside = Path(tmpdir) / "outside"
@@ -157,12 +127,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000150",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000150")
             (workspace.outputs / "result.txt").write_text("safe", encoding="utf-8")
             detached_outputs = workspace.root / "detached-outputs"
             outside = Path(tmpdir) / "outside"
@@ -226,12 +191,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
     def test_rejects_output_name_swapped_to_a_symlink_after_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000151",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000151")
             output = workspace.outputs / "result.txt"
             output.write_text("safe", encoding="utf-8")
             outside = Path(tmpdir) / "outside.txt"
@@ -261,12 +221,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
     def test_rejects_output_that_grows_during_the_bounded_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000152",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000152")
             output = workspace.outputs / "result.txt"
             output.write_bytes(b"safe")
             original_read = os.read
@@ -300,12 +255,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
     def test_rejects_same_size_output_rewrite_during_collection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000153",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000153")
             output = workspace.outputs / "result.txt"
             output.write_bytes(b"safe")
             original_read = os.read
@@ -352,12 +302,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
         unsafe_names = ("bad\\name.txt", " padded.txt", "line\nbreak.txt")
         for position, unsafe_name in enumerate(unsafe_names, start=160):
             with self.subTest(name=unsafe_name), tempfile.TemporaryDirectory() as tmpdir:
-                home = ensure_home(Path(tmpdir) / ".branespace")
-                workspace = AgentSessionOperationWorkspace.prepare(
-                    home=home,
-                    turn_id=f"00000000-0000-4000-8000-{position:012d}",
-                    attachments=(),
-                )
+                workspace = _empty_workspace(tmpdir, f"00000000-0000-4000-8000-{position:012d}")
                 (workspace.outputs / unsafe_name).write_bytes(b"unsafe")
 
                 with self.assertRaisesRegex(
@@ -381,12 +326,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
     def test_rejects_mixed_snapshot_when_an_earlier_output_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=home,
-                turn_id="00000000-0000-4000-8000-000000000170",
-                attachments=(),
-            )
+            workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000170")
             first = workspace.outputs / "a.txt"
             second = workspace.outputs / "b.txt"
             first.write_bytes(b"A-old")
@@ -513,6 +453,11 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
 
         self.assertEqual(len(publication), 2)
         self.assertEqual(sum(len(draft.content) for draft in publication), 16 * 1024 * 1024)
+
+
+def _empty_workspace(tmpdir: str, turn_id: str) -> AgentSessionOperationWorkspace:
+    home = ensure_home(Path(tmpdir) / ".branespace")
+    return AgentSessionOperationWorkspace.prepare(home=home, turn_id=turn_id, attachments=())
 
 
 def _draft(

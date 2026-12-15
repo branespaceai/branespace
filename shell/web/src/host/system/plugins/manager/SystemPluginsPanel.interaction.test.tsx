@@ -453,12 +453,8 @@ describe("SystemPluginsPanel dense inventory projection", () => {
         ],
       })),
     });
-    renderPanel(
-      host,
-      inventory([plugin(0, { installed: true })]),
-      vi.fn(),
-      operations,
-    );
+    const action = vi.fn();
+    renderPanel(host, inventory([plugin(0, { installed: true })]), action, operations);
 
     choosePluginOption(document.body, "Check for updates");
     await vi.waitFor(() => expect(document.body.textContent).toContain("Registry conflict"));
@@ -469,6 +465,10 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(document.body.textContent).toContain("registry v2.0.0");
     expect(document.body.textContent).toContain("Local registry");
     expect(document.body.textContent).toContain("Second registry");
+    const details = document.querySelector(".plugin-detail-dialog")!;
+    button(details.querySelector("header")!, "Review registry release").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Choose an install source"));
+    expect(action).not.toHaveBeenCalled();
   });
 
   test("shows source-owned purpose and setup separately from lifecycle status, as literal text", () => {
@@ -513,6 +513,9 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(details?.getAttribute("aria-labelledby")).not.toBeNull();
     expect(details?.querySelector(".plugin-detail-dialog__status-note")?.textContent).toBe("Installed but disabled.");
     expect(details?.textContent).toContain("Lifecycle actions are validated");
+    const footer = details!.querySelector("footer")!;
+    expect(button(footer, "Uninstall").dataset.variant).toBe("danger-quiet");
+    expect(footer.querySelector('[data-variant="primary"]')?.textContent).toBe("Enable");
     const technical = button(details!, "Technical details");
     expect(technical.getAttribute("aria-expanded")).toBe("false");
     technical.click();

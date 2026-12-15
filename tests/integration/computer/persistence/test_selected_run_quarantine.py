@@ -1,4 +1,4 @@
-"""Read-only PostgreSQL quarantine against actual saved run-delegated evidence.
+"""Server Job encodings and PostgreSQL quarantine against saved run-delegated evidence.
 
 Existing SQLite/domain producers record the Job, intent and terminal without
 invoking any computer provider. The disposable PostgreSQL copy proves only the
@@ -6,6 +6,7 @@ selected reader, not a PostgreSQL run-delegated execution writer.
 """
 
 import json
+import unittest
 from unittest.mock import patch
 from uuid import UUID
 
@@ -13,6 +14,11 @@ from branespace.app.services.computer_executions.direct.queries import (
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,
 )
+from branespace.data_layer.common.agent_custody.computer.execution_records import (
+    encode_canonical_json,
+    recorded_job_actor,
+)
+from branespace.data_layer.common.agent_custody.terminal import runtime_batch
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
 )
@@ -21,6 +27,42 @@ from tests.integration.agents.runs.sequential.computer import (
     test_operation_sqlite_projection as run_evidence,
 )
 from tests.integration.substrate.restore.native import fixture
+
+
+class RecordedJobEncodingTests(
+    run_evidence._SequentialRunComputerOperationSQLiteFixture, unittest.TestCase
+):
+    def test_server_job_requires_exact_scalar_or_batch_encoding_and_unique_creation(self):
+        make = run_evidence._agent_binding
+
+        def unicode_binding(**kwargs):
+            payload = dict(make(**kwargs).payload, model_id="modèle—🙂")
+            return run_evidence.SequentialAgentRunBinding(payload)
+
+        with patch.object(run_evidence, "_agent_binding", unicode_binding):
+            setup = self._initialize_sequential_fixture(
+                physical_resource_lock_id="sha256:" + "a" * 64, identity=1800
+            )
+        recorded = self._record_run_intent(setup)
+        events = self.events.list_events()
+        (created,) = (e for e in events if e.event_type == JOB_CREATED_EVENT_TYPE)
+        intent = next(e for e in events if e.id == recorded.intent_event_id)
+        metadata = created.payload["payload"]
+        scalar = encode_canonical_json(metadata)
+        batch = runtime_batch._json(metadata)
+        self.assertNotEqual(batch, scalar)
+
+        def actor(raw, matches=(created,)):
+            row = dict(id=created.payload["job_id"], job_type="agent.run.v1", payload_json=raw)
+            return recorded_job_actor(
+                row, intent=recorded.intent, intent_event=intent, read_created=lambda **_: matches
+            )
+
+        for value in (scalar, batch):
+            self.assertEqual(actor(value), intent.actor_id)
+            self.assertIsNone(actor(value, (created, created)))
+        self.assertIsNone(actor(batch.replace("\\u00e8", "è")))
+        self.assertIsNone(actor(batch + " "))
 
 
 class PostgreSQLSelectedRunQuarantineTests(fixture.PostgreSQLRestoreFixture):

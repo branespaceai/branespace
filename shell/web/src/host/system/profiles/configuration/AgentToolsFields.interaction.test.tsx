@@ -58,11 +58,11 @@ function fixture() {
   const [model, setModel] = createSignal(DRAFT.modelId);
   return {
     profiles, remote, connections, changed, busy, setModel,
-    mount(onChooseModel?: () => void, onReviewModel?: () => void) {
+    mount(onChooseModel?: () => void, renderModelCheck?: () => string) {
       dispose = render(() => <AgentToolsFields services={services}
         agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={model()}
         presetId={PRESET_ID} presetRevision={REVISION} disabled={false}
-        onChooseModel={onChooseModel} onReviewModel={onReviewModel} onChange={changed} onBusyChange={busy} />, document.body);
+        onChooseModel={onChooseModel} renderModelCheck={renderModelCheck} onChange={changed} onBusyChange={busy} />, document.body);
     },
   };
 }
@@ -106,22 +106,30 @@ describe("Agent tool options with installed MCP integration and no connections",
     if (!acceptsFiles) expect(document.body.textContent).toContain("can’t inspect images");
   });
 
-  test.each(["model", "engine"] as const)("explains an incompatible %s and takes the user to the right choice", async which => {
-    const f = fixture(), navigate = vi.fn(), review = vi.fn();
-    f.profiles.listFunctionToolCompositionOptions.mockResolvedValue({
-      ...CHOICES,
-      agentOptions: which === "engine" ? [] : CHOICES.agentOptions,
-      modelOptions: CHOICES.modelOptions.map(item => ({ ...item, modelId: "fixture-eligible" })),
-    });
+  test.each([
+    { name: "model", files: true, text: true },
+    { name: "engine", files: false, text: false },
+    { name: "model with a text-only engine", files: false, text: true },
+    { name: "model with a files-only engine", files: true, text: false },
+    { name: "model with a text-only provider", files: true, text: true, textOnly: true },
+    { name: "provider with no examples", files: true, text: true, textOnly: true, empty: true },
+  ])("explains an incompatible $name and takes the user to the right choice", async ({ files, text, textOnly, empty }) => {
+    const f = fixture(), navigate = vi.fn(), review = vi.fn(() => "Review model check");
+    f.profiles.listFunctionToolCompositionOptions.mockImplementation(async ({ executionProfile }) => ({
+      ...CHOICES, executionProfile,
+      agentOptions: (executionProfile === TEXT_FUNCTION_TOOLS ? text : files) ? CHOICES.agentOptions : [],
+      modelOptions: empty || (textOnly && executionProfile !== TEXT_FUNCTION_TOOLS) ? [] : CHOICES.modelOptions.map(item => ({ ...item, modelId: "fixture-eligible" })),
+    }));
     f.mount(navigate, review);
-    const label = which === "model" ? "Choose a compatible chat model" : "Choose a compatible engine";
+    const label = files || text ? "Choose a compatible chat model" : "Choose a compatible engine";
     await vi.waitFor(() => expect(profileButton(document, label)).toBeTruthy());
     expect(document.body.textContent).toContain("You can skip these tools");
-    if (which === "model") expect(document.body.textContent).toContain("Your provider lists fixture-eligible");
-    if (which === "model") {
-      profileButton(document, "Review this model").click();
-      expect(review).toHaveBeenCalledExactlyOnceWith(OPTIONAL_CONTEXT_FUNCTION_TOOLS);
-    } else expect(document.body.textContent).not.toContain("Review this model");
+    expect(document.body.textContent).not.toContain("fixture-eligible");
+    if (files || text) {
+      expect(document.body.textContent).toContain(files && !textOnly ? "Text and files" : "Text only");
+      expect(document.body.textContent).toContain("Review model check");
+      expect(review).toHaveBeenCalledExactlyOnceWith(files && !textOnly ? OPTIONAL_CONTEXT_FUNCTION_TOOLS : TEXT_FUNCTION_TOOLS, CHOICES.hostGenerationId);
+    } else expect(review).not.toHaveBeenCalled();
     profileButton(document, label).click();
     expect(navigate).toHaveBeenCalledOnce();
     expect(f.profiles.listFunctionToolOptions).not.toHaveBeenCalled();
@@ -138,12 +146,28 @@ describe("Agent tool options with installed MCP integration and no connections",
       "Unified tools, text and files", "Text and files · separate agent instructions", "Text only", "Text and files",
     ]);
     chooseProfileOption(control, INSTRUCTION_CONTEXT_FUNCTION_TOOLS);
-    profileButton(document, "Browse installed tools").click();
+    await vi.waitFor(() => expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledTimes(2));
+    expect(f.profiles.listFunctionToolCompositionOptions).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(f.profiles.listFunctionToolCompositionOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({ executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS }),
     ));
     expect(f.profiles.createFunctionToolProfile).not.toHaveBeenCalled();
     expect(f.profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
+  test("preserves selections on an unconfirmed mode until the user removes them", async () => {
+    const f = fixture();
+    f.mount();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("1 available"));
+    document.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
+    f.profiles.listFunctionToolCompositionOptions.mockResolvedValue({ ...CHOICES, modelOptions: [] });
+    profileButton(document, "Conversation inputs").click();
+    chooseProfileOption(profileControl(document, "Conversation inputs for tools"), TEXT_FUNCTION_TOOLS);
+    await vi.waitFor(() => expect(profileButton(document, "Remove selected tools")).toBeTruthy());
+    expect(f.changed.mock.calls.at(-1)![0]).toMatchObject({ names: ["Read notes"], issue: expect.any(String), selection: undefined });
+    profileButton(document, "Remove selected tools").click();
+    expect(f.changed.mock.calls.at(-1)![0]).toMatchObject({ names: [], issue: undefined, selection: undefined });
+    expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledOnce();
   });
 
   test("both successful reads can take their own time without reporting a connection error", async () => {

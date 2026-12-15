@@ -261,8 +261,15 @@ class FunctionToolInvocationJournal:
 
         return self._with_presenter(approval, read)
 
+    def _remaining_approval_seconds(self, started):
+        # A writer wait or a slow wall clock cannot extend the presenter's approval.
+        deadline = self._run_deadline_monotonic
+        if self._operation_approvals is not None:
+            deadline = min(deadline, self._operation_approvals._approved.deadline_monotonic)
+        return deadline - started
+
     def _retain_preparation_deadline(self, approval, now, started):
-        remaining = self._run_deadline_monotonic - started
+        remaining = self._remaining_approval_seconds(started)
         deadline = min(
             now + timedelta(seconds=min(MAX_TOOL_OPERATION_SECONDS, remaining)),
             tool_timestamp(approval.payload["deadline"]),
@@ -354,16 +361,16 @@ class FunctionToolInvocationJournal:
                 ):
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 # Lock acquisition and authority reads may outlive an approval.
-                now = self._now()
-                started_monotonic = self._monotonic_time()
                 if _credential_read is not None:
                     cutoff = self._retain_preparation_deadline(
-                        approval, tool_timestamp(now), started_monotonic
+                        approval, tool_timestamp(self._now()), self._monotonic_time()
                     )
                     if not _credential_read.ready(phase, cutoff):
                         # No Move, approval consumption or reservation precedes renewal.
                         return None
-                remaining = int(self._run_deadline_monotonic - started_monotonic)
+                now = self._now()
+                started_monotonic = self._monotonic_time()
+                remaining = int(self._remaining_approval_seconds(started_monotonic))
                 deadlines = [
                     tool_timestamp(now)
                     + timedelta(seconds=min(MAX_TOOL_OPERATION_SECONDS, remaining)),

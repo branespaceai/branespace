@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from branespace.kernel.domain.governance.remote_channels import (
@@ -43,6 +44,7 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_OPERATION_APPROVAL_SECONDS,
     MAX_TOOL_CALLS,
+    MAX_WEB_TOOL_REVIEW_SECONDS,
     AgentToolContractValidationError,
     require_correlation_id,
     require_digest,
@@ -353,9 +355,16 @@ class ToolOperationApproval:
                 _invalid()
         if not decided and value["presenter_decision_proof_digest"] is not None:
             _invalid()
-        if (
-            _time(value["deadline"]) - _time(value["issued_at"])
-        ).total_seconds() > MAX_OPERATION_APPROVAL_SECONDS:
+        # A long wait belongs only to the initial Web review and its unapproved
+        # terminal states. No executable record inherits the longer interval.
+        review = (
+            value["schema_id"] == TOOL_OPERATION_APPROVAL_SCHEMA_ID
+            and value["presenter_origin"] == "local.http"
+            and state != "approved"
+            and value["revision"] <= 2
+        )
+        limit = MAX_WEB_TOOL_REVIEW_SECONDS if review else MAX_OPERATION_APPROVAL_SECONDS
+        if (_time(value["deadline"]) - _time(value["issued_at"])).total_seconds() > limit:
             _invalid()
         if delegated:
             require_correlation_id(value["delegation_allowance_id"])
@@ -564,6 +573,14 @@ class ToolOperationApproval:
             if decision
             else value["presenter_decision_proof_digest"]
         )
+        # Historical approvals used one short interval for both steps. Preserve
+        # their exact bytes. Only longer pending reviews need new execution bounds.
+        interval = timedelta(seconds=MAX_OPERATION_APPROVAL_SECONDS)
+        if target == "approved" and _time(value["deadline"]) - _time(value["issued_at"]) > interval:
+            deadline = _time(value["deadline"])
+            if deadline - instant > interval:
+                deadline = instant + interval
+            value = dict(value, issued_at=now, deadline=deadline.strftime("%Y-%m-%dT%H:%M:%SZ"))
         return ToolOperationApproval(
             dict(value)
             | {

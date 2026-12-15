@@ -223,6 +223,23 @@ describe("routing profile configuration and exact access review", () => {
     expect(api.inspectProfile).toHaveBeenCalledTimes(3);
     expect(api.replaceProfile).not.toHaveBeenCalled(); expect(api.authorize).not.toHaveBeenCalled();
   });
+  test.each(["same", "profile", "settings", "compactor"])("a destination retry skips router settings only when still current (%s)", async change => {
+    const api = operations(), destination = vi.fn();
+    api.review.mockResolvedValue({ ...REVIEW, destinations: [{ ...REVIEW.destinations[0]!, state: "unavailable", reason: "routing_destination_unavailable" }] });
+    api.inspectProfile.mockResolvedValueOnce(PROFILE).mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(change === "profile" ? { ...PROFILE, revision: "saved-r2" } : PROFILE);
+    api.listChoices.mockResolvedValue({ ...CHOICES, destinations: [],
+      routers: change === "settings" ? [{ ...CHOICES.routers[0]!, routerSettingsRevision: "new" }] : CHOICES.routers,
+      compactionProviders: change === "compactor" ? [] : CHOICES.compactionProviders });
+    const request = { id: "repair", target: { profileId: PROFILE.profileId, expectedRevision: PROFILE.revision } };
+    mount(() => { const view = createRoutingProfiles({ operations: api, request, onOpenDestination: destination, onSelectFamily: vi.fn() }); return <>{view.dialogs()}</>; });
+    (await vi.waitFor(() => button("Edit destinations for Writing"))).click();
+    await vi.waitFor(() => expect(button("Reload saved profile").disabled).toBe(false));
+    button("Reload saved profile").click();
+    if (change === "same") await vi.waitFor(() => expect(button("Remove Destination 1").disabled).toBe(false));
+    else await readyEditor();
+    expect(destination).not.toHaveBeenCalled(); expect(api.replaceProfile).not.toHaveBeenCalled(); expect(api.authorize).not.toHaveBeenCalled();
+  });
   test("closing while recovery reads the current profile ignores its late response", async () => {
     const api = operations(), closed = vi.fn(); let release!: (value: RoutingProfile) => void;
     api.inspectProfile.mockResolvedValueOnce(PROFILE).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));

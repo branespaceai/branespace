@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import tempfile
 import unittest
@@ -23,7 +24,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.governance.connections import create_connection
+from branespace.app.services.governance.connections import create_connection, update_connection
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import stage_gateway
 from tests.support.substrate.home import sqlite_storage_provider
@@ -79,15 +80,12 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         options = response.json()
         self.assertEqual(len(options["options"]), 1)
+        self.select(options)
+
+    def select(self, options):
         selected = self.client.put(
             self.base + "/remote-client-binding",
-            json=dict(
-                self.query,
-                remote_client_options_snapshot_id=options["remote_client_options_snapshot_id"],
-                option_id=options["options"][0]["option_id"],
-                expected_revision=options["selection_revision"],
-                idempotency_key=str(uuid4()),
-            ),
+            json=http_fixture.RemoteClientHttpTests.save_body(self, options),
         )
         self.assertEqual(selected.status_code, 200, selected.text)
         self.saved_choice = selected.json()["selection"]
@@ -127,6 +125,77 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
         self.prepare(caller_state="missing")
         self.review(status=409, detail="remote_catalog_caller_unavailable")
 
+    def gateway_update(self, *, change_policy=False):
+        self.prepare(caller_state="active")
+        source = self.roots[0] / "provider.mcp"
+        manifest = source / "plugin.json"
+        data = json.loads(manifest.read_text())
+        manifest.write_text(json.dumps(data | {"version": "0.1.99"}))
+        artifact = source / "branespace_mcp_gateway.py"
+        body = artifact.read_text()
+        if change_policy:
+            body = body.replace('"risk_floor": risk,', '"risk_floor": "critical",')
+        artifact.write_text(body + "\n# disposable gateway update\n")
+        release = self.lifecycle | {"plugin_id": data["id"]}
+        install_plugin(**release)
+        enable_plugin(**release)
+        self.assertTrue(activate_plugin(**release).activated)
+        self.remount()
+
+    def options(self, *, preview=True):
+        response = self.client.get(
+            self.base + "/remote-client-options",
+            params=self.query,
+            headers={"Prefer": "include-gateway-renewal"} if preview else {},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        return response.json()
+
+    def test_gateway_renewal_previews_exact_next_grant_but_never_issues_it(self):
+        self.gateway_update()
+        before = last_event_sequence(self.home)
+        self.assertNotIn("renewal", self.options(preview=False))
+        options = self.options()
+        preview = options["renewal"]
+        self.assertEqual(preview["selection_revision"], options["selection_revision"] + 1)
+        self.review(status=409, detail="remote_client_selection_required")
+        self.assertEqual(last_event_sequence(self.home), before)
+        self.select(options)
+        self.assertNotIn("renewal", self.options())
+        before = last_event_sequence(self.home)
+        rejected = self.authorize(preview)
+        self.assertEqual(rejected.status_code, 503, rejected.text)
+        self.assertEqual(last_event_sequence(self.home), before)
+        real = self.review(status=200)
+        self.assertNotEqual(
+            real.pop("authority_requirement_id"), preview.pop("authority_requirement_id")
+        )
+        self.assertGreater(preview.pop("expires_in_seconds"), 0)
+        real.pop("expires_in_seconds")
+        self.assertEqual(real, preview)
+
+    def test_gateway_renewal_omitted_if_connection_changed_too(self):
+        self.gateway_update()
+        update_connection(
+            home=self.home,
+            storage_provider=sqlite_storage_provider(self.home),
+            plugin_source_roots=self.roots,
+            **self.query,
+            display_name="Disposable catalog prerequisite",
+            settings={"endpoint": "https://mcp.example/other"},
+            secret_refs={},
+            command_origin="local.cli",
+        )
+        self.assertNotIn("renewal", self.options())
+
+    def test_gateway_policy_change_requires_a_new_manual_review(self):
+        self.gateway_update(change_policy=True)
+        options = self.options()
+        self.assertNotIn("renewal", options)
+        self.select(options)
+        self.assertEqual(self.review(status=200)["risk_class"], "critical")
+
     def test_installed_enabled_caller_needs_activation_and_preserves_choice_on_recovery(self):
         self.prepare(caller_state="enabled")
         self.review(status=409, detail="remote_catalog_caller_unavailable")
@@ -139,7 +208,12 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
         review = self.review(status=200)
         self.assertEqual(review["grant_status"], "missing")
         self.assertEqual(last_event_sequence(self.home), before)
-        granted = self.client.put(
+        granted = self.authorize(review)
+        self.assertEqual(granted.status_code, 200, granted.text)
+        self.assertEqual(self.review(status=200)["grant_status"], "active")
+
+    def authorize(self, review):
+        return self.client.put(
             self.base + "/catalog-authority",
             json=dict(
                 self.query,
@@ -149,8 +223,6 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
                 idempotency_key=str(uuid4()),
             ),
         )
-        self.assertEqual(granted.status_code, 200, granted.text)
-        self.assertEqual(self.review(status=200)["grant_status"], "active")
 
     def test_disabled_remounted_caller_is_actionable_but_stale_generation_is_not(self):
         self.prepare(caller_state="active")

@@ -32,6 +32,9 @@ from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscoveryUnavailable,
     RemoteCatalogReviewExpiredAfterRefresh,
 )
+from branespace.app.services.governance.connections.catalog.participants import (
+    preview_gateway_renewal,
+)
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommandError,
     CustomRemoteSourceCommands,
@@ -63,6 +66,13 @@ from branespace.surfaces.http.features.governance.connections.remote_tool_contra
     RemoteToolEndpointReviewExpiredAfterRefresh,
     RemoteToolEndpointUnavailable,
 )
+
+
+def _grant_projection(result):
+    values = asdict(result)
+    values.update(values.pop("grant"))
+    values["risk_class"] = result.grant.risk_class.value
+    return RemoteCatalogGrantProjection(**values)
 
 
 class AppRemoteToolEndpoint:
@@ -143,13 +153,18 @@ class AppRemoteToolEndpoint:
                 )
             )
 
-    def client_options(self, *, source_id, connection_id):
+    def client_options(self, *, source_id, connection_id, include_gateway_renewal=False):
         with _endpoint_errors():
             result = self._authority.client_options(
                 source_id=source_id, connection_id=connection_id
             )
             choice = self._authority.read_client_selection(
                 source_id=source_id, connection_id=connection_id
+            )
+            preview = (
+                preview_gateway_renewal(self._authority, result, choice)
+                if include_gateway_renewal
+                else None
             )
             return RemoteClientOptionsProjection(
                 schema_id=result.schema_id,
@@ -163,6 +178,7 @@ class AppRemoteToolEndpoint:
                 ),
                 selection_revision=0 if choice is None else choice.payload["revision"],
                 expires_in_seconds=result.expires_in_seconds,
+                renewal=_grant_projection(preview) if preview is not None else None,
             )
 
     def read_client_selection(self, *, source_id, connection_id):
@@ -194,10 +210,7 @@ class AppRemoteToolEndpoint:
                 )
                 if (result.source_id, result.connection_id) != (source_id, connection_id):
                     raise RemoteCatalogAuthorityConflict("remote_catalog_selection_conflict")
-            values = asdict(result)
-            values.update(values.pop("grant"))
-            values["risk_class"] = result.grant.risk_class.value
-            return RemoteCatalogGrantProjection(**values)
+            return _grant_projection(result)
 
     def authorize_catalog(self, **values):
         with _endpoint_errors():

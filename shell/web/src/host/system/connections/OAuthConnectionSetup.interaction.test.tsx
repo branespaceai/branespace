@@ -704,22 +704,24 @@ describe("OAuth sign-in status", () => {
     expect(element.querySelector(".br-accordion__content pre")?.textContent).toBe(display_text);
   });
 
-  test.each(["recommended", "customize", "client changed"])("new URL setup follows the reviewed client choice (%s)", async mode => {
-    const id = "11111111-1111-4111-8111-111111111111";
+  test.each(["recommended", "dynamic", "customize", "several adapters", "client changed", "adapter choice"])("new URL setup follows the reviewed client choice (%s)", async mode => {
+    const id = view("client_setup").requestId!, clientOption = mode === "adapter choice" ? id : "22222222-2222-4222-8222-222222222222";
+    const dynamic = mode === "dynamic" || mode === "several adapters";
     const setup = (state: OAuthClientSetupView["state"]): OAuthSetupView => ({ ...view("client_setup"), clientSetup: {
-      operation_id: id, state, record_digest: "sha256:" + "a".repeat(64), display_text: "Exact public registration recipient.",
+      operation_id: id, state, record_digest: "sha256:" + "a".repeat(64), display_text: dynamic ? "Register Branespace as a public native OAuth client at https://issuer.example/register." : "Use the public client.",
       rendering_digest: "sha256:" + "b".repeat(64), presenter_session_id: id, host_generation_id: id, nonce: "c".repeat(64),
       issued_at_epoch_ms: Date.now() - 100, expires_at_epoch_ms: Date.now() + 60000, reason: null,
     } });
     let saved = view("idle");
-    const configure = setup("client_configuration");
+    const adapter = { adapter_id: "one", release_digest: "sha256:" + "d".repeat(64) };
     const metadataUri = "https://client.example/metadata.json";
-    const configured = { ...configure, clientSetup: { ...configure.clientSetup!, configuration: {
-      issuers: ["https://issuer.example"], issuer: "https://issuer.example", methods: ["metadata_document" as const],
+    const configured: OAuthSetupView = { ...view("client_setup"), clientSetup: { ...setup("client_configuration").clientSetup!, configuration: {
+      issuers: ["https://issuer.example"], issuer: "https://issuer.example", methods: dynamic ? ["dynamic", "manual"] : ["metadata_document", "dynamic"],
+      adapters: mode === "several adapters" ? [adapter, { adapter_id: "two", release_digest: "sha256:" + "e".repeat(64) }] : [adapter],
       metadata_uri: metadataUri, scopes: ["read"],
     } } };
     const registration: OAuthSetupView = { ...view("registration"), registrationOptions: {
-      expiresAtEpochMs: Date.now() + 60_000, items: [{ optionId: id, registrationId: id,
+      expiresAtEpochMs: Date.now() + 60_000, items: [{ optionId: clientOption, registrationId: id,
         clientId: metadataUri, issuer: "https://issuer.example", protectedResource: "https://resource.example" }],
     } };
     const prepare = vi.fn().mockImplementation(async () => saved = saved.clientSetup?.state === "ready" ? registration : setup("metadata_review"));
@@ -727,7 +729,11 @@ describe("OAuth sign-in status", () => {
     const select = vi.fn().mockImplementation(async input => {
       if (input.clientSetupInput) return saved = setup("registration_review");
       if (mode === "client changed" && input.expectedClientSetupId) return saved = registration;
-      return saved = view("options");
+      if (saved.step === "options") return saved = view("review");
+      const options = view("options");
+      if (mode === "adapter choice") return saved = { ...options, options: { ...options.options!, items: [
+        ...options.options!.items, { optionId: "other", adapterId: "other.metadata" }] } };
+      return saved = options;
     });
     const element = host();
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture.source" sourceRevision={1}
@@ -735,25 +741,25 @@ describe("OAuth sign-in status", () => {
         prepareOAuthSetup: prepare, selectOAuthSetup: select, decideOAuthSetup: decide }} takeSignInRequest={() => true} refreshRevision={0} nowEpochMs={Date.now()} />, element));
     await vi.waitFor(() => expect(button(element, "Read sign-in settings").disabled).toBe(false));
     expect(decide).not.toHaveBeenCalled();
-    if (mode === "customize") {
-      const customize = Array.from(element.querySelectorAll<HTMLLabelElement>("label"))
-        .find(label => label.textContent?.includes("Customize the client"));
-      customize!.closest(".br-checkbox")!.querySelector<HTMLInputElement>("input")!.click();
-    }
+    const checkbox = () => element.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    if (mode === "customize") checkbox().click();
     button(element, "Read sign-in settings").click();
-    if (mode === "customize") {
+    if (mode === "customize" || mode === "several adapters") {
       await vi.waitFor(() => expect(element.querySelector('[aria-label="Sign-in permissions"]')).not.toBeNull());
       expect(select).not.toHaveBeenCalled();
       expect(decide).toHaveBeenCalledTimes(1);
       return;
     }
-    await vi.waitFor(() => expect(button(element, "Save and use this client").disabled).toBe(false));
+    const confirm = dynamic ? "Register and use this client" : "Save and use this client";
+    await vi.waitFor(() => expect(button(element, confirm).disabled).toBe(false));
     expect(select).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ clientSetupInput: {
-      method: "metadata_document", metadata_uri: metadataUri, client_id: null, scopes: [],
+      ...(dynamic ? { method: "dynamic", adapter_release: adapter.release_digest } : { method: "metadata_document" }),
+      metadata_uri: metadataUri, client_id: null, scopes: [],
     } }));
-    expect(decide).toHaveBeenCalledTimes(1);
-    expect(decide.mock.calls[0][0].review.state).toBe("metadata_review");
-    button(element, "Save and use this client").click();
+    expect(decide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ review: expect.objectContaining({ state: "metadata_review" }) }));
+    expect(checkbox().labels?.[0].textContent).toBe("Allow automatic credential refresh after sign-in");
+    if (dynamic) checkbox().click();
+    button(element, confirm).click();
     if (mode === "client changed") {
       await vi.waitFor(() => expect(element.textContent).toContain("Confirm the current client below"));
       expect(select).toHaveBeenCalledTimes(2);
@@ -763,12 +769,14 @@ describe("OAuth sign-in status", () => {
       expect(select.mock.calls[2][0]).not.toHaveProperty("expectedClientSetupId");
       return;
     }
-    await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
+    const multiple = mode === "adapter choice";
+    await vi.waitFor(() => expect(button(element, multiple ? "Review connection" : "Allow metadata lookup").disabled).toBe(multiple));
     expect(decide.mock.calls[1][0].review.state).toBe("registration_review");
     expect(element.textContent).toContain("Not signed in");
     expect(prepare).toHaveBeenCalledTimes(2);
-    expect(select).toHaveBeenCalledTimes(2);
-    expect(select.mock.calls[1][0]).toMatchObject({ requestId: id, optionId: id, expectedClientSetupId: id, allowRefresh: false });
+    expect(select).toHaveBeenCalledTimes(multiple ? 2 : 3);
+    if (!multiple) expect(select.mock.calls[2][0]).toMatchObject({ optionId: id, allowRefresh: !dynamic });
+    expect(select.mock.calls[1][0]).toMatchObject({ requestId: id, optionId: clientOption, expectedClientSetupId: id, allowRefresh: false });
     expect(decide).toHaveBeenCalledTimes(2);
   });
   test("explains a missing client registration without offering an empty choice or implying sign-in succeeded", async () => {

@@ -3,23 +3,28 @@ import { For, Show, onMount } from "solid-js";
 import type { UpdatePermissionEntry, UpdatePermissionRequirement } from "../../../contracts/plugins/updateSetup";
 import { UiAlert, UiAsyncButton, UiTooltip } from "../../ui/UiPrimitives";
 import type { PermissionResult, UpdatePermissionsController } from "./permissionsController";
-import { needsToolSelectionReview, requiresToolChoice, type ProfileRenewal } from "./profileRenewal";
+import { needsToolSelectionReview, renewsProfileAccess, unconfirmedGatewayAccess, type ProfileRenewal } from "./profileRenewal";
 import type { ConnectionRenewal } from "./connectionRenewal";
 import { schemaFields } from "../../ui/SchemaFields";
+import { functionToolInputLabel } from "../profiles/configuration/functionToolInputSupport";
 import { nativeCheckDisclosure } from "../profiles/nativeTools/nativeToolSelections";
 import { IndexRebuildReview } from "./IndexRebuildReview";
 
-export function PermissionReview(props: { controller: UpdatePermissionsController; onOpen(entry: UpdatePermissionEntry): void }) {
+export function PermissionReview(props: { controller: UpdatePermissionsController }) {
   const state = props.controller;
   let heading: HTMLHeadingElement | undefined;
   onMount(() => heading?.focus());
   return <div class="update-setup update-setup--permissions">
     <h3 ref={heading} tabIndex={-1} class="br-sr-only">Affected profiles and services</h3>
     <Show when={state.phase() === "reviewing"}><p role="status">Checking saved profiles, connections and permissions…</p></Show>
-    <Show when={state.message()}>{message => <UiAlert severity={state.phase() === "stopped" ? "warning" : "success"} role="status">{message()}</UiAlert>}</Show>
+    <Show when={state.message()}>{message => <UiAlert severity={state.phase() === "stopped" || state.phase() === "review" && !!state.eligibleCount() ? "warning" : "success"} role="status">{message()}</UiAlert>}</Show>
     <Show when={state.review()}>
       <div class="update-setup__permission-summary">
-        <p class="update-setup__hint">{state.selected().length} of {state.eligibleCount()} selected · {state.readyCount()} already current.</p>
+        <p class="update-setup__hint">
+          <Show when={state.eligibleCount()}>{state.selected().length} of {state.eligibleCount()} selected · </Show>
+          {state.readyCount()} already current
+          <Show when={state.attention().length}> · <strong class="update-setup__attention">{state.attention().length === 1 ? "1 needs" : state.attention().length + " need"} attention</strong></Show>
+        </p>
         <Show when={state.phase() === "review"}><UiTooltip label="If this review expires or the requested access changes, review again.">{id =>
           <span class="update-setup__hint" tabIndex={0} aria-describedby={id}>Review window: up to {reviewLifetime(state.review()!.expiresInSeconds)}</span>
         }</UiTooltip></Show>
@@ -45,23 +50,14 @@ export function PermissionReview(props: { controller: UpdatePermissionsControlle
                   </Show>
                   <Show when={entry.reasonCode === "routing_profile_renewal" || state.renewingDestinations(entry).length && !state.waitsForDestination(entry)}><span class="update-setup__state">Update routing profile</span></Show>
                   <Show when={state.waitsForDestination(entry)}><span class="update-setup__state">{state.waitsForToolChanges(entry) ? "Waiting for updated tools" : entry.ownerKind === "semantic_indexing" ? "Access current" : "Current"}</span></Show>
-                  <Show when={state.plans().get(entry.ownerKey)}>{plan =>
-                    <Show when={requiresToolChoice(plan()) && state.phase() === "review"}>
-                      <Button variant="quiet" size="small" onClick={() => props.onOpen(entry)}>Choose different tools</Button>
-                    </Show>
-                  }</Show>
-                  <Show when={entry.state === "needs_attention" && !state.isEligible(entry) || state.results()[entry.ownerKey] === "rejected"}>
-                    <Show when={entry.reasonCode !== "settings_review_required"} fallback={<span class="update-setup__state">Waiting for settings</span>}>
-                      <Button variant="secondary" size="small" disabled={state.busy()} onClick={() => props.onOpen(entry)}>
-                        {needsToolSelectionReview(entry) ? "Review tools" : "Open setup"}
-                      </Button>
-                    </Show>
+                  <Show when={entry.state === "needs_attention" && !state.isEligible(entry)}>
+                    <Badge class="br-badge" data-tone="warning">{entry.reasonCode === "settings_review_required" ? "Waiting for settings" : "Needs attention"}</Badge>
                   </Show>
                   <Show when={state.results()[entry.ownerKey]}>{result => <span role="status" class="update-setup__state">{resultLabel(result())}</span>}</Show>
                 </div>
-                <Show when={entry.requirements.some(row => row.grantStatus === "revoked")}><p class="update-setup__permission-revoked">Includes access you previously revoked. This item is not selected automatically.</p></Show>
+                <Show when={state.hasRevoked(entry)}><p class="update-setup__permission-revoked">Includes access you previously revoked. This item is not selected automatically.</p></Show>
               </th></tr>
-              <Show when={entry.state === "needs_attention" && !state.isEligible(entry)}><tr><td colSpan={5}>{attentionLabel(entry)}</td></tr></Show>
+              <Show when={entry.state === "needs_attention" && !state.isEligible(entry)}><tr><td colSpan={5}>{state.issues().get(entry.ownerKey) ?? attentionLabel(entry)}</td></tr></Show>
               <Show when={state.plans().get(entry.ownerKey)}>{plan => <RenewalRows plan={plan()} />}</Show>
               <Show when={state.renewingDestinations(entry).length}><tr class="update-setup__permission-row update-setup__renewal-row">
                 <th scope="row">Use updated destinations</th><td colSpan={4}>
@@ -123,23 +119,55 @@ function RenewalRows(props: { plan: ProfileRenewal }) {
     <tr class="update-setup__permission-row update-setup__renewal-row"><th scope="row">Renew saved tool selections</th>
       <td colSpan={4}>{plan().profile.modelProviderPluginId} · {plan().profile.modelId} · {plan().modelEgress.replaceAll("_", " ")}
         <p class="update-setup__permission-disclosure">{plan().computerLabel}</p></td></tr>
+    <Show when={plan().modelCheck}>{check => <tr class="update-setup__permission-row update-setup__renewal-row">
+      <th scope="row">Check tool support</th><td>{check().providerId} · {check().modelId}</td>
+      <td colSpan={3}>Ask this model to propose a tool call with “{functionToolInputLabel(plan().profile.executionProfile)}”
+        using saved connection <code>{check().connectionId}</code>. Only built-in test data is sent. No tool runs.
+        Charges may apply. Save the same selections only if the checks pass and tool access still matches.</td>
+    </tr>}</Show>
+    <Show when={unconfirmedGatewayAccess(plan())}>
+      <tr><td colSpan={5}>Previous access for these tools could not be confirmed. This profile starts unchecked.</td></tr>
+    </Show>
+    <Show when={renewsProfileAccess(plan())}>
+      <tr class="update-setup__permission-row update-setup__renewal-row"><th scope="row">Renew profile access</th>
+        <td colSpan={4}>Allow {plan().profile.agentProviderPluginId} to send tool definitions, conversation history (including failed or cancelled turns) and selected files to {plan().profile.modelProviderId} · {plan().profile.modelId} (high risk).
+          <Show when={plan().profile.memoryMode === "bound"}> This includes current and future memories recalled from {plan().profile.memoryScopeId}.
+            Memory retention and embedding use their existing permissions. New recipients require separate review.</Show>
+          <Show when={plan().profile.compactionProviderId}> Keep private summaries with {plan().profile.compactionProviderId}. Summary calls to this model may incur charges.</Show>
+          <p class="update-setup__permission-disclosure">Let the agent select these tools and invoke the listed remote tools (critical risk). Individual actions still require their usual approvals. New tools or changed access need a fresh review.</p>
+        </td></tr>
+    </Show>
     <For each={plan().profile.functionToolBindings}>{(saved, index) => {
       const current = () => plan().selection[index()];
       const updated = () => !!current() && current()!.toolScopeDigest !== saved.toolScopeDigest;
       const tool = () => current() ?? saved;
-      return <tr class="update-setup__permission-row update-setup__renewal-row">
+      const descriptionChanged = () => updated() && tool().publicDescription !== saved.publicDescription;
+      return <><tr class="update-setup__permission-row update-setup__renewal-row">
         <th scope="row">{tool().publicName}
-          <Show when={current() === null}><p>Remove this unavailable tool from the profile</p></Show>
-          <Show when={updated()}><p>Use the updated tool</p><p class="update-setup__permission-disclosure">{tool().publicDescription}</p></Show>
-        </th><td>{plan().catalogs.find(catalog => catalog.sourceId === saved.sourceId && catalog.connectionId === saved.connectionId)?.access.endpoint ?? saved.sourceId}</td>
+          <Show when={current() === null}><p>Remove this unavailable tool from the profile</p><p class="update-setup__permission-disclosure">To choose a replacement, edit the profile in Settings.</p></Show>
+          <Show when={updated()}><p>Use the updated tool</p></Show>
+        </th><td>{plan().catalogs.find(catalog => catalog.sourceId === saved.sourceId && catalog.connectionId === saved.connectionId)?.access.endpoint ?? saved.providerId}</td>
         <td>{tool().riskClass} risk</td><td colSpan={2}>{tool().dataEgressClass.replaceAll("_", " ")} · {tool().effectClass.replaceAll("_", " ")}
           <Show when={updated() && (saved.riskClass !== tool().riskClass || saved.dataEgressClass !== tool().dataEgressClass || saved.effectClass !== tool().effectClass)}>
             <p class="update-setup__permission-disclosure">Previously {saved.riskClass} risk · {saved.dataEgressClass.replaceAll("_", " ")} · {saved.effectClass.replaceAll("_", " ")}</p>
           </Show>
-        </td></tr>;
+        </td></tr>
+        <Show when={descriptionChanged()}><tr class="update-setup__permission-row update-setup__renewal-row">
+          <th scope="row">Updated description from the server</th>
+          <td colSpan={4} class="update-setup__tool-description">{tool().publicDescription || "Description removed"}</td>
+        </tr></Show></>;
     }}</For>
     <For each={plan().catalogs}>{catalog => <tr class="update-setup__permission-row update-setup__renewal-row"><th scope="row">MCP tool catalog</th>
-      <td>{catalog.access.endpoint}</td><td colSpan={3}>{catalog.operation ? "Use current catalog" : "Read the tool list with existing catalog access"}</td></tr>}</For>
+      <td>{catalog.access.endpoint}</td><td>{catalog.access.riskClass} risk</td>
+      <td colSpan={2}>{catalog.gateway || catalog.access.grantStatus !== "active"
+        ? `Renew ${catalog.gateway?.name ?? catalog.access.providerPluginId} and allow it to read the tool list`
+        : catalog.operation ? "Use current catalog" : "Read the tool list with existing catalog access"}
+        <Show when={catalog.gateway || catalog.access.grantStatus !== "active"}>
+          <p class="update-setup__permission-disclosure">{catalog.access.dataEgressClass.replaceAll("_", " ")} · {catalog.access.authenticationClass.replaceAll("_", " ")}</p>
+        </Show></td></tr>}</For>
+    <Show when={plan().catalogs.length && (renewsProfileAccess(plan()) || plan().catalogs.some(c => !c.operation))}><tr class="update-setup__permission-row update-setup__renewal-row">
+      <th scope="row">Connection access</th><td colSpan={4}>The gateway requests the tool list using the saved sign-in when required. Only allow servers you trust with your credentials. Servers can return misleading instructions. Tool descriptions and results can reach the selected model.</td>
+    </tr></Show>
     <For each={plan().native}>{option => <tr class="update-setup__permission-row update-setup__renewal-row">
       <th scope="row">{option.capabilityName === "image.generate" ? "Image generation" : "Web search"}</th>
       <td>{option.providerPluginId} · {option.modelId}</td>
@@ -189,18 +217,48 @@ function ownerLabel(entry: UpdatePermissionEntry): string {
     routing_profile: "Routing profile", semantic_indexing: "Semantic indexing", conversation_relevance: "Related items" })[entry.ownerKind];
 }
 
-export function PermissionReviewActions(props: { controller: UpdatePermissionsController; onBack(): void; onClose(): Promise<void> }) {
+export function PermissionReviewActions(props: {
+  controller: UpdatePermissionsController; onOpen(entry: UpdatePermissionEntry): void; onBack(): void; onClose(): Promise<void>;
+}) {
   const state = props.controller;
+  const blocked = () => state.attention().find(row => row.reasonCode !== "settings_review_required") ?? state.attention()[0];
+  const incomplete = () => state.phase() === "review" && state.review()?.setupComplete === false;
+  const pending = () => state.phase() === "review" && state.eligibleCount() > 0;
+  async function approve() {
+    await state.allow();
+    if (state.phase() === "review" && state.review()?.setupComplete && !state.eligibleCount() &&
+      !state.attention().length && !state.rebuilds().length && !state.indexReadFailed()) await props.onClose();
+  }
   return <div class="update-setup__actions">
-    <Show when={state.phase() === "applying"} fallback={<Button variant="quiet" onClick={props.onBack}>{state.phase() === "review" ? "Review individually" : "Check current setup"}</Button>}>
+    <Show when={state.phase() === "applying"}>
       <Button variant="secondary" disabled={state.stopRequested()} onClick={state.cancelRemaining}>Stop after current item</Button>
     </Show>
-    <Show when={state.phase() === "review" && state.eligibleCount() > 0}><Button variant="primary" disabled={!state.canAllow()} onClick={() => void state.allow()}>Approve selected changes</Button></Show>
-    <Show when={state.phase() === "complete" || (state.phase() === "review" && !state.eligibleCount())}>
-      <UiAsyncButton variant="primary" onClick={props.onClose}>Done</UiAsyncButton>
+    <Show when={state.phase() === "review" || state.phase() === "complete"}>
+      <Show when={pending() && !state.selected().length}>
+        <span class="update-setup__attention" role="status">Check a profile or change above to approve it.</span>
+      </Show>
+      <Show when={blocked()}>{row =>
+        <span class="update-setup__attention" role="status">{row().displayName} needs your input{pending() ? " after approval" : ""}.</span>
+      }</Show>
+      <div class="update-setup__primary-actions">
+        <Show when={pending()} fallback={<Show when={blocked()} fallback={<UiAsyncButton variant="primary" onClick={props.onClose}>{incomplete() ? "Check current setup" : "Done"}</UiAsyncButton>}>{row =>
+          <Button variant="primary" onClick={() => props.onOpen(row())}>{repairLabel(row())}</Button>
+        }</Show>}>
+          <Button variant="primary" disabled={!state.canAllow()} onClick={() => void approve()}>Approve selected changes</Button>
+        </Show>
+      </div>
     </Show>
-    <Show when={state.phase() === "stopped"}><Button variant="primary" disabled={!state.available()} onClick={() => void state.startReview()}>Review again</Button></Show>
+    <Show when={state.phase() === "stopped"}>
+      <Button variant="quiet" onClick={props.onBack}>Check current setup</Button>
+      <Button variant="primary" disabled={!state.available()} onClick={() => void state.startReview()}>Review again</Button>
+    </Show>
   </div>;
+}
+function repairLabel(entry: UpdatePermissionEntry) {
+  if (needsToolSelectionReview(entry)) return "Review tools";
+  if (entry.ownerKind === "connection") return "Review connection";
+  if (entry.ownerKind.endsWith("profile")) return "Review profile";
+  return "Review settings";
 }
 function resultLabel(value: PermissionResult) {
   return ({ pending: "Not started", applying: "Applying…", authorized: "Allowed", already_active: "Already allowed", renewed: "Renewed",

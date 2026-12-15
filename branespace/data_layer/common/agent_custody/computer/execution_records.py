@@ -8,6 +8,12 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+    SequentialAgentSessionMetadataValidationError,
+)
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
     parse_computer_execution_operation_record,
@@ -235,14 +241,61 @@ def decode_json(value):
     )
 
 
-def encode_canonical_json(value):
+def encode_canonical_json(value, *, ensure_ascii=False):
     return json.dumps(
         to_json_compatible(value),
         sort_keys=True,
         separators=(",", ":"),
-        ensure_ascii=False,
+        ensure_ascii=ensure_ascii,
         allow_nan=False,
     )
+
+
+def recorded_job_actor(row, *, intent, intent_event: Event, read_created) -> str | None:
+    """Prove the Job projection, unique creation event and intent lineage together."""
+    if row is None or row["job_type"] != "agent.run.v1":
+        return None
+    raw = row["payload_json"]
+    if type(raw) is not str or row["id"] != intent.payload["job_id"]:
+        return None
+    try:
+        metadata = validate_recorded_sequential_agent_run_job_metadata(decode_json(raw))
+    except ValueError, SequentialAgentSessionMetadataValidationError:
+        return None
+    # Server scalar writers emit literal Unicode. Batch allocation escapes all
+    # non-ASCII characters. Require one exact Job encoding, never a mixture.
+    if raw != encode_canonical_json(metadata) and raw != encode_canonical_json(
+        metadata, ensure_ascii=True
+    ):
+        return None
+    created_matches = read_created(job_id=intent.payload["job_id"])
+    if len(created_matches) != 1:
+        return None
+    created_event = created_matches[0]
+    expected_created_payload = {
+        "job_id": row["id"],
+        "job_type": row["job_type"],
+        "state": "queued",
+        "payload": dict(metadata),
+    }
+    if (
+        created_event.sequence >= intent_event.sequence
+        or created_event.actor_id != metadata["initiator"]["actor_id"]
+        or created_event.payload != expected_created_payload
+    ):
+        return None
+    actor_id = metadata.get("agent_provider_plugin_id")
+    expected_lineage = (
+        (metadata.get("invocation_id"), intent.payload["invocation_id"]),
+        (metadata.get("delegation_id"), intent.payload["delegation_id"]),
+        (metadata.get("delegation_scope_digest"), intent.payload["delegation_scope_digest"]),
+        (metadata.get("plan_commitment"), intent.payload["plan_commitment"]),
+        (metadata.get("binding_digest"), intent.payload["agent_binding_digest"]),
+    )
+    if any(actual != expected for actual, expected in expected_lineage):
+        return None
+    assert type(actor_id) is str
+    return actor_id
 
 
 def _canonical_event_from_parsed(

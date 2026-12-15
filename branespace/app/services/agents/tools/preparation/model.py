@@ -212,6 +212,10 @@ def _prepare_current(
     source_discovery=None,
     activation_candidates=None,
 ):
+    from branespace.app.services.agents.tools.native.model_checks import (
+        ModelCompatibilityReviewRequired,
+    )
+
     generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if generation is None:
         raise ValueError
@@ -221,7 +225,15 @@ def _prepare_current(
         execution_profile=document.execution_profile,
     ).payload
     contract = requirement["model_contract_id"]
-    current = _resolve(generation, document, contract)
+    try:
+        current = _resolve(generation, document, contract)
+    except ModelCompatibilityReviewRequired as missing:
+        if missing.plugin_id == document.model_provider_plugin_id and any(
+            binding.payload["model_tool_compatibility_digest"] != missing.scope_digest
+            for binding in document.function_tool_bindings.bindings
+        ):
+            raise FunctionToolModelToolsChanged("profile_tools_changed") from None
+        raise
     if fresh_runtime is None:
         fresh_runtime = _require_mounted_runtime_current(
             home=home,

@@ -369,6 +369,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     originPluginId = plugin.pluginId,
   ): void {
     props.onDismissLifecycleFeedback(plugin.pluginId);
+    setSelectedView(activeView()); // The first install would otherwise switch Available to Installed.
     detailFocusOrigin = focusOrigin;
     detailOriginPluginId = originPluginId;
     setStepAnnouncement("");
@@ -376,7 +377,6 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     void loadCatalogDetail(plugin.pluginId);
   }
 
-  /** Steps details through the visible order; focus still returns to the card that opened them. */
   function stepPluginDetails(offset: number): void {
     const target = neighbour(offset);
     const current = selectedPluginId();
@@ -446,7 +446,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     detailFocusOrigin = undefined;
     detailOriginPluginId = undefined;
     setStepAnnouncement("");
-    afterDetailsClosed = then ?? (() => liveFocusOrigin(focusOrigin, originPluginId)?.focus());
+    afterDetailsClosed = then ?? (() => (liveFocusOrigin(focusOrigin, originPluginId) ?? searchInput)?.focus());
   }
 
   async function loadCatalogDetail(pluginId: string): Promise<void> {

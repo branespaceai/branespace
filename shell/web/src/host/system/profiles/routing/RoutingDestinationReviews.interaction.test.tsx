@@ -167,7 +167,7 @@ describe("router destination review round trip", () => {
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledTimes(scope === "files" ? 2 : 1); expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(routing.authorize).not.toHaveBeenCalled(); expect(routing.replaceProfile).not.toHaveBeenCalled();
   });
-  test("repairing a destination reviews saved permissions, then marks the original router candidate changed", async () => {
+  test("a repaired Agent opens its version update from the router row, then permissions for the saved version", async () => {
     const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
     const current = fixture(undefined, profile);
@@ -191,15 +191,37 @@ describe("router destination review round trip", () => {
     expect(current.grants.authorizeFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedPresetRevision: saved.revision }));
     current.routing.review.mockResolvedValue({ ...REVIEW, destinations: REVIEW.destinations.map(item => item.alias === "agent" ? { ...item, state: "unavailable", reason: "routing_destination_revision_changed" } : item) });
     button("Back to router").click();
-    await vi.waitFor(() => expect(button(`Review permissions for ${profile.displayName}`).closest("tr")?.textContent).toContain("New version"));
-    expect(button(`Review permissions for ${profile.displayName}`).disabled).toBe(true);
+    const update = await vi.waitFor(() => button(`Review new version for ${profile.displayName}`));
+    expect(update.closest("tr")?.textContent).toContain("New version");
+    expect(() => button(`Review permissions for ${profile.displayName}`)).toThrow();
     expect(button("Review permissions for Writing").disabled).toBe(false);
     expect(document.body.querySelector('[aria-label="Profile permissions"]')).toBeNull();
     expect(current.routing.review).toHaveBeenCalledTimes(2);
     expect(current.routing.review).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: PROFILE.profileId, expectedRevision: PROFILE.revision }));
     expect(document.body.querySelector('[aria-label="Destination profile permissions"]')?.textContent).not.toContain("Allowed at last review");
     expect(button("Edit routing profile").disabled).toBe(false);
+    const candidates = PROFILE.candidates.map(item => item.alias === "agent" ? { ...item, presetRevision: saved.revision } : item);
+    const router = { ...PROFILE, revision: "r2", candidates };
+    const destinations = REVIEW.destinations.map((item, index) => ({ ...item, ...candidates[index]! }));
+    current.routing.listChoices.mockResolvedValue({ routers: [{ ...PROFILE, classifier: null }], compactionProviders: [COMPACTION_PROVIDER],
+      destinations: destinations.map(item => ({ ...item, modelId: item.alias })) });
+    current.routing.replaceProfile.mockResolvedValue({ profile: router, changed: true });
+    current.routing.review.mockResolvedValue({ ...REVIEW, profile: router, destinations });
+    current.toolProfiles.inspectFunctionToolProfile.mockResolvedValue(saved);
+    current.grants.inspectFunctionToolGrants.mockClear();
+    update.click();
+    await vi.waitFor(() => expect(button("Use current version and continue").disabled).toBe(false));
+    expect(document.querySelector('[aria-label="Updated destination profiles"]')?.textContent).toContain(saved.displayName);
+    button("Use current version and continue").click();
     expect(current.routing.replaceProfile).not.toHaveBeenCalled();
+    expect(current.grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    button("Save and review access").click();
+    await vi.waitFor(() => expect(button(`Review permissions for ${saved.displayName}`).disabled).toBe(false));
+    expect(current.routing.replaceProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...COMPACTION_SELECTION, expectedRevision: PROFILE.revision, candidates, fallbackAlias: PROFILE.fallbackAlias }));
+    expect(current.routing.review).toHaveBeenLastCalledWith(expect.objectContaining({ expectedRevision: router.revision }));
+    button(`Review permissions for ${saved.displayName}`).click(); button("Review current permissions").click();
+    await vi.waitFor(() => expect(current.grants.inspectFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedRevision: saved.revision })));
+    expect(current.grants.authorizeFunctionToolGrants).toHaveBeenCalledOnce();
     expect(current.routing.authorize).not.toHaveBeenCalled();
   });
 

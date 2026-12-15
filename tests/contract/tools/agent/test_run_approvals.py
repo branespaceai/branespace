@@ -465,12 +465,38 @@ class RunToolApprovalContractTests(unittest.TestCase):
                     if target in ("approved", "denied")
                     else None,
                 )
-        for deadline in (ISSUED, "2026-09-06T10:02:01Z", "2026-09-06T10:01:00+00:00"):
+        for deadline in (ISSUED, "2026-09-06T22:00:01Z", "2026-09-06T10:01:00+00:00"):
             with (
                 self.subTest(deadline=deadline),
                 self.assertRaises(AgentToolContractValidationError),
             ):
                 ToolOperationApproval(approval_payload() | {"deadline": deadline})
+
+    def test_web_wait_has_no_execution_authority_and_approval_only_shortens_the_deadline(self):
+        end = "2026-09-06T22:00:00Z"
+        pending = ToolOperationApproval(approval_payload() | {"deadline": end})
+        with self.assertRaises(AgentToolContractValidationError):
+            ToolOperationApproval(
+                approval_payload(origin="local.cli") | {"deadline": "2026-09-06T10:02:01Z"}
+            )
+        for now, expected in (
+            ("2026-09-06T10:12:00Z", "2026-09-06T10:14:00Z"),
+            ("2026-09-06T21:59:59Z", end),
+        ):
+            approved = pending.transition(
+                "approved", expected_revision=1, now=now, presenter_decision_proof_digest=DIGEST
+            )
+            self.assertEqual(approved.payload["issued_at"], now)
+            self.assertEqual(approved.payload["deadline"], expected)
+            fact = tool_approval_transition_fact(pending, approved, transitioned_at=now)
+            self.assertEqual(replay_tool_approval_transition(pending, fact), approved)
+            with self.assertRaises(AgentToolContractValidationError):
+                approved.transition("consumed", expected_revision=2, now=expected)
+            with self.assertRaises(AgentToolContractValidationError):
+                ToolOperationApproval(approved.payload | {"issued_at": ISSUED})
+        self.assertEqual(
+            pending.transition("expired", expected_revision=1, now=end).payload["state"], "expired"
+        )
 
     def test_transition_cannot_rebind_commitments_or_change_presenter(self):
         prepared = ToolOperationApproval(approval_payload())

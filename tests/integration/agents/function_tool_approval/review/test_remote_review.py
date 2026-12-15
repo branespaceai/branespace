@@ -12,9 +12,10 @@ import hashlib
 import hmac
 import json
 import pickle
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -54,11 +55,66 @@ from tests.integration.agents.function_tools.execution import (
 from tests.support.extensions.mcp_gateway import fault_server, reply
 
 
+class OAuthWaitingReviewTests(unittest.TestCase):
+    def test_expiry_while_waiting_only_refreshes_after_a_fresh_click(self):
+        self._check_expired_token(already_waiting=True)
+
+    def test_expiry_before_next_review_only_refreshes_after_a_fresh_click(self):
+        self._check_expired_token(already_waiting=False)
+
+    def _check_expired_token(self, *, already_waiting):
+        from tests.integration.agents.function_tools.execution import test_oauth_remote_execution
+
+        oauth = test_oauth_remote_execution.OAuthRemoteToolExecutionTests()
+        self.addCleanup(oauth.doCleanups)
+        oauth.prepare(refresh_on_tool=True, prepare_execution=False)
+        web = RemoteToolOperationReviewTests()
+        self.addCleanup(web.doCleanups)
+        web.setUp(base=oauth.base)
+        review = web.owner.prepare(**web.command) if already_waiting else None
+        journal = web.base.journal
+        seconds = 12 * 60
+        web.h.now += timedelta(seconds=seconds)
+        journal._monotonic_now = web.registry._monotonic_now = lambda: time.monotonic() + seconds
+        real_ns = time.time_ns
+
+        def now_ns():
+            return real_ns() + seconds * 1_000_000_000
+
+        def respond(body, headers):
+            self.assertEqual(headers["Authorization"], "Bearer tool.rotated.access.fixture")
+            return reply(body, {"content": [{"type": "text", "text": "ok"}]})
+
+        with (
+            patch.object(time, "time_ns", now_ns),
+            patch.object(time, "time", lambda: now_ns() / 1e9),
+            oauth.base.network(
+                (
+                    {
+                        "access_token": "tool.rotated.access.fixture",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    },
+                )
+            ),
+            fault_server(oauth.base.http, respond) as requests,
+        ):
+            if review is None:
+                review = web.owner.prepare(**web.command)
+                self.assertIsInstance(review, FunctionToolOperationReview)
+            self.assertEqual(web.owner.refresh(), review)
+            approval = web.owner.decide(web.proof(review, issued_at=journal._now()))
+            self.assertFalse(oauth.base.sockets or requests)
+            result = web.base.executor.invoke(**web.command, approval=approval)
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
+        self.assertEqual((len(oauth.base.sockets), len(requests)), (1, 1))
+
+
 class RemoteToolOperationReviewTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, base=None):
         self.base = remote_fixture.RemoteFunctionToolExecutionTests()
         self.addCleanup(self.base.doCleanups)
-        self.base.setUp(remote_only=True)
+        self.base.setUp(remote_only=True, run_minutes=30, base=base)
         self.h = self.base.harness
         self.arguments = {"message": 'private argument <script>\n\x1b[31m\u202e\\quoted "value"'}
         self.command = self.base.proposal(index=0, prepare_approval=False, arguments=self.arguments)
@@ -99,6 +155,8 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
 
     def proof(self, review, *, decision="approve", **changes):
         approval = review.approval.payload
+        issued = changes.get("issued_at", approval["issued_at"])
+        expires = datetime.fromisoformat(issued) + timedelta(seconds=120)
         value = {
             "schema_id": TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
             "schema_version": 1,
@@ -119,7 +177,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             "authority_scope": self.session.authority_scope,
             "shell_origin": self.session.shell_origin,
             "issued_at": approval["issued_at"],
-            "expires_at": approval["deadline"],
+            "expires_at": min(approval["deadline"], expires.strftime("%Y-%m-%dT%H:%M:%SZ")),
             "presenter_nonce": approval["nonce"],
             **changes,
         }
@@ -171,8 +229,20 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             self.owner._read_approval(review.approval.payload["approval_id"]), review.approval
         )
         self.assert_no_tool_move()
-        approved = self.owner.decide(self.proof(review))
+        stale = self.proof(review)
+        self.h.now += timedelta(minutes=12)
+        self.assertEqual(self.owner.refresh(), review)
+        with self.assertRaises(WebShellPresenterProofRejectedError):
+            self.owner.decide(stale)
+        self.assert_no_tool_move()
+        approved = self.owner.decide(
+            self.proof(review, issued_at=self.h.now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        )
         self.assertEqual(approved.payload["state"], "approved")
+        self.assertEqual(
+            datetime.fromisoformat(approved.payload["deadline"]),
+            self.h.now + timedelta(seconds=120),
+        )
 
         def behavior(body, _):
             self.assertEqual(body["params"]["arguments"], self.arguments)
@@ -255,7 +325,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
 
     def test_expiry_acknowledges_terminal_record_before_failure_publication(self):
         with patch(
-            "branespace.app.services.agents.tools.authority.operation_approval.MAX_OPERATION_APPROVAL_SECONDS",
+            "branespace.app.services.agents.tools.authority.operation_approval.MAX_WEB_TOOL_REVIEW_SECONDS",
             20,
         ):
             review = self.owner.prepare(**self.command)

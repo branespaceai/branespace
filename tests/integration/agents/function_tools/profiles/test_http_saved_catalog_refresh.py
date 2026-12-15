@@ -16,12 +16,13 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
     FunctionToolRunRolesUnavailable,
     prepare_function_tool_web_roles,
 )
+from branespace.app.services.agents.tools.preparation.selection import tool_selection_metadata
 from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
     SQLiteCatalogOperationStore,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tools.profiles import test_http_presets as fixture
-from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+from tests.support.extensions.mcp_gateway import catalog_grant_command, fault_server, reply, tool
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -30,14 +31,33 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
     def test_existing_grant_refresh_restores_permissions_and_new_run_roles_without_profile_edit(
         self,
     ):
-        self.exercise_refresh([tool("first"), tool("second")])
+        saved = self.exercise_refresh([tool("first"), tool("second")])
+        before = tool_selection_metadata(saved)
+        release = {
+            "activated_manifest_digest",
+            "runtime_artifact_revision",
+            "remote_client_binding_digest",
+            "agent_tool_policy_digest",
+        }
+        # Description is displayed and compared separately in the Shell.
+        description = {"public_description", "observed_remote_definition_digest"}
+        for field in saved:
+            with self.subTest(field=field):
+                current = tool_selection_metadata({**saved, field: "changed"})
+                same_scope = before["tool_scope_digest"] == current["tool_scope_digest"]
+                if field in release | description:
+                    self.assertFalse(same_scope)
+                self.assertEqual(
+                    before["gateway_renewal_digest"] == current.get("gateway_renewal_digest"),
+                    same_scope or field in release | description,
+                )
 
     def test_unselected_catalog_addition_preserves_profile_and_grants_without_renewing_old_run(
         self,
     ):
         self.exercise_refresh([tool("first"), tool("second"), tool("unselected")])
 
-    def exercise_refresh(self, refreshed_tools):
+    def open_profile(self):
         # The existing fixture saves a real two-tool Profile using the staged
         # gateway. Compose fresh HTTP owners to discard discovery-memory custody.
         f = fixture.FunctionToolGrantHttpTests()
@@ -65,21 +85,15 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
         )
         self.addCleanup(client.close)
         profile_path = fixture.PATH + "/" + f.f.profile.record.preset_id
-        saved_binding = f.f.profile.record.document.function_tool_bindings.bindings[0].payload
-        source_path = "/api/v1/agent-tool-remote-sources/" + saved_binding["source_id"]
 
         def get(path, query=None):
             response = client.get(path, params=query)
             self.assertEqual(response.status_code, 200, response.text)
             return response.json()
 
-        def grant_state(review):
-            return [
-                (item["role"], item["grant_status"], item["grant_revision"])
-                for item in review["requirements"]
-            ]
+        return f, endpoint, client, profile_path, get
 
-        # Authorizing permissions is fixture setup, before the measured recovery.
+    def authorize(self, f, client, get):
         review = get(f.path, f.query)
         authorized = client.post(
             f.path + "/authorize-all",
@@ -90,6 +104,55 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
             },
         )
         self.assertEqual(authorized.status_code, 200, authorized.text)
+
+    def test_gateway_renewal_needs_prior_catalog_agent_and_leaf_grants(self):
+        f, _, client, path, get = self.open_profile()
+
+        def eligible():
+            saved = get(path)["function_tool_bindings"]
+            self.assertTrue(all(row["connection_id"] for row in saved))
+            return ["gateway_renewal_digest" in row for row in saved]
+
+        self.assertEqual(eligible(), [False, False])
+        for role in ("agent_use", "leaf_effect"):
+            self.authorize(f, client, get)
+            self.assertEqual(eligible(), [True, True])
+            review = get(f.path, f.query)
+            row = next(item for item in review["requirements"] if item["role"] == role)
+            response = client.post(
+                f.path + "/" + row["requirement_id"] + "/revoke",
+                json=dict(
+                    expected_preset_revision=review["preset_revision"],
+                    expected_grant_revision=row["grant_revision"],
+                    idempotency_key=str(uuid4()),
+                ),
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(eligible(), [False, True])
+        with patch(
+            "branespace.app.services.agents.tools.authority.grants.read_current_grant_set",
+            side_effect=ValueError,
+        ):
+            self.assertEqual(eligible(), [False, False])
+        catalog_grant_command(
+            f.f.authority,
+            action="revoke",
+            authority_requirement_id=f.f.command["authority_requirement_id"],
+        )
+        self.assertEqual(eligible(), [False, False])
+
+    def exercise_refresh(self, refreshed_tools):
+        f, endpoint, client, profile_path, get = self.open_profile()
+        saved_binding = f.f.profile.record.document.function_tool_bindings.bindings[0].payload
+        source_path = "/api/v1/agent-tool-remote-sources/" + saved_binding["source_id"]
+
+        def grant_state(review):
+            return [
+                (item["role"], item["grant_status"], item["grant_revision"])
+                for item in review["requirements"]
+            ]
+
+        self.authorize(f, client, get)
         initial_permissions = grant_state(get(f.path, f.query))
         self.assertTrue(all(state == "active" for _, state, _ in initial_permissions))
         with patch.object(
@@ -172,6 +235,27 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
                 with patch(
                     "socket.getaddrinfo", side_effect=AssertionError("Preparation rediscovered")
                 ):
+                    preview = get(
+                        fixture.OPTIONS,
+                        {
+                            "purpose": "preview",
+                            "remote_catalog_operation_ids": refreshed.json()["operation_id"],
+                            "preset_revision": initial_profile["revision"],
+                            "preset_id": initial_profile["preset_id"],
+                            "model_provider_id": initial_profile["model_provider_id"],
+                            "model_id": initial_profile["model_id"],
+                            "execution_profile": initial_profile["execution_profile"],
+                        },
+                    )
+                    renewal = {
+                        row["selection_key"]: row["gateway_renewal_digest"]
+                        for row in preview["options"]
+                        if row["source_class"] == "remote_mcp"
+                    }
+                    for row in initial_profile["function_tool_bindings"]:
+                        self.assertEqual(
+                            row["gateway_renewal_digest"], renewal[row["selection_key"]]
+                        )
                     self.assertEqual(grant_state(get(f.path, f.query)), initial_permissions)
                     self.assertEqual(get(profile_path), initial_profile)
                     self.assertEqual(get(fixture.PATH), initial_profiles)
@@ -189,3 +273,4 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
                 self.assertEqual(f.f.harness.events.list_events(), after_refresh)
         self.assertEqual(f.f.harness.requests(), [])
         self.assertFalse(f.f.harness.computer_calls.exists())
+        return saved_binding

@@ -65,6 +65,7 @@ from branespace.kernel.domain.tools.agent.values.json_values import bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_OPERATION_APPROVAL_SECONDS,
     MAX_RESULT_BYTES,
+    MAX_WEB_TOOL_REVIEW_SECONDS,
     AgentToolContractValidationError,
     require_correlation_id,
     tool_timestamp,
@@ -357,8 +358,11 @@ class FunctionToolOperationApprovals:
             except RemoteCatalogDiscoveryUnavailable:
                 self._history(binding, model_move, model_call, arguments, result_limit_bytes)
                 return self._refuse(proposal, binding, model_call, "catalog_stale")
+            interactive_web = (
+                self._presenter_origin == "local.http" and delegated is None and remembered is None
+            )
             remaining = min(
-                MAX_OPERATION_APPROVAL_SECONDS,
+                MAX_WEB_TOOL_REVIEW_SECONDS if interactive_web else MAX_OPERATION_APPROVAL_SECONDS,
                 int(journal._run_deadline_monotonic - started),
             )
             deadline = min(
@@ -567,18 +571,25 @@ class FunctionToolOperationApprovals:
             or self._presenter_origin != "local.http"
         ):
             raise FunctionToolOperationApprovalUnavailable("tool_operation_review_unavailable")
-        from .operation_decisions import has_web_decision_writer, web_decision_writer
+        from .operation_decisions import (
+            has_web_decision_writer,
+            web_click_guard,
+            web_decision_writer,
+        )
         from .operation_observation import _ApprovalObservationInvalidated
 
         self._busy = True
         try:
             try:
+                decision_deadline, check_click = web_click_guard(self._journal, proof)
                 if has_web_decision_writer(self, proof):
                     decided = self._presenters._observed_tool_decision(
                         proof=proof,
                         approval=self._pending.review.approval,
                         host_generation_id=self._admission._binding.payload["host_generation_id"],
-                        decision_writer=lambda resolve: web_decision_writer(self, proof, resolve),
+                        decision_writer=lambda resolve: web_decision_writer(
+                            self, proof, resolve, check_click
+                        ),
                     )
                 else:
                     current = self._refresh()
@@ -593,6 +604,7 @@ class FunctionToolOperationApprovals:
                             replacement,
                             timestamp,
                             remember_scope=proof.payload.get("remember_scope", "once"),
+                            check_click=check_click,
                         ),
                     )
             except _ApprovalObservationInvalidated as refused:
@@ -605,6 +617,9 @@ class FunctionToolOperationApprovals:
                 return self._terminate(
                     expiry or "invalidated", "approval_expired" if expiry else "binding_drifted"
                 )
+            self._pending.deadline_monotonic = min(
+                self._pending.deadline_monotonic, decision_deadline
+            )
             return self._acknowledge_decision(decided)
         finally:
             self._busy = False
@@ -639,6 +654,7 @@ class FunctionToolOperationApprovals:
         remember_scope="once",
         remote_decision=None,
         cli_decision=None,
+        check_click=None,
     ):
         from .operation_decisions import decide_cas
 
@@ -650,6 +666,7 @@ class FunctionToolOperationApprovals:
             remember_scope=remember_scope,
             remote_decision=remote_decision,
             cli_decision=cli_decision,
+            check_click=check_click,
         )
 
     def _terminate(self, state, diagnostic):

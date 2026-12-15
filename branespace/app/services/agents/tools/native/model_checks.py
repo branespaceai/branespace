@@ -127,6 +127,15 @@ def model_compatibility_from_scope(route, model_id, scope):
     )
 
 
+class ModelCompatibilityReviewRequired(AgentToolContractValidationError):
+    """The current route was read successfully but has no matching supported receipt."""
+
+    def __init__(self, scope):
+        super().__init__("model_tool_compatibility_unavailable")
+        self.plugin_id = scope["provider_plugin_id"]
+        self.scope_digest = scoped_authority_scope_digest(scope)
+
+
 def reviewed_model_compatibility(runtime, provider_id, model_id, contract_id, *, session=None):
     try:
         route = model_check_route(runtime, provider_id, contract_id)
@@ -137,13 +146,13 @@ def reviewed_model_compatibility(runtime, provider_id, model_id, contract_id, *,
         with owner as current:
             fingerprint = model_check_route_in_session(route, current)
             scope = native_tool_check_scope(fingerprint, model_id)
-            if model_id not in current.native_tool_checks.supported_models(
+            if model_id in current.native_tool_checks.supported_models(
                 scope["route_digest"], model_id=model_id
             ):
-                raise ValueError
-        return model_compatibility_from_scope(route, model_id, scope)
+                return model_compatibility_from_scope(route, model_id, scope)
     except Exception:
         raise AgentToolContractValidationError("model_tool_compatibility_unavailable") from None
+    raise ModelCompatibilityReviewRequired(scope)
 
 
 def reviewed_model_choices(runtime, contract_id):

@@ -20,7 +20,7 @@ export function RoutingProfileReview(props: {
   readonly onOpenDestination?: (candidate: RoutingCandidate, initialStep?: "tools") => void;
   readonly actionHost?: HTMLElement;
   readonly onReturn?: () => void;
-  readonly onEdit?: () => void;
+  readonly onEdit?: (step: "basics" | "destinations") => void;
   readonly onReload?: () => void;
   readonly destinationReviews?: Readonly<Record<string, ProfileAccessReview>>;
   readonly refreshRevision?: number;
@@ -115,7 +115,7 @@ export function RoutingProfileReview(props: {
       <UiAsyncButton variant={needsReview() && !recoveryAction() ? "primary" : "quiet"} disabled={busy()} onClick={refresh}>
         {busy() && !allowing() ? "Checking routing access…" : "Refresh routing review"}
       </UiAsyncButton>
-      <Show when={needsEdit() && props.onEdit}><Button variant="primary" type="button" disabled={busy()} onClick={() => props.onEdit?.()}>Edit routing profile</Button></Show>
+      <Show when={needsEdit() && props.onEdit}><Button variant="primary" type="button" disabled={busy()} onClick={() => props.onEdit?.("basics")}>Edit routing profile</Button></Show>
       <Show when={recovery() === "profile_changed" && props.onReload}><Button variant="primary" type="button" disabled={busy()} onClick={() => props.onReload?.()}>Reload saved profile</Button></Show>
       <Show when={missing() && !needsReview() && !needsEdit() && !needsTools()}><UiAsyncButton variant="primary" disabled={busy()} onClick={authorize}>
         {allowing() ? "Allowing routing access…" : "Allow reviewed access"}
@@ -132,7 +132,7 @@ export function RoutingProfileReview(props: {
     <div class="routing-access__summary">
       <h3 ref={heading} tabIndex={-1}>{needsTools() ? "Review destination tools" : needsEdit() ? "Update this routing profile" : recovery() === "profile_changed" ? "Reload this routing profile" : allowed() ? "Router access is allowed" : needsReview() ? "Review router access" : "Allow this router’s permissions"}</h3>
       <p>{needsTools() ? "Open the marked profile to review its updated tools. Once saved, review its permissions and use the new version in this router."
-        : needsEdit() && review() ? "Edit the routing profile to update the destinations marked below, then review permissions for your saved choices."
+        : needsEdit() && review() ? "Save the updated destinations first. Then review each profile’s permissions."
         : needsEdit() ? "Edit the routing profile to review the current router settings."
         : recovery() === "profile_changed" ? "Choose Reload saved profile to review its current saved version. No permission will be granted automatically."
         : allowed() ? "No further routing approval is needed. Review the required destination permissions below before using this router."
@@ -143,7 +143,7 @@ export function RoutingProfileReview(props: {
     <Show when={review()}>{snapshot => <>
       <section class="routing-access__section" aria-label="Destination profile permissions">
         <div class="routing-access__section-heading"><h3>Destination profile permissions</h3><Badge class="br-badge">Required</Badge></div>
-        <p>Each destination needs model, context and tool permissions before it can run. Use <strong>Review permissions</strong> for current destinations. Results show the last review. Individual actions may still need approval.</p>
+        <p>Each destination needs permissions before it can run. Results show the last review. Individual actions may still need approval.</p>
         <div class="routing-access__table-wrap"><table class="system-inventory__table routing-access__table routing-access__destinations" aria-label="Destination permission reviews" role="table">
           <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Destination profile</th><th scope="col" role="columnheader">Status</th><th scope="col" role="columnheader"><span class="br-sr-only">Actions</span></th></tr></thead>
           <tbody role="rowgroup"><For each={snapshot().destinations}>{(item, index) => {
@@ -152,7 +152,11 @@ export function RoutingProfileReview(props: {
               ? `Destination ${index() + 1}` : item.displayName;
             const access = () => destinationReview(item);
             const toolsChanged = item.reason === "routing_destination_tools_changed";
-            const repairStatus = toolsChanged ? "Tools changed" : item.reason === "routing_destination_revision_changed" ? "New version" : "Unavailable";
+            const newVersion = item.reason === "routing_destination_revision_changed";
+            const repairStatus = toolsChanged ? "Tools changed" : newVersion ? "New version" : "Unavailable";
+            const needsUpdate = item.state !== "current" && !toolsChanged;
+            const action = needsUpdate && props.onEdit ? (newVersion ? "Review new version" : "Edit destinations")
+              : toolsChanged ? "Review tools" : "Review permissions";
             return <tr class="routing-access__destination" role="row">
               <th scope="row" role="rowheader"><strong>{name()}</strong><p class="routing-access__detail">{item.state !== "current" ? destinationRepair(item.reason)
                 : access() ? profileAccessScopeLabel(access()!.scope) : "Model, context and tools"}</p></th>
@@ -160,8 +164,8 @@ export function RoutingProfileReview(props: {
                 {item.state === "current" ? destinationStatus(access()) : repairStatus}
               </Badge></td>
               <td class="routing-access__destination-action" role="cell"><Show when={props.onOpenDestination && props.profile.candidates.find(candidate => candidate.alias === item.alias)}>{candidate =>
-                <Button variant={access()?.state === "allowed" ? "secondary" : "primary"} size="small" type="button" aria-label={`${toolsChanged ? "Review tools" : "Review permissions"} for ${name()}`} disabled={busy() || (item.state !== "current" && !toolsChanged)}
-                  onClick={() => toolsChanged ? props.onOpenDestination?.(candidate(), "tools") : props.onOpenDestination?.(candidate())}>{toolsChanged ? "Review tools" : "Review permissions"}<Icon name="right" /></Button>
+                <Button variant={access()?.state === "allowed" ? "secondary" : "primary"} size="small" type="button" aria-label={`${action} for ${name()}`} disabled={busy() || (needsUpdate && !props.onEdit)}
+                  onClick={() => needsUpdate ? props.onEdit?.("destinations") : toolsChanged ? props.onOpenDestination?.(candidate(), "tools") : props.onOpenDestination?.(candidate())}>{action}<Icon name="right" /></Button>
               }</Show></td>
             </tr>;
           }}</For></tbody>
@@ -216,7 +220,7 @@ export function RoutingProfileReview(props: {
 function destinationRepair(reason: string | null): string {
   switch (reason) {
     case "routing_destination_tools_changed": return "A plugin providing a selected tool changed or is unavailable.";
-    case "routing_destination_revision_changed": return "The router has an older version saved. Review the current version in the routing profile.";
+    case "routing_destination_revision_changed": return "This router uses an older version. Review the current version before saving.";
     case "routing_destination_unavailable": return "This destination is no longer available. Remove or replace it in the routing profile.";
     case "routing_destination_companion_unavailable": return "This agent needs a compatible Basic Inference profile for conversation access.";
     default: return "Check this saved destination in the routing profile.";

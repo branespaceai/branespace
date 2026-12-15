@@ -2,6 +2,7 @@
 import { describe, expect, test, vi } from "vitest";
 import {
   CHOICES,
+  DIGEST,
   DRAFT,
   DEPENDENCIES,
   OPTIONS,
@@ -56,12 +57,26 @@ describe("function-tool Profile bridge", () => {
     });
     for (const invalid of [
       { ...option, catalogOperationId: UUID("a") },
+      { ...option, gatewayRenewalDigest: DIGEST },
       { ...option, dataEgressClass: "none" as const },
     ]) {
       client.get.mockResolvedValueOnce(wireOptions({ options: [invalid] }));
       await expect(operations.listFunctionToolOptions(query)).rejects.toThrow();
     }
     expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("reads gateway comparisons only as exact digests on remote options and saved tools", async () => {
+    const { client, operations } = bridge();
+    const tool = { ...TOOL_OPTIONS[1]!, toolScopeDigest: DIGEST, gatewayRenewalDigest: DIGEST };
+    const saved = fixtureProfile({ functionToolBindings: [{ ...tool, catalogOperationId: null, ordinal: 1 }] });
+    const query = { executionProfile: TEXT_FUNCTION_TOOLS, modelProviderId: OPTIONS.modelProviderId,
+      modelId: OPTIONS.modelId, remoteCatalogOperationIds: [tool.catalogOperationId!] } as const;
+    client.get.mockResolvedValueOnce(wire(saved)).mockResolvedValueOnce(wireOptions({ options: [tool] }))
+      .mockResolvedValueOnce(wireOptions({ options: [{ ...tool, gatewayRenewalDigest: "invalid" }] }));
+    await expect(operations.inspectFunctionToolProfile({ presetId: PRESET_ID })).resolves.toEqual(saved);
+    await expect(operations.listFunctionToolOptions(query)).resolves.toMatchObject({ options: [tool] });
+    await expect(operations.listFunctionToolOptions(query)).rejects.toThrow();
   });
 
   test("reads only exact revision-fenced MCP dependencies and rejects broader coverage or substituted coordinates", async () => {

@@ -1,4 +1,4 @@
-import { functionToolInputLabel } from "../configuration/functionToolInputSupport";
+import { functionToolInputLabel, registeredToolModes } from "../configuration/functionToolInputSupport";
 import { Show, createSignal } from "solid-js";
 import type { SystemProfilesController } from "../catalog/systemProfilesController";
 import { profileModelChoice } from "../catalog/modelDiscovery";
@@ -52,19 +52,20 @@ export function SystemRunProfileEditor(props: {
   const [toolsOpen, setToolsOpen] = createSignal(false);
   const [nativeWorking, setNativeWorking] = createSignal(false);
   const [modelCheckWorking, setModelCheckWorking] = createSignal(false);
-  const [requestedCheckMode, setRequestedCheckMode] = createSignal<FunctionToolExecutionProfile>();
-  const [checkedModel, setCheckedModel] = createSignal<{ providerId: string; modelId: string; mode: FunctionToolExecutionProfile }>();
-  const selectedModel = () => ({ providerId: controller.modelProviderId(), modelId: controller.modelId().trim() });
-  const currentModelCheck = () => {
-    const checked = checkedModel(), selected = selectedModel();
-    return checked?.providerId === selected.providerId && checked.modelId === selected.modelId ? checked : undefined;
+  type ModelInput = { agentId: string; providerId: string; modelId: string; mode: FunctionToolExecutionProfile; checkedGeneration?: string };
+  const [input, setInput] = createSignal<ModelInput>();
+  const selectedModel = () => ({ agentId: controller.agentProviderId(), providerId: controller.modelProviderId(), modelId: controller.modelId().trim() });
+  const selectedInput = () => {
+    const current = input();
+    return current?.agentId === controller.agentProviderId() && current.providerId === controller.modelProviderId()
+      && current.modelId === controller.modelId().trim() ? current : undefined;
   };
-  async function refreshCheckedModel(mode: FunctionToolExecutionProfile) {
+  const setInputMode = (mode: FunctionToolExecutionProfile) => setInput({ ...selectedModel(), mode });
+  async function refreshCheckedModel(mode: FunctionToolExecutionProfile, checkedGeneration = controller.sequentialOptions()?.hostGenerationId) {
     const target = selectedModel();
     await controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode);
-    if (target.providerId === controller.modelProviderId() && target.modelId === controller.modelId().trim()) {
-      setCheckedModel({ ...target, mode });
-    }
+    if (target.agentId === controller.agentProviderId() && target.providerId === controller.modelProviderId() && target.modelId === controller.modelId().trim())
+      setInput({ ...target, mode, checkedGeneration });
   }
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
   const [nativeBusy, setNativeBusy] = createSignal(false);
@@ -174,7 +175,6 @@ export function SystemRunProfileEditor(props: {
     },
   ];
   function changeStep(id: string) {
-    if (id !== "model") setRequestedCheckMode(undefined);
     setStep(id);
     if (
       id === "computer" &&
@@ -190,6 +190,15 @@ export function SystemRunProfileEditor(props: {
     setStep("basics");
     props.onFamilyChange(family);
   }
+  const canCheck = () => props.nativeToolOperations?.reviewFunctionModel && props.nativeToolOperations?.checkFunctionModel;
+  const modelCheck = (profile?: FunctionToolExecutionProfile, generation?: string) =>
+    <FunctionModelCheck operations={props.nativeToolOperations!} providers={controller.agenticProviders()?.modelProviders ?? []}
+      selectedModel={selectedModel()} disabled={disabled() || nativeWorking() || toolsBusy()} profile={profile}
+      preferredMode={selectedInput()?.mode} onModeChange={setInputMode}
+      modesForProvider={profile ? undefined : id => registeredToolModes(controller.agenticProviders(),
+        controller.sequentialOptions()?.hostGenerationId, controller.agentProviderId(), id)}
+      onWorking={busy => { setModelCheckWorking(busy); props.onBusyChange?.(busy || nativeWorking() || toolsBusy()); }}
+      onSupported={mode => void refreshCheckedModel(mode, generation)} />;
   return (
     <ProfileWizard
       steps={steps()}
@@ -232,7 +241,7 @@ export function SystemRunProfileEditor(props: {
                 void controller.discoverSequentialOptions(false, props.createMode);
               }
             }} />
-          <Show when={props.family === "model-only"} fallback={<SequentialModelField controller={controller} disabled={disabled()} />}>
+          <Show when={props.family === "model-only"} fallback={<SequentialModelField controller={controller} createMode={props.createMode} disabled={disabled()} />}>
             <ProfileSelect label="Inference provider" required value={controller.modelProviderId()} disabled={disabled()}
               options={(controller.agenticProviders()?.modelProviders ?? []).map(provider => ({ value: provider.providerId, label: providerOptionLabel(provider, controller.agenticProviders()?.modelProviders ?? []) }))}
               onChange={value => { controller.setModelProviderId(value); controller.setModelId(""); controller.setModelOptions([]); }} />
@@ -246,23 +255,13 @@ export function SystemRunProfileEditor(props: {
               disabled={disabled() || !props.agenticHostAvailable || !controller.modelProviderId()}
               onClick={() => void controller.discoverModelOptions()} />
           </Show>
+          <Show when={props.family === "sequential" && step() === "model" && canCheck()}>{modelCheck()}</Show>
         </div>
         <ProfileSelect label="Context compaction" required value={controller.compactionProviderId()} disabled={disabled()}
           options={(controller.agenticProviders()?.compactionProviders ?? []).map(item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))}
           onChange={controller.setCompactionProviderId} />
         <p class="profile-wizard__hint">Keeps long conversations within the selected model’s context window. Adjust unknown-model limits and model overrides in the compaction module’s settings.</p>
-        <Show when={props.family === "sequential"}>
-          <ProfileFetchButton busy={controller.busyPresetId() === "sequential-options"}
-            disabled={disabled() || !controller.agentProviderId()}
-            onClick={() => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode, true)} />
-        </Show>
         <Show when={controller.modelDiscoveryWarning()}>{warning => <p role="status" class="profile-wizard__hint">{warning()}</p>}</Show>
-        <Show when={props.family === "sequential" && step() === "model" && props.nativeToolOperations?.reviewFunctionModel && props.nativeToolOperations?.checkFunctionModel}>
-          <FunctionModelCheck operations={props.nativeToolOperations!} providers={controller.agenticProviders()?.modelProviders ?? []}
-            selectedModel={selectedModel()} initialMode={requestedCheckMode()} disabled={disabled()}
-            onWorking={busy => { setModelCheckWorking(busy); props.onBusyChange?.(busy || nativeWorking() || toolsBusy()); }}
-            onSupported={mode => void refreshCheckedModel(mode)} />
-        </Show>
         <p class="profile-wizard__hint">Providers use their saved connections. Remote models receive the context needed for your request and may charge for usage.</p>
       </section>
       <Show when={props.family === "sequential"}>
@@ -304,28 +303,29 @@ export function SystemRunProfileEditor(props: {
             onClick={() => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode)} />
         </section>
         <section hidden={step() !== "tools"}>
-          <NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || toolsBusy()}
+          <NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || toolsBusy() || modelCheckWorking()}
             chatModel={{ providerId: controller.modelProviderId(), modelId: controller.modelId() }}
             onChange={setNativeTools} onBusy={setNativeBusy} onWorking={busy => { setNativeWorking(busy); props.onBusyChange?.(busy || toolsBusy()); }} />
           <ProfileToolRow title="Tools from apps & connections" icon="link" summary={tools().names.join(", ") || "None selected"}
-            expanded={toolsOpen()} action={toolsOpen() ? "Close tools" : "Browse tools"} disabled={disabled() || nativeWorking() || toolsBusy()}
+            expanded={toolsOpen()} action={toolsOpen() ? "Close tools" : "Browse tools"} disabled={disabled() || nativeWorking() || toolsBusy() || modelCheckWorking()}
             onToggle={() => { setToolsVisited(true); setToolsOpen(!toolsOpen()); }}>
           <Show when={toolsVisited()}>
             <AgentToolsFields
-              services={props.functionTools}
+              services={props.functionTools} providers={controller.agenticProviders()}
               agentProviderId={controller.agentProviderId()}
               modelProviderId={controller.modelProviderId()}
               modelId={controller.modelId()}
-              reviewedInput={currentModelCheck()}
+              hasNativeTools={!!(nativeTools().imageGenerationModelId || nativeTools().webSearchModelId)}
+              input={selectedInput()} onInputChange={setInputMode}
+              active={step() === "tools" && toolsOpen()}
               presetId={props.preset?.presetId}
               presetRevision={props.preset?.revision}
-              disabled={disabled() || nativeWorking()}
+              disabled={disabled() || nativeWorking() || modelCheckWorking()}
               onChooseModel={() => changeStep("model")} onChange={setTools}
-              onReviewModel={props.nativeToolOperations?.reviewFunctionModel && props.nativeToolOperations?.checkFunctionModel
-                ? mode => { setRequestedCheckMode(mode); changeStep("model"); } : undefined}
+              renderModelCheck={canCheck() ? modelCheck : undefined}
               onBusyChange={(busy) => {
                 setToolsBusy(busy);
-                props.onBusyChange?.(busy || nativeWorking());
+                props.onBusyChange?.(busy || nativeWorking() || modelCheckWorking());
               }}
             />
           </Show>
@@ -393,7 +393,7 @@ export function SystemRunProfileEditor(props: {
     </ProfileWizard>
   );
 }
-function SequentialModelField(props: { readonly controller: SystemProfilesController; readonly disabled: boolean }) {
+function SequentialModelField(props: { readonly controller: SystemProfilesController; readonly createMode: boolean; readonly disabled: boolean }) {
   const c = props.controller;
   const choices = () => {
     const options = c.modelOptions().map(profileModelChoice);
@@ -411,10 +411,15 @@ function SequentialModelField(props: { readonly controller: SystemProfilesContro
         if (value === c.modelProviderId()) return;
         c.setModelProviderId(value); c.setModelId(""); c.setModelOptions([]); c.invalidateSequentialOptions();
       }} />
-    <ProfileModelCombobox label="Inference model" ariaLabel="Autonomous inference model" value={c.modelId()}
-      disabled={props.disabled || !c.modelProviderId()} allowCustom options={choices()}
-      placeholder="Search models or enter an exact model ID…" onChange={c.setModelId} />
-    <p class="profile-wizard__hint">Fetch models from the selected provider. You can enter another model ID; Core checks that exact model before this profile can be saved.</p>
+    <div class="profile-editor-fields__column">
+      <ProfileModelCombobox label="Inference model" ariaLabel="Autonomous inference model" value={c.modelId()}
+        disabled={props.disabled || !c.modelProviderId()} allowCustom options={choices()}
+        placeholder="Search models or enter an exact model ID…" onChange={c.setModelId} />
+      <ProfileFetchButton busy={c.busyPresetId() === "sequential-options"}
+        disabled={props.disabled || !c.agentProviderId()}
+        onClick={() => void c.discoverSequentialOptions(c.memoryMode() === "bound", props.createMode, true)} />
+      <p class="profile-wizard__hint">Fetch models or enter an exact ID. Branespace checks it before saving.</p>
+    </div>
   </>;
 }
 function ComputerField(props: { readonly controller: SystemProfilesController; readonly disabled: boolean }) {

@@ -15,6 +15,7 @@
   .update-setup__unavailable { border-block-start: 1px solid var(--br-border); padding-block-start: 1rem; }
   .update-setup__actions, .update-setup__primary-actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
   .update-setup__actions { width: 100%; justify-content: space-between; }
+  .update-setup__attention { color: var(--br-warning); font-size: .85rem; overflow-wrap: anywhere; }
   .update-setup__primary-actions { margin-inline-start: auto; }
   .update-setup__permission-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
   .update-setup__review-body { --review-gutter: var(--br-space-5); display: flex; flex-direction: column; overflow: hidden; padding: 0; }
@@ -35,6 +36,7 @@
   .update-setup__permission-owner-label { display: flex; align-items: baseline; gap: .65rem; flex-wrap: wrap; text-align: start; }
   .update-setup__permission-owner-label strong, .update-setup__permission-access strong { font-weight: 600; }
   .update-setup__permission-owner-label .update-setup__state { font-size: .75rem; font-weight: 400; }
+  .update-setup__tool-description { white-space: pre-wrap; color: var(--br-text-secondary); }
   .update-setup__permission-row + .update-setup__permission-row { border-block-start: 1px solid var(--br-border); }
   .update-setup__permission-table .update-setup__state { font-size: .75rem; }
   .update-setup p.update-setup__permission-disclosure { margin-block-start: .2rem; color: var(--br-text-secondary); font-weight: 400; }

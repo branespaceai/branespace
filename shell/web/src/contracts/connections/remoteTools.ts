@@ -44,6 +44,8 @@ export interface RemoteClientOptions extends RemoteTarget {
   readonly options: readonly RemoteClientOption[];
   readonly selectionRevision: number;
   readonly expiresInSeconds: number;
+  /** Disclosure only. Review catalog access again after saving the selection for an actionable requirement. */
+  readonly renewal?: RemoteCatalogAccess;
 }
 
 export interface RemoteClientSelection extends RemoteTarget {
@@ -237,7 +239,7 @@ export interface RemoteToolOperations {
   updateRemoteSource(options: RemoteSourceCreate & RemoteSourceTransition): Promise<RemoteSourceMutation>;
   disableRemoteSource(options: RemoteSourceTransition): Promise<RemoteSourceMutation>;
   deleteRemoteSource(options: RemoteSourceTransition): Promise<RemoteSourceMutation>;
-  listRemoteClientOptions(options: RemoteTargetRequest): Promise<RemoteClientOptions>;
+  listRemoteClientOptions(options: RemoteTargetRequest & { readonly includeGatewayRenewal?: boolean }): Promise<RemoteClientOptions>;
   inspectRemoteClientSelection(options: RemoteTargetRequest): Promise<RemoteClientSelection>;
   saveRemoteClientSelection(options: RemoteClientSave): Promise<RemoteClientSelectionMutation>;
   clearRemoteClientSelection(options: RemoteClientClear): Promise<RemoteClientSelectionMutation>;

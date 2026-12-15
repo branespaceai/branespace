@@ -216,7 +216,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     preferenceScope: () => props.updateSetupPreferenceScope,
     operations: () => props.updateSetup,
     connectionServices: () => props.connections && ({ connections: props.connections, catalog: fetchActivatedSettingsCatalog }),
-    renewalServices: () => props.functionToolProfiles && ({ profiles: props.functionToolProfiles, remote: props.remoteTools, native: props.onboarding }),
+    renewalServices: () => props.functionToolProfiles && ({ profiles: props.functionToolProfiles, remote: props.remoteTools, native: props.onboarding, listModelOptions: moduleModelOptions()?.listModelOptions }),
     settingsServices: () => props.pluginSettings && ({ settings: props.pluginSettings, release(pluginId) {
       const inventory = moduleInventoryState().inventory;
       const item = inventory?.entries.find(row => row.pluginId === pluginId && row.activated && row.installed && row.enabled);
@@ -824,7 +824,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           onClose={closeSystemSettings}
           pluginLifecycle={props.pluginLifecycle}
           commandsReconnecting={props.workspaceAuthorityState === "locked"}
-          onPluginChangesSettled={openUpdateSetup}
+          onPluginChangesSettled={updateSetup.open}
           onPluginChangeVerified={(pluginId) => updateSetup.rememberUpdate([pluginId])}
           pendingUpdateSetup={updateSetup.hasPendingUpdate()}
           onResumeUpdateSetup={() => openUpdateSetup()}

@@ -114,7 +114,7 @@ files remain preserved in Git at annotated tag `adr-baseline-2026-12-post-0.1.0`
 | [ADR-011](decisions/memory/ADR-011-plugin-owned-memory-recall-observation-and-forget.md) | `memory` | Plugin-Owned Memory: Recall, Observation, Revectorization, and Logical Forget | `120 (Rejected), 121, 149` |
 | [ADR-012](decisions/relevance/ADR-012-federated-relevance-spatial-projections-and-indexing.md) | `relevance` | Federated Semantic Relevance, Spatial Projections, Feedback, and Indexing | `140, 155, 156, 157, 161, 166` |
 | [ADR-013](decisions/agents/ADR-013-agent-execution-runtime-workers-and-saved-profiles.md) | `agents` | Agent Execution Runtime, Worker Custody, and Unified Saved Profiles | `116, 123, 127, 135, 147` |
-| [ADR-014](decisions/agents/ADR-014-agent-tool-broker-mcp-media-and-files.md) | `agents` | Unified Agent Tool Broker: Typed Tools, Remote MCP, Native Media/Search, and Files | `148, 159` |
+| [ADR-014](decisions/agents/ADR-014-agent-tool-broker-mcp-media-and-files.md) | `agents` | Unified Agent Tool Broker: Typed Tools, Remote MCP, Pending Reviews, Native Media/Search, and Files | `148, 159` |
 | [ADR-015](decisions/computer/ADR-015-supervised-computer-execution-and-selection.md) | `computer` | Supervised Computer Execution, Trusted-Host Authority, and Profile Selection | `122, 163` |
 | [ADR-016](decisions/surfaces/ADR-016-inbound-surfaces-http-managed-and-channels.md) | `surfaces` | Inbound Network and Messaging Surfaces: Local HTTP, Managed Service, and Channels | `005, 040, 170, 174` |
 | [ADR-017](decisions/surfaces/ADR-017-web-shell-topology-proxy-and-browser-binding.md) | `surfaces` | Web Shell Topology, Loopback Proxy, and Browser-Profile Cryptographic Binding *(desktop packaging in `ADR-018`)* | `006, 042, 126, 162` |

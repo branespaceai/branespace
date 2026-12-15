@@ -351,7 +351,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#projection = new SessionActivityProjection({
       sessionId: this.#sessionId, getElements: () => this.#elements,
       getSession: () => this.#session.selected, isDisposed: () => this.#disposed,
-      hasPendingApproval: () => this.#approval.pending || this.#responseConstruction?.pending === true, artifacts: this.#artifacts,
+      hasPendingApproval: () => this.awaitingApproval(), artifacts: this.#artifacts,
       functionToolRun: this.#functionToolRun, functionToolReceipts: this.#functionToolReceipts,
       canEditFileInput: () => Boolean(this.bindings.onOpenFunctionToolProfileDetails && this.bindings.runControls?.getSnapshot()?.controls),
       onThumbnailsChanged: () => this.#artifactPresentation?.refreshThumbnails(),
@@ -705,7 +705,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#routingTurn.renderNotice();
       if (this.#routingTurn.checkingReceipt) this.#session.scheduleSessionPoll(1_500);
     }
-    const pendingApproval = this.#approval.pending || this.#responseConstruction?.pending === true;
+    const pendingApproval = this.awaitingApproval();
     elements.sessionStatus.textContent = pendingApproval ? "Waiting for approval." : sessionStatusText(selected.summary);
     elements.sessionStatus.hidden = true;
     elements.sessionStatus.removeAttribute("title");
@@ -716,6 +716,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.updateCommandAvailability();
   }
   private notifyApprovalAttention(): void {
+    this.#projection?.syncApprovalLabel();
     try { this.bindings.onComputerOperationApprovalAttentionChange?.(this.context.view.id, this.#computerAttention || this.#functionToolAttention || this.#constructionAttention); }
     catch { /* Attention cannot affect approval custody or the exact decision path. */ }
     this.#spatialSurface.notify();
@@ -723,7 +724,7 @@ class AgenticWorkspaceController implements FrontendViewController {
 
   /** Whether any local approval currently blocks this view's active work. */
   private awaitingApproval(): boolean {
-    return this.#computerAttention || this.#functionToolAttention || this.#constructionAttention ||
+    return this.#functionToolRun?.pending === true ||
       this.#approval.pending || this.#responseConstruction?.pending === true;
   }
 

@@ -87,7 +87,7 @@
   background: var(--br-accent);
   border-color: transparent;
 }
-.remote-tools__step:not([hidden]), .remote-tools__oauth, .remote-tools__advanced-body {
+.remote-tools__step:not([hidden]), .remote-tools__oauth, .remote-tools__profile-choice {
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -95,27 +95,41 @@
 .remote-tools__step[hidden] { display: none; }
 .remote-tools__step header h3 { font-size: 1rem; }
 .remote-tools__step header p { line-height: 1.6; }
-.remote-tools__profile-choice {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--br-border);
-  border-radius: var(--br-radius-control);
+.remote-tools__profile-choice ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(18rem, 35vh);
+  overflow: auto;
 }
-.remote-tools__profile-choice > .br-field { flex: 1 1 16rem; min-width: 0; }
-.remote-tools__profile-choice > .ui-loading-indicator { flex-basis: 100%; }
-.remote-tools__oauth > .system-action, .remote-tools__advanced-body > .system-action { justify-self: start; }
-.remote-tools__advanced-body { padding-top: 14px; }
+.remote-tools__profile-choice li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--br-border);
+  overflow-wrap: anywhere;
+}
+.remote-tools__profile-choice > button, .remote-tools__oauth > .system-action { justify-self: start; }
+.remote-tools__advanced-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 8px;
+  padding-top: 8px;
+}
+.remote-tools__advanced-body > button { padding-inline: 1.75rem; }
+.remote-tools__advanced-body > [data-variant="danger-quiet"] { border-color: var(--br-border); }
 .remote-tools__footer {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
   border-top: 1px solid var(--br-border);
   padding-top: 18px;
   margin-top: 6px;
 }
+.remote-tools__footer:empty { display: none; }
 .remote-tools__oauth > div[aria-label],
 .remote-tools__oauth > div:not([class]),
 .remote-tools__client-setup,
@@ -197,8 +211,8 @@
 @media (max-width: 620px) {
   .remote-tools__steps ol { gap: 3px; }
   .remote-tools__steps button { padding: 8px 4px; gap: 5px; }
-  .remote-tool-setup,
-  .remote-tool-review { padding: 12px; }
+  .remote-tools__profile-choice li { gap: 8px; }
+  .remote-tools__actions > button { width: 100%; }
   .remote-tools__actions > label { width: 100%; }
   .remote-tool-setup .system-agenda__select { max-width: 100%; }
   .oauth-account__header, .oauth-account__setting { flex-direction: column; align-items: flex-start; }

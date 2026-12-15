@@ -2,8 +2,8 @@ import type { RuntimeSetupOperations, RuntimeSetupStatus } from "../../../contra
 import { Accordion, Button, Checkbox, Icon, Progress, TextField } from "@brane-uikit";
 import { For, Show, createUniqueId, createSignal, onMount, onCleanup } from "solid-js";
 import type { OnboardingProviderStatus, OnboardingSnapshot } from "../../../contracts/onboarding/onboarding";
-import type { ProviderField as ProviderFieldName, ProviderSelection } from "./providerSelection";
-import { SchemaFields, jsonObject, schemaFields } from "../../ui/SchemaFields";
+import type { ProviderSelection } from "./providerSelection";
+import { SchemaFields } from "../../ui/SchemaFields";
 import { UiAlert } from "../../ui/UiPrimitives";
 import { ProviderModelCombobox } from "./ProviderModelCombobox";
 
@@ -40,6 +40,7 @@ export function ProviderSetupTable(props: {
         <For each={props.snapshot.providers}>
           {(provider) => {
             const key = provider.providerKey;
+            const credentials = Object.entries(provider.connectionSecretRequirements);
             const id = `${selection.role}-options-${createUniqueId()}`;
             const supported = () => provider.supportState === "supported" && selection.providerId(provider) !== null;
             const connectionStatus = () => {
@@ -82,28 +83,22 @@ export function ProviderSetupTable(props: {
                 </tr>
                 <Show when={checked()}>
                   <tr hidden={!expanded()}><td colSpan={props.single ? 3 : 4} class="onboarding__provider-options-cell">
-                    <div id={id} role="group" aria-label={`${provider.label} ${selection.role} options`} class="onboarding__fields onboarding__provider-options">
+                    <div id={id} role="group" aria-label={`${provider.label} ${selection.role} options`} class="onboarding__provider-options">
                       <Show when={!selection.sharesConnection(key)}>
-                        <For each={Object.entries(provider.connectionSecretRequirements)}>{([name, requirement]) =>
-                          <ProviderField label={`${selection.label} ${requirement.displayName}`} field={`secret:${name}`} provider={provider} selection={selection}
-                            required={requirement.required && selection.requiresConnection(key)}
-                            disabled={props.busy} type="password"
-                            placeholder={provider.defaultConnectionAvailable ? "Saved credential will be reused" : undefined} />
+                        <For each={credentials}>{([name, requirement]) =>
+                          <ProviderCredential label={credentials.length === 1 ? `${selection.label} ${requirement.displayName}` : requirement.displayName}
+                            name={name} providerKey={key}
+                            selection={selection} required={requirement.required && selection.requiresConnection(key)} disabled={props.busy} />
                         }</For>
-                        <Show when={provider.defaultConnectionAvailable}><span class="onboarding__provider-help">Unchanged settings reuse the saved connection.</span></Show>
-                        <SchemaFields schema={connectionSchema(provider, selection)} values={selection.settings(key)} disabled={props.busy} showDefaultHints
+                        <Show when={provider.defaultConnectionAvailable && !credentials.length}>
+                          <span class="onboarding__provider-help">Unchanged settings reuse the saved connection.</span>
+                        </Show>
+                        <SchemaFields schema={provider.connectionSettingsSchema} values={selection.settings(key)} disabled={props.busy} showDefaultHints compactHelp
                           onChange={(settings) => { selection.patch(key, { settings }); selection.touch(key, "connection"); }} />
                         <Show when={selection.error(key, "connection")}>{(issue) => <span class="br-error onboarding__provider-issue" role="alert">{issue()}</span>}</Show>
                       </Show>
                       <Show when={selection.sharesConnection(key)}>
                         <span class="onboarding__provider-help">Connection from inference</span>
-                      </Show>
-                      <Show when={selection.role === "inference" && key === "ollama" && props.runtimeSetup}>
-                        <OllamaSetupPanel operations={props.runtimeSetup!} disabled={props.busy}
-                          inferenceModel={selection.draft(key).modelId || provider.suggestedModelIds[0] || "qwen3:0.6b"}
-                          embeddingModel={provider.suggestedEmbeddingModelIds[0] || "qwen3-embedding:0.6b"}
-                          cliAvailable={props.snapshot.ollamaCliAvailable}
-                          prepare={props.prepareOllamaSetup!} useModels={props.useOllamaModels!} />
                       </Show>
                       <div class="onboarding__provider-model">
                         <ProviderModelCombobox role={selection.role} allowManual manual={selection.draft(key).manualModel} onManualChange={(manualModel) => selection.patch(key, { manualModel })} value={selection.draft(key).modelId} options={selection.draft(key).options}
@@ -122,6 +117,13 @@ export function ProviderSetupTable(props: {
                             </Show>
                           </Button>} />
                       </div>
+                      <Show when={selection.role === "inference" && key === "ollama" && props.runtimeSetup}>
+                        <OllamaSetupPanel operations={props.runtimeSetup!} disabled={props.busy}
+                          inferenceModel={selection.draft(key).modelId || provider.suggestedModelIds[0] || "qwen3:0.6b"}
+                          embeddingModel={provider.suggestedEmbeddingModelIds[0] || "qwen3-embedding:0.6b"}
+                          cliAvailable={props.snapshot.ollamaCliAvailable}
+                          prepare={props.prepareOllamaSetup!} useModels={props.useOllamaModels!} />
+                      </Show>
                     </div>
                   </td></tr>
                 </Show>
@@ -134,25 +136,22 @@ export function ProviderSetupTable(props: {
   );
 }
 
-function ProviderField(props: {
-  label: string; field: ProviderFieldName; provider: OnboardingProviderStatus; selection: ProviderSelection;
-  required?: boolean; disabled: boolean; type?: "password"; placeholder?: string;
+function ProviderCredential(props: {
+  label: string; name: string; providerKey: string; selection: ProviderSelection; required: boolean; disabled: boolean;
 }) {
   const id = `${props.selection.role}-field-${createUniqueId()}`;
-  const key = props.provider.providerKey;
-  const error = () => props.selection.error(key, props.field);
+  const key = props.providerKey, field = `secret:${props.name}` as const;
+  const error = () => props.selection.error(key, field);
   return (
     <div class="onboarding__provider-field">
       <label for={id}><span>{props.label}<Show when={props.required}> <span aria-hidden="true">*</span></Show></span></label>
-      <input id={id} class="br-input" type={props.type ?? "text"} autocomplete="off"
-        value={props.selection.draft(key).secrets[props.field.slice(7)] ?? ""} required={props.required} disabled={props.disabled}
-        placeholder={props.placeholder} aria-invalid={Boolean(error())} data-invalid={error() ? "" : undefined}
+      <input id={id} class="br-input" type="password" autocomplete="off"
+        value={props.selection.draft(key).secrets[props.name] ?? ""} required={props.required} disabled={props.disabled}
+        placeholder={props.selection.requiresConnection(key) ? undefined : "Leave blank to reuse the saved credential"}
+        aria-invalid={Boolean(error())} data-invalid={error() ? "" : undefined}
         aria-describedby={error() ? `${id}-error` : undefined}
-        onBlur={() => props.selection.touch(key, props.field)}
-        onInput={(event) => props.selection.setField(key, props.field, event.currentTarget.value)} />
-      <Show when={props.provider.defaultConnectionAvailable && !props.selection.requiresConnection(key) && !(props.selection.draft(key).secrets[props.field.slice(7)] ?? "") && !error()}>
-        <span class="onboarding__provider-help">Saved credential reference retained — leave blank unless replacing it.</span>
-      </Show>
+        onBlur={() => props.selection.touch(key, field)}
+        onInput={(event) => props.selection.setField(key, field, event.currentTarget.value)} />
       <Show when={error()}>{(issue) => <span id={`${id}-error`} class="br-error" role="alert">{issue()}</span>}</Show>
     </div>
   );
@@ -173,15 +172,6 @@ function embeddingHelp(provider: OnboardingProviderStatus, selection: ProviderSe
     "Changing the initial default does not rebuild existing indexes.",
   ].filter(Boolean).join(" ");
 }
-
-function connectionSchema(provider: OnboardingProviderStatus, selection: ProviderSelection) {
-  const schema = provider.connectionSettingsSchema;
-  if (!jsonObject(schema)) return schema;
-  return { ...schema, properties: Object.fromEntries(schemaFields(schema).map(([name, field]) => [name, {
-    ...field, title: `${selection.role === "embedding" ? "Embedding " : ""}${typeof field.title === "string" ? field.title : name.replaceAll("_", " ")}`,
-  }])) };
-}
-
 
 export function OllamaSetupPanel(props: {
   operations: RuntimeSetupOperations; disabled: boolean; cliAvailable: boolean;
@@ -265,14 +255,17 @@ export function OllamaSetupPanel(props: {
     <Accordion.Item value="local-setup" class="br-accordion__item">
       <Accordion.Header class="br-accordion__heading"><Accordion.Trigger class="br-accordion__trigger">Set up local Ollama<Icon name="plus" /></Accordion.Trigger></Accordion.Header>
       <Accordion.Content class="br-accordion__content">
-        <p class="br-caption">Ollama runs models on the computer running Branespace Core. Check the runtime and choose a small inference model and an embedding model. Downloads start only after your review.</p>
-        <TextField class="br-field" value={inferenceModel()} onChange={setInferenceModel} disabled={locked()}>
-          <TextField.Label class="br-label">Local inference model to download</TextField.Label><TextField.Input class="br-input" />
-        </TextField>
-        <TextField class="br-field" value={embeddingModel()} onChange={setEmbeddingModel} disabled={locked()}>
-          <TextField.Label class="br-label">Local embedding model to download</TextField.Label><TextField.Input class="br-input" />
-        </TextField>
-        <Button variant="secondary" disabled={locked()} onClick={() => void review()}>Check and review setup</Button>
+        <p class="br-caption">Ollama runs on the computer hosting Branespace Core. Downloads start only after you approve them.</p>
+        <div class="onboarding__runtime-models">
+          <TextField class="br-field" value={inferenceModel()} onChange={setInferenceModel} disabled={locked()}>
+            <TextField.Label class="br-label">Local inference model to download</TextField.Label><TextField.Input class="br-input" />
+          </TextField>
+          <TextField class="br-field" value={embeddingModel()} onChange={setEmbeddingModel} disabled={locked()}>
+            <TextField.Label class="br-label">Local embedding model to download</TextField.Label><TextField.Input class="br-input" />
+          </TextField>
+          <Button variant="secondary" disabled={locked()} onClick={() => void review()}>Check and review setup</Button>
+          <Button variant="quiet" disabled={busy()} onClick={() => void refresh()}>Refresh setup status</Button>
+        </div>
         <Show when={error()}>{message => <p role="alert" class="br-error">{message()}</p>}</Show>
         <Show when={status()?.plan}>{plan => <>
           <p>Computer: {plan().host_label} ({plan().platform}, {plan().architecture})</p>
@@ -308,7 +301,6 @@ export function OllamaSetupPanel(props: {
         <Show when={status()?.state === "cancelled"}><p>This setup review was cancelled. Check and review setup again to continue.</p></Show>
         <Show when={status()?.state === "needs_attention"}><p role="alert">Ollama setup needs attention. Check the runtime and selected models, then request a fresh review.</p></Show>
         <Show when={status()?.state === "ready"}><p role="status">Setup completed. Ollama and both models were verified.</p><Button variant="secondary" onClick={() => props.useModels(status()!.plan!.inference_model, status()!.plan!.embedding_model)}>Use these models</Button></Show>
-        <Button variant="secondary" disabled={busy()} onClick={() => void refresh()}>Refresh setup status</Button>
       </Accordion.Content>
     </Accordion.Item>
   </Accordion>;

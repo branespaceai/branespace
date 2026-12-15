@@ -296,17 +296,17 @@ export async function parseFunctionToolOperation(
       .toISOString()
       .replace(".000Z", "Z"),
   );
-  const expiresAt =
-    timestamp(approval.deadline) < descriptor.expires_at
-      ? timestamp(approval.deadline)
-      : descriptor.expires_at;
-  requireLiveInterval(
-    issuedAt,
-    expiresAt,
-    descriptor.issued_at,
-    descriptor.expires_at,
-  );
-  if (issuedAt < timestamp(approval.issued_at)) throw invalid();
+  const prepared = timestamp(approval.issued_at), deadline = timestamp(approval.deadline);
+  const expiresAt = deadline < descriptor.expires_at ? deadline : descriptor.expires_at;
+  const workerGeneration = uuid(approval.worker_generation), challengeId = uuid(approval.challenge_id);
+  const nonce = uuid(approval.nonce), requestDigest = matching(approval.canonical_request_digest, /^sha256:[0-9a-f]{64}$/);
+  if (issuedAt < prepared || deadline <= prepared) throw invalid();
+  // A pending snapshot may cross the operation deadline in transit. Observe
+  // the next revision without disclosing stale arguments or retaining a proof.
+  if (deadline <= issuedAt && Date.parse(descriptor.expires_at) > Date.now()) {
+    return { observation: { state, revision, review: null }, material: null };
+  }
+  requireLiveInterval(issuedAt, expiresAt, descriptor.issued_at, descriptor.expires_at);
   const fingerprint = renderingDigest.slice(
     "sha256:".length,
     "sha256:".length + 16,
@@ -327,24 +327,21 @@ export async function parseFunctionToolOperation(
       approvalRevision: revision,
       rememberScopes: admittedScopes,
       runId,
-      workerGeneration: uuid(approval.worker_generation),
+      workerGeneration,
       unsigned: {
         schema_id: TOOL_PROOF_SCHEMA,
         schema_version: 1,
         target_kind: "tool_operation",
         presenter_session_id: descriptor.presenter_session_id,
         approval_id: approvalId,
-        challenge_id: uuid(approval.challenge_id),
-        canonical_request_digest: matching(
-          approval.canonical_request_digest,
-          /^sha256:[0-9a-f]{64}$/,
-        ),
+        challenge_id: challengeId,
+        canonical_request_digest: requestDigest,
         trusted_rendering_digest: renderingDigest,
         fingerprint,
         actor_id: descriptor.actor_id,
         authority_scope: descriptor.authority_scope,
         shell_origin: descriptor.shell_origin,
-        presenter_nonce: uuid(approval.nonce),
+        presenter_nonce: nonce,
         issued_at: issuedAt,
         expires_at: expiresAt,
       },

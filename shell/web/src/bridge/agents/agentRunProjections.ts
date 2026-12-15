@@ -1,3 +1,4 @@
+import { parsePluginRuntime } from "../plugins/pluginRuntimeInventoryParser";
 import { parseContextFacts } from "../models/contextFacts";
 import type {
   AgenticProvider,
@@ -49,6 +50,11 @@ const MEMORY_OBSERVE_CAPABILITY = "memory.observe";
 
 export function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
   const record = requireRecord(value, "Plugin runtime");
+  // Partial inventories cannot establish that a provider lacks a contract.
+  const runtime = record.started === true && record.lifecycle_error === null && record.activation_error === null &&
+    record.provider_contract_sidecar_omitted_count === 0 && record.activated_plugin_omitted_count === 0 &&
+    Array.isArray(record.provider_contract_sidecars) && record.provider_contract_sidecars.length
+    ? parsePluginRuntime(value) : undefined;
   const providers = requireArray(record.active_providers, "Active providers").map(
     (value): AgenticProvider | undefined => {
       const item = requireExactRecord(value, [
@@ -76,7 +82,13 @@ export function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
       ) {
         return undefined;
       }
+      const steward = capabilityName === AGENT_RUN_CAPABILITY ? "ai.branespace.core.agent_runtime"
+        : capabilityName === MODEL_INFER_CAPABILITY ? "ai.branespace.core.models" : undefined;
       return {
+        contractIds: steward && runtime ? runtime.providerContracts.filter(contract =>
+          contract.providerId === item.provider_id && contract.providerPluginId === item.provider_plugin_id &&
+          contract.capabilityName === capabilityName && contract.stewardPluginId === steward,
+        ).map(contract => contract.contractId) : undefined,
         providerId: requireIdentity(item.provider_id, "Provider identity"),
         providerPluginId: requireIdentity(
           item.provider_plugin_id,
@@ -93,6 +105,7 @@ export function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
   const sort = (left: AgenticProvider, right: AgenticProvider) =>
     left.providerId.localeCompare(right.providerId);
   return {
+    runtimeGenerationId: runtime?.generationId,
     runtimeStarted: requireBoolean(record.started, "Runtime started"),
     lifecycleError: requireNullableString(
       record.lifecycle_error,

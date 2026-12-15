@@ -61,6 +61,7 @@ class RemoteClientOptionsProjection:
     options: tuple[RemoteClientOptionProjection, ...]
     selection_revision: int
     expires_in_seconds: int
+    renewal: RemoteCatalogGrantProjection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +210,7 @@ class RemoteToolEndpoint(Protocol):
     ) -> RemoteSourceMutationProjection: ...
 
     def client_options(
-        self, *, source_id: str, connection_id: str
+        self, *, source_id: str, connection_id: str, include_gateway_renewal: bool = False
     ) -> RemoteClientOptionsProjection: ...
 
     def read_client_selection(

@@ -53,6 +53,7 @@ describe("Vite browser-binding proxy boundary", () => {
         transportHost: incoming.headers.host,
         host: incoming.headers["branespace-shell-host"],
         origin: incoming.headers.origin,
+        preference: incoming.headers.prefer,
       }));
     });
     let vite: ViteDevServer | undefined;
@@ -82,15 +83,15 @@ describe("Vite browser-binding proxy boundary", () => {
         listener.listen(0, "127.0.0.1", resolve);
       });
       const port = (frontend.address() as { port: number }).port;
-      const send = (host: string) => new Promise<{ status: number; body: string; headers: IncomingMessage["headers"] }>((resolve, reject) => {
+      const send = (host: string, path = apiPath, method = "POST") => new Promise<{ status: number; body: string; headers: IncomingMessage["headers"] }>((resolve, reject) => {
         const call = httpRequest({
           hostname: "127.0.0.1",
           port,
-          path: apiPath,
-          method: "POST",
+          path, method,
           headers: {
             Host: host,
             Origin: `http://127.0.0.1:${port}`,
+            Prefer: "include-gateway-renewal",
             "Branespace-Shell-Host": "forged.example:9999",
           },
         }, (reply) => {
@@ -111,6 +112,9 @@ describe("Vite browser-binding proxy boundary", () => {
       });
       expect((await send(`127.0.0.1:${port + 1}`)).status).toBe(403);
       expect(received).toBe(1);
+      const options = `/api/v1/agent-tool-remote-sources/fixture.mcp/remote-client-options?connection_id=conn_${"a".repeat(32)}`;
+      const renewal = await send(`127.0.0.1:${port}`, options, "GET");
+      expect(JSON.parse(renewal.body).preference).toBe("include-gateway-renewal");
 
       authorityUnavailable = true;
       const denied = await send(`127.0.0.1:${port}`);

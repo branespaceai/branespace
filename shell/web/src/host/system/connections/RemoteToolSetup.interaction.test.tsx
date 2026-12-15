@@ -4,6 +4,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { type ConnectionRecord } from "../../../contracts/connections/connections";
+import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
 import type { OAuthAuthorizationStatus } from "../../../contracts/connections/oauthConnections";
 import {
   RemoteCatalogAccessReviewError, RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogLatest, type RemoteCatalogOperation,
@@ -23,6 +24,43 @@ const DISPOSERS: (() => void)[] = [];
 afterEach(() => { DISPOSERS.splice(0).forEach((dispose) => dispose()); document.body.replaceChildren(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("MCP Settings interactions", () => {
+  test("confirming the same gateway keeps access but retires the previous catalog", async () => {
+    const operations = remoteOperations(true), changed = vi.fn();
+    const target = { sourceId: SOURCE, connectionId: CONNECTION };
+    const previous = catalog(target, { acceptedCount: 2 });
+    operations.inspectLatestRemoteCatalog.mockResolvedValueOnce({ ...target, operation: previous });
+    operations.saveRemoteClientSelection.mockResolvedValue({ selection: { ...chosen(target, true), revision: 2 }, duplicate: false });
+    const review = operations.reviewRemoteCatalogAccess.getMockImplementation()!;
+    operations.reviewRemoteCatalogAccess.mockImplementation(async scope => ({ ...await review(scope), selectionRevision: 2 }));
+    const host = mount(() => <RemoteToolSetup source={customSource()} operations={operations} connections={[connection()]}
+      refreshRevision={0} onCatalogChange={changed} />);
+    await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith(previous));
+    openDetails(host, "Connection options");
+    button(host, "Confirm gateway choice").click();
+    await vi.waitFor(() => expect(button(host, "Discover tools").disabled).toBe(false));
+    expect(changed).toHaveBeenLastCalledWith(undefined);
+    expect(host.textContent).not.toContain("2 tools available");
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])("gateway drift requires a reload before continuing (profile setup: %s)", async preferToolsStep => {
+    const operations = remoteOperations(preferToolsStep);
+    const options = clientOptions({ sourceId: SOURCE, connectionId: CONNECTION }, true);
+    operations.listRemoteClientOptions.mockResolvedValueOnce({ ...options, selectionRevision: 2 });
+    const host = mount(() => <RemoteToolSetup source={customSource()} operations={operations} connections={[connection()]}
+      refreshRevision={0} preferToolsStep={preferToolsStep} />);
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("The gateway choice changed"));
+    expect(isStepVisible(host, "Connection method")).toBe(true);
+    expect(button(host, "Next").disabled).toBe(true);
+    expect(operations.reviewRemoteCatalogAccess).not.toHaveBeenCalled();
+    button(host, "Reload connection methods").click();
+    if (preferToolsStep) await vi.waitFor(() => expect(isStepVisible(host, "Tools")).toBe(true));
+    else await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("a stale catalog choice returns to the connection method and requires explicit reconfirmation", async () => {
     const operations = remoteOperations(true);
     operations.reviewRemoteCatalogAccess.mockRejectedValueOnce(new RemoteCatalogAccessReviewError("client_selection_required"));
@@ -415,6 +453,36 @@ describe("MCP Settings interactions", () => {
     button(host, "Refresh saved state").click();
     await vi.waitFor(() => expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(2));
     expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  test("one status refresh reads the saved gateway and access, then a profile opens directly without granting or loading tools", async () => {
+    const operations = remoteOperations(true), open = vi.fn();
+    const target = { sourceId: SOURCE, connectionId: CONNECTION };
+    operations.inspectLatestRemoteCatalog.mockResolvedValue({ ...target, operation: catalog(target, { acceptedCount: 4 }) });
+    const presets = ["Main", "Retired", "Research"].map(name => ({ presetId: name, displayName: name, status: name === "Retired" ? "deleted" : "active" }));
+    const profiles = { listFunctionToolProfiles: vi.fn().mockResolvedValue({ presets, nextAfterPresetId: null }) } as unknown as FunctionToolProfileOperations;
+    const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
+      connections={[connection()]} operations={operations} refreshRevision={0} profileOperations={profiles} onOpenProfiles={open}
+      oauthOperations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(oauthStatus("ready")) }} />);
+    await vi.waitFor(() => expect(host.textContent).toContain("4 tools available"));
+    openDetails(host, "Tool access options");
+    await vi.waitFor(() => expect(button(host, "Revoke catalog access").disabled).toBe(false));
+    button(host, "Refresh saved state").click();
+    await vi.waitFor(() => expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledTimes(2));
+    expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(2);
+    expect(button(host, "Revoke catalog access").disabled).toBe(false);
+    operations.listRemoteClientOptions.mockRejectedValueOnce(new Error("gateway list unavailable"));
+    button(host, "Refresh saved state").click();
+    await vi.waitFor(() => expect(button(host, "Review catalog access").disabled).toBe(false));
+    button(host, "Review catalog access").click();
+    await vi.waitFor(() => expect(button(host, "Revoke catalog access").disabled).toBe(false));
+    expect(host.textContent).not.toContain("Retired");
+    expect(open).not.toHaveBeenCalled();
+    host.querySelector<HTMLButtonElement>('[aria-label="Choose tools for Research"]')!.click();
+    expect(open).toHaveBeenCalledExactlyOnceWith({ profile: presets[2], target });
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.revokeRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
   test("a grant with an unconfirmed reply never starts discovery", async () => {

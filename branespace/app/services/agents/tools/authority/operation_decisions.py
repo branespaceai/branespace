@@ -131,6 +131,27 @@ def decide_from_remote_channel(self):
         self._busy = False
 
 
+def web_click_guard(journal, proof):
+    from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
+        ToolProofExpiredBeforeWrite,
+    )
+    from branespace.kernel.domain.tools.agent.values.primitives import (
+        MAX_OPERATION_APPROVAL_SECONDS,
+        tool_timestamp,
+    )
+
+    started = journal._monotonic_time()
+    issued, expires = proof.payload["issued_at"], proof.payload["expires_at"]
+    remaining = (tool_timestamp(expires) - tool_timestamp(journal._now())).total_seconds()
+    deadline = started + min(remaining, MAX_OPERATION_APPROVAL_SECONDS)
+
+    def check():
+        if not issued <= journal._now() < expires or journal._monotonic_time() >= deadline:
+            raise ToolProofExpiredBeforeWrite("tool_operation_proof_expired")
+
+    return started + MAX_OPERATION_APPROVAL_SECONDS, check
+
+
 def decide_cas(
     self,
     expected,
@@ -140,6 +161,7 @@ def decide_cas(
     remember_scope="once",
     remote_decision=None,
     cli_decision=None,
+    check_click=None,
 ):
     from .operation_approval import (
         FunctionToolOperationApprovalUnavailable,
@@ -213,6 +235,8 @@ def decide_cas(
                 )
             elif remote_decision is not None:
                 raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
+            if check_click is not None:
+                check_click()
             attempted = True
             remembered = _write_decision(
                 self, phase, pending, expected, replacement, timestamp, remember_scope
@@ -297,7 +321,7 @@ def has_web_decision_writer(owner, proof):
 
 
 @contextmanager
-def web_decision_writer(owner, proof, resolve):
+def web_decision_writer(owner, proof, resolve, check_click):
     """Observe the pending review and apply its verified local proof under the same writer."""
     from .operation_observation import require_pending_observation
     from .pending_facts import pending_review_inputs
@@ -331,6 +355,7 @@ def web_decision_writer(owner, proof, resolve):
                 # may serve both checks. Leave this read interval before the CAS.
                 check()
                 readers.close()
+                check_click()
                 attempted = True
                 replacement = result
                 remembered = _write_decision(

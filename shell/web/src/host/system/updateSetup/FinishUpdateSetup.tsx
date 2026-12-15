@@ -28,7 +28,7 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
   };
   return <DialogWindow open={state.opened() && !state.navigating()}
     title={state.permissions.opened() ? (state.scope() === "update" ? "Review update changes" : "Review setup changes") : state.scope() === "all" ? "Check all setup" : choosing() ? "Review setup" : "Finish update setup"}
-    description={state.permissions.opened() ? "Approve the selected changes together. Each profile and service checks its own access as the changes are applied."
+    description={state.permissions.opened() ? "Approve the selected changes together. Branespace will stop if the requested access changes."
       : state.scope() === "all" ? "Check all saved settings and permissions, including items unrelated to a plugin update."
       : state.scope() === "update" && !complete() ? "You can resume this review later from Plugins." : undefined}
     size={state.permissions.opened() ? "large" : "medium"} onClose={state.close} closeLabel="Finish setup later"
@@ -45,7 +45,8 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
         <Button variant={complete() ? "primary" : "secondary"} onClick={state.close}>{complete() ? "Done" : "Later"}</Button>
         <Show when={choosing()}><Button variant="primary" onClick={state.openAll}>Check all setup</Button></Show>
       </div>
-    </div>}><PermissionReviewActions controller={state.permissions} onBack={state.backFromPermissions} onClose={state.finishReview} /></Show>}>
+    </div>}><PermissionReviewActions controller={state.permissions} onClose={state.finishReview} onOpen={entry => void state.reviewPermissionAttention(entry)}
+      onBack={() => { state.backFromPermissions(); heading?.focus(); }} /></Show>}>
     <Show when={permissions.opened() && permissions.phase() === "applying"}>
       <Progress class="br-progress update-setup__review-progress" value={permissions.completedCount()} maxValue={permissions.selected().length}>
         <Progress.Label aria-live="polite">
@@ -73,11 +74,9 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
                 <div><strong>Profiles and permissions</strong><p>Choose which updates and access requests to approve.</p></div>
                 <Button variant={steps().length ? "secondary" : "primary"} onClick={() => void state.permissions.startReview()}>{permissionItems().some(item => item.state === "profile_review") ? "Review changes together" : "Review permissions together"}</Button>
               </div>
-              <SetupDisclosure title={`Review individually (${permissionItems().length})`}>
-                <ul class="update-setup__steps" aria-label="Individual permission reviews">
-                  <For each={permissionItems()}>{item => <li><ReviewRow item={item} onReview={() => void state.review(item)} /></li>}</For>
-                </ul>
-              </SetupDisclosure>
+              <ul class="update-setup__steps" aria-label="Individual permission reviews">
+                <For each={permissionItems()}>{item => <li><ReviewRow item={item} onReview={() => void state.review(item)} /></li>}</For>
+              </ul>
             </li></Show>
           </ul>
         </Show>
@@ -95,7 +94,7 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
           </SetupDisclosure>
         </Show>
       </Show>
-    </div>}><PermissionReview controller={state.permissions} onOpen={entry => void state.reviewPermissionAttention(entry)} /></Show>
+    </div>}><PermissionReview controller={state.permissions} /></Show>
   </DialogWindow>;
 }
 

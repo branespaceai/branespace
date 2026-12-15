@@ -210,8 +210,8 @@ class AppFunctionToolPresetEndpoint:
 
     def get_preset(self, *, preset_id: str) -> FunctionToolPresetProjection:
         with _endpoint_errors():
-            result, connections = self._service.inspect_with_connections(preset_id)
-            return _projection(result, connection_ids=connections)
+            result, connections, renewable = self._service.inspect_with_connections(preset_id)
+            return _projection(result, connection_ids=connections, renewable=renewable)
 
     def create_preset(self, **values) -> FunctionToolPresetMutationProjection:
         with _endpoint_errors():
@@ -251,7 +251,7 @@ class AppFunctionToolPresetEndpoint:
                     self.remote_tools.close()
 
 
-def _projection(result, *, connection_ids) -> FunctionToolPresetProjection:
+def _projection(result, *, connection_ids, renewable=None) -> FunctionToolPresetProjection:
     # Run readiness is a separate admission boundary. Saving or listing intent
     # does not establish readiness for a particular presenter's Run limits.
     base = _preset_projection(
@@ -283,7 +283,10 @@ def _projection(result, *, connection_ids) -> FunctionToolPresetProjection:
                 # Listing intent never recreates a live catalog handle.
                 catalog_operation_id=None,
                 connection_id=connection_ids.get(binding["binding_id"]),
-                **tool_selection_metadata(binding),
+                **tool_selection_metadata(
+                    binding,
+                    include_renewal=renewable is None or binding["binding_id"] in renewable,
+                ),
                 risk_class=binding["effective_policy"]["risk_floor"],
                 effect_class=binding["effective_policy"]["effect_floor"],
                 data_egress_class=binding["effective_policy"]["data_egress_floor"],

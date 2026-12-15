@@ -670,7 +670,7 @@ describe("embedding provider table", () => {
   test("validates an independent embedding endpoint before sending it to Core", async () => {
     const { host, operations } = await mount(state({ ollamaDefaultConnectionAvailable: false }));
     buttonByLabel(document.body, "Next: Embeddings").click();
-    setLabeledInput(embeddingRow(host, "Ollama"), "Embedding Ollama base URL", "file:///tmp/models");
+    setLabeledInput(embeddingRow(host, "Ollama"), "Ollama base URL", "file:///tmp/models");
     buttonByLabel(document.body, "Fetch embedding models from Ollama").click();
     expect(embeddingRow(host, "Ollama").textContent).toContain("HTTP or HTTPS URL");
     expect(operations.prepareProvider).not.toHaveBeenCalled();
@@ -851,7 +851,7 @@ describe("embedding model discovery", () => {
       additionalProperties: false,
       properties: {
         organization_id: { type: "string", title: "Organization ID" },
-        web_search_action_budget: { type: "integer", minimum: 1, maximum: 32, default: 8, title: "Web search action budget" },
+        web_search_action_budget: { type: "integer", minimum: 1, maximum: 32, default: 8, title: "Web search action budget", description: "Requested searches per invocation." },
         reasoning_effort: { type: "string", title: "Reasoning effort", enum: ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"], default: "default" },
       },
       required: [],
@@ -897,7 +897,9 @@ describe("embedding model discovery", () => {
     buttonByLabel(host, "Fetch inference models from OpenAI").click();
     await waitFor(() => accountModels.mock.calls.length === 1 && !buttonByLabel(host, "Fetch inference models from OpenAI").disabled);
     expect(labeledControl(row(host, "OpenAI"), "Inference model ID").value).toBe("gpt-6.2-astra");
-    expect(row(host, "OpenAI").textContent).toContain("Saved credential reference retained");
+    expect(labeledControl(row(host, "OpenAI"), "Inference API key").getAttribute("placeholder")).toContain("reuse the saved credential");
+    const help = buttonByLabel(row(host, "OpenAI"), "About Web search action budget");
+    expect(document.getElementById(help.getAttribute("aria-describedby")!)?.textContent).toBe("Requested searches per invocation.");
     expect(row(host, "OpenAI").textContent).not.toContain("API key is required");
 
     buttonByLabel(host, "Next: Embeddings").click();

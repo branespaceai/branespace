@@ -256,7 +256,7 @@ describe("conversation-bound function-tool bridge", () => {
     });
   });
 
-  test("retirement fences an approval whose asynchronous signature has not dispatched", async () => {
+  test.each(["retirement", "proof expiry"])("%s fences an approval whose asynchronous signature has not dispatched", async cause => {
     const f = await fixture();
     let release!: () => void;
     const gate = new Promise<void>((done) => {
@@ -280,9 +280,11 @@ describe("conversation-bound function-tool bridge", () => {
         reviewId: APPROVAL,
         decision: "approve",
       });
-      expect(await f.ops.retireToolPresenter(coordinates)).toBe("retired");
+      if (cause === "retirement") expect(await f.ops.retireToolPresenter(coordinates)).toBe("retired");
+      else vi.setSystemTime(Date.now() + 120_000);
       release();
-      expect(await approving).toBe("unavailable");
+      expect(await approving).toBe(cause === "retirement" ? "unavailable" : "rejected");
+      if (cause === "proof expiry") expect((await f.ops.observeOperation(coordinates)).review?.reviewId).toBe(APPROVAL);
       expect(
         f.requests.some((request) =>
           request.url.pathname.endsWith(`/${APPROVAL}/approve`),
@@ -559,6 +561,93 @@ describe("conversation-bound function-tool bridge", () => {
     } finally {
       f.session.invalidate();
     }
+  });
+
+  test.each([
+    ["10:00:59", undefined, null],
+    ["10:13:04", undefined, "10:15:04"],
+    ["10:18:00", "request", "10:19:00"],
+    ["10:19:00", undefined, null],
+  ] as const)("a tool decision at %s signs only the remaining live interval", async (click, rememberScope, expires) => {
+    const f = await fixture({ ...meta, expiresAt: "2026-09-08T10:30:00Z" });
+    try {
+      await f.ops.submit({ ...submitOptions(), delegationLifetimeSeconds: 1800 });
+      f.running();
+      await f.ops.observeInitial(coordinates);
+      f.setDescriptor({ job_id: JOB, session: { ...descriptor, expires_at: "2026-09-08T10:20:00Z" } });
+      const request = operationResponse();
+      request.approval.deadline = "2026-09-08T10:19:00Z";
+      const pending = { ...request, remember_scopes: ["request"], approval: { ...request.approval, source_class: "remote_mcp" } };
+      f.setOperation(pending);
+      expect((await f.ops.observeOperation(coordinates)).review?.expiresAt).toBe(request.approval.deadline);
+      vi.setSystemTime(new Date(`2026-09-08T${click}.510Z`));
+      const result = f.ops.decideOperation({ ...coordinates, reviewId: APPROVAL, decision: "approve", rememberScope });
+      if (expires === null) {
+        await expect(result).rejects.toThrow("unavailable");
+        expect(f.requests.some(r => r.url.pathname.endsWith("/approve"))).toBe(false);
+        return;
+      }
+      expect(await result).toBe("approved");
+      expect(f.requests.at(-1)!.body.presenter_proof).toMatchObject({
+        issued_at: `2026-09-08T${click}Z`, expires_at: `2026-09-08T${expires}Z`,
+        approval_id: APPROVAL, ...(rememberScope && { remember_scope: rememberScope }),
+      });
+    } finally { f.session.invalidate(); }
+  });
+
+  test("a pending read crossing its deadline keeps only the revision for the next observation", async () => {
+    const f = await fixture();
+    try {
+      await f.submit();
+      f.running();
+      await f.ops.observeInitial(coordinates);
+      const old = operationResponse();
+      old.approval.deadline = NOW;
+      f.setOperation({ ...old, approval: { ...old.approval, nonce: "invalid" } });
+      await expect(f.ops.observeOperation(coordinates)).rejects.toThrow("unavailable");
+      f.setOperation(old);
+      const late = await f.ops.observeOperation(coordinates);
+      expect(late).toEqual({ state: "pending", revision: 1, review: null });
+      await expect(f.ops.decideOperation({ ...coordinates, reviewId: APPROVAL, decision: "approve" })).rejects.toThrow("unavailable");
+      const next = operationResponse("Next exact request");
+      next.approval_revision = 3;
+      next.approval_id = next.approval.approval_id = id(20);
+      f.setOperation(next);
+      expect((await f.ops.observeOperation({ ...coordinates, afterRevision: late.revision })).review?.reviewId).toBe(id(20));
+      vi.setSystemTime(new Date(EXPIRES));
+      await expect(f.ops.observeOperation(coordinates)).rejects.toThrow("unavailable");
+      expect(f.requests.some(r => r.url.pathname.endsWith("/approve"))).toBe(false);
+    } finally { f.session.invalidate(); }
+  });
+
+  test.each(["rejected", "pending"] as const)("a %s decision needs a fresh review even if an earlier receipt arrives late", async state => {
+    const f = await fixture();
+    try {
+      await f.submit();
+      f.running();
+      await f.ops.observeInitial(coordinates);
+      const earlier = operationResponse("Earlier call"), sent = deferred<boolean>(), late = deferred<unknown>();
+      earlier.approval_id = earlier.approval.approval_id = id(35);
+      f.setOperation(earlier);
+      await f.ops.observeOperation(coordinates);
+      f.setOperationDecisionResponse(() => { sent.resolve(true); return late.promise; });
+      const first = f.ops.decideOperation({ ...coordinates, reviewId: id(35), decision: "approve" });
+      await sent.promise;
+      f.setOperation({ ...operationResponse(), approval_revision: 3 });
+      await f.ops.observeOperation(coordinates);
+      f.setOperationDecisionResponse(async () => ({ state, approval_id: APPROVAL, approval_revision: 3 }));
+      const click = () => f.ops.decideOperation({ ...coordinates, reviewId: APPROVAL, decision: "approve" });
+      expect(await click()).toBe(state);
+      late.resolve({ state: "pending", approval_id: id(35), approval_revision: 1 });
+      expect(await first).toBe("pending");
+      await expect(click()).rejects.toThrow("unavailable");
+      expect((await f.ops.observeOperation(coordinates)).review).toBeNull();
+      f.setOperation({ ...operationResponse(), approval_revision: 4 });
+      expect((await f.ops.observeOperation(coordinates)).review?.reviewId).toBe(APPROVAL);
+      expect(f.requests.filter(r => r.url.pathname.endsWith(`/${APPROVAL}/approve`))).toHaveLength(1);
+      f.setOperationDecisionResponse(async () => ({ state: "approved", approval_id: APPROVAL, approval_revision: 5 }));
+      expect(await click()).toBe("approved");
+    } finally { f.session.invalidate(); }
   });
 
   test("does not authorize modified rendering or retry a decision with a lost acknowledgement", async () => {

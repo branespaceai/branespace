@@ -36,32 +36,38 @@ _TRANSIENT_FIELDS = frozenset(
 )
 
 
-def tool_selection_metadata(binding: Mapping[str, Any]) -> dict[str, str]:
+def tool_selection_metadata(binding: Mapping[str, Any], *, include_renewal=True) -> dict[str, str]:
     reviewed = {key: value for key, value in binding.items() if key not in _TRANSIENT_FIELDS}
-    return {
+    scope = {
+        key: value
+        for key, value in reviewed.items()
+        if key not in ("model_tool_compatibility_digest", "model_options_observation_digest")
+    }
+    metadata = {
         "selection_key": tool_value_digest(
             "agent.tool.editor_selection.v1",
             {key: binding[key] for key in _IDENTITY_FIELDS},
         ),
-        "review_digest": tool_value_digest(
-            "agent.tool.editor_review.v1",
-            reviewed,
-        ),
-        # Lets a reviewer distinguish a model release change from a change to
-        # the tool, its schema, account, policy, provider release or credential binding.
-        "tool_scope_digest": tool_value_digest(
-            "agent.tool.editor_tool_scope.v1",
-            {
-                key: value
-                for key, value in reviewed.items()
-                if key
-                not in (
-                    "model_tool_compatibility_digest",
-                    "model_options_observation_digest",
-                )
-            },
-        ),
+        "review_digest": tool_value_digest("agent.tool.editor_review.v1", reviewed),
+        "tool_scope_digest": tool_value_digest("agent.tool.editor_tool_scope.v1", scope),
     }
+    if include_renewal and binding["source_class"] == "remote_mcp":
+        # The Shell compares the visible description separately. Its derived
+        # definition digest also includes it. Keep the tool ID, name, argument
+        # schema, recipient and effective policy pinned independently.
+        separate = {
+            "activated_manifest_digest",
+            "runtime_artifact_revision",
+            "remote_client_binding_digest",
+            "agent_tool_policy_digest",
+            "public_description",
+            "observed_remote_definition_digest",
+        }
+        metadata["gateway_renewal_digest"] = tool_value_digest(
+            "agent.tool.editor_gateway_renewal.v1",
+            {key: value for key, value in scope.items() if key not in separate},
+        )
+    return metadata
 
 
 def saved_tool_connection_ids(
@@ -86,11 +92,13 @@ def saved_tool_connection_ids(
         session.read_snapshot() if storage_session is None else nullcontext(),
     ):
         session.require_coherent_read()
-        return _historical_connections(session.catalog_operations, selected)
+        catalogs = historical_tool_catalogs(session.catalog_operations, selected)
+        return {key: record.payload["connection_id"] for key, record in catalogs.items()}
 
 
-def _historical_connections(store, selected):
-    connections, observations = {}, {}
+def historical_tool_catalogs(store, selected):
+    """Resolve the original read receipts once per observation, without live discovery."""
+    catalogs, observations = {}, {}
     try:
         for binding in selected:
             revision = binding["observed_catalog_revision"]
@@ -112,9 +120,9 @@ def _historical_connections(store, selected):
                 "observed_catalog_digest": observation.terminal_fact["catalog_digest"],
             }
             if all(binding[key] == value for key, value in expected.items()):
-                connections[binding["binding_id"]] = record["connection_id"]
+                catalogs[binding["binding_id"]] = observation.record
     except Exception:
         # Inspection remains available even when a catalog's historical journal
         # cannot be recovered. Refresh/preparation must reject the missing target.
         return {}
-    return connections
+    return catalogs

@@ -66,6 +66,14 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     const preference = { Prefer: "include-setup-readiness" };
     expect(JSON.parse((await send(`127.0.0.1:${port}`, reviewPath, "POST", preference)).body).preference).toBe(preference.Prefer);
     expect(JSON.parse((await send(`127.0.0.1:${port}`, "/api/v1/status", "GET", preference)).body).preference).toBeUndefined();
+    const options = `/api/v1/agent-tool-remote-sources/fixture.mcp/remote-client-options?connection_id=conn_${"a".repeat(32)}`;
+    const renewal = { Prefer: "include-gateway-renewal" };
+    const forwarded = async (path: string, method: string, headers = renewal) =>
+      JSON.parse((await send(`127.0.0.1:${port}`, path, method, headers)).body).preference;
+    expect(await forwarded(options, "GET")).toBe(renewal.Prefer);
+    expect(await forwarded(options, "POST")).toBeUndefined();
+    expect(await forwarded(options, "GET", preference)).toBeUndefined();
+    expect(await forwarded(reviewPath, "POST")).toBeUndefined();
     const activation = "/api/v1/plugins/ai.branespace.cutroom/activate";
     const seed = "z".repeat(43);
     const monitor = (path: string, method: string, value: string | string[] = seed) =>

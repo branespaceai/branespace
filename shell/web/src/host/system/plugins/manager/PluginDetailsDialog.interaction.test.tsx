@@ -16,6 +16,7 @@ import {
   inventory,
   plugin,
   renderPanel,
+  setInput,
   verifiedInventory,
 } from "./pluginManager.test.fixture";
 
@@ -313,6 +314,23 @@ describe("plugin details page", () => {
     const details = await openDetails(root, "Settings plugin");
 
     expect(additions(details).map(([label]) => label)).toEqual(["Connections"]);
+  });
+
+  test("closing a newly installed plugin returns to the filtered Available list", async () => {
+    const root = host();
+    const [current, setCurrent] = createSignal(inventory([plugin(1), plugin(2)]));
+    renderPanel(root, current);
+    const search = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expect(search.placeholder).toBe("Search available plugins");
+    setInput(search, "Plugin");
+    await openDetails(root, "Plugin 1");
+    setCurrent(inventory([healthyPlugin(1), plugin(2)]));
+    await settle();
+    button(document.querySelector(".plugin-detail-dialog")!, "Close").click();
+    await waitFor(() => document.activeElement === search);
+    expect(search.value).toBe("Plugin");
+    expect(search.placeholder).toBe("Search available plugins");
+    await openDetails(root, "Plugin 2");
   });
 
   test("finds the plugin's card again when a refresh rebuilt the cards", async () => {

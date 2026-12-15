@@ -49,7 +49,7 @@ import { NativeToolFields, nativeToolBindings, nativeToolLabel } from "../native
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 import { FunctionModelCheck, type ModelCheckOperations } from "../modelCheck/FunctionModelCheck";
 import { FunctionToolChangeReview } from "./FunctionToolChangeReview";
-import { defaultToolInputModes, functionToolInputLabel, functionToolInputOptions, toolModelsForAgent } from "../configuration/functionToolInputSupport";
+import { defaultToolInputModes, functionToolInputLabel, functionToolInputOptions, registeredToolModes, toolModelsForAgent } from "../configuration/functionToolInputSupport";
 
 export function FunctionToolProfileEditor(props: {
   readonly preset?: FunctionToolProfile;
@@ -632,6 +632,7 @@ export function FunctionToolProfileEditor(props: {
           onClick={() => void loadChoices()} />
         <Show when={step() === "model" && props.nativeToolOperations?.reviewFunctionModel && props.nativeToolOperations?.checkFunctionModel && props.providers?.modelProviders.length}>
           <FunctionModelCheck operations={props.nativeToolOperations!} providers={props.providers!.modelProviders} profile={profile()}
+            modesForProvider={id => registeredToolModes(props.providers, compositionChoices()[0]?.hostGenerationId, agentId(), id)}
             disabled={disabled() || catalogBusy() || choicesLoading()} onWorking={setModelCheckWorking} onSupported={() => void loadChoices()} />
         </Show>
         <Show when={!setupFileInput}><p class="profile-wizard__hint">Remote models receive the context needed for your request. Manage saved provider credentials in Connections.</p></Show>
@@ -682,6 +683,18 @@ export function FunctionToolProfileEditor(props: {
         </p>
       </section>
       <section hidden={step() !== "tools"}>
+        <Show when={step() === "tools" && choices() && !model() && modelKey() === savedModelKey &&
+          agent()?.providerPluginId === props.preset?.agentProviderPluginId && props.nativeToolOperations?.reviewFunctionModel &&
+          props.nativeToolOperations?.checkFunctionModel && props.providers?.modelProviders.find(item =>
+            item.providerId === props.preset?.modelProviderId && item.providerPluginId === props.preset.modelProviderPluginId)}>
+          {provider => <div class="profile-editor-fields__column">
+            <p>Check tool support for <strong>{props.preset!.modelId}</strong> with “{functionToolInputLabel(profile())}” or choose another model in Agent &amp; model.</p>
+            <FunctionModelCheck operations={props.nativeToolOperations!} providers={[provider()]} profile={profile()}
+              selectedModel={{ providerId: provider().providerId, modelId: props.preset!.modelId }}
+              modesForProvider={id => registeredToolModes(props.providers, choices()?.hostGenerationId, agentId(), id)}
+              disabled={disabled() || catalogBusy() || choicesLoading()} onWorking={setModelCheckWorking} onSupported={() => void loadChoices()} />
+          </div>}
+        </Show>
         <div hidden={connectionToolsOnly() && !nativeBusy()}><NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || catalogBusy()}
           chatModel={model()} requireCurrentOptions={props.initialStep === "tools"} onWorking={setNativeWorking}
           onChange={setNativeTools} onBusy={setNativeBusy} onReviewIssue={setNativeIssue} /></div>

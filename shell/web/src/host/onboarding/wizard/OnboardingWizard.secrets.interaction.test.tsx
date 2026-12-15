@@ -346,6 +346,7 @@ describe("OnboardingWizard transient secret custody", () => {
     const value: OnboardingSnapshot = { ...base, providers: [{ ...base.providers[0]!,
       connectionSettingsSchema: { type: "object", required: ["endpoint"], properties: {
         endpoint: { type: "string", title: "Endpoint" },
+        cache: { type: "boolean", title: "Cache results", description: "Reuse previous results." },
       } },
       connectionSecretRequirements: {
         api_key: { displayName: "API key", required: true },
@@ -361,7 +362,9 @@ describe("OnboardingWizard transient secret custody", () => {
       const label = [...document.querySelectorAll("label")].find((item) => item.textContent?.includes("Endpoint"))!;
       setInput(document.getElementById(label.htmlFor) as HTMLInputElement, "https://example.openai.azure.com");
       const secrets = [...document.querySelectorAll<HTMLInputElement>('input[type="password"]')];
-      expect(secrets).toHaveLength(2);
+      expect(secrets.map(input => input.labels?.[0]?.textContent?.trim())).toEqual(["API key *", "Service account JSON *"]);
+      document.querySelector<HTMLButtonElement>('[aria-label="About Cache results"]')!.click();
+      expect(document.querySelector<HTMLInputElement>('[aria-label="Cache results"]')!.checked).toBe(false);
       setInput(secrets[0]!, SECRET);
       setInput(secrets[1]!, '{"fixture":"private"}');
       textButton(document, "Fetch inference models from OpenAI").click();
@@ -494,7 +497,7 @@ async function openInferenceStep(root: ParentNode): Promise<void> {
   if (registry && !registry.hidden) {
     textButton(root, "Next: Inference").click();
   }
-  await waitFor(() => root.textContent?.includes("Inference API key"));
+  await waitFor(() => !!root.querySelector('[aria-labelledby="onboarding-step-inference"]:not([hidden]) input[type="password"]'));
 }
 
 function operations(

@@ -108,9 +108,16 @@ describe("explicit routing destination repair", () => {
     const writer = profile.candidates[0]!;
     const retired = { ...writer, alias: "retired", presetId: "retired" };
     const { operations } = await mount(choices, { ...profile, candidates: [writer, retired], fallbackAlias: retired.alias });
+    const remove = button("Remove Destination 2");
+    const notice = remove.closest('[role="group"]')!;
+    expect(notice.textContent).toContain("Destination 2 is unavailable");
+    expect(notice.textContent).toContain(retired.description);
+    expect(notice.textContent).toContain("fallback");
+    expect(remove.type).toBe("button");
+    expect(remove.compareDocumentPosition(document.querySelector('[aria-label="Updated destination profiles"]')!))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     button("Use current version and continue").click();
     expect(document.body.textContent).toContain("Remove unavailable destinations to continue.");
-    expect(document.querySelector('[aria-label="When to use Destination 2"]')).not.toBeNull();
     button("Remove Destination 2").click();
     const purpose = document.querySelector<HTMLInputElement>('input[aria-label="When to use Writing"]')!;
     purpose.value = " Writing"; purpose.dispatchEvent(new Event("input", { bubbles: true }));
@@ -122,6 +129,30 @@ describe("explicit routing destination repair", () => {
     button("Save and review access").click();
     await vi.waitFor(() => expect(operations.replaceProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       candidates: [{ ...writer, description: "Writing", presetRevision: "current" }], fallbackAlias: null,
+    })));
+  });
+  test("keeps each removal with its own destination and an available profile beside its purpose", async () => {
+    const writer = { ...profile.candidates[0]!, presetRevision: "current" };
+    const retired = { ...writer, alias: "retired", presetId: "retired", description: "" };
+    const second = { ...retired, alias: "second", presetId: "second", description: "Summaries" };
+    const { operations } = await mount(choices, { ...profile, candidates: [retired, writer, second] });
+    const checkbox = document.querySelector<HTMLInputElement>('[aria-label="Writing · writer-model"]')!;
+    const purpose = document.querySelector('[aria-label="When to use Writing"]')!;
+    expect(checkbox.closest("li")?.contains(purpose)).toBe(true);
+    expect(button("Remove Destination 3").closest('[role="group"]')?.textContent).toContain(second.description);
+    profileStep(document.body, "Review profile").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(document.querySelector("h3")?.textContent).toBe("Destination profiles");
+    button("Remove Destination 3").click();
+    expect(document.activeElement).toBe(checkbox.closest("section"));
+    expect(document.body.textContent).not.toContain(second.description);
+    expect(purpose.isConnected).toBe(true);
+    button("Remove Destination 1").click();
+    expect(checkbox.checked).toBe(true);
+    expect(operations.replaceProfile).not.toHaveBeenCalled();
+    button("Next").click();
+    button("Save and review access").click();
+    await vi.waitFor(() => expect(operations.replaceProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      candidates: [writer], fallbackAlias: writer.alias,
     })));
   });
   test.each(["missing", "different family"])("does not replace a %s destination", async scenario => {

@@ -420,7 +420,10 @@ and [runtime reconciliation](../../../../../docs/adr/decisions/surfaces/ADR-018-
 settings and permissions. Group rows by owner and show the model or recipient,
 data sharing, risk and current access. Mark items that are already current.
 Preselect eligible changes and leave previously revoked access unchecked.
-**Review individually** opens the existing owner workflows.
+Keep one primary action in the footer. When a saved choice cannot be reused,
+show the reason beside the owner and the required action in the footer.
+Show **Done** only when no blocked owner needs attention. Close after approval
+when Core confirms that the selected setup is complete.
 
 **Approve selected changes** applies the displayed changes in sequence through
 their existing owners. Keep the progress bar, active item and completed count
@@ -431,13 +434,22 @@ and the names of retained credential references. Offer to keep the saved values
 when they fit the new definition. Core rechecks both definitions and the saved
 connection in the same write transaction. Missing credentials or required values
 open the connection editor.
-For a tool profile, show the saved tool and model selections, any catalog read
-through existing connection access, and the fixed request and cost of any
-compatibility check. Opening or refreshing the dialog only reads local state.
+For a tool profile, show the saved tools, model, any catalog read and gateway
+access to renew. Include the fixed request and cost of each compatibility
+check. Opening or refreshing the dialog only reads local state.
+For a verified gateway release change, show the connection, credential use,
+catalog read, tool recipients, model and context access in this review. A single
+approval can renew that selection, read the catalog once, save the same tools
+and renew matching profile and routing access. Recheck the new owner reviews
+against the original choices and exact saved versions. Stop for changed access
+or an uncertain result. Credential entry and fresh sign-in remain separate.
 Match each saved tool to its current definition on the same provider and account.
 Show the updated tool by name. Keep removed tools and changes to declared access
 unchecked, and offer a way to choose a replacement. If a catalog read reveals
-a different definition, show it before saving. A composer that detects changed
+a different definition, show it before saving. For a description change with
+the same tool identity, schema, policy and recipient, leave the profile unchecked.
+Once selected, its approval can renew the displayed access and affected routers.
+A composer that detects changed
 destination tools opens this review for the affected plugin, including after a reload.
 Give each affected routing profile its own checkbox. Show its saved destinations
 by name and model, including the fallback. The same approval can save a router
@@ -448,7 +460,7 @@ needs a choice in the routing editor. Destination permissions have their own
 review items.
 When a tool's scope changes, save the approved selection first and show the
 agent and router permissions for the new revision together in the same dialog.
-Keep actual configuration choices and provider sign-in actionable from their rows.
+Show configuration and sign-in issues in their rows with a single footer action.
 A repair that reveals new access opens a fresh review in the same dialog.
 Show its exact scope for approval and preserve the user’s deselections.
 

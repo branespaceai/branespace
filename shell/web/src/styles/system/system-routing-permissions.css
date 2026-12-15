@@ -1,4 +1,34 @@
 @layer br.layout {
+  .profile-wizard__body > .routing-destinations:not([hidden]) { gap: 14px; }
+  .routing-destinations > .ui-alert { margin-top: 0; }
+  .routing-destinations__notice { align-items: center; }
+  .routing-destinations__purpose { max-height: 3.2em; overflow: auto; }
+  .routing-destinations__repair { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 18px; }
+  .routing-destinations__repair strong { color: var(--br-warning); font-size: .86rem; }
+  .routing-destinations__repair .br-button { justify-self: start; }
+  .routing-destinations__head, .routing-destinations__list li {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 18px; align-items: center;
+  }
+  .routing-destinations__head { padding-bottom: 8px; color: var(--br-text-muted); font-size: .76rem; font-weight: 500; }
+  .routing-destinations__list { list-style: none; padding: 0; margin: 0; border-bottom: 1px solid var(--br-border); }
+  .routing-destinations__list li { min-height: 50px; padding-block: 6px; border-top: 1px solid var(--br-border); }
+  .routing-destinations__list .br-checkbox { font-size: .85rem; gap: 10px; overflow-wrap: anywhere; }
+  .routing-destinations__list .br-checkbox label { cursor: pointer; }
+  .routing-destinations__list .br-checkbox[data-checked] { color: var(--br-text); font-weight: 500; }
+  .routing-destinations__list .br-label { display: none; }
+  @media (min-width: 701px) {
+    .routing-destinations > .br-field { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 2px 18px; }
+    .routing-destinations > .br-field .br-select { grid-area: 1 / 2 / 3; align-self: center; }
+    .routing-destinations > .br-field .br-label { color: var(--br-text); font-size: .85rem; }
+  }
+  @media (max-width: 700px) {
+    .routing-destinations__head { display: none; }
+    .routing-destinations__repair, .routing-destinations__list li { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .routing-destinations__list li { min-height: 44px; padding-block: 10px; }
+    .routing-destinations__list .br-label { display: block; }
+    .routing-destinations__list .br-field { margin-inline-start: 26px; }
+  }
+
   .routing-access { display: grid; gap: 18px; min-width: 0; }
   .routing-access h3, .routing-access p { margin: 0; }
   .routing-access h3 { font-size: .9rem; }

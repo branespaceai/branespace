@@ -241,6 +241,13 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         operations.inspectRemoteClientSelection(request), operations.listRemoteClientOptions(request), operations.inspectLatestRemoteCatalog(request),
       ]);
       if (expected !== generation || controller !== readController) return;
+      if (available.status === "fulfilled" && chosen.status === "fulfilled" && available.value.selectionRevision !== chosen.value.revision) {
+        setSelection(undefined);
+        showCatalog(undefined);
+        if (step() === "tools") setStep("gateway");
+        setError("The gateway choice changed. Reload connection methods before continuing.");
+        return;
+      }
       setSelection(chosen.status === "fulfilled" ? chosen.value : undefined);
       showCatalog(latest.status === "fulfilled" ? latest.value.operation : undefined);
       if (available.status === "fulfilled") {
@@ -260,6 +267,14 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         setLoading(false);
       }
     }
+  }
+
+  async function refreshToolStatus() {
+    const expected = generation;
+    await refresh();
+    if (expected !== generation || step() !== "tools" || error() || unknownAttempt()) return;
+    if (selection()?.state === "selected") await review();
+    else navigate("gateway");
   }
 
   async function review() {
@@ -383,6 +398,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         message: result.selection.state === "selected" ? "Gateway choice saved. Review catalog access next." : "Gateway choice cleared.",
         apply() {
           setSelection(result.selection);
+          if (catalogReady()) showCatalog(undefined);
           setGatewayReviewRequired(false);
           setOptionsDeadline(0);
           setOptionId("");
@@ -495,11 +511,14 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
           </Show>
           <Show when={options()?.options.length === 0}><UiAlert>No compatible gateway is available. Enable an MCP gateway plugin to continue.</UiAlert></Show>
           <ConnectionDisclosure title="Connection options"><div class="remote-tools__advanced-body">
-            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button"
-              disabled={locked() || !freshOptions() || optionId() === "" || selection() === undefined}
-              onClick={() => saveGateway()}>Confirm gateway choice</UiAsyncButton>
-            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked() || selection()?.state !== "selected"}
-              onClick={() => saveGateway(true)}>Clear gateway</UiAsyncButton>
+            <UiAsyncButton disabled={busy() || loading() || props.operations === undefined} onClick={() => refresh()}>Refresh saved state</UiAsyncButton>
+            <Show when={selection()?.state === "selected"}>
+              <Show when={!gatewayReviewRequired()}>
+                <UiAsyncButton disabled={locked() || !freshOptions() || optionId() === ""}
+                  onClick={() => saveGateway()}>Confirm gateway choice</UiAsyncButton>
+              </Show>
+              <UiAsyncButton variant="danger-quiet" disabled={locked()} onClick={() => saveGateway(true)}>Clear gateway</UiAsyncButton>
+            </Show>
           </div></ConnectionDisclosure>
           <div class="remote-tools__footer">
             <Show when={props.source.authenticationClass === "oauth_bearer"}>
@@ -515,7 +534,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             `${operation()!.acceptedCount} ${operation()!.acceptedCount === 1 ? "tool" : "tools"} available` : "Discover tools"}</h3>
             <p>{catalogReady() ? operation()?.acceptedCount === 0
               ? "Review the server’s available tools and account permissions, then discover tools again."
-              : "Choose a Run Profile to select tools and review their permissions."
+              : props.onOpenProfiles ? "Choose tools for a Run Profile and review their permissions." : "Return to your profile to choose tools and review their permissions."
               : "Read the available tools from this server, then choose which ones to use in a Run Profile."}</p>
           </header>
           <Show when={loading()}><UiLoadingIndicator label="Checking tool access…" variant="linear" /></Show>
@@ -579,13 +598,14 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
               onManage={() => props.onOpenProfiles?.()} />
           }</Show>
           <ConnectionDisclosure title="Tool access options"><div class="remote-tools__advanced-body">
-            <Show when={usesOAuth()}><Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Change gateway</Button></Show>
-            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || loading() || props.operations === undefined}
-              onClick={() => refresh()}>Refresh saved state</UiAsyncButton>
-            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked() || selection()?.state !== "selected"}
-              onClick={() => review()}>Refresh catalog access</UiAsyncButton>
+            <Show when={usesOAuth()}><Button variant="secondary" type="button" disabled={busy() || oauthBusy() || loading()} onClick={() => navigate("gateway")}>Change gateway</Button></Show>
+            <UiAsyncButton disabled={busy() || oauthBusy() || loading() || props.operations === undefined}
+              onClick={refreshToolStatus}>Refresh saved state</UiAsyncButton>
+            <Show when={!access() && error() && selection()?.state === "selected" && catalogReady() && operation()?.acceptedCount !== 0}>
+              <UiAsyncButton disabled={locked()} onClick={() => review()}>Review catalog access</UiAsyncButton>
+            </Show>
             <Show when={access()?.grantStatus === "active"}>
-              <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked() || !freshAccess()}
+              <UiAsyncButton variant="danger-quiet" disabled={locked() || !freshAccess()}
                 onClick={() => catalogAction("revoke")}>Revoke catalog access</UiAsyncButton>
             </Show>
           </div></ConnectionDisclosure>
@@ -625,12 +645,6 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         </UiAlert>}</Show>
         <Show when={!sourceEnabled()}><UiAlert>This source is {props.source.state}.</UiAlert></Show>
         <Show when={connection() === undefined}><UiAlert>Saved connection unavailable. Choose an active connection to continue.</UiAlert></Show>
-        <Show when={step() === "gateway"}>
-          <ConnectionDisclosure title="Saved setup"><div class="remote-tools__advanced-body">
-            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || loading() || props.operations === undefined}
-              onClick={() => refresh()}>Refresh saved state</UiAsyncButton>
-          </div></ConnectionDisclosure>
-        </Show>
       </Show>
     </section>
   );
@@ -662,21 +676,22 @@ function ConnectionProfileChoice(props: {
   onManage: () => void;
 }) {
   const profiles = createFunctionToolProfilesController({ get operations() { return props.operations; } });
-  const [choice, setChoice] = createSignal("");
   const active = createMemo(() => profiles.presets().filter(profile => profile.status === "active"));
-  const selected = createMemo(() => active().find(profile => profile.presetId === choice()) ??
-    (active().length === 1 && !profiles.nextAfter() ? active()[0] : undefined));
   return <section class="remote-tools__profile-choice" aria-label="Use tools in a Run Profile">
     <Show when={profiles.loading()}><UiLoadingIndicator variant="linear" label="Reading Run Profiles…" /></Show>
     <Show when={profiles.error()}>{message => <UiAlert>
       {message()} <UiAsyncButton variant="quiet" disabled={props.disabled} onClick={() => profiles.refresh()}>Retry</UiAsyncButton>
     </UiAlert>}</Show>
     <Show when={active().length}>
-      <ConnectionSelect label="Run Profile" value={selected()?.presetId ?? ""} placeholder="Choose a profile"
-        disabled={props.disabled || profiles.loading()} onChange={setChoice}
-        options={active().map(profile => ({ value: profile.presetId, label: profile.displayName }))} />
-      <Button variant="primary" type="button" class="system-action" disabled={props.disabled || !selected() || profiles.loading()}
-        onClick={() => { const profile = selected(); if (profile) props.onChoose(profile); }}>Choose tools</Button>
+      <ul aria-label="Run Profiles">
+        <For each={active()}>{profile => <li>
+          <strong>{profile.displayName}</strong>
+          <Button variant={active().length === 1 && !profiles.nextAfter() ? "primary" : "secondary"}
+            type="button" disabled={props.disabled || profiles.loading()}
+            aria-label={active().length > 1 ? `Choose tools for ${profile.displayName}` : undefined}
+            onClick={() => props.onChoose(profile)}>Choose tools</Button>
+        </li>}</For>
+      </ul>
     </Show>
     <Show when={profiles.nextAfter()}>
       <UiAsyncButton variant="quiet" disabled={props.disabled || profiles.loading()} onClick={() => profiles.refresh(true)}>Load more profiles</UiAsyncButton>

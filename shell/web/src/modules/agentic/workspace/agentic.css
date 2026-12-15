@@ -54,6 +54,12 @@
   transform: translateY(0.08rem) rotate(225deg);
 }
 
+.agentic-live-activity__review { display: none; }
+.agentic-live-activity:not([open]) .agentic-tool-receipts__summary:not([hidden]) + .agentic-live-activity__review {
+  display: inline;
+  color: var(--br-accent);
+}
+
 .agentic-live-activity__summary:hover {
   background: color-mix(in srgb, var(--br-text) 5%, transparent);
 }

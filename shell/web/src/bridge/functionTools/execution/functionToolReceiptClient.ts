@@ -250,10 +250,22 @@ function parseReceipt(value: unknown): FunctionToolReceipt {
     rejected === (item.settledAt !== null) ||
     (rejected &&
       (item.settlement !== "failed" || item.effectCertainty !== "no_effect")) ||
-    Date.parse(item.settledAt ?? item.rejectedAt!) < Date.parse(item.observedAt)
+    endsBeforeObservation(item)
   )
     throw invalid();
   return item;
+}
+
+function endsBeforeObservation(item: FunctionToolReceipt): boolean {
+  const end = item.settledAt ?? item.rejectedAt!;
+  // Both timestamps are UTC. Core records settlements in whole seconds,
+  // while reservation events may carry fractions of that same second.
+  const startSecond = item.observedAt.slice(0, 19);
+  const endSecond = end.slice(0, 19);
+  if (endSecond !== startSecond) return endSecond < startSecond;
+  if (item.settledAt && !end.includes(".")) return false;
+  const micros = (value: string) => (value.match(/\.(\d+)/)?.[1] ?? "").padEnd(6, "0");
+  return micros(end) < micros(item.observedAt);
 }
 
 function uuid(value: unknown): string {

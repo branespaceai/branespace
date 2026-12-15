@@ -214,8 +214,14 @@ export class SessionActivityProjection {
       (turn) => this.options.functionToolReceipts?.activityFor(turn),
       this.options.canEditFileInput(),
     );
+    this.syncApprovalLabel();
     this.options.onThumbnailsChanged();
     this.scheduleConversationFollow(elements);
+  }
+
+  syncApprovalLabel(): void {
+    const label = this.options.getElements()?.history.querySelector(".agentic-session-turn-state--running .agentic-session-turn-state__value");
+    if (label) label.textContent = this.options.hasPendingApproval() ? "Waiting for approval" : "Working…";
   }
 
   private scheduleActivityRender(): void {

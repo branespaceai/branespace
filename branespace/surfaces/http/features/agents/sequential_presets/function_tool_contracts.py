@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from .contracts import SequentialAgentRunCompositionPresetProjection
@@ -66,6 +66,7 @@ class FunctionToolOptionProjection:
     selection_key: str
     review_digest: str
     tool_scope_digest: str
+    gateway_renewal_digest: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)

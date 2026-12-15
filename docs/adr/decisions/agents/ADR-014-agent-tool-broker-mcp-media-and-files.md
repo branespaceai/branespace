@@ -1,6 +1,6 @@
-# ADR-014: Unified Agent Tool Broker: Typed Tools, Remote MCP, Native Media/Search, and Files
+# ADR-014: Unified Agent Tool Broker: Typed Tools, Remote MCP, Pending Reviews, Native Media/Search, and Files
 
-Date: 2026-12-09
+Date: 2026-12-15
 
 ## Status
 
@@ -140,8 +140,14 @@ writes after uncertain network faults.
 ### 4. Presenter Approvals, Three-Way Monotonic Settlement, and 5-Engine Custody
 
 - **Operation approvals (`agent_tool_operation_approvals`):** Transition `prepared (rev 1) ->
-  approved (rev 2) -> consumed (rev 3)` or terminal `denied | expired | invalidated` (`<= 120s` TTL,
-  max **`1` pending per Run** enforced across all 5 engines). Web Shell derives Job-pinned
+  approved (rev 2) -> consumed (rev 3)` or terminal `denied | expired | invalidated` with
+  **`1` pending per Run** at most across all 5 engines. Only an undecided interactive Web Shell
+  tool review may wait up to `12h`, bounded by the original Run and presenter deadlines. Waiting
+  grants no access and never renews a Run or presenter. The click signs a fresh proof (`<= 120s`).
+  After revalidation, approval of a longer review starts a separate `<= 120s` consumption interval
+  capped at the original deadline. Shorter records retain their original bounds for replay.
+  CLI, remote-channel, remembered and delegated operation records retain the `120s` ceiling.
+  Web Shell derives Job-pinned
   `agent.run.web_shell_tool_operation_session.v1` child sessions via HKDF-Expand (`<= 32` active,
   compatible with `ADR-020` `claim_presentation`; `ADR-017`), alongside CLI TTY and `per_operation`
   `remote.channel` presenters (`ADR-016`). Implicit outer Web Shell Send initiation applies **only**

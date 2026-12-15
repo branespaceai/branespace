@@ -568,9 +568,8 @@ describe("OnboardingWizard mixed-provider composition", () => {
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
-    expect(labeledValue(host, "Embedding Ollama base URL")).toBe(
-      "http://127.0.0.1:11434",
-    );
+    const embedding = host.querySelector('[aria-label="Ollama embedding options"]')!;
+    expect(labeledValue(embedding, "Ollama base URL")).toBe("http://127.0.0.1:11434");
 
     selectInferenceOnly(host, "ollama");
     await waitFor(

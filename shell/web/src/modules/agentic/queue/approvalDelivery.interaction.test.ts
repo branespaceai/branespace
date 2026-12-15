@@ -33,6 +33,15 @@ test.each([false, true])("a queued function-tool turn must deliver its review (b
     expect(tools.recoverQueuedTurn).toHaveBeenCalledWith(expect.objectContaining({ turnId: turn.turnId }));
     expect(tools.observeOperation).toHaveBeenCalled();
     expect(attention.mock.calls.some(([, waiting]) => waiting)).toBe(true);
+    const state = () => host.querySelector(".agentic-session-turn-state--running .agentic-session-turn-state__value")?.textContent;
+    expect(state()).toBe("Waiting for approval");
+    const panel = host.querySelector(".agentic-tool-consent")!;
+    queryButton(panel, "Allow once")!.click();
+    if (inactive) expect(tools.decideOperation).not.toHaveBeenCalled();
+    else {
+      await waitFor(() => state() === "Working…");
+      expect(tools.decideOperation).toHaveBeenCalledOnce();
+    }
   } finally { await controller.dispose(); }
 });
 

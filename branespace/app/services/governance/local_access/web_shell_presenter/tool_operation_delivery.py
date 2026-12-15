@@ -138,6 +138,9 @@ class FunctionToolOperationPresenter:
                         result = self._owner.decide(command.proof)
                     except WebShellPresenterProofRejectedError:
                         self._complete(command, "rejected")
+                        # Recheck and republish. An older in-flight snapshot cannot
+                        # distinguish rejection from a decision still in progress.
+                        published = False
                         continue
                     except FunctionToolApprovalObservationUnavailable:
                         self._complete(command, "unavailable")

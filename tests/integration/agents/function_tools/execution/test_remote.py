@@ -97,6 +97,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         static_bearer=False,
         base=None,
         selected_storage=False,
+        run_minutes=2,
     ):
         self.base = base
         if self.base is None:
@@ -190,7 +191,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         with h.run_storage.write("fixture_remote_requirements") as phase:
             h.requirements = h.admission.derive_requirements(scope=phase.scope, phase=phase)
         h.now = datetime.now(UTC).replace(microsecond=0)
-        h.deadline = (h.now + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        h.deadline = (h.now + timedelta(minutes=run_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
         h.custody = RunToolCustody(
             bindings=h.bindings,
             run_id=h.run.id,

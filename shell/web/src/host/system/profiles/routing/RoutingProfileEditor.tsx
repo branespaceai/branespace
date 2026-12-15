@@ -1,4 +1,4 @@
-import { Button } from "@brane-uikit";
+import { Button, Icon } from "@brane-uikit";
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { withDeadline } from "../../../../composition/lifecycle";
 import { RoutingProfileMutationError, type RoutingCandidate, type RoutingChoices, type RoutingProfile, type RoutingProfileOperations } from "../../../../contracts/routing/routingProfiles";
@@ -12,9 +12,15 @@ type DestinationIdentity = Pick<RoutingCandidate, "family" | "presetId">;
 const sameDestination = (left: DestinationIdentity, right: DestinationIdentity) =>
   left.presetId === right.presetId && left.family === right.family;
 
+function destinationLabel({ displayName, modelId }: Destination) {
+  return displayName === modelId || displayName.endsWith(` ${modelId}`) || displayName.endsWith(`(${modelId})`)
+    ? displayName : `${displayName} · ${modelId}`;
+}
+
 export function RoutingProfileEditor(props: {
   readonly operations: RoutingProfileOperations;
   readonly profile?: RoutingProfile;
+  readonly initialStep?: "basics" | "destinations";
   readonly name?: string;
   readonly onSaved: (profile: RoutingProfile) => void;
   readonly onCancel: () => void;
@@ -36,10 +42,11 @@ export function RoutingProfileEditor(props: {
     !Number.isSafeInteger(Number(recentTokens())) || Number(recentTokens()) < 1 ? "Enter a positive recent-context token limit." :
     !Number.isInteger(Number(timeout())) || Number(timeout()) < 1 || Number(timeout()) > 3600 ? "Enter a preparation time budget from 1 to 3600 seconds." : undefined;
   const [choices, setChoices] = createSignal<RoutingChoices>();
-  const [step, setStep] = createSignal("basics");
+  const [step, setStep] = createSignal<string>(props.initialStep ?? "basics");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [unknown, setUnknown] = createSignal(false);
+  let destinations!: HTMLElement;
   let disposed = false;
   let active: AbortController | undefined;
   onCleanup(() => { disposed = true; active?.abort(); props.onBusyChange(false); });
@@ -50,7 +57,16 @@ export function RoutingProfileEditor(props: {
     setError(undefined);
     try {
       const result = await withDeadline(props.operations.listChoices({ signal: request.signal }), 8_000, "Routing choices");
-      if (!disposed && active === request && !request.signal.aborted) setChoices(result);
+      if (disposed || active !== request || request.signal.aborted) return;
+      setChoices(result);
+      // The router plugin and context provider can change independently of the saved profile.
+      const saved = props.profile, current = router();
+      if (step() === "destinations" && saved && (!current || current.routerPluginId !== saved.routerPluginId ||
+        current.routerManifestDigest !== saved.routerManifestDigest || current.routerRuntimeArtifactRevision !== saved.routerRuntimeArtifactRevision ||
+        current.routerSettingsRevision !== saved.routerSettingsRevision || contextIssue() ||
+        (compactor()?.providerPluginId ?? null) !== (saved.compactionProviderPluginId ?? null))) {
+        setStep("basics");
+      }
     } catch { request.abort(); if (!disposed && active === request) setError("Routing choices could not be read. Refresh to try again."); }
   }
   const router = () => choices()?.routers.find(item => item.routerProviderId === provider());
@@ -59,6 +75,7 @@ export function RoutingProfileEditor(props: {
     return routers.map(item => ({ value: item.providerId, label: providerOptionLabel(item, routers) }));
   };
   const currentDestination = (candidate: RoutingCandidate) => choices()?.destinations.find(item => sameDestination(item, candidate));
+  const unavailable = createMemo(() => choices() ? candidates().filter(item => !currentDestination(item)) : []);
   const destinationName = (candidate: RoutingCandidate) => currentDestination(candidate)?.displayName ?? `Destination ${candidates().indexOf(candidate) + 1}`;
   const fallbackName = () => {
     const candidate = candidates().find(item => item.alias === fallback());
@@ -77,7 +94,7 @@ export function RoutingProfileEditor(props: {
   const destinationIssue = () => {
     if (!candidates().length) return "Choose at least one destination profile.";
     if (!choices()) return "Load the destination profiles to continue.";
-    if (candidates().some(item => !currentDestination(item))) return "Remove unavailable destinations to continue.";
+    if (unavailable().length) return "Remove unavailable destinations to continue.";
     if (candidates().some(item => !boundedText(item.description, 4096) || item.description !== item.description.trim())) {
       return "Each purpose description must be valid text of at most 4,096 UTF-8 bytes, without leading or trailing whitespace.";
     }
@@ -85,7 +102,7 @@ export function RoutingProfileEditor(props: {
   const issue = () => nameIssue() ?? contextIssue() ?? (!router() ? "Choose an available router." : destinationIssue()) ??
     (versionUpdates().size ? "Review the updated destinations before saving." : undefined);
   function goToStep(id: string) {
-    setStep(id === "review" && (!choices() || versionUpdates().size) ? "destinations" : id);
+    setStep(id === "review" && (!choices() || unavailable().length || versionUpdates().size) ? "destinations" : id);
   }
   function useCurrentVersions() {
     const updates = versionUpdates();
@@ -127,7 +144,7 @@ export function RoutingProfileEditor(props: {
   return <ProfileWizard step={step()} onStep={goToStep} editing={!!props.profile} busy={busy()} canFinish={!issue() && !unknown()} finishIssue={issue()}
     onFinish={() => void save()} onCancel={props.onCancel} finishLabel="Save and review access" saveNotice="Save these exact choices, then review routing and destination compaction permissions together. Saving alone grants no access. If authorization is interrupted, reopen the saved profile to resume its review."
     steps={[{ id: "basics", title: "Name and router", description: "Choose a plugin to select from your saved profiles.", issue: nameIssue() ?? contextIssue() ?? (!router() ? "Choose a router." : undefined) },
-      { id: "destinations", title: "Destination profiles", description: "Describe when each saved profile should be used.", issue: destinationIssue(),
+      { id: "destinations", title: "Destination profiles", description: "Choose profiles and describe when the router should use each one.", issue: destinationIssue(),
         nextAction: versionUpdates().size ? { label: versionUpdates().size === 1 ? "Use current version and continue" : "Use current versions and continue", onClick: useCurrentVersions } : undefined },
       { id: "review", title: "Review profile", description: "Routing uses only these exact saved revisions.", issue: issue() }]}
     notices={<><Show when={error()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show><Show when={unknown()}><Button variant="secondary" onClick={props.onInspectSaved}>Inspect saved profiles</Button></Show></>}>
@@ -152,34 +169,56 @@ export function RoutingProfileEditor(props: {
       </>}</Show>
     </Show>
     <Show when={step() === "destinations"}>
-      <Show when={versionUpdates().size > 0}>
-        <UiAlert severity="info" title={versionUpdates().size === 1 ? "One destination profile has changed" : `${versionUpdates().size} destination profiles have changed`}>
-          <p>Review the current models below. Your descriptions and fallback carry over when you save.</p>
-          <ul aria-label="Updated destination profiles"><For each={[...versionUpdates().values()]}>{item => <li>{item.displayName} · {item.modelId}</li>}</For></ul>
-        </UiAlert>
-      </Show>
-      <Show when={!choices() && error()}><Button type="button" variant="quiet" onClick={() => void load()}>Refresh router choices</Button></Show>
-      <For each={choices()?.destinations ?? []}>{item =>
-        <ProfileCheckbox label={`${item.displayName} · ${item.modelId}`} checked={!!selectedCandidate(item)}
-          disabled={busy() || (candidates().length >= 32 && !selectedCandidate(item))} onChange={checked => toggleDestination(item, checked)} />
-      }</For>
-      <Show when={choices()?.destinations.length === 0}><UiAlert severity="info">Create a Basic Inference or current Agent profile first.</UiAlert></Show>
-      {/* Key rows by stable alias: editing a description replaces its candidate value. */}
-      <For each={candidates().map(candidate => candidate.alias)}>{alias =>
-        <Show when={candidates().find(candidate => candidate.alias === alias)}>{candidate => <div class="profile-editor-fields">
-          <strong>{destinationName(candidate())}</strong>
-          <ProfileTextField label={`When to use ${destinationName(candidate())}`} maxLength={4096} value={candidate().description} disabled={busy()} onChange={description => setCandidates(items => items.map(item => item.alias === alias ? { ...item, description } : item))} />
-          <Show when={choices() && !currentDestination(candidate())}>
-            <Button type="button" variant="quiet" disabled={busy()} aria-label={`Remove ${destinationName(candidate())}`} onClick={() => removeDestination(alias)}>Remove unavailable destination</Button>
-          </Show>
-        </div>}</Show>
-      }</For>
-      <ProfileSelect label="If the router is unsure" value={fallback()} disabled={busy()} options={[{ value: "", label: "Leave unresolved for me to choose" }, ...candidates().map(item => ({ value: item.alias, label: destinationName(item) }))]} onChange={setFallback} />
-      <p class="profile-wizard__hint">The fallback applies only to a valid uncertain decision. Failures and denied access do not select another destination.</p>
+      <section ref={destinations} class="routing-destinations" aria-label="Destination profiles" tabIndex={-1}>
+        <For each={unavailable()}>{item =>
+          <UiAlert severity="warning" class="routing-destinations__notice">
+            <div class="routing-destinations__repair" role="group" aria-label={destinationName(item)}>
+              <div>
+                <strong>{destinationName(item)} is unavailable</strong>
+                <Show when={item.description}><div class="routing-destinations__purpose">“{item.description}”</div></Show>
+                <div>{fallback() === item.alias ? "Removing it also clears the fallback." : "Remove it from this routing profile to continue."}</div>
+              </div>
+              <Button type="button" variant="secondary" disabled={busy()} aria-label={`Remove ${destinationName(item)}`}
+                onClick={() => { removeDestination(item.alias); destinations.focus(); }}><Icon name="minus" />Remove destination</Button>
+            </div>
+          </UiAlert>
+        }</For>
+        <Show when={versionUpdates().size > 0}>
+          <UiAlert severity="info" title={versionUpdates().size === 1 ? "One destination profile has changed" : `${versionUpdates().size} destination profiles have changed`}>
+            <p>Review the current models below. Your descriptions and fallback carry over when you save.</p>
+            <ul aria-label="Updated destination profiles"><For each={[...versionUpdates().values()]}>{item => <li>{destinationLabel(item)}</li>}</For></ul>
+          </UiAlert>
+        </Show>
+        <Show when={!choices() && error()}><Button type="button" variant="quiet" onClick={() => void load()}>Refresh router choices</Button></Show>
+        <Show when={choices()?.destinations.length === 0}><UiAlert severity="info">Create a Basic Inference or current Agent profile first.</UiAlert></Show>
+        <Show when={choices()?.destinations.length}>
+          <div>
+            <div class="routing-destinations__head" aria-hidden="true"><span>Profile</span><span>When to use</span></div>
+            <ul class="routing-destinations__list" aria-label="Available destination profiles">
+              <For each={choices()?.destinations}>{item =>
+                <li>
+                  <ProfileCheckbox label={destinationLabel(item)} checked={!!selectedCandidate(item)}
+                    disabled={busy() || (candidates().length >= 32 && !selectedCandidate(item))} onChange={checked => toggleDestination(item, checked)} />
+                  <Show when={selectedCandidate(item)}>{candidate =>
+                    <ProfileTextField label="When to use" ariaLabel={`When to use ${item.displayName}`} placeholder="Describe the tasks for this profile"
+                      maxLength={4096} value={candidate().description} disabled={busy()}
+                      onChange={description => setCandidates(items => items.map(entry => entry.alias === candidate().alias ? { ...entry, description } : entry))} />
+                  }</Show>
+                </li>
+              }</For>
+            </ul>
+          </div>
+        </Show>
+        <ProfileSelect label="If the router is unsure" value={fallback()} disabled={busy()} onChange={setFallback}
+          description="Errors and denied access never trigger this fallback."
+          options={[{ value: "", label: "Leave unresolved for me to choose" }, ...candidates().map(item => ({
+            value: item.alias, label: destinationName(item), disabled: !currentDestination(item),
+          }))]} />
+      </section>
     </Show>
     <Show when={step() === "review"}><ProfileReview items={[{ label: "Name", value: name() }, { label: "Type", value: "Router" }, { label: "Context strategy", value: strategy() === "compact" ? "Compact when needed" : `Recent ${recentTokens()} tokens` }, { label: "Preparation budget", value: `${timeout()} seconds` }, { label: "Router", value: router()?.displayName ?? "" }, ...candidates().map(item => {
       const current = currentDestination(item);
-      return { label: current ? `${current.displayName} · ${current.modelId}` : destinationName(item), value: item.description || "No purpose description" };
+      return { label: current ? destinationLabel(current) : destinationName(item), value: item.description || "No purpose description" };
     }), { label: "Uncertain decision", value: fallbackName() }]} /></Show>
   </ProfileWizard>;
 }

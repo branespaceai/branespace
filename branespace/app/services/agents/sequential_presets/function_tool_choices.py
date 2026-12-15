@@ -199,7 +199,7 @@ def _capture(home, roots, mounted, profile, contract):
         profile,
         generation,
         tuple(agents),
-        tuple(models),
+        tuple(sorted(models, key=lambda item: (item.provider_id, item.model_id))),
         tuple(
             FunctionToolComputerChoice(
                 item.resource_reference,

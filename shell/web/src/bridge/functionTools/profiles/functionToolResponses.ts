@@ -98,8 +98,9 @@ const TOOL_KEYS = [
   "data_egress_class",
 ];
 function optionRecord(value: unknown, extra: string[] = []) {
-  const scopeKey = value !== null && typeof value === "object" && Object.hasOwn(value, "tool_scope_digest") ? ["tool_scope_digest"] : [];
-  return requireExactRecord(value, [...TOOL_KEYS, ...scopeKey, ...extra]);
+  const optional = ["tool_scope_digest", "gateway_renewal_digest"].filter(key =>
+    value !== null && typeof value === "object" && Object.hasOwn(value, key));
+  return requireExactRecord(value, [...TOOL_KEYS, ...optional, ...extra]);
 }
 function optionFields(record: Record<string, unknown>, savedProfile = false): FunctionToolOption {
   const result: FunctionToolOption = {
@@ -107,6 +108,7 @@ function optionFields(record: Record<string, unknown>, savedProfile = false): Fu
     selectionKey: digest(record.selection_key),
     reviewDigest: digest(record.review_digest),
     ...(Object.hasOwn(record, "tool_scope_digest") ? { toolScopeDigest: digest(record.tool_scope_digest) } : {}),
+    ...(Object.hasOwn(record, "gateway_renewal_digest") ? { gatewayRenewalDigest: digest(record.gateway_renewal_digest) } : {}),
     sourceClass: functionToolOneOf(record.source_class, [
       "typed_capability",
       "remote_mcp",
@@ -155,7 +157,7 @@ function optionFields(record: Record<string, unknown>, savedProfile = false): Fu
     (result.remoteToolId === null) !== typed ||
     (!typed && !savedProfile &&
       (result.catalogOperationId === null) !== (result.connectionId === null)) ||
-    (typed && result.catalogOperationId !== null) ||
+    (typed && (result.catalogOperationId !== null || result.gatewayRenewalDigest !== undefined)) ||
     (typed &&
       result.connectionId !== null &&
       result.dataEgressClass !== "external_provider")

@@ -106,6 +106,12 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
             owner._journal._require_storage(phase, scope=phase.scope)
         observation = remote._binding_observation(
             admitted_run=True,
+            # Review needs the admitted destination. Only the executor
+            # may renew an expired credential, after consent and before dispatch.
+            maintenance=(
+                owner._presenter_origin == "local.http"
+                and binding.payload["authentication_class"] == "oauth_bearer"
+            ),
             **(
                 {}
                 if phase is None

@@ -10,7 +10,7 @@ import {
   untilAborted,
 } from "../../../../test-support/functionToolConversation";
 import { FunctionToolReceiptControls } from "./functionToolReceipts";
-import { renderSessionMessage } from "../sessions/messages";
+import { renderSessionMessage, updateToolFailureMessage } from "../sessions/messages";
 import { renderAgentSession } from "../sessions/presentation";
 import { buildWorkspace } from "../workspace/view";
 import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
@@ -24,7 +24,7 @@ afterEach(() => {
 function fixture() {
   const operations = functionToolOperations();
   operations.getTurnReceipts.mockResolvedValue(receiptPage);
-  const controls = new FunctionToolReceiptControls(operations);
+  const controls = new FunctionToolReceiptControls(operations, updateToolFailureMessage);
   mounted.push(controls);
   controls.setActive(true);
   return { operations, controls };
@@ -170,6 +170,7 @@ test("tool refresh updates the shared time and token header without replacing or
   expect(header.textContent).toContain("Tools · loading");
   await settle();
   expect(header.textContent).toContain("Worked for");
+  expect(header.textContent).not.toContain("Review tool activity");
   expect(header.textContent).toContain("1,250 tokens");
   expect(header.textContent).toContain("Tools · 1 unsuccessful");
   expect(summary.dataset.attention).toBe("true");
@@ -201,10 +202,39 @@ test.each(["running", "outcome_unknown"] as const)("native %s work is never coun
   await settle();
   const { root, summary } = controls.activityFor(turn)!;
   expect(root.hidden).toBe(false);
-  const label = state === "running" ? "Web search · 1 awaiting confirmation" : "Web search · 1 unconfirmed";
+  const label = state === "running" ? "Web search · 1 in progress" : "Web search · 1 unconfirmed";
+  expect(summary.dataset.attention).toBe(String(state === "outcome_unknown"));
   expect(summary.textContent).not.toContain("succeeded");
   expect(root.querySelector("li")?.textContent).toBe(label);
   expect(summary.textContent).toBe(label);
+});
+
+test.each(["failed", "cancelled", "outcome_unknown", "cancellation_requested"] as const)(
+  "image progress after web search is not an approval and clears on %s", async state => {
+  const { controls, operations } = fixture();
+  const turn = { ...receiptTurn, state: "running" as const };
+  operations.getTurnReceipts.mockResolvedValue({ ...receiptPage, state: "running", runClassification: "running",
+    knownAttemptCount: 0, knownUnsuccessfulCount: 0, completedWithToolLimitations: false, items: [],
+    nativeToolActivity: [
+      { kind: "web_search", succeeded: 1, unsuccessful: 0, unresolved: 0 },
+      { kind: "image_generation", succeeded: 0, unsuccessful: 0, unresolved: 1 },
+    ],
+  });
+  controls.reconcile(receiptSession([turn]));
+  await settle();
+  const { root, summary } = controls.activityFor(turn)!;
+  expect(summary.textContent).toBe("Tools · 1 succeeded · 1 in progress");
+  expect(summary.dataset.attention).toBe("false");
+  expect(root.textContent).toContain("Image generation · 1 in progress");
+  expect(root.textContent).not.toContain("confirmation");
+  operations.getTurnReceipts.mockRejectedValueOnce(new Error("offline"));
+  controls.setActive(false);
+  controls.reconcile(receiptSession([{ ...turn, state, revision: turn.revision + 1 }]));
+  expect(root.textContent).toContain("Image generation · 1 unconfirmed");
+  controls.setActive(true);
+  await settle();
+  expect(summary.textContent).toBe("Tools · refresh needed");
+  expect(root.textContent).not.toContain("in progress");
 });
 
 test("empty completed activity stays quiet, but a failed refresh stays visible", async () => {
@@ -343,11 +373,20 @@ test("a past uncertain turn shows the tool that succeeded before the answer stop
   const { root, summary } = controls.activityFor(turn)!;
   expect(summary.textContent).toBe("Docs Search · succeeded");
   expect(summary.dataset.attention).toBe("false");
-  expect(root.closest("details")?.open).toBe(false);
-  expect(root.closest("details")?.querySelector("summary")?.textContent).toContain("Outcome unknown");
-  expect(elements.history.textContent).toContain("Review tool activity");
+  const disclosure = root.closest("details")!;
+  const header = disclosure.querySelector("summary")!;
+  expect(disclosure.open).toBe(false);
+  expect(header.textContent).toContain("Outcome unknown");
+  expect(elements.history.querySelector(".agentic-notice__message")?.textContent).toContain("Review tool activity");
   expect(elements.history.textContent).not.toContain("could not be proven");
   expect(root.querySelectorAll("li")).toHaveLength(1);
+  const review = header.querySelector<HTMLElement>(".agentic-live-activity__review")!;
+  expect(review?.textContent).toBe("Review tool activity");
+  review.click();
+  expect(disclosure.open).toBe(true);
+  header.click();
+  expect(disclosure.open).toBe(false);
+  expect(operations.getTurnReceipts).toHaveBeenCalledOnce();
   expect(operations.submit).not.toHaveBeenCalled();
 });
 
@@ -357,7 +396,9 @@ test("an uncertain turn distinguishes a named dispatch from saving the final ans
     reasonCode: "function_tool_run_outcome_unknown",
     reason: "Branespace tried to call “Spec Lookup” but couldn’t confirm the result. Review tool activity before trying again.",
   };
-  expect(renderSessionMessage(turn, "assistant").textContent).toContain(turn.reason);
+  const message = renderSessionMessage(turn, "assistant");
+  expect(message.textContent).toContain(turn.reason);
+  expect(message.querySelector("summary")?.textContent).not.toContain("Review tool activity");
   const publication = renderSessionMessage({
     ...turn, reasonCode: "function_tool_turn_publication_unknown",
     reason: "The function-tool turn outcome could not be proven.",
@@ -443,6 +484,45 @@ test.each([
   await settle();
   expect(controls.activityFor(receiptTurn)!.summary.textContent).toBe(expected);
 });
+
+test.each(["expired", "unknown", "mixed", "unresolved", "different_revision", "other_failure", "provider", "model"] as const)(
+  "updates the terminal notice only for verified expired tool approvals (%s)", async scenario => {
+    const { controls, operations } = fixture();
+    const turn = { ...receiptTurn, state: "failed" as const, outputTextBlocks: [], outputMessageId: null,
+      providerFailureCode: scenario === "provider" ? "provider_unavailable" as const : null,
+      reasonCode: scenario === "model" ? "model_inference_failed" : "function_tool_run_failed",
+      reason: scenario === "model" ? "The model request failed." : scenario === "other_failure"
+        ? "The Run failed while reading its selected Memory." : "The function-tool Run failed." };
+    const expired = { ...receiptPage.items[0]!, reasonCode: "approval_expired", stage: "authorization" as const };
+    const success = { ...expired, attemptId: receiptId(17), sequence: 82, displayName: "Search",
+      settlement: "succeeded" as const, stage: "response" as const, reasonCode: null, effectCertainty: "confirmed" as const };
+    operations.getTurnReceipts.mockResolvedValueOnce({ ...receiptPage, state: turn.state,
+      revision: scenario === "different_revision" ? turn.revision + 1 : turn.revision,
+      runClassification: scenario === "unknown" ? "outcome_unknown" : "failed", completedWithToolLimitations: false,
+      knownAttemptCount: 3, items: [expired, success, { ...success, sequence: 83, attemptId: receiptId(18) }],
+      nativeToolActivity: [{ kind: "web_search", succeeded: Number(scenario !== "mixed"),
+        unsuccessful: Number(scenario === "mixed"), unresolved: Number(scenario === "unresolved") }] });
+    if (scenario === "provider") controls.reconcile(receiptSession([{ ...turn, providerFailureCode: null }]));
+    controls.reconcile(receiptSession([turn]));
+    const card = renderSessionMessage(turn, "assistant", undefined, undefined, undefined, undefined,
+      undefined, undefined, controls.activityFor(turn));
+    const notice = card.querySelector(".agentic-notice__message")!;
+    const original = notice.textContent;
+    await settle();
+    if (scenario === "expired") {
+      expect(notice.textContent).toContain("Approval expired for one tool call, so that call didn’t run.");
+      expect(notice.textContent).toContain("3 other tool calls succeeded");
+      expect(notice.textContent).toContain("unfinished work");
+      expect(card.querySelectorAll('li[data-settlement="succeeded"]')).toHaveLength(2);
+    } else if (scenario === "provider") {
+      expect(operations.getTurnReceipts).toHaveBeenCalledTimes(1);
+      expect(notice.textContent).toMatch(/^The model provider was unavailable.*Approval expired.*3 other tool calls succeeded/);
+    } else if (scenario === "model") expect(notice.textContent).toContain(turn.reason);
+    else if (scenario === "mixed") expect(notice.textContent).toContain("couldn’t complete web search");
+    else expect(notice.textContent).toBe(original);
+    expect(operations.decideOperation).not.toHaveBeenCalled();
+    expect(operations.submit).not.toHaveBeenCalled();
+  });
 
 test("pages stay bounded and refreshing reads status without retrying the recorded effect", async () => {
   const { controls, operations } = fixture();

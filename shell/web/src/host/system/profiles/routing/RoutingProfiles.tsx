@@ -12,6 +12,9 @@ import { createRoutingAvailability, RoutingProfileStatus } from "./RoutingProfil
 import { createRoutingProfilesController } from "./routingProfilesController";
 import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
 
+type ReviewStep = "basics" | "destinations";
+type Recovery = { profile: RoutingProfile; mode: "review" | ReviewStep };
+
 /** Presentation of router configuration; execution and destination authority remain separate. */
 export function createRoutingProfiles(props: {
   readonly operations?: RoutingProfileOperations;
@@ -26,13 +29,13 @@ export function createRoutingProfiles(props: {
   readonly onSelectFamily: (family: Exclude<ProfileRunType, "routing">, name: string) => void;
 }) {
   const controller = createRoutingProfilesController({ get operations() { return props.operations; }, onChanged: props.onChanged });
-  const [editor, setEditor] = createSignal<{ profile?: RoutingProfile; name?: string; returnToReview?: boolean }>();
+  const [editor, setEditor] = createSignal<{ profile?: RoutingProfile; name?: string; reviewStep?: ReviewStep }>();
   const [details, setDetails] = createSignal<RoutingProfile>();
   const [deleting, setDeleting] = createSignal<RoutingProfile>();
   const [busy, setBusy] = createSignal(false);
   const [navigationError, setNavigationError] = createSignal<string>();
   const [loadingDetails, setLoadingDetails] = createSignal(false);
-  const [recovery, setRecovery] = createSignal<{ profileId: string; mode: "edit" | "review" }>();
+  const [recovery, setRecovery] = createSignal<Recovery>();
   const [actionHost, setActionHost] = createSignal<HTMLElement>();
   const [destinationReviews, setDestinationReviews] = createSignal<Readonly<Record<string, ProfileAccessReview>>>({});
   const [destinationRefresh, setDestinationRefresh] = createSignal(0);
@@ -65,19 +68,21 @@ export function createRoutingProfiles(props: {
   });
   onCleanup(() => { generation += 1; active?.abort(); });
   function closeDetails() { generation += 1; active?.abort(); setLoadingDetails(false); close(); if (props.request) props.onNavigationClose?.(); }
-  async function recoverReview(profileId: string, mode: "edit" | "review") {
+  async function recoverReview(target: Recovery) {
     const operations = props.operations;
     if (!operations || busy() || loadingDetails()) return;
     const current = ++generation;
     active?.abort();
     const pending = active = new AbortController();
-    setRecovery({ profileId, mode }); setDetails(undefined); setNavigationError(undefined); setLoadingDetails(true);
+    const { profileId, revision } = target.profile;
+    setRecovery(target); setDetails(undefined); setNavigationError(undefined); setLoadingDetails(true);
     try {
       const profile = await withDeadline(operations.inspectProfile({ profileId, signal: pending.signal }), 8_000, "Current routing profile");
       if (current !== generation || pending.signal.aborted) return;
       if (profile.profileId !== profileId || profile.status !== "active") throw new Error("Routing profile is unavailable.");
       setRecovery(undefined);
-      if (mode === "edit") setEditor({ profile, returnToReview: true }); else setDetails(profile);
+      if (target.mode === "review") setDetails(profile);
+      else setEditor({ profile, reviewStep: profile.revision === revision ? target.mode : "basics" });
     } catch {
       pending.abort();
       if (current === generation) setNavigationError("The saved routing profile could not be loaded. Try loading it again before making changes.");
@@ -85,7 +90,7 @@ export function createRoutingProfiles(props: {
   }
   function cancelEditor() {
     const current = editor();
-    if (current?.returnToReview && current.profile) { setEditor(undefined); setDetails(current.profile); }
+    if (current?.reviewStep && current.profile) { setEditor(undefined); setDetails(current.profile); }
     else closeDetails();
   }
   function savedEditor(profile: RoutingProfile) {
@@ -128,19 +133,19 @@ export function createRoutingProfiles(props: {
       <Show when={controller.error()}>{message => <ProfileError message={message()} />}</Show>
       <Show when={controller.nextAfter()}><Button variant="quiet" disabled={controller.loading()} onClick={() => void controller.refresh(true)}>Load more Router profiles</Button></Show>
       <Show when={editor() && props.operations}>{_operations => <ProfileDialog title={editor()?.profile ? "Edit routing profile" : "Create routing profile"} description="Choose a router and exact saved destination profiles." closeLabel="Cancel profile changes" wizard locked={busy()} onClose={cancelEditor}>
-        <RoutingProfileEditor operations={props.operations!} profile={editor()?.profile} name={editor()?.name} onBusyChange={setBusy}
+        <RoutingProfileEditor operations={props.operations!} profile={editor()?.profile} name={editor()?.name} initialStep={editor()?.reviewStep} onBusyChange={setBusy}
           onSaved={savedEditor} onCancel={cancelEditor} onInspectSaved={() => { controller.inspectUncertainSave(); closeDetails(); }}
           onOpenModuleSettings={props.onOpenModuleSettings}
           onSelectFamily={editor()?.profile ? undefined : (family, name) => { if (family !== "routing") { close(); props.onSelectFamily(family, name); } }} />
       </ProfileDialog>}</Show>
       <Show when={details() || navigationError() || loadingDetails()}><ProfileDialog title={details()?.displayName ?? "Routing profile"} description="Review routing access and the required destination profile permissions." size="large" closeLabel="Close routing profile details" locked={busy()} onClose={closeDetails}
         footer={<div class="profile-access-footer" ref={setActionHost}><Show when={!details() || !props.operations}><Button variant="quiet" disabled={busy()} onClick={closeDetails}>Close</Button>
-          <Show when={recovery()}>{target => <Button variant="primary" disabled={loadingDetails()} onClick={() => void recoverReview(target().profileId, target().mode)}>{loadingDetails() ? "Loading saved profile…" : "Reload saved profile"}</Button>}</Show>
+          <Show when={recovery()}>{target => <Button variant="primary" disabled={loadingDetails()} onClick={() => void recoverReview(target())}>{loadingDetails() ? "Loading saved profile…" : "Reload saved profile"}</Button>}</Show>
         </Show></div>}>
         <Show when={navigationError()}>{message => <ProfileError message={message()} />}</Show>
         <Show when={loadingDetails()}><p role="status">Reading routing profile…</p></Show>
         <Show when={props.operations && details()} keyed>{profile => <RoutingProfileReview profileReasoning={props.profileReasoning} profile={profile} operations={props.operations!} onBusyChange={setBusy} onChanged={props.onChanged} actionHost={actionHost()} onReturn={closeDetails}
-          onEdit={() => void recoverReview(profile.profileId, "edit")} onReload={() => void recoverReview(profile.profileId, "review")}
+          onEdit={mode => void recoverReview({ profile, mode })} onReload={() => void recoverReview({ profile, mode: "review" })}
           destinationReviews={destinationReviews()} refreshRevision={destinationRefresh()} onOpenDestination={openDestination} />}</Show>
       </ProfileDialog></Show>
       <Show when={deleting()}>{profile => <ProfileDialog danger title={`Delete ${profile().displayName}?`} description="This removes the router from active selection. Conversation history is preserved." closeLabel="Cancel profile deletion" locked={controller.busy()} onClose={close} alertMessage={controller.error()}>

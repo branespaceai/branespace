@@ -23,6 +23,9 @@ from branespace.app.services.agents.sessions.contracts.errors import (
 )
 from branespace.app.services.agents.sessions.lifecycle import completion
 from branespace.app.services.agents.sessions.projections.activity import AgentSessionActivityHub
+from branespace.app.services.agents.sessions.projections.provider_failures import (
+    AgentSessionProviderFailureCodeReader,
+)
 from branespace.app.services.agents.sessions.runtime import function_tool_execution as execution
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
@@ -98,7 +101,7 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         self.assertEqual(snapshot.kind, "output_text_snapshot")
         self.assertEqual(tuple(snapshot.payload["text_blocks"]), (expected,))
 
-    def test_public_worker_tool_review_and_receipt_precede_one_published_answer(self):
+    def run_after_one_tool(self, reply):
         custody = self.consume()
         original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
         self.displays = []
@@ -118,7 +121,7 @@ class SelectedPublicationContract(SelectedWorkerFixture):
                     },
                 }
             else:
-                response = FINAL
+                response = reply
             calls.append(response)
             self.source.control.write_text(json.dumps(response))
             return original(host, **values)
@@ -128,9 +131,34 @@ class SelectedPublicationContract(SelectedWorkerFixture):
             self.terminal(True),
         ):
             terminal = execute_function_tool_cli_turn(custody)
-        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(len(self.displays), 1)
         self.assertEqual(len(self.source.requests()), 2)
+        return terminal
+
+    def test_failed_model_after_completed_tool_reports_only_its_linked_provider_code(self):
+        terminal = self.run_after_one_tool("unavailable")
+        turn = self.sessions.get_turn(session_id=terminal.conversation_id, turn_id=terminal.turn_id)
+        reader = AgentSessionProviderFailureCodeReader(storage_provider=self.reopen())
+        self.assertEqual(reader(turn), "provider_unavailable")
+        for field in (
+            "turn_id",
+            "session_id",
+            "run_id",
+            "agent_run_invocation_id",
+            "move_id",
+            "execution_profile",
+        ):
+            with self.subTest(field=field):
+                self.assertIsNone(reader(replace(turn, **{field: str(uuid4())})))
+        self.assertIsNone(reader(replace(turn, state="outcome_unknown")))
+        self.assertIsNone(reader(replace(turn, revision=turn.revision + 1)))
+        self.assertIsNone(
+            reader(replace(turn, selection=replace(turn.selection, preset_revision="changed")))
+        )
+
+    def test_public_worker_tool_review_and_receipt_precede_one_published_answer(self):
+        terminal = self.run_after_one_tool(FINAL)
+        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(len(self.completed_events()), 1)
         inspected = inspect_function_tool_run(
             home=self.home, job_id=terminal.job_id, storage_provider=self.reopen()

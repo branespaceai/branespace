@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { validPreparationHeader } from "./preparationHeader.mjs";
+import { validPreparationHeader, validSetupPreference } from "./preparationHeader.mjs";
 
 /** Match the installed proxy's Host boundary before Vite forwards any API call. */
 export function validateDevelopmentShellProxy(
@@ -33,5 +33,6 @@ export function validateDevelopmentShellProxy(
     return;
   }
   request.headers["branespace-shell-host"] = expectedHost;
+  if (!validSetupPreference(request)) delete request.headers.prefer;
   next();
 }

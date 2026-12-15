@@ -124,6 +124,19 @@ async function fixture(response = wire()) {
 }
 
 describe("private static-MCP recipient consent", () => {
+  test("a valid static recipient review is never eligible for gateway renewal", async () => {
+    const { session, fetchImpl } = await fixture();
+    const renewal = wire({ selection_revision: 2 });
+    fetchImpl.mockResolvedValueOnce(Response.json({
+      schema_id: "agent.tool.remote_client_options.v1", remote_client_options_snapshot_id: REQUIREMENT,
+      source_id: SOURCE, connection_id: CONNECTION, source_public_name: "Static gateway", authentication_class: "static_bearer",
+      options: [{ option_id: REQUIREMENT, client_id: renewal.client_id, public_name: "Static", provider_plugin_id: renewal.provider_plugin_id }],
+      selection_revision: 1, expires_in_seconds: 60, renewal,
+    }));
+    await expect(session.commands.listRemoteClientOptions({ ...TARGET, includeGatewayRenewal: true })).rejects.toThrow("Remote tool response is invalid.");
+    expect(new Headers(fetchImpl.mock.calls[1]![1]!.headers).get("Prefer")).toBe("include-gateway-renewal");
+  });
+
   test("an explicit retry after an uncertain response resends the identical signed command without signing again", async () => {
     const f = await fixture();
     const sign = vi.spyOn(crypto.subtle, "sign");

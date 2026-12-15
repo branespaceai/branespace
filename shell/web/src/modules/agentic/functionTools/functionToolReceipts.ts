@@ -15,6 +15,7 @@ export interface FunctionToolActivityElements {
   readonly root: HTMLElement;
   readonly summary: HTMLElement;
   readonly failedNativeTools?: readonly NativeToolSelection["capabilityName"][];
+  readonly approvalExpiry?: string;
 }
 
 interface Entry extends FunctionToolActivityElements {
@@ -38,7 +39,7 @@ export class FunctionToolReceiptControls {
   #inFlight = 0;
 
   constructor(readonly operations: FunctionToolReceiptOperations,
-    private readonly onNativeFailureChange?: (turn: AgentSessionTurn, activity: FunctionToolActivityElements) => void) {}
+    private readonly onFailureChange?: (turn: AgentSessionTurn, activity: FunctionToolActivityElements) => void) {}
 
   reconcile(view: AgentSessionView): void {
     const turns = view.turns.filter(isFunctionToolSessionTurn).slice(-100);
@@ -55,9 +56,14 @@ export class FunctionToolReceiptControls {
         entry = this.create(turn);
         this.#entries.set(turn.turnId, entry);
         this.queue(entry);
-      } else if (turn.revision !== entry.turn.revision) {
+      } else if (turn.revision >= entry.turn.revision) {
+        const previous = entry.turn;
+        // A later snapshot can supply the provider failure for the same revision.
         entry.turn = turn;
-        this.queue(entry);
+        if (previous.state !== turn.state && entry.page?.nativeToolActivity.some(item => item.unresolved)) {
+          this.render(entry);
+        }
+        if (previous.revision !== turn.revision) this.queue(entry);
       }
     }
   }
@@ -70,20 +76,27 @@ export class FunctionToolReceiptControls {
 
   activityFor(turn: AgentSessionTurn): FunctionToolActivityElements | undefined {
     const entry = this.#entries.get(turn.turnId);
-    return entry && { root: entry.root, summary: entry.summary, failedNativeTools: this.failedNativeTools(turn, entry.page) };
+    return entry && { root: entry.root, summary: entry.summary, ...this.failures(turn, entry.page) };
   }
 
-  private failedNativeTools(turn: AgentSessionTurn, page?: FunctionToolReceiptPage): NativeToolSelection["capabilityName"][] {
+  private failures(turn: AgentSessionTurn, page?: FunctionToolReceiptPage) {
+    const failedNativeTools: NativeToolSelection["capabilityName"][] = [];
     if (turn.state !== "failed" || turn.reasonCode !== "function_tool_run_failed" ||
       page?.state !== "failed" || page.runClassification !== "failed" || page.revision !== turn.revision ||
-      page.nativeToolActivity.some(activity => activity.unresolved > 0)) return [];
-    const tools: NativeToolSelection["capabilityName"][] = [];
+      page.nativeToolActivity.some(activity => activity.unresolved > 0)) return { failedNativeTools };
+    if (onlyExpiredApprovals(page)) {
+      const succeeded = successfulCalls(page);
+      const progress = succeeded ? ` ${succeeded} other tool call${succeeded === 1 ? "" : "s"} succeeded.` : "";
+      const expired = page.knownUnsuccessfulCount === 1 ? "Approval expired for one tool call, so that call didn’t run."
+        : `Approval expired for ${page.knownUnsuccessfulCount} tool calls, so those calls didn’t run.`;
+      return { failedNativeTools, approvalExpiry: expired + progress };
+    }
     for (const activity of page.nativeToolActivity) {
       if (!activity.unsuccessful || activity.succeeded > 0) continue;
-      if (activity.kind === "image_generation") tools.push("image.generate");
-      if (activity.kind === "web_search") tools.push("web.search");
+      if (activity.kind === "image_generation") failedNativeTools.push("image.generate");
+      if (activity.kind === "web_search") failedNativeTools.push("web.search");
     }
-    return tools;
+    return { failedNativeTools };
   }
 
   setActive(active: boolean): void {
@@ -208,12 +221,12 @@ export class FunctionToolReceiptControls {
             })))
       )
         throw new Error("Stale tool receipts");
-      const oldFailures = this.failedNativeTools(turn, entry.page);
+      const previous = this.failures(turn, entry.page);
       entry.page = page;
       this.render(entry);
-      const failedNativeTools = this.failedNativeTools(turn, page);
-      if (oldFailures.join() !== failedNativeTools.join()) {
-        this.onNativeFailureChange?.(turn, { root: entry.root, summary: entry.summary, failedNativeTools });
+      const current = this.failures(turn, page);
+      if (previous.failedNativeTools.join() !== current.failedNativeTools.join() || previous.approvalExpiry !== current.approvalExpiry) {
+        this.onFailureChange?.(turn, { root: entry.root, summary: entry.summary, ...current });
       }
     } catch {
       if (this.current(entry, request)) {
@@ -259,18 +272,16 @@ export class FunctionToolReceiptControls {
       page.runClassification === "unavailable" ||
       page.runClassification === "structural_invalid";
     const native = page.nativeToolActivity;
-    const succeeded =
-      page.knownAttemptCount - page.knownUnsuccessfulCount +
-      native.reduce((sum, item) => sum + item.succeeded, 0);
+    const succeeded = successfulCalls(page);
     const unsuccessful =
       page.knownUnsuccessfulCount +
       native.reduce((sum, item) => sum + item.unsuccessful, 0);
     const unresolved = native.reduce((sum, item) => sum + item.unresolved, 0);
+    const inProgress = page.runClassification === "running" && page.state === "running" && entry.turn.state === "running";
     const soleNativeKind = page.knownAttemptCount === 0 && native.length === 1 ? native[0]?.kind : undefined;
     const label = soleNativeKind ? NATIVE_LABELS[soleNativeKind] : "Tools";
-    const approvalsExpired = unsuccessful > 0 && !uncertain &&
-      page.items.filter(item => localApprovalRefusal(item) === "approval_expired").length === unsuccessful;
-    const counts = activityCounts({ succeeded, unsuccessful, unresolved }, soleNativeKind, uncertain, approvalsExpired);
+    const approvalsExpired = !uncertain && onlyExpiredApprovals(page);
+    const counts = activityCounts({ succeeded, unsuccessful, unresolved }, soleNativeKind, inProgress, approvalsExpired);
     const onlyReceipt = uncertain && page.knownAttemptCount === 1 && native.length === 0
       ? page.items[0] : undefined;
     entry.root.hidden =
@@ -278,7 +289,7 @@ export class FunctionToolReceiptControls {
       succeeded + unsuccessful + unresolved === 0 &&
       !entry.root.contains(document.activeElement);
     entry.summary.hidden = entry.root.hidden;
-    entry.summary.dataset.attention = String(unavailable || unsuccessful > 0 || unresolved > 0 || (uncertain && !counts));
+    entry.summary.dataset.attention = String(unavailable || unsuccessful > 0 || (unresolved > 0 && !inProgress) || (uncertain && !counts));
     if (unavailable) {
       entry.summary.textContent = "Tools · inspection unavailable";
       entry.status.textContent = "Core could not verify this Run’s current state. Its last verified tool activity is shown below.";
@@ -296,7 +307,7 @@ export class FunctionToolReceiptControls {
       }
     }
     entry.list.replaceChildren(
-      ...native.map(item => nativeActivityRow(item, uncertain)), ...page.items.map(receiptRow),
+      ...native.map(item => nativeActivityRow(item, inProgress)), ...page.items.map(receiptRow),
     );
     entry.first.hidden = entry.after === 0;
     entry.more.hidden = page.nextAfterSequence === null;
@@ -320,22 +331,32 @@ const NATIVE_LABELS = {
   computer_artifact_acquisition: "File access",
 } as const;
 
+function successfulCalls(page: FunctionToolReceiptPage) {
+  return page.knownAttemptCount - page.knownUnsuccessfulCount +
+    page.nativeToolActivity.reduce((sum, item) => sum + item.succeeded, 0);
+}
+
+function onlyExpiredApprovals(page: FunctionToolReceiptPage) {
+  return page.knownUnsuccessfulCount > 0 && page.nativeToolActivity.every(item => !item.unsuccessful) &&
+    page.items.filter(item => localApprovalRefusal(item) === "approval_expired").length === page.knownUnsuccessfulCount;
+}
+
 function activityCounts(counts: Omit<NativeToolActivity, "kind">, kind: NativeToolActivity["kind"] | undefined,
-  uncertain: boolean, approvalsExpired = false): string {
+  inProgress: boolean, approvalsExpired = false): string {
   const failureLabel = approvalsExpired
     ? (counts.unsuccessful === 1 ? "approval expired" : "approvals expired")
     : "unsuccessful";
   return [
     counts.succeeded ? `${counts.succeeded} ${kind === "computer_execution" ? "completed" : "succeeded"}` : "",
     counts.unsuccessful ? `${counts.unsuccessful} ${failureLabel}` : "",
-    counts.unresolved ? `${counts.unresolved} ${uncertain ? "unconfirmed" : "awaiting confirmation"}` : "",
+    counts.unresolved ? `${counts.unresolved} ${inProgress ? "in progress" : "unconfirmed"}` : "",
   ].filter(Boolean).join(" · ");
 }
 
-function nativeActivityRow(activity: NativeToolActivity, uncertain: boolean): HTMLLIElement {
+function nativeActivityRow(activity: NativeToolActivity, inProgress: boolean): HTMLLIElement {
   const row = document.createElement("li");
   const heading = document.createElement("strong");
-  heading.textContent = `${NATIVE_LABELS[activity.kind]} · ${activityCounts(activity, activity.kind, uncertain)}`;
+  heading.textContent = `${NATIVE_LABELS[activity.kind]} · ${activityCounts(activity, activity.kind, inProgress)}`;
   row.append(heading);
   return row;
 }

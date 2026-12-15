@@ -327,8 +327,8 @@ describe("Profile permission review", () => {
     expect(button(host, "Allowed permissions (11)").getAttribute("aria-expanded")).toBe("false");
     expect(pending.compareDocumentPosition(allowed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(button(host, "Remembered approvals").getAttribute("aria-expanded")).toBe("false");
-    const detailTriggers = [...host.querySelectorAll<HTMLButtonElement>(".function-tool-grants__permission-details > button")];
-    expect(detailTriggers.length).toBeGreaterThan(0);
+    const detailTriggers = [...host.querySelectorAll<HTMLButtonElement>(".function-tool-grants__requirements button[aria-expanded]")];
+    expect(detailTriggers).toHaveLength(12);
     expect(detailTriggers.every((item) => item.getAttribute("aria-expanded") === "false")).toBe(true);
     expect(authorizeButton(host).textContent).toBe("Allow permission");
     expect(authorizeButton(host).disabled).toBe(false);
@@ -496,6 +496,20 @@ describe("Profile permission review", () => {
     const destinations = [...host.querySelectorAll('[aria-label="Permissions needing approval"] > li')];
     expect(destinations.filter((item) => item.textContent?.includes("Uses the connection’s sign-in credential")).map((item) => item.querySelector(".function-tool-grants__destination")!.textContent))
       .toEqual(["Destination: https://mcp.example/tools", "Destination: https://mcp.example/tools"]);
+    const tool = GRANT_REVIEW.requirements[3]!;
+    const details = button(host, `Details for ${GRANT_PROFILE.functionToolBindings[0]!.publicName} · Tool invocation at ${tool.destination}`);
+    const row = details.closest("li")!;
+    expect(row.querySelector(".function-tool-grants__destination")!.closest(".br-collapsible__content")).toBeNull();
+    expect(row.querySelector(".br-badge")!.textContent).toBe("critical risk");
+    details.click();
+    expect(details.getAttribute("aria-expanded")).toBe("true");
+    const facts = row.querySelector('table[aria-label="Permission details"]')!;
+    expect(facts.closest("[data-closed]")).toBeNull();
+    expect([...facts.querySelectorAll("td")].map(cell => cell.textContent)).toEqual([
+      "external provider", "unclassified external", tool.grant.callerPluginId, tool.grant.capabilityName, tool.grant.authorityScopeSchemaId, tool.grant.authorityScopeDigest,
+    ]);
+    expect(row.parentElement!.querySelectorAll('button[aria-expanded="true"]')).toHaveLength(1);
+    expect(operations.revokeFunctionToolGrant).not.toHaveBeenCalled();
     expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     authorizeButton(host).click();
     await flush();

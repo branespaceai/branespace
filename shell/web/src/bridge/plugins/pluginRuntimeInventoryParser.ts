@@ -65,6 +65,7 @@ interface ProviderContractRuntimeSidecar {
 }
 
 export interface ParsedPluginRuntime {
+  readonly providerContracts: readonly ProviderContractRuntimeSidecar[];
   readonly generationId: string;
   readonly sourceRoots: readonly string[];
   readonly sourceErrorCount: number;
@@ -221,6 +222,7 @@ export function parsePluginRuntime(value: unknown): ParsedPluginRuntime {
   );
   verifyProviderContractSidecars(sidecars, activeProviders, activatedPlugins);
   return {
+    providerContracts: sidecars,
     generationId: requireRuntimeGenerationId(record.runtime_generation_id),
     sourceRoots,
     sourceErrorCount,

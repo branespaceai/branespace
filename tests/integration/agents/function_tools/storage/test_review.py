@@ -216,17 +216,18 @@ class SelectedReviewContract(SelectedReviewFixture):
             shell_origin=self.session.shell_origin,
         )
 
-        def observe(identity):
+        def observe(identity, *, phase=None):
             if interrupted.is_set() and not recovered.is_set():
                 observed.set()
                 raise OSError("read unavailable")
-            return read(identity)
+            return read(identity, phase=phase)
 
         def browser():
             try:
                 snapshot = presenter.wait_for_approval(**selectors, after_revision=0, wait_ms=5000)
                 self.assertEqual(snapshot.state, "pending")
                 interrupted.set()
+                presenter._wake.signal("reconciliation")
                 self.assertTrue(observed.wait(5))
                 self.assertFalse(self.owner._closed.is_set())
                 command = dict(
@@ -595,7 +596,7 @@ class SelectedReviewContract(SelectedReviewFixture):
     def test_expiry_has_acknowledged_terminal_state_before_refusal(self):
         self.arrange()
         with patch(
-            "branespace.app.services.agents.tools.authority.operation_approval.MAX_OPERATION_APPROVAL_SECONDS",
+            "branespace.app.services.agents.tools.authority.operation_approval.MAX_WEB_TOOL_REVIEW_SECONDS",
             20,
         ):
             review = self.owner.prepare(**self.command)
@@ -625,8 +626,8 @@ class SelectedReviewContract(SelectedReviewFixture):
         review = self.owner.prepare(**self.command)
         read = self.owner._read_approval
 
-        def lost(identity):
-            record = read(identity)
+        def lost(identity, *, phase=None):
+            record = read(identity, phase=phase)
             if record.payload["state"] == "approved":
                 raise OSError("lost readback")
             return record
@@ -684,7 +685,9 @@ class SelectedReviewContract(SelectedReviewFixture):
         review = self.owner.prepare(**self.command)
         read = self.owner._read_approval
 
-        def changed_history(identity):
+        def changed_history(identity, *, phase=None):
+            if phase is not None:
+                return read(identity, phase=phase)
             record = self.approval_row(identity)
             if record.payload["state"] == "approved":
                 self.journal._history = replace(
@@ -733,6 +736,57 @@ class SelectedReviewContract(SelectedReviewFixture):
 class SQLiteReviewTests(SelectedReviewContract, unittest.TestCase):
     setUp = typed.SQLiteTypedTests.setUp
     reopen = typed.SQLiteTypedTests.reopen
+
+    def test_slow_web_revalidation_requires_a_fresh_click_on_the_same_review(self):
+        from branespace.app.services.agents.tools.authority import operation_decisions
+
+        with patch.object(typed.authority, "DEADLINE", "2026-09-06T10:30:00Z"):
+            self.arrange()
+            review = self.owner.prepare(**self.command)
+        original = web_review.ToolOperationPresenterProof.decision_record
+
+        def delayed(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.now += timedelta(seconds=121)
+            return result
+
+        for native in (True, False):
+            proof = self.proof(review, issued_at=self.journal._now())
+            with (
+                self.subTest(native=native),
+                patch.object(operation_decisions, "has_web_decision_writer", return_value=native),
+                patch.object(type(proof), "decision_record", delayed),
+                patch.object(operation_decisions, "_write_decision") as write,
+                self.assertRaises(WebShellPresenterProofRejectedError),
+            ):
+                self.owner.decide(proof)
+            write.assert_not_called()
+            self.assertEqual(self.owner.refresh(), review)
+            self.assert_no_tool_move()
+        approved = self.owner.decide(self.proof(review, issued_at=self.journal._now()))
+        self.assertEqual(approved.payload["state"], "approved")
+
+    def test_dispatch_wait_cannot_outlive_approval_when_wall_clock_falls_behind(self):
+        with patch.object(typed.authority, "DEADLINE", "2026-09-06T10:30:00Z"):
+            self.arrange()
+            review = self.owner.prepare(**self.command)
+            approved = self.owner.decide(self.proof(review))
+        cutoff = self.owner._approved.deadline_monotonic
+        self.journal._monotonic_now = lambda: cutoff - 1
+        self.now += timedelta(seconds=105)
+        seal = self.journal.reserve(approval=approved, arguments=self.command["arguments"])
+        current = self.journal._require_current
+
+        def delayed(*args, **kwargs):
+            current(*args, **kwargs)
+            self.journal._monotonic_now = lambda: cutoff + 1
+
+        with (
+            patch.object(self.journal, "_require_current", delayed),
+            self.assertRaisesRegex(ToolInvocationJournalError, "deadline_expired"),
+        ):
+            self.journal.mark_dispatch_started(seal)
+        self.assertIsNone(self.records()[0].dispatch)
 
 
 @unittest.skipUnless(

@@ -81,58 +81,58 @@ interface PluginDetailsDialogProps {
 }
 
 export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
-  const actions = () => pluginLifecycleActions(props.plugin);
+  const actions = createMemo(() => pluginLifecycleActions(props.plugin));
+  const variant = (operation: PluginLifecycleOperation) =>
+    operation === "uninstall" ? "danger-quiet" : operation === "disable" ? "quiet" : "primary";
+  const actionButton = (operation: PluginLifecycleOperation) => (
+    <Button variant={variant(operation)}
+      disabled={
+        !props.authorityAvailable ||
+        props.loading ||
+        props.inventoryError !== undefined ||
+        props.busyPluginId !== undefined ||
+        !pluginLifecycleOperationAvailable(props.plugin, operation)
+      }
+      onClick={() => props.onAction(props.plugin, operation)}
+    >
+      {props.busyPluginId === props.plugin.pluginId
+        ? "Working…"
+        : operation === "activate" && props.activationConfirmation === props.plugin.pluginId
+          ? (props.plugin.activated ? "Confirm reload" : "Confirm activation")
+          : lifecycleOperationLabel(operation, props.plugin)}
+    </Button>
+  );
   const requestClose = () => props.onClose();
   const preview = createPluginPreview(() => props.plugin, () => props.previewOperations);
   return (
-    <DialogWindow class="plugin-detail-dialog" size="large" title={props.plugin.name}
+    <DialogWindow class="plugin-detail-dialog" bodyClass="plugin-detail-dialog__page" size="large" title={props.plugin.name}
       titleAccessory={<PluginStatusChip plugin={props.plugin} inventory={props.inventory} />}
       description={pluginVersionLabel(props.plugin, false)}
-      headerActions={<div class="plugin-detail-dialog__stepper">
-        {/* aria-disabled keeps focus on the button when stepping reaches either end. */}
-        <Button variant="quiet" type="button" class="br-icon-button" aria-label="Previous plugin"
-          aria-disabled={props.onPrevious === undefined ? "true" : undefined}
-          onClick={() => props.onPrevious?.()}><Icon name="left" /></Button>
-        <Button variant="quiet" type="button" class="br-icon-button" aria-label="Next plugin"
-          aria-disabled={props.onNext === undefined ? "true" : undefined}
-          onClick={() => props.onNext?.()}><Icon name="right" /></Button>
-      </div>}
+      headerActions={<>
+        <Show when={props.onReviewRegistry}>{review =>
+          <Button class="plugin-detail-dialog__review" variant="secondary" onClick={() => review()()}>
+            Review registry release
+          </Button>
+        }</Show>
+        <div class="plugin-detail-dialog__stepper">
+          {/* aria-disabled keeps focus on the button when stepping reaches either end. */}
+          <Button variant="quiet" type="button" class="br-icon-button" aria-label="Previous plugin"
+            aria-disabled={props.onPrevious === undefined ? "true" : undefined}
+            onClick={() => props.onPrevious?.()}><Icon name="left" /></Button>
+          <Button variant="quiet" type="button" class="br-icon-button" aria-label="Next plugin"
+            aria-disabled={props.onNext === undefined ? "true" : undefined}
+            onClick={() => props.onNext?.()}><Icon name="right" /></Button>
+        </div>
+      </>}
       closeLabel="Close plugin details" onClose={requestClose} onCloseAutoFocus={props.onClosed}
       footer={<div class="plugin-detail-dialog__footer">
-          <span>{props.plugin.sourceOnly ? "Source definitions do not need activation." : "Lifecycle actions are validated and applied by Core."}</span>
-          <div>
-            <For each={actions()}>
-              {(operation) => (
-                <Button variant={operation === "install" ? "primary" : "quiet"}
-                  class={`system-action${operation === "disable" ? " system-action--quiet" : ""}`}
-                  type="button"
-                  disabled={
-                    !props.authorityAvailable ||
-                    props.loading ||
-                    props.inventoryError !== undefined ||
-                    props.busyPluginId !== undefined ||
-                    !pluginLifecycleOperationAvailable(props.plugin, operation)
-                  }
-                  onClick={() => props.onAction(props.plugin, operation)}
-                >
-                  {props.busyPluginId === props.plugin.pluginId
-                    ? "Working…"
-                    : operation === "activate" &&
-                        props.activationConfirmation === props.plugin.pluginId
-                      ? (props.plugin.activated ? "Confirm reload" : "Confirm activation")
-                      : lifecycleOperationLabel(operation, props.plugin)}
-                </Button>
-              )}
-            </For>
-            <Button variant="quiet"
-              class="system-action system-action--quiet"
-              type="button"
-              onClick={requestClose}
-            >
-              Close
-            </Button>
-          </div>
-        </div>}>
+        <span>{props.plugin.sourceOnly ? "Source definitions do not need activation." : "Lifecycle actions are validated and applied by Core."}</span>
+        <div>
+          <For each={actions().filter(operation => variant(operation) !== "primary")}>{actionButton}</For>
+          <Button variant="secondary" onClick={requestClose}>Close</Button>
+          <For each={actions().filter(operation => variant(operation) === "primary")}>{actionButton}</For>
+        </div>
+      </div>}>
         <p class="br-sr-only" role="status">{props.announcement ?? ""}</p>
         <div class="plugin-detail-dialog__feedback">
           <Show when={props.inventoryError}>
@@ -156,9 +156,6 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
         </div>
 
         <Show when={props.updateFinding}>{(finding) => <PluginUpdateFindingDetails finding={finding()} />}</Show>
-        <Show when={props.onReviewRegistry}>{review =>
-          <Button type="button" variant="secondary" onClick={() => review()()}>Review registry release</Button>
-        }</Show>
         <PluginDetailContent name={props.plugin.name} pluginId={props.plugin.pluginId}
           plugin={props.plugin} inventory={props.inventory} catalogDetail={props.catalogDetail}
           catalogLoading={props.catalogLoading} catalogError={props.catalogError}
@@ -278,9 +275,11 @@ export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail
     footer={<div class="plugin-detail-dialog__footer">
       <span>{props.detail.source.acquisitionAvailable ? "Installation keeps activation and permissions under your control."
         : props.detail.source.acquisitionUnavailableReason}</span>
-      <Show when={props.onInstall}><Button variant="primary" disabled={props.busy || !props.detail.source.acquisitionAvailable}
-        onClick={props.onInstall}>{props.busy ? "Installing…" : "Install"}</Button></Show>
-      <Button variant="secondary" disabled={props.busy} onClick={props.onClose}>Close</Button>
+      <div>
+        <Button variant="secondary" disabled={props.busy} onClick={props.onClose}>Close</Button>
+        <Show when={props.onInstall}><Button variant="primary" disabled={props.busy || !props.detail.source.acquisitionAvailable}
+          onClick={props.onInstall}>{props.busy ? "Installing…" : "Install"}</Button></Show>
+      </div>
     </div>}>
     <Show when={props.error}>{(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}</Show>
     <Show when={props.status}>{(text) => <UiAlert severity="success" role="status">{text()}</UiAlert>}</Show>

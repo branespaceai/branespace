@@ -125,10 +125,10 @@ function remoteOperations() {
     deleteRemoteSource: vi.fn(),
     listRemoteClientOptions: vi
       .fn()
-      .mockResolvedValue({ options: [], expiresInSeconds: 60 }),
+      .mockResolvedValue({ options: [], selectionRevision: 0, expiresInSeconds: 60 }),
     inspectRemoteClientSelection: vi
       .fn()
-      .mockResolvedValue({ state: "unselected" }),
+      .mockResolvedValue({ state: "unselected", revision: 0 }),
     inspectLatestRemoteCatalog: vi.fn().mockResolvedValue({ operation: null }),
     saveRemoteClientSelection: vi.fn(),
     clearRemoteClientSelection: vi.fn(),
@@ -145,7 +145,7 @@ describe("Unified Connections", () => {
     const remote = remoteOperations();
     remote.listRemoteSources.mockResolvedValue({ sources: [{ ...source(), authenticationClass: "none" }], nextAfterSourceId: null });
     remote.inspectRemoteClientSelection.mockResolvedValue({ state: "selected", clientId: "fixture.gateway", revision: 1 });
-    remote.listRemoteClientOptions.mockResolvedValue({ options: [{ optionId: "option", clientId: "fixture.gateway", publicName: "Fixture gateway" }], expiresInSeconds: 60 });
+    remote.listRemoteClientOptions.mockResolvedValue({ options: [{ optionId: "option", clientId: "fixture.gateway", publicName: "Fixture gateway" }], selectionRevision: 1, expiresInSeconds: 60 });
     remote.reviewRemoteCatalogAccess.mockRejectedValue(new RemoteCatalogAccessReviewError("catalog_caller_unavailable"));
     const operations = connectionOperations({ listConnections: vi.fn().mockResolvedValue(connectionList([connectionRecord()])) });
     const onOpenPlugins = vi.fn();
@@ -170,7 +170,7 @@ describe("Unified Connections", () => {
     const remote = remoteOperations();
     remote.listRemoteSources.mockResolvedValue({ sources: [{ ...source(), authenticationClass: "none" }], nextAfterSourceId: null });
     remote.inspectRemoteClientSelection.mockResolvedValue({ state: "selected", clientId: "fixture.gateway", revision: 1 });
-    remote.listRemoteClientOptions.mockResolvedValue({ options: [{ optionId: "option", clientId: "fixture.gateway", publicName: "Fixture gateway" }], expiresInSeconds: 60 });
+    remote.listRemoteClientOptions.mockResolvedValue({ options: [{ optionId: "option", clientId: "fixture.gateway", publicName: "Fixture gateway" }], selectionRevision: 1, expiresInSeconds: 60 });
     remote.inspectLatestRemoteCatalog.mockResolvedValue({ operation: { status: "observed", catalogAvailable: true,
       expiresAtEpochMs: Date.now() + 300_000, acceptedCount: 3, rejectedCount: 0 } });
     remote.reviewRemoteCatalogAccess.mockResolvedValue({ selectionRevision: 1, expiresInSeconds: 60 });

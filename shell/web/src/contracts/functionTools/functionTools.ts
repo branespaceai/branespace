@@ -27,6 +27,7 @@ export interface FunctionToolOption {
   readonly selectionKey: string;
   readonly reviewDigest: string;
   readonly toolScopeDigest?: string;
+  readonly gatewayRenewalDigest?: string;
   readonly sourceClass: "typed_capability" | "remote_mcp";
   readonly sourceId: string;
   readonly providerId: string;

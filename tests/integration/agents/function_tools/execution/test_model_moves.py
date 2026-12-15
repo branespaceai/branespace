@@ -143,6 +143,9 @@ def handle(request, context):
         value_json = json.dumps(dict(request.payload),
             default=lambda item: dict(item) if hasattr(item, "items") else list(item))
         out.write(value_json + "\\n")
+    if value == "unavailable":
+        from branespace.plugin_api.runtime import provider_failure_v1 as failures
+        return failures.CapabilityProviderFailure(failures.CapabilityProviderFailureCode.PROVIDER_UNAVAILABLE)
     if value == "raise":
         raise RuntimeError("private provider error")
     return value

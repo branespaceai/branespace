@@ -163,6 +163,8 @@ async def get_client_options(
     require_authority(services, authorization)
     source_id = _source_id(source_id)
     query = await _query(request)
+    if request.headers.getlist("prefer") == ["include-gateway-renewal"]:
+        query["include_gateway_renewal"] = True
     projection = await _call(_endpoint(services).client_options, source_id=source_id, **query)
     values = asdict(projection)
     values["options"] = list(values["options"])

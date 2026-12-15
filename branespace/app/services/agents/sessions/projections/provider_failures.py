@@ -27,6 +27,9 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     parse_capability_invocation_trace_payload_union,
 )
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+)
 from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_none,
 )
@@ -44,6 +47,8 @@ from branespace.kernel.services.agent_runs import (
     AgentRunFactValidationResult,
     validate_agent_run_facts,
 )
+
+from .queries import _selection_view
 
 _BOUND_MODEL_FAILED_REASON = "bound_model_failed"
 _SEQUENTIAL_MODEL_FAILED_REASON = "model_inference_failed"
@@ -67,6 +72,7 @@ class AgentSessionProviderFailureCodeReader:
         if not (
             _turn_has_complete_failed_run_provenance(turn)
             or _turn_has_sequential_model_failure_provenance(turn)
+            or _is_failed_tool_run(turn)
         ):
             return None
         with self._lock:
@@ -139,6 +145,8 @@ def read_agent_session_turn_provider_failure_code(
             turn=turn,
             facts=facts,
         )
+    if _is_failed_tool_run(turn):
+        return _tool_run_provider_code(storage_session, turn)
     if not _turn_has_sequential_model_failure_provenance(turn):
         return None
     return _read_sequential_turn_provider_failure_code(storage_session=storage_session, turn=turn)
@@ -203,7 +211,71 @@ def provider_failure_code_from_validated_sequential_inspection(
 ) -> str | None:
     """Project one exact code from a strictly inspected sequential failed tail."""
 
-    event_ids = _sequential_model_failure_event_ids(turn=turn, inspection=inspection)
+    return _linked_model_code(
+        turn,
+        _sequential_model_failure_event_ids(turn=turn, inspection=inspection),
+        terminal_event,
+        trace_event,
+    )
+
+
+def _is_failed_tool_run(turn):
+    return (
+        _turn_has_complete_failed_run_provenance(turn, reason="function_tool_run_failed")
+        and turn.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    )
+
+
+def _tool_run_provider_code(storage, turn):
+    """Only the failed model step that closed this exact Run can explain the stop."""
+    # Receipt inspection also imports session projections during startup.
+    from branespace.app.services.agents.runs.function_tools.inspection.runs import (
+        _inspect_rows,
+        read_function_tool_run_rows_in_storage,
+    )
+
+    storage.require_coherent_read()
+    rows = read_function_tool_run_rows_in_storage(
+        storage, home=None, job_id=turn.job_id, page_limit=1
+    )
+    if (
+        rows is None
+        or rows.turn is None
+        or rows.tail is None
+        or rows.tail.move.move_type != SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
+    ):
+        return None
+    inspection = _inspect_rows(rows)
+    saved = rows.turn.turn
+    if (
+        inspection["classification"] != "failed"
+        or inspection["reason_code"] != _SEQUENTIAL_MODEL_FAILED_REASON
+        or saved.conversation_id != turn.session_id
+        or _selection_view(saved.selection) != turn.selection
+        or any(
+            getattr(saved, field) != getattr(turn, field)
+            for field in (
+                "turn_id",
+                "state",
+                "reason_code",
+                "revision",
+                "latest_event_sequence",
+                "execution_profile",
+                "agent_run_invocation_id",
+                "run_id",
+                "job_id",
+                "move_id",
+            )
+        )
+    ):
+        return None
+    closure = rows.closure_events[0].payload
+    ids = closure["tail_terminal_event_id"], closure["tail_trace_event_id"]
+    events = {e.id: e for e in rows.tail.role.events}
+    return _linked_model_code(turn, ids, events.get(ids[0]), events.get(ids[1]))
+
+
+def _linked_model_code(turn, event_ids, terminal_event, trace_event):
     if (
         event_ids is None
         or type(terminal_event) is not Event
@@ -385,11 +457,13 @@ def _sequential_model_failure_move_count(
     return record["move_count"]
 
 
-def _turn_has_complete_failed_run_provenance(turn: AgentSessionTurnView) -> bool:
+def _turn_has_complete_failed_run_provenance(
+    turn: AgentSessionTurnView, *, reason=_BOUND_MODEL_FAILED_REASON
+) -> bool:
     return (
         type(turn) is AgentSessionTurnView
         and turn.state == "failed"
-        and turn.reason_code == _BOUND_MODEL_FAILED_REASON
+        and turn.reason_code == reason
         and all(
             type(value) is str and bool(value)
             for value in (
@@ -429,12 +503,14 @@ def _provider_failure_cache_key(*, history, turn: AgentSessionTurnView) -> tuple
         turn.latest_event_sequence,
         turn.state,
         turn.reason_code,
+        turn.execution_profile,
         turn.agent_run_invocation_id,
         turn.job_id,
         turn.run_id,
         turn.move_id,
         selection.preset_id,
         selection.preset_revision,
+        selection.preset_display_name,
         selection.agent_provider_id,
         selection.agent_provider_plugin_id,
         selection.model_provider_id,

@@ -1,10 +1,19 @@
 """HTTP review, one guarded inference, canonical receipt and exact Profile eligibility."""
 
+import json
+from base64 import b64decode
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from io import BytesIO
 from unittest import TestCase
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
+    AppFunctionToolPresetEndpoint,
+)
 from branespace.app.services.agents.tools.native.model_checks import reviewed_model_choices
 from branespace.app.services.agents.tools.preparation.model import prepare_function_tool_model
 from branespace.app.services.agents.tools.preparation.tools import (
@@ -16,8 +25,13 @@ from branespace.app.services.governance.connections.lifecycle.commands import (
     update_connection,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.tools.agent.declarations.facets import model_tool_package_digest
 from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.tools.capabilities.model_compatibility_check import (
+    model_check_request,
+)
+from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tools.profiles.test_saved_presets import document
 from tests.integration.onboarding import test_native_tool_checks as native_http
 from tests.support.extensions.native_tool_provider import (
@@ -27,6 +41,7 @@ from tests.support.extensions.native_tool_provider import (
     PLUGIN,
     NativeToolProviderFixture,
 )
+from tests.support.http.agent_presets import services
 
 API = "/api/v1/onboarding/function-models"
 PACKAGES = ("model.infer.tools.v1", *(f"model.infer.contextual_tools.v{i}" for i in range(1, 5)))
@@ -88,6 +103,12 @@ class FunctionModelCompatibilityHttpTests(NativeToolProviderFixture, TestCase):
         )
         source += (
             f"\n    context.declare_model_provider_options(provider_id={CATALOG!r}, resolver=model_options)"
+            "\n    from branespace.plugin_api.runtime.agent_tool_contributions_v1 import ModelToolContractCompatibility"
+            "\n    context.declare_model_tool_contract_compatibility(facet=ModelToolContractCompatibility({"
+            "'schema_id':'model.infer.tool_contract_compatibility.v1','schema_version':1,"
+            f"'provider_id':{CATALOG!r},'model_id':'declared','contract_id':{PACKAGES[0]!r},"
+            "'contract_steward_plugin_id':'ai.branespace.core.models',"
+            f"'contract_digest':{model_tool_package_digest(PACKAGES[0])!r}}}))"
             f"\nCATALOG = {CATALOG!r}\n"
         )
         super().install(
@@ -144,6 +165,33 @@ class FunctionModelCompatibilityHttpTests(NativeToolProviderFixture, TestCase):
             self.resolve(model="other")
         self.assertEqual(len(self.paid_calls()), len(PACKAGES))
 
+    def test_required_file_check_sends_a_valid_png(self):
+        block = model_check_request(PACKAGES[1], MODEL).payload["input"][1]
+        with Image.open(BytesIO(b64decode(block["data"], validate=True))) as image:
+            self.assertEqual(image.format, "PNG")
+            image.verify()
+
+    def test_checked_and_declared_choices_share_one_ordered_http_response(self):
+        self.assertEqual(self.check(self.request()), "supported")
+        endpoint = AppFunctionToolPresetEndpoint(
+            storage_provider=self.provider,
+            app_home=self.home,
+            plugin_source_roots=(self.root,),
+            mounted_runtime=self.mounted,
+        )
+        self.addCleanup(endpoint.close)
+        with TestClient(create_asgi_app(services=services(endpoint))) as client:
+            response = client.get(
+                "/api/v1/agent-run-sequential-function-tool-composition-options",
+                params={"execution_profile": FUNCTION_TOOLS_PROFILE},
+                headers=native_http.HEADERS,
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            [m["model_id"] for m in response.json()["model_options"]], ["declared", MODEL]
+        )
+        self.assertEqual(len(self.paid_calls()), 1)
+
     def test_consent_rejection_uncertain_outcome_and_stale_scope(self):
         target = self.request()
         no_consent = self.client.post(
@@ -199,6 +247,59 @@ class FunctionModelCompatibilityHttpTests(NativeToolProviderFixture, TestCase):
         with self.assertRaises(ValueError):
             prepared._require_loaded_route(selected)
         self.assertEqual(len(self.paid_calls()), 3)
+
+    def test_upgraded_provider_reopens_review_for_checked_model_without_sending(self):
+        from branespace.app.services.agents.tools.preparation.model import (
+            FunctionToolModelToolsChanged,
+            FunctionToolModelUnavailable,
+        )
+        from branespace.kernel.domain.tools.agent.declarations.bindings import (
+            SavedToolBinding,
+            SavedToolBindingSet,
+        )
+
+        def prepare(selected):
+            return prepare_function_tool_model(
+                home=self.home,
+                plugin_source_roots=(self.root,),
+                mounted_runtime=self.mounted,
+                document=selected,
+            )
+
+        self.assertEqual(self.check(self.request()), "supported")
+        selected = replace(
+            document(empty=True),
+            model_provider_id=CATALOG,
+            model_provider_plugin_id=PLUGIN,
+            model_id=MODEL,
+        )
+        model = prepare(selected)
+        binding = SavedToolBinding(
+            dict(
+                document().function_tool_bindings.bindings[0].payload,
+                model_tool_compatibility_digest=model.model_compatibility_digest,
+                model_options_observation_digest=model.model_options_observation_digest,
+            )
+        )
+        saved = replace(selected, function_tool_bindings=SavedToolBindingSet((binding,)))
+        prepare(saved)
+        self.close()
+        package = self.root / PLUGIN
+        manifest = package / "plugin.json"
+        manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"version": "0.2.0"}))
+        with (package / "runtime.py").open("a") as source:
+            source.write("\n# Updated provider\n")
+        self.activate(PLUGIN)
+        self.restart()
+        with self.assertRaisesRegex(FunctionToolModelToolsChanged, "^profile_tools_changed$"):
+            prepare(saved)
+        with self.assertRaisesRegex(
+            FunctionToolModelUnavailable, "^function_tool_model_unavailable$"
+        ):
+            prepare(selected)
+        with self.assertRaises(AgentToolContractValidationError):
+            self.resolve()
+        self.assertEqual(len(self.paid_calls()), 1)
 
     def test_wrong_alias_duplicate_extra_and_arbitrary_check_payloads_are_rejected(self):
         from branespace.kernel.domain.tools.capabilities.model_compatibility_check import (

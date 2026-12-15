@@ -70,10 +70,23 @@ test.each([TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNC
   expect(f.mutation).not.toHaveBeenCalled();
 });
 
+test("accepts a whole-second settlement in the reservation event's second", async () => {
+  const f = fixture();
+  const page = receiptPageResponse();
+  const row = page.items[0]!;
+  row.observed_at = "2026-09-08T10:01:00.694Z";
+  row.settled_at = "2026-09-08T10:01:00Z";
+  f.get.mockResolvedValueOnce(page);
+  expect((await f.operations.getTurnReceipts(query)).items[0]).toMatchObject({
+    observedAt: row.observed_at, settledAt: row.settled_at,
+  });
+});
+
 test("rejects foreign, unbounded, impossible and secret-bearing receipt projections", async () => {
   const f = fixture();
   const base = receiptPageResponse();
   const row = base.items[0]!;
+  const observed = { ...row, observed_at: "2026-09-08T10:01:00.694001Z" };
   const invalid = [
     { ...base, turn_id: receiptId(40) },
     { ...base, session_id: receiptId(40) },
@@ -81,6 +94,9 @@ test("rejects foreign, unbounded, impossible and secret-bearing receipt projecti
     { ...base, items: [{ ...row, arguments: "private" }] },
     { ...base, items: [{ ...row, settlement: "outcome_unknown" }] },
     { ...base, items: [{ ...row, settled_at: null }] },
+    { ...base, items: [{ ...row, settled_at: "2026-09-08T10:00:59Z" }] },
+    { ...base, items: [{ ...observed, settled_at: "2026-09-08T10:01:00.694Z" }] },
+    { ...base, items: [{ ...observed, move_id: null, settled_at: null, rejected_at: "2026-09-08T10:01:00Z" }] },
     { ...base, known_unsuccessful_count: 0 },
     { ...base, completed_with_tool_limitations: false },
     { ...base, items: [row, row] },

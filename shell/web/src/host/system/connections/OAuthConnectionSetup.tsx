@@ -46,14 +46,11 @@ export function OAuthConnectionSetup(props: Props) {
 
   function showSetup(value: OAuthSetupView) {
     if (value.step !== "registration" || value.requestId !== manualClientRequest()) setManualClientRequest(undefined);
+    const sameStep = setup()?.step === value.step && setup()?.requestId === value.requestId;
+    const items = value.step === "registration" ? value.registrationOptions?.items : value.options?.items;
     setSetup(value);
-    if (value.step === "registration") {
-      const items = value.registrationOptions?.items;
-      if (!items?.some((item) => item.optionId === optionId())) setOptionId(items?.length === 1 ? items[0].optionId : "");
-      return;
-    }
-    if (!value.options?.items.some((item) => item.optionId === optionId())) {
-      setOptionId(value.options?.items.length === 1 ? value.options.items[0].optionId : "");
+    if (!sameStep || !items?.some(item => item.optionId === optionId())) {
+      setOptionId(items?.length === 1 ? items[0].optionId : "");
     }
   }
 
@@ -217,22 +214,28 @@ export function OAuthConnectionSetup(props: Props) {
     return runSetup((signal) => method({ ...target, signal }));
   }
 
-  async function decide(decision: "approve" | "deny", reviewPublicClient = false) {
+  async function decide(decision: "approve" | "deny") {
     const method = props.operations?.decideOAuthSetup, view = setup();
     const review = view?.clientSetup ?? view?.review;
     if (method === undefined || view?.requestId == null || review == null) return;
     const target = { connectionId: props.connectionId, requestId: view.requestId, review, decision };
     const expected = generation;
+    const firstSignIn = status()?.lifecycleState === "absent";
     const next = await runSetup((signal) => method({ ...target, signal }));
-    if (!next || expected !== generation || next.connectionId !== props.connectionId || next !== setup() ||
+    if (!firstSignIn || !next || expected !== generation || next.connectionId !== props.connectionId || next !== setup() ||
         decision !== "approve" || status()?.lifecycleState !== "absent") return;
     const client = next.clientSetup;
     const configuration = client?.configuration;
-    if (reviewPublicClient && client?.state === "client_configuration" && configuration?.issuer &&
-        configuration.methods.includes("metadata_document") && configuration.metadata_uri &&
-        props.nowEpochMs < client.expires_at_epoch_ms) {
-      await configureClient({ method: "metadata_document", metadata_uri: configuration.metadata_uri,
-        client_id: null, scopes: [] });
+    // Prepare the next local review only. Registration and both sign-in approvals stay explicit.
+    if (!customClient() && view.clientSetup?.state === "metadata_review" && client?.state === "client_configuration" &&
+        client.operation_id === view.clientSetup.operation_id && props.nowEpochMs < client.expires_at_epoch_ms &&
+        configuration?.issuer && configuration.issuers.length === 1 && configuration.issuers[0] === configuration.issuer) {
+      const defaults = { metadata_uri: configuration.metadata_uri, client_id: null, scopes: [] };
+      if (configuration.methods.includes("metadata_document") && configuration.metadata_uri) {
+        await configureClient({ ...defaults, method: "metadata_document" });
+      } else if (configuration.methods.includes("dynamic") && configuration.adapters?.length === 1) {
+        await configureClient({ ...defaults, method: "dynamic", adapter_release: configuration.adapters[0].release_digest });
+      }
     } else if (view.clientSetup?.state === "registration_review" && client?.state === "ready" &&
         client.operation_id === view.clientSetup.operation_id) {
       const choices = await prepare();
@@ -240,8 +243,13 @@ export function OAuthConnectionSetup(props: Props) {
           choices.step === "registration" && choices.registrationOptions?.items.length === 1 &&
           props.nowEpochMs < choices.registrationOptions.expiresAtEpochMs && status()?.lifecycleState === "absent") {
         const selected = await select(client.operation_id);
-        if (expected === generation && selected === setup() && selected?.step === "registration" && selected.requestId) {
+        if (!selected || expected !== generation || selected !== setup() || selected.connectionId !== props.connectionId) return;
+        if (selected.step === "registration" && selected.requestId) {
           setManualClientRequest(selected.requestId);
+        } else if (selected.step === "options" && selected.requestId === choices.requestId &&
+            selected.options?.items.length === 1 && props.nowEpochMs < selected.options.expiresAtEpochMs &&
+            status()?.lifecycleState === "absent") {
+          await select();
         }
       }
     }
@@ -318,6 +326,10 @@ export function OAuthConnectionSetup(props: Props) {
   });
   const canDisconnect = () => status()?.authorizationId != null && props.operations?.disconnectOAuth !== undefined &&
     (status()?.disconnectPending || ["ready", "action_required", "revoked", "outcome_unknown"].includes(status()?.lifecycleState ?? ""));
+
+  function RefreshPreference() {
+    return <ConnectionCheckbox label="Allow automatic credential refresh after sign-in" checked={allowRefresh()} disabled={locked()} onChange={setAllowRefresh} />;
+  }
 
   function RefreshStatusAction() {
     return <UiAsyncButton variant="secondary" class="system-action" type="button"
@@ -410,11 +422,12 @@ export function OAuthConnectionSetup(props: Props) {
         <h4>{client().state === "metadata_review" ? "Find this server’s sign-in settings" : "Review Branespace’s client identity"}</h4>
         <OAuthClientReviewContent review={client()} />
         <Show when={client().state === "metadata_review" && status()?.lifecycleState === "absent"}>
-          <p>Branespace will use its public client when available. You can choose account permissions at sign-in.</p>
+          <p>Branespace will suggest a client for you to review. Choose permissions at sign-in or set a limit here.</p>
           <ConnectionCheckbox label="Customize the client or limit account permissions" checked={customClient()} disabled={locked()} onChange={setCustomClient} />
         </Show>
+        <Show when={client().state === "registration_review" && status()?.lifecycleState === "absent"}><RefreshPreference /></Show>
         <div class="remote-tools__actions">
-          <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || props.nowEpochMs >= client().expires_at_epoch_ms || props.operations?.decideOAuthSetup === undefined} onClick={() => decide("approve", client().state === "metadata_review" && !customClient())}>
+          <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || props.nowEpochMs >= client().expires_at_epoch_ms || props.operations?.decideOAuthSetup === undefined} onClick={() => decide("approve")}>
             {client().state === "metadata_review" ? "Read sign-in settings"
               : client().display_text.startsWith("Register Branespace as a public native OAuth client at ")
                 ? status()?.lifecycleState === "absent" ? "Register and use this client" : "Register OAuth client"
@@ -456,7 +469,7 @@ export function OAuthConnectionSetup(props: Props) {
         onChange={setOptionId} placeholder="Choose an adapter"
         options={options().items.map(item => ({ value: item.optionId, label: item.adapterId }))} />
       </Show>
-      <ConnectionCheckbox label="Allow automatic credential refresh after sign-in" checked={allowRefresh()} disabled={locked()} onChange={setAllowRefresh} />
+      <RefreshPreference />
       <UiAsyncButton variant="primary" class="system-action" type="button" onClick={() => select()}
         disabled={locked() || optionId() === "" || props.nowEpochMs >= options().expiresAtEpochMs}>
         Review connection

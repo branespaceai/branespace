@@ -27,6 +27,8 @@
   .profile-editor-fields > * { min-width: 0; }
   .profile-editor-fields--identity { grid-template-columns: 1fr; }
   .profile-editor-fields__wide { grid-column: 1 / -1; }
+  .profile-editor-fields__column { display: grid; align-content: start; gap: 12px; overflow-wrap: anywhere; }
+  .profile-editor-fields__column > .br-button { justify-self: start; }
   .profile-editor-fields__actions { display: flex; justify-content: flex-start; }
   .profile-editor-fields > .br-button, .profile-wizard__body > section > .br-button { justify-self: start; }
   .profile-field-label { display: inline-flex; align-items: center; gap: 7px; color: var(--br-text); font-weight: 550; }
