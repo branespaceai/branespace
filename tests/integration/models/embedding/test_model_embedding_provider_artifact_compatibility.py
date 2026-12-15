@@ -5,7 +5,8 @@ import json
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, fields, replace
 from inspect import signature
 from pathlib import Path
@@ -86,10 +87,12 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
         from branespace.app.services.extensions.runtime import mount_plugin_runtime
         from tests.support.models.embedding_routes import _build_profile_embedding_fixture
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with ExitStack() as resources:
+            tmpdir = resources.enter_context(tempfile.TemporaryDirectory())
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
             grant_embedding_authority(fixture)
-            historical_binding = _resolve_binding(fixture, _load_runtime(fixture))
+            with _load_runtime(fixture) as historical:
+                historical_binding = _resolve_binding(fixture, historical)
             stale_child = bound_invocations._PresealedModelEmbeddingChild(
                 binding=historical_binding,
                 authority_scope=bound_invocations._scope_from_binding(historical_binding),
@@ -114,20 +117,20 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 loading_result=current_runtime,
                 source_roots=(fixture.plugin_source_root,),
             )
-            self.addCleanup(lambda: asyncio.run(mounted.stop()))
+            resources.callback(lambda: asyncio.run(mounted.stop()))
 
             current = bound_invocations._inspect_current_embedding_child(
                 app_home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
                 child=fresh_child,
                 _mounted_runtime=mounted,
-                _own_runtime=self.enterContext,
+                _own_runtime=resources.enter_context,
             )
             stale = bound_invocations._inspect_current_embedding_child(
                 app_home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
                 child=stale_child,
-                _own_runtime=self.enterContext,
+                _own_runtime=resources.enter_context,
             )
 
             self.assertIs(
@@ -143,7 +146,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                     child=fresh_child,
                     _previous=current,
                     _mounted_runtime=mounted,
-                    _own_runtime=self.enterContext,
+                    _own_runtime=resources.enter_context,
                 )
                 self.assertIs(current.state, bound_invocations._CurrentEmbeddingChildState.READY)
             self.assertIs(
@@ -154,8 +157,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_scoped_and_legacy_bindings_reconstruct_from_their_fields(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             legacy_binding = _resolve_historical_binding(arranged)
             init_fields = tuple(
                 item for item in fields(ModelEmbeddingOperationBindingContext) if item.init
@@ -194,9 +196,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                     replace(arranged.current_binding, **{field_name: "fixture.other"})
 
     def test_unrelated_release_change_preserves_exact_historical_vector_space(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
-
+        with _arrange_replaced_provider() as arranged:
             historical_revision = arranged.historical_vector_space.payload[
                 "provider_artifact_digest"
             ]
@@ -264,11 +264,9 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
             )
 
     def test_shared_source_edit_preserves_unchanged_embedding_semantics(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(
-                Path(tmpdir),
-                change_included_artifact=True,
-            )
+        with _arrange_replaced_provider(
+            change_included_artifact=True,
+        ) as arranged:
             self.assertEqual(
                 _resolve_historical_vector_space(arranged), arranged.historical_vector_space
             )
@@ -277,24 +275,22 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
             )
 
     def test_scoped_generation_survives_a_later_shared_source_edit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             historical = arranged.current_vector_space
             _replace_provider_release(arranged.fixture, change_included_artifact=True)
-            runtime = _load_runtime(arranged.fixture)
-            current = _resolve_binding(arranged.fixture, runtime)
-            result = resolve_compatible_model_embedding_vector_space(
-                app_home=arranged.fixture.app_home,
-                runtime_snapshot=runtime,
-                current_vector_space=current.vector_space,
-                artifact_facet=_embedding_artifact_facet(runtime),
-                expected_vector_space_digest=historical.digest,
-            )
+            with _load_runtime(arranged.fixture) as runtime:
+                current = _resolve_binding(arranged.fixture, runtime)
+                result = resolve_compatible_model_embedding_vector_space(
+                    app_home=arranged.fixture.app_home,
+                    runtime_snapshot=runtime,
+                    current_vector_space=current.vector_space,
+                    artifact_facet=_embedding_artifact_facet(runtime),
+                    expected_vector_space_digest=historical.digest,
+                )
             self.assertEqual(result, historical)
 
     def test_legacy_activation_without_runtime_revision_is_skipped(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             _append_legacy_activation_without_runtime_revision(arranged.fixture)
 
             compatible = _resolve_historical_vector_space(arranged)
@@ -314,6 +310,8 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                     source=PLUGIN_EVENT_SOURCE,
                     payload={
                         "plugin_id": FIXTURE_PROVIDER_PLUGIN_ID,
+                        "version": "0.1.0",
+                        "manifest_path": str(Path(tmpdir) / "plugin.json"),
                         "manifest_digest": historical_manifest_digest,
                         "runtime_artifact_revision": "sha256:" + "c" * 64,
                     },
@@ -324,6 +322,8 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                     source=PLUGIN_EVENT_SOURCE,
                     payload={
                         "plugin_id": FIXTURE_PROVIDER_PLUGIN_ID,
+                        "version": "0.1.1",
+                        "manifest_path": str(Path(tmpdir) / "plugin.json"),
                         "manifest_digest": current_manifest_digest,
                         "runtime_artifact_revision": "sha256:" + "d" * 64,
                         "provider_runtime_artifacts": [
@@ -350,8 +350,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
             self.assertEqual(tuple(event.id for event in candidates), (historical.id,))
 
     def test_absent_evidence_after_explicit_marker_denies_historical_candidate(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             historical_revision = arranged.historical_vector_space.payload[
                 "provider_artifact_digest"
             ]
@@ -372,8 +371,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
     def test_scoped_activation_cannot_be_reinterpreted_as_whole_runtime_fallback(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             synthesized = _vector_space_with_artifact_digest(
                 arranged.current_vector_space,
                 arranged.artifact_facet.runtime_artifact_revision,
@@ -383,8 +381,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 _resolve_expected_vector_space(arranged, synthesized.digest)
 
     def test_same_manifest_absent_evidence_is_not_treated_as_pre_feature(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             current_revision = arranged.artifact_facet.runtime_artifact_revision
             _append_activation_with_provider_artifact_evidence(
                 arranged.fixture,
@@ -397,8 +394,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 _resolve_historical_vector_space(arranged)
 
     def test_same_manifest_empty_evidence_is_not_treated_as_fallback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             current_revision = arranged.artifact_facet.runtime_artifact_revision
             _append_activation_with_provider_artifact_evidence(
                 arranged.fixture,
@@ -411,8 +407,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 _resolve_historical_vector_space(arranged)
 
     def test_malformed_fallback_evidence_denies_valid_historical_candidate(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             _append_activation_with_provider_artifact_evidence(
                 arranged.fixture,
                 runtime_artifact_revision=arranged.artifact_facet.runtime_artifact_revision,
@@ -426,8 +421,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
     def test_duplicate_provider_artifact_evidence_keys_deny_historical_candidate(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             current_event = _activation_event_for_revision(
                 arranged.fixture,
                 arranged.artifact_facet.runtime_artifact_revision,
@@ -447,9 +441,8 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
         for selected_plugin_first in (True, False):
             with (
                 self.subTest(selected_plugin_first=selected_plugin_first),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _arrange_replaced_provider() as arranged,
             ):
-                arranged = _arrange_replaced_provider(Path(tmpdir))
                 current_event = _activation_event_for_revision(
                     arranged.fixture,
                     arranged.artifact_facet.runtime_artifact_revision,
@@ -475,11 +468,11 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                     _resolve_historical_vector_space(arranged)
 
     def test_malformed_nonnull_revision_denies_valid_historical_candidate(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             _append_activation_with_provider_artifact_evidence(
                 arranged.fixture,
                 runtime_artifact_revision="not-a-runtime-revision",
+                corrupt_history=True,
                 manifest_digest="sha256:" + "e" * 64,
                 evidence=[],
             )
@@ -490,11 +483,11 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
     def test_malformed_nonnull_revision_with_scoped_evidence_denies_candidate(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             _append_activation_with_provider_artifact_evidence(
                 arranged.fixture,
                 runtime_artifact_revision="not-a-runtime-revision",
+                corrupt_history=True,
                 manifest_digest="sha256:" + "e" * 64,
                 evidence=[
                     {
@@ -509,8 +502,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 _resolve_historical_vector_space(arranged)
 
     def test_malformed_manifest_digest_denies_valid_historical_candidate(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             _append_activation_with_provider_artifact_evidence(
                 arranged.fixture,
                 runtime_artifact_revision=arranged.artifact_facet.runtime_artifact_revision,
@@ -522,45 +514,38 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 _resolve_historical_vector_space(arranged)
 
     def test_duplicate_activation_history_does_not_exhaust_candidate_bound(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(
-                Path(tmpdir), activation_payloads=lambda payload: (payload for _ in range(4_097))
-            )
-
+        with _arrange_replaced_provider(
+            activation_payloads=lambda payload: (payload for _ in range(4_097))
+        ) as arranged:
             compatible = _resolve_historical_vector_space(arranged)
 
             self.assertEqual(compatible, arranged.historical_vector_space)
 
     def test_exact_distinct_candidate_bound_remains_available(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(
-                Path(tmpdir),
-                activation_payloads=lambda payload: (
-                    payload | {"runtime_artifact_revision": f"sha256:{index:064x}"}
-                    for index in range(1, 4_095)
-                ),
-            )
-
+        with _arrange_replaced_provider(
+            activation_payloads=lambda payload: (
+                payload | {"runtime_artifact_revision": f"sha256:{index:064x}"}
+                for index in range(1, 4_095)
+            ),
+        ) as arranged:
             compatible = _resolve_historical_vector_space(arranged)
 
             self.assertEqual(compatible, arranged.historical_vector_space)
 
     def test_distinct_candidate_history_remains_bounded(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(
-                Path(tmpdir),
+        with (
+            _arrange_replaced_provider(
                 activation_payloads=lambda payload: (
                     payload | {"runtime_artifact_revision": f"sha256:{index:064x}"}
                     for index in range(4_096)
                 ),
-            )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+            ) as arranged,
+            self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError),
+        ):
+            _resolve_historical_vector_space(arranged)
 
     def test_missing_historical_stage_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             historical_revision = arranged.historical_vector_space.payload[
                 "provider_artifact_digest"
             ]
@@ -577,8 +562,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 _resolve_historical_vector_space(arranged)
 
     def test_corrupted_historical_stage_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             historical_revision = arranged.historical_vector_space.payload[
                 "provider_artifact_digest"
             ]
@@ -596,8 +580,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 _resolve_historical_vector_space(arranged)
 
     def test_other_vector_space_leaf_mismatch_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
+        with _arrange_replaced_provider() as arranged:
             for field, value in (
                 ("revision_id", "different-model-revision"),
                 ("dimensions", 37),
@@ -614,36 +597,40 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                         _resolve_expected_vector_space(arranged, mismatched.digest)
 
 
+@contextmanager
 def _arrange_replaced_provider(
-    root: Path,
     *,
     change_included_artifact: bool = False,
     activation_payloads=None,
-) -> _ReplacedProviderFixture:
-    fixture = build_model_embedding_fixture(root)
-    historical_runtime = _load_runtime(fixture)
-    historical_binding = _resolve_binding(fixture, historical_runtime)
-    historical_revision = historical_binding.provider_runtime_artifact_revision
-    if historical_binding.vector_space.payload["provider_artifact_digest"] != historical_revision:
-        raise AssertionError("legacy fixture did not bind the whole runtime artifact")
-    if activation_payloads is not None:
-        event = _activation_event_for_revision(fixture, historical_revision)
-        _append_activation_payloads(fixture, activation_payloads(dict(event.payload)))
+) -> Iterator[_ReplacedProviderFixture]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = build_model_embedding_fixture(Path(tmpdir))
+        with _load_runtime(fixture) as historical_runtime:
+            historical_binding = _resolve_binding(fixture, historical_runtime)
+        historical_revision = historical_binding.provider_runtime_artifact_revision
+        if (
+            historical_binding.vector_space.payload["provider_artifact_digest"]
+            != historical_revision
+        ):
+            raise AssertionError("legacy fixture did not bind the whole runtime artifact")
+        if activation_payloads is not None:
+            event = _activation_event_for_revision(fixture, historical_revision)
+            _append_activation_payloads(fixture, activation_payloads(dict(event.payload)))
 
-    _replace_provider_release(
-        fixture,
-        change_included_artifact=change_included_artifact,
-    )
-    current_runtime = _load_runtime(fixture)
-    current_binding = _resolve_binding(fixture, current_runtime)
-    artifact_facet = _embedding_artifact_facet(current_runtime)
-    return _ReplacedProviderFixture(
-        fixture=fixture,
-        historical_vector_space=historical_binding.vector_space,
-        current_runtime=current_runtime,
-        current_binding=current_binding,
-        artifact_facet=artifact_facet,
-    )
+        _replace_provider_release(
+            fixture,
+            change_included_artifact=change_included_artifact,
+        )
+        with _load_runtime(fixture) as current_runtime:
+            current_binding = _resolve_binding(fixture, current_runtime)
+            artifact_facet = _embedding_artifact_facet(current_runtime)
+            yield _ReplacedProviderFixture(
+                fixture=fixture,
+                historical_vector_space=historical_binding.vector_space,
+                current_runtime=current_runtime,
+                current_binding=current_binding,
+                artifact_facet=artifact_facet,
+            )
 
 
 def _replace_provider_release(
@@ -796,6 +783,7 @@ def _append_activation_with_provider_artifact_evidence(
     runtime_artifact_revision: str,
     manifest_digest: str,
     evidence,
+    corrupt_history: bool = False,
 ) -> None:
     with closing(connect_database(database_path(fixture.app_home))) as connection:
         events = tuple(
@@ -814,7 +802,10 @@ def _append_activation_with_provider_artifact_evidence(
         payload.pop("provider_runtime_artifacts", None)
     else:
         payload["provider_runtime_artifacts"] = evidence
-    _append_activation_payloads(fixture, (payload,))
+    if corrupt_history:
+        _insert_corrupt_activation(fixture, encode_canonical_json(payload))
+    else:
+        _append_activation_payloads(fixture, (payload,))
 
 
 def _append_activation_payloads(fixture, payloads) -> None:
@@ -846,7 +837,11 @@ def _append_activation_payload_with_duplicate_top_level_key(
     duplicate_entry = encode_canonical_json({duplicate_key: duplicate_value})
     if not payload_json.endswith("}") or not duplicate_entry.startswith("{"):
         raise AssertionError("fixture activation payload was not an object")
-    corrupt_payload_json = payload_json[:-1] + "," + duplicate_entry[1:]
+    _insert_corrupt_activation(fixture, payload_json[:-1] + "," + duplicate_entry[1:])
+
+
+def _insert_corrupt_activation(fixture: ModelEmbeddingProviderFixture, corrupt_payload_json: str):
+    """Seed invalid history that the current activation writer rejects before a read."""
     with closing(connect_database(database_path(fixture.app_home))) as connection:
         connection.execute(
             """
