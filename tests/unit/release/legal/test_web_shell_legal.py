@@ -698,6 +698,7 @@ def _write_source(
     (source / "LICENSING.md").write_bytes(_PROJECT_LICENSING)
     (source / "docs/legal/NOTICE").write_bytes(_PROJECT_NOTICE)
     _git(source, "init", "--quiet")
+    _git(source, "config", "maintenance.auto", "false")
     _git(source, "add", "--all")
     _git(
         source,
