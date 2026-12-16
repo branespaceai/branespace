@@ -15,6 +15,7 @@ test("Vite serves exact opaque app hosts with a shared hashed bootstrap and dist
   try {
     vite = await createViteServer({
       configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
+      optimizeDeps: { noDiscovery: true },
       cacheDir, logLevel: "silent", server: { middlewareMode: true, hmr: false },
     });
     listener = createServer(vite.middlewares);

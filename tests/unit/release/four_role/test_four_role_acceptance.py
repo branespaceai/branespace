@@ -930,7 +930,7 @@ def _minimal_config(*, core: Path, workspace: Path) -> AcceptanceConfig:
 
 def _git(repository: Path, *args: str) -> str:
     completed = subprocess.run(
-        ["git", *args],
+        ["git", "-c", "maintenance.auto=false", *args],
         cwd=repository,
         capture_output=True,
         text=True,

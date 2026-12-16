@@ -25,6 +25,7 @@ class StarterPluginPackagingTests(unittest.TestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir(mode=0o700)
         self.git("init", "--initial-branch=main", "--quiet")
+        self.git("config", "maintenance.auto", "false")
         self.git("config", "user.name", "Starter fixture")
         self.git("config", "user.email", "fixture@example.invalid")
         self.plugin = self.repo / "catalog/conversations"

@@ -132,7 +132,7 @@ class ReleaseTagObjectTests(unittest.TestCase):
     @staticmethod
     def _git(repository: Path, *arguments: str) -> str:
         completed = subprocess.run(
-            ("git", "-C", str(repository), *arguments),
+            ("git", "-C", str(repository), "-c", "maintenance.auto=false", *arguments),
             capture_output=True,
             text=True,
             check=True,

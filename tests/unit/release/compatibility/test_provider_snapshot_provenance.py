@@ -470,7 +470,7 @@ def _commit(repository: Path) -> str:
 
 def _git(repository: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        (_GIT, "-C", str(repository), *arguments),
+        (_GIT, "-C", str(repository), "-c", "maintenance.auto=false", *arguments),
         check=True,
         capture_output=True,
         text=True,

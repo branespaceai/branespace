@@ -798,7 +798,7 @@ def _clone_repositories(fixture: _Fixture) -> dict[str, PluginSourceRepository]:
 
 def _git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ("git", "-C", str(root), *arguments),
+        ("git", "-C", str(root), "-c", "maintenance.auto=false", *arguments),
         check=True,
         capture_output=True,
         text=True,
