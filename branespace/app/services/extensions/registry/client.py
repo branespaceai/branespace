@@ -56,6 +56,7 @@ class PluginRegistryClient:
         q: str | None = None,
         page: int = 1,
         page_size: int = REGISTRY_CATALOG_DEFAULT_PAGE_SIZE,
+        source_kind: str | None = None,
     ) -> RegistryCatalogPage:
         if not isinstance(discovery, RegistryDiscovery):
             raise RegistryResponseError("registry discovery input is invalid.")
@@ -78,6 +79,8 @@ class PluginRegistryClient:
             q=q,
             page=requested_page,
             page_size=requested_page_size,
+            source_kind=source_kind,
+            registry_id=discovery.registry_id,
         )
         response = self._get_json(catalog_url, max_bytes=REGISTRY_CATALOG_MAX_BYTES)
         value = parse_bounded_json_object(

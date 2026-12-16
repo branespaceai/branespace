@@ -13,6 +13,19 @@ REGISTRY_CATALOG_MAX_BYTES = 1024 * 1024
 REGISTRY_READ_TIMEOUT_SECONDS = 5.0
 REGISTRY_CATALOG_DEFAULT_PAGE_SIZE = 12
 REGISTRY_CATALOG_MAX_PAGE_SIZE = 50
+OFFICIAL_PLUGIN_REGISTRY_SOURCE_KIND = "official"
+OFFICIAL_PLUGIN_REGISTRY_BASE_URL = "https://registry.branespace.ai"
+OFFICIAL_PLUGIN_REGISTRY_ID = "ai.branespace.registry.official"
+
+
+def is_official_plugin_registry(
+    kind: str | None, registry_id: str | None, api_base_url: str
+) -> bool:
+    return (
+        kind == OFFICIAL_PLUGIN_REGISTRY_SOURCE_KIND
+        and registry_id == OFFICIAL_PLUGIN_REGISTRY_ID
+        and api_base_url == OFFICIAL_PLUGIN_REGISTRY_BASE_URL + REGISTRY_API_PATH
+    )
 
 
 class RegistryClientError(RuntimeError):

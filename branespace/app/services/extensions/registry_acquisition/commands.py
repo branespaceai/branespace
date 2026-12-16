@@ -31,6 +31,7 @@ from branespace.app.services.extensions.management.persistence.storage import (
     ValidatedConfigurationTransactions,
     plugin_configuration_storage_scope,
 )
+from branespace.app.services.extensions.registry.contracts import is_official_plugin_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.services.commands import CommandPolicy
@@ -40,7 +41,7 @@ from branespace.kernel.services.extensions.registry_acquisition.facts import (
     require_source,
 )
 from branespace.kernel.services.extensions.registry_acquisition.service import commit_fact
-from branespace.release_identity import __version__
+from branespace.release_identity import REGISTRY_CORE_COMPATIBILITY, __version__
 
 from .sources import has_installed_registry_receipt, receipt_release
 
@@ -212,12 +213,18 @@ def trust_acquisition(
         }
 
 
-def _compatible(release):
+def _compatible(release, source):
     value = release["compatibility"]
+    core_version = value["coreVersion"]
+    document = source.document
+    compatible_core = core_version == __version__ or (
+        core_version == REGISTRY_CORE_COMPATIBILITY
+        and is_official_plugin_registry(document.kind, document.registry_id, document.api_base_url)
+    )
     machine = platform.machine()
     architecture = {"aarch64": "arm64", "ARM64": "arm64", "AMD64": "x86_64"}.get(machine, machine)
     if (
-        value["coreVersion"] != __version__
+        not compatible_core
         or value["python"] != f"{sys.version_info.major}.{sys.version_info.minor}"
         or sys.platform not in value["platforms"]
         or architecture not in value["architectures"]
@@ -286,7 +293,7 @@ def acquire_plugin(
             release_raw, release = repository.release(
                 registry_id=source.document.registry_id, plugin_id=plugin_id, version=version
             )
-            _compatible(release)
+            _compatible(release, source)
             package = repository.package(release)
             root = custody.materialize(package, release)
             custody.put_blob(release_raw)
@@ -370,7 +377,7 @@ def _install(
         return lifecycle_admission.change_plugin(
             _install, provider, home, source, history_id, receipt, command_origin, actor_id
         )
-    _compatible(receipt_release(home, source, receipt))
+    _compatible(receipt_release(home, source, receipt), source)
     discovery = discover_source_plugins((Path(receipt["source_root"]),))
     with provider.session() as session:
 

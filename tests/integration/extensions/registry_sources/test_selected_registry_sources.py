@@ -206,6 +206,7 @@ class RegistryWorkflow:
             )
         self.assertEqual(tuple(event.event_type for event in events), expected_types)
         self.assertTrue(all(not authenticated for _, authenticated in self.registry.requests))
+        self.assertFalse(any("coreVersion" in path for path, _ in self.registry.requests))
         if self.storage is not self.local_storage:
             with self.local_storage.session(readonly=True) as session, session.read_snapshot():
                 self.assertEqual(

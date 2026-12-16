@@ -39,7 +39,7 @@ REVISION = "rev_00000000000000000000000000000001"
 OFFICIAL_ORIGIN = "https://registry.branespace.ai"
 OFFICIAL_REGISTRY_ID = "ai.branespace.registry.official"
 DISCOVERY_URL = OFFICIAL_ORIGIN + "/.well-known/branespace-registry.json"
-CATALOG_URL = OFFICIAL_ORIGIN + "/api/registry/v1/plugins?page=1&pageSize=12"
+CATALOG_URL = OFFICIAL_ORIGIN + "/api/registry/v1/plugins?page=1&pageSize=12&coreVersion=0.1.0-hf5"
 AUTHORIZATION = {"Authorization": "Bearer local-test-secret"}
 ACTIVE_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode("ascii").rstrip("=")
 

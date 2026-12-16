@@ -9,13 +9,17 @@ from branespace.app.services.extensions.registry import (
     RegistryClientError,
     canonicalize_registry_base_url,
 )
+from branespace.app.services.extensions.registry.contracts import (
+    OFFICIAL_PLUGIN_REGISTRY_BASE_URL,
+    OFFICIAL_PLUGIN_REGISTRY_SOURCE_KIND,
+)
+from branespace.app.services.extensions.registry.contracts import (
+    OFFICIAL_PLUGIN_REGISTRY_ID as OFFICIAL_PLUGIN_REGISTRY_ID,
+)
 
 from .dtos import PluginRegistrySourceRecommendationResult
 
-OFFICIAL_PLUGIN_REGISTRY_SOURCE_KIND = "official"
 OFFICIAL_PLUGIN_REGISTRY_DISPLAY_NAME = "Official branespace Registry"
-OFFICIAL_PLUGIN_REGISTRY_BASE_URL = "https://registry.branespace.ai"
-OFFICIAL_PLUGIN_REGISTRY_ID = "ai.branespace.registry.official"
 
 DEVELOPMENT_MODE_ENVIRONMENT_VARIABLE = "BRANESPACE_DEVELOPMENT_MODE"
 DEVELOPMENT_REGISTRY_URL_ENVIRONMENT_VARIABLE = "BRANESPACE_DEVELOPMENT_REGISTRY_URL"

@@ -1,4 +1,4 @@
-# ADR-006: Plugin Supply Chain, Registry Acquisition, Staging, and Activation Lifecycle
+# ADR-006: Plugin Supply Chain, Registry Compatibility and Acquisition, Staging, and Activation Lifecycle
 
 Date: 2026-12-09
 
@@ -79,6 +79,13 @@ reviewer authority from OIDC login or email invitations alone; application binar
 Registry authority under `ADR-017`/`ADR-018`). Canonical `kernel.plugin_registry.acquisition.v1`
 (`trust`, `observation`, `receipt`) events commit atomically with `source.revision` advancement,
 preserving monotonic TUF high-water marks even when target downloads fail.
+
+Hosts sharing a distribution version can differ in package compatibility. Only an authorized
+catalog list on the confirmed official Registry may send Core's exact compatibility marker
+to select an alternate published release. The default listing remains available to older
+clients. Signed `coreVersion` must match the distribution version or, for that official source
+only, the host's explicit marker. Core checks this independently before package download and
+local installation, including receipt reconciliation. Catalog hints confer no authority.
 
 Each immutable signed release (`branespace.registry.package.v1` or SPDX `.v2`) binds registry ID,
 plugin ID/version, `manifestSha256`, `.bspkg` digest/size, immutable `(repository, commit,

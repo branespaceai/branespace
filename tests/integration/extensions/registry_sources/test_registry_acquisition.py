@@ -67,22 +67,25 @@ class RegistryAcquisitionTests(unittest.TestCase):
         self.provider = selected.plugin_configuration_storage()
         self.repository = SignedRepository()
         self.origin = self.enterContext(self.repository.serve())
-        discovery = _discovery(origin=self.origin, registry_id=REGISTRY)
+        self.select_source(_discovery(origin=self.origin, registry_id=REGISTRY), kind="custom")
+
+    def select_source(self, discovery, *, kind):
+        origin = discovery["origin"]
         probe = probe_plugin_registry_source(
-            base_url=self.origin,
-            allow_insecure_http=True,
+            base_url=origin,
+            allow_insecure_http=origin.startswith("http://"),
             command_origin="local.cli",
             transport=_FakeTransport([_json_response(discovery)]),
         )
         created = create_plugin_registry_source(
             home=self.home,
-            kind="custom",
-            base_url=self.origin,
+            kind=kind,
+            base_url=origin,
             display_name="Disposable registry",
             enabled=True,
             priority=0,
-            allow_insecure_http=True,
-            expected_registry_id=REGISTRY,
+            allow_insecure_http=origin.startswith("http://"),
+            expected_registry_id=discovery["id"],
             expected_identity_digest=probe.identity_digest,
             command_origin="local.cli",
             transport=_FakeTransport([_json_response(discovery)]),
@@ -102,16 +105,16 @@ class RegistryAcquisitionTests(unittest.TestCase):
             "storage_provider": self.provider,
         }
 
-    def trust(self):
+    def trust(self, fetcher_factory=test_fetcher):
         return trust_acquisition(
             **self.arguments(),
             expected_root_sha256=digest(self.repository.bootstrap),
-            fetcher_factory=test_fetcher,
+            fetcher_factory=fetcher_factory,
         )
 
-    def acquire(self):
+    def acquire(self, fetcher_factory=test_fetcher):
         return acquire_plugin(
-            **self.arguments(), plugin_id=PLUGIN, version=VERSION, fetcher_factory=test_fetcher
+            **self.arguments(), plugin_id=PLUGIN, version=VERSION, fetcher_factory=fetcher_factory
         )
 
     def test_real_download_install_restart_and_no_implicit_activation(self):
@@ -528,6 +531,44 @@ class RegistryAcquisitionTests(unittest.TestCase):
 
         with self.assertRaises(AcquisitionAuthorityError):
             state.require_history(str(uuid4()))
+
+    def test_signed_core_marker_is_exact_and_scoped_to_the_official_registry(self):
+        self.trust()
+        release = self.repository.release
+        release["compatibility"]["coreVersion"] = "0.1.0-hf5"
+        self.repository.publish(version=2)
+        with self.assertRaisesRegex(AcquisitionRejected, "compatibility"):
+            self.acquire()
+
+        official = _discovery()
+        self.select_source(official, kind="official")
+
+        def loopback(origin):
+            self.assertEqual(origin, official["origin"])
+            return test_fetcher(self.origin)
+
+        self.trust(loopback)
+        release["registryId"] = official["id"]
+        release["compatibility"]["coreVersion"] = "0.1.0-hf6"
+        self.repository.publish(version=3)
+        with self.assertRaisesRegex(AcquisitionRejected, "compatibility"):
+            self.acquire(loopback)
+        self.assertFalse(any("/packages/" in path for path in self.repository.requests))
+
+        release["compatibility"]["coreVersion"] = "0.1.0-hf5"
+        self.repository.publish(version=4)
+        self.assertEqual(self.acquire(loopback)["state"], "installed")
+        requested = list(self.repository.requests)
+        with (
+            patch(
+                "branespace.app.services.extensions.registry_acquisition.commands."
+                "REGISTRY_CORE_COMPATIBILITY",
+                "0.1.0-hf6",
+            ),
+            self.assertRaisesRegex(AcquisitionRejected, "compatibility"),
+        ):
+            reconcile_install(**self.arguments(), plugin_id=PLUGIN, version=VERSION)
+        self.assertEqual(self.repository.requests, requested)
 
     def test_linux_only_release_is_rejected_on_macos_before_materialization(self):
         self.trust()

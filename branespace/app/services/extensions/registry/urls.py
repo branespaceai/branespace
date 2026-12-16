@@ -4,6 +4,8 @@ import ipaddress
 import re
 from urllib.parse import SplitResult, urlencode, urlsplit, urlunsplit
 
+from branespace.release_identity import REGISTRY_CORE_COMPATIBILITY
+
 from .contracts import (
     REGISTRY_API_PATH,
     REGISTRY_CATALOG_DEFAULT_PAGE_SIZE,
@@ -11,6 +13,7 @@ from .contracts import (
     REGISTRY_CATALOG_SNAPSHOT_PATH,
     REGISTRY_DISCOVERY_PATH,
     RegistryUrlValidationError,
+    is_official_plugin_registry,
 )
 
 MAX_REGISTRY_URL_BYTES = 2_048
@@ -77,6 +80,8 @@ def build_registry_catalog_url(
     q: str | None = None,
     page: int = 1,
     page_size: int = REGISTRY_CATALOG_DEFAULT_PAGE_SIZE,
+    source_kind: str | None = None,
+    registry_id: str | None = None,
 ) -> str:
     base_parts = _require_normalized_api_base_url(api_base_url)
     normalized_q = sanitize_catalog_query(q)
@@ -91,6 +96,8 @@ def build_registry_catalog_url(
             ("pageSize", str(normalized_page_size)),
         )
     )
+    if is_official_plugin_registry(source_kind, registry_id, base_parts.geturl()):
+        query.append(("coreVersion", REGISTRY_CORE_COMPATIBILITY))
     return urlunsplit(
         (
             base_parts.scheme,

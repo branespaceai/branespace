@@ -245,6 +245,7 @@ def list_plugin_registry_catalog(
                 q=q,
                 page=page,
                 page_size=page_size,
+                source_kind=record.document.kind,
             )
         except PluginRegistrySourceIdentityMismatch:
             raise

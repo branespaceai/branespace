@@ -207,6 +207,19 @@ class RegistryUrlTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(RegistryUrlValidationError):
                 canonicalize_registry_base_url(value)
 
+    def test_only_the_complete_official_coordinate_selects_core_compatibility(self) -> None:
+        official = "ai.branespace.registry.official"
+        for kind, registry_id, origin in (
+            ("custom", official, ORIGIN),
+            ("official", "test.example", ORIGIN),
+            ("official", official, "https://registry.example"),
+        ):
+            with self.subTest(kind=kind, registry_id=registry_id, origin=origin):
+                url = build_registry_catalog_url(
+                    origin + "/api/registry/v1", source_kind=kind, registry_id=registry_id
+                )
+                self.assertNotIn("coreVersion", url)
+
     def test_catalog_query_is_bounded_and_encoded(self) -> None:
         url = build_registry_catalog_url(
             ORIGIN + "/api/registry/v1",
