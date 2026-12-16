@@ -11,6 +11,7 @@ from tools.compatibility.compatibility_primitives import (
     parse_json_object,
     safe_relative_path,
 )
+from tools.compatibility.schema_documents import HOTFIX5_SCHEMA
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.source_coordinates import MONOREPO_ID, PROJECT_BY_ROLE
 
@@ -108,6 +109,13 @@ for _role, _name in (
     BUNDLE_DOCUMENTS[f"docs/release/locks/0.1.0/{_name}"] = (_role, f"locks/{_name}")
 
 
+HOTFIX5_DOCUMENTS = BUNDLE_DOCUMENTS | {
+    f"docs/release/schemas/0.1.0/{HOTFIX5_SCHEMA}": (
+        "hotfix_lock_schema",
+        f"docs/release/schemas/{HOTFIX5_SCHEMA}",
+    )
+}
+
 REFERENCED_SCHEMA_ROLES = frozenset({"source_pins_schema", "four_role_evidence_schema"})
 
 
@@ -115,6 +123,8 @@ def bundle_documents_for(records: Mapping[str, object]) -> dict[str, tuple[str, 
     documents = (
         BUNDLE_DOCUMENTS if "official_plugin_inventory" in records else LEGACY_BUNDLE_DOCUMENTS
     )
+    if "hotfix_lock_schema" in records:
+        documents = HOTFIX5_DOCUMENTS
     expected = {role for role, _destination in documents.values()}
     if set(records) - expected or expected - set(records) - REFERENCED_SCHEMA_ROLES:
         raise ReleaseValidationError("compatibility lock operator-document roles are invalid")

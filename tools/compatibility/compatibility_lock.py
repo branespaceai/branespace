@@ -58,14 +58,18 @@ from tools.compatibility.compatibility_primitives import (  # noqa: E402
 from tools.compatibility.compatibility_primitives import (  # noqa: E402
     validate_schema_value as _validate_schema_value,
 )
-from tools.compatibility.operator_documents import validate_official_inventory  # noqa: E402
-from tools.compatibility.schema_documents import load_release_schema  # noqa: E402
+from tools.compatibility.operator_documents import (  # noqa: E402
+    HOTFIX5_DOCUMENTS,
+    validate_official_inventory,
+)
+from tools.compatibility.schema_documents import HOTFIX5_SCHEMA, load_release_schema  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.source_coordinates import (  # noqa: E402
     COMPACTION_PROJECT,
     CORE_STEWARD_DIRECTORIES,
     SourcePin,
 )
+from tools.release_support.identity import BuildProfile  # noqa: E402
 
 SCHEMA_PATH = REPOSITORY_ROOT / "docs/release/schemas/compatibility-lock-v1.schema.json"
 ACCEPTANCE_AUDIT_SCHEMA_PATH = (
@@ -227,9 +231,20 @@ def validate_compatibility_lock_bytes(raw: bytes) -> dict[str, object]:
     lock = _parse_json_object(raw, label="compatibility lock")
     if raw != canonical_json_bytes(lock):
         raise CompatibilityLockError("compatibility lock bytes are not canonical JSON")
-    schema = load_release_schema(_profile_schema(SCHEMA_PATH, lock))
+    path = _profile_schema(SCHEMA_PATH, lock)
+    schema = load_release_schema(path)
     _validate_schema_value(lock, schema=schema, root=schema, path="$", depth=0)
     _validate_release_correlations(lock)
+    if path.name == HOTFIX5_SCHEMA:
+        documents = _mapping(lock["operator_documents"], path="operator_documents")
+        for source, (role, destination) in HOTFIX5_DOCUMENTS.items():
+            if role in {"hotfix_lock_schema", "compatibility_lock_schema", "source_pins_schema"}:
+                raw_schema = _read_regular_file(REPOSITORY_ROOT / source, label=role)
+                if documents[role] != {
+                    "bundle_path": destination,
+                    "sha256": "sha256:" + _sha256_bytes(raw_schema),
+                }:
+                    raise CompatibilityLockError("hotfix lock schema coordinate differs")
     return lock
 
 
@@ -704,6 +719,13 @@ def _profile_schema(path: Path, record: Mapping[str, object]) -> Path:
         release.get("version") if isinstance(release, Mapping) else record.get("release_version")
     )
     if version == "0.1.0":
+        if (
+            isinstance(release, Mapping)
+            and release.get("support_envelope") == BuildProfile.HOTFIX_5.envelope
+        ):
+            if path != SCHEMA_PATH:
+                raise CompatibilityLockError("Hotfix 5 does not qualify first-stable evidence")
+            return path.parent / "0.1.0" / HOTFIX5_SCHEMA
         return path.parent / "0.1.0" / path.name
     # The historical fixed schema also rejects every unknown release.
     return path

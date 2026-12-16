@@ -554,6 +554,7 @@ class DirectGateRunnerTests(unittest.TestCase):
 class DirectGateCoordinatesTests(unittest.TestCase):
     def test_registry_digest_mismatch_and_shell_operators_fail_closed(self) -> None:
         lock = _lock_fixture()
+        lock["release"] = {"support_envelope": "macos_arm64_single_node_loopback.v1"}
         procedures = _procedures_fixture(GATE_ID)
         lock_bytes = canonical_json_bytes(lock)
         procedure_bytes = canonical_json_bytes(procedures)

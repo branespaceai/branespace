@@ -361,6 +361,36 @@ class ReleaseToolTests(unittest.TestCase):
         ):
             inputs.validate_qualified_host()
 
+    def test_hotfix_build_requires_an_explicit_profile_and_exact_host(self) -> None:
+        with (
+            patch.object(inputs.sys, "platform", "darwin"),
+            patch.object(inputs.sys, "version_info", (3, 14, 5)),
+            patch.object(inputs.platform, "machine", return_value="arm64"),
+            patch.object(inputs.platform, "mac_ver") as mac,
+            patch.object(inputs, "_macos_build_version") as build,
+        ):
+            for version, number in (
+                ("27.0.1", "26A434"),
+                ("27.2.1", "26B131"),
+                ("27.0.1", "26B131"),
+                ("27.2.1", "26A434"),
+                ("27.3", "26B131"),
+            ):
+                mac.return_value = (version, (), "arm64")
+                build.return_value = number
+                for profile in identity.BuildProfile:
+                    with self.subTest(profile=profile, version=version, build=number):
+                        expected = (
+                            ("27.0.1", "26A434")
+                            if profile is identity.BuildProfile.ORIGINAL
+                            else ("27.2.1", "26B131")
+                        )
+                        if (version, number) == expected:
+                            inputs.validate_qualified_host(build_profile=profile)
+                        else:
+                            with self.assertRaises(release.ReleaseValidationError):
+                                inputs.validate_qualified_host(build_profile=profile)
+
     def test_regression_host_does_not_claim_exact_macos_qualification(self) -> None:
         with (
             patch.object(inputs.sys, "platform", "darwin"),

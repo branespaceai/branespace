@@ -10,6 +10,24 @@ from tools.compatibility.compatibility_primitives import (
     read_regular_file,
 )
 
+HOTFIX5_SCHEMA = "compatibility-lock-hotfix5.schema.json"
+_BASE_LOCK = "compatibility-lock-v1.schema.json"
+_INHERITED = frozenset(
+    f"/properties/{name}"
+    for name in (
+        "schema_id",
+        "schema_version",
+        "source_pins",
+        "catalogs",
+        "plugins",
+        "provider_sidecars",
+        "memory_candidate_probe",
+        "dependency_locks",
+        "ollama",
+        "models",
+        "artifacts",
+    )
+)
 _REFERENCED_DOCUMENTS = frozenset(
     {
         "source-pins-v1.schema.json",
@@ -26,11 +44,14 @@ def load_release_schema(path: Path) -> dict[str, object]:
     are source inputs, not references obtained from a lock or an archive.
     """
 
+    hotfix = path.name == HOTFIX5_SCHEMA
     documents = {}
     pending = [path.name]
     definitions = {}
 
     def name_for(document, fragment):
+        if hotfix and document == _BASE_LOCK and fragment in _INHERITED:
+            return f"{document}::property::{fragment.removeprefix('/properties/')}"
         if fragment and not fragment.startswith("/$defs/"):
             raise CompatibilityLockError("release schema fragment is unsupported")
         name = fragment.removeprefix("/$defs/") if fragment else "root"
@@ -52,7 +73,10 @@ def load_release_schema(path: Path) -> dict[str, object]:
                 raise CompatibilityLockError("release schema reference is invalid")
             target, separator, fragment = child.partition("#")
             target = target or document
-            if target != path.name and target not in _REFERENCED_DOCUMENTS:
+            if hotfix and document == HOTFIX5_SCHEMA and target == _BASE_LOCK:
+                if fragment not in _INHERITED and fragment != "/$defs/bundle_file":
+                    raise CompatibilityLockError("hotfix lock reference is not admitted")
+            elif target not in (path.name, document) and target not in _REFERENCED_DOCUMENTS:
                 raise CompatibilityLockError("release schema document is not admitted")
             if separator and not fragment:
                 raise CompatibilityLockError("release schema reference is invalid")
@@ -73,6 +97,13 @@ def load_release_schema(path: Path) -> dict[str, object]:
             raise CompatibilityLockError("release schema definitions are invalid")
         body = {key: value for key, value in raw.items() if key != "$defs"}
         definitions[name_for(name, "")] = rewrite(body, name)
+        if hotfix and name == _BASE_LOCK:
+            properties = raw.get("properties")
+            for fragment in _INHERITED:
+                key = fragment.removeprefix("/properties/")
+                if type(properties) is not dict or type(properties.get(key)) is not dict:
+                    raise CompatibilityLockError("historical lock property is invalid")
+                definitions[name_for(name, fragment)] = rewrite(properties[key], name)
         for key, value in local_definitions.items():
             if type(value) is not dict:
                 raise CompatibilityLockError("release schema definition is invalid")

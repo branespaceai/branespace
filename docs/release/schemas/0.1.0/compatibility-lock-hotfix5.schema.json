@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://branespace.ai/schemas/release/0.1.0/compatibility-lock-hotfix5.schema.json",
+  "title": "Branespace 0.1.0 Hotfix 5 standalone compatibility lock",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_id",
+    "schema_version",
+    "release",
+    "source_pins",
+    "catalogs",
+    "plugins",
+    "provider_sidecars",
+    "memory_candidate_probe",
+    "dependency_locks",
+    "operator_documents",
+    "qualified_host",
+    "ollama",
+    "models",
+    "artifacts"
+  ],
+  "properties": {
+    "schema_id": {"$ref": "compatibility-lock-v1.schema.json#/properties/schema_id"},
+    "schema_version": {"$ref": "compatibility-lock-v1.schema.json#/properties/schema_version"},
+    "release": {
+      "const": {
+        "product": "branespace",
+        "version": "0.1.0",
+        "channel": "stable",
+        "execution_profile": "agent.run.sequential.trusted_host.v1",
+        "support_envelope": "macos_arm64_single_node_loopback.hotfix5.v1"
+      }
+    },
+    "source_pins": {"$ref": "compatibility-lock-v1.schema.json#/properties/source_pins"},
+    "catalogs": {"$ref": "compatibility-lock-v1.schema.json#/properties/catalogs"},
+    "plugins": {"$ref": "compatibility-lock-v1.schema.json#/properties/plugins"},
+    "provider_sidecars": {"$ref": "compatibility-lock-v1.schema.json#/properties/provider_sidecars"},
+    "memory_candidate_probe": {"$ref": "compatibility-lock-v1.schema.json#/properties/memory_candidate_probe"},
+    "dependency_locks": {"$ref": "compatibility-lock-v1.schema.json#/properties/dependency_locks"},
+    "operator_documents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "changelog",
+        "security_policy",
+        "support_policy",
+        "release_readme",
+        "backup_restore_rollback",
+        "compatibility_lock_and_bundle",
+        "installation_and_verification",
+        "operator_recovery",
+        "web_shell_integration",
+        "compatibility_lock_schema",
+        "acceptance_audit_schema",
+        "release_tag_receipt_schema",
+        "acceptance_procedure_registry",
+        "subgoal4_release_plan",
+        "web_shell_presenter_proof_vector",
+        "official_plugin_inventory",
+        "official_registry_root",
+        "source_pins_schema",
+        "four_role_evidence_schema",
+        "hotfix_lock_schema"
+      ],
+      "properties": {
+        "changelog": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "security_policy": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "support_policy": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "release_readme": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "backup_restore_rollback": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "compatibility_lock_and_bundle": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "installation_and_verification": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "operator_recovery": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "web_shell_integration": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "compatibility_lock_schema": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "acceptance_audit_schema": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "release_tag_receipt_schema": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "acceptance_procedure_registry": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "subgoal4_release_plan": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "web_shell_presenter_proof_vector": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "official_plugin_inventory": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "official_registry_root": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "source_pins_schema": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "four_role_evidence_schema": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"},
+        "hotfix_lock_schema": {"$ref": "compatibility-lock-v1.schema.json#/$defs/bundle_file"}
+      }
+    },
+    "qualified_host": {
+      "const": {
+        "operating_system": "macos",
+        "operating_system_version": "27.2.1",
+        "operating_system_build": "26B131",
+        "architecture": "arm64",
+        "python_implementation": "CPython",
+        "python_version": "3.14.5",
+        "pip_version": "26.1.1"
+      }
+    },
+    "ollama": {"$ref": "compatibility-lock-v1.schema.json#/properties/ollama"},
+    "models": {"$ref": "compatibility-lock-v1.schema.json#/properties/models"},
+    "artifacts": {"$ref": "compatibility-lock-v1.schema.json#/properties/artifacts"}
+  }
+}

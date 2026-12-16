@@ -43,6 +43,7 @@ from tools.release_support.identity import (
     SERVER_LOCK,
     SERVER_START_TIMEOUT_SECONDS,
     SERVER_STOP_TIMEOUT_SECONDS,
+    BuildProfile,
     ReleaseArtifacts,
     ReleaseValidationError,
 )
@@ -53,10 +54,11 @@ def smoke_fresh_install(
     artifacts: ReleaseArtifacts,
     *,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     dependency_wheelhouse: Path,
 ) -> None:
     """Install the wheel and locked server stack into a fresh non-editable venv."""
-    validate_release_inputs(runtime_pin=runtime_pin)
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     if _qualified_output_directory(artifacts.directory) != artifacts.directory.resolve():
         raise ReleaseValidationError("qualified artifact directory is not canonical")
     if not dependency_wheelhouse.is_absolute():
@@ -76,6 +78,7 @@ def smoke_fresh_install(
             expected_python = environment / "bin/python"
             with qualified_server_smoke_environment(
                 runtime_pin=runtime_pin,
+                build_profile=build_profile,
                 dependency_wheelhouse=dependency_wheelhouse,
                 artifact_directory=artifacts.directory,
                 python=expected_python,
@@ -90,7 +93,7 @@ def smoke_fresh_install(
                 )
                 qualified.require_current()
         _validate_smoke_artifacts(artifacts, source_payloads=source_payloads)
-    validate_release_inputs(runtime_pin=runtime_pin)
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
 
 
 def _create_without_pip_environment(

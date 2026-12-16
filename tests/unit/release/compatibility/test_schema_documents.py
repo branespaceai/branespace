@@ -14,17 +14,19 @@ from tools.compatibility.compatibility_lock import (
 from tools.compatibility.compatibility_primitives import CompatibilityLockError
 from tools.compatibility.operator_documents import (
     BUNDLE_DOCUMENTS,
+    HOTFIX5_DOCUMENTS,
     REFERENCED_SCHEMA_ROLES,
     bundle_documents_for,
     require_schema_dependencies,
 )
 from tools.compatibility.provider_snapshot_provenance import PROVENANCE_RELATIVE_ROOT
-from tools.compatibility.schema_documents import load_release_schema
+from tools.compatibility.schema_documents import HOTFIX5_SCHEMA, load_release_schema
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.source_coordinates import PROJECT_BY_ROLE, SourcePin
 from tools.release_lock_creation.git_capture import ExactRepository
 from tools.release_lock_creation.orchestration import _capture_operator_documents
 from tools.release_support.bundle import BundleRepository, _verify_operator_document_sources
+from tools.release_support.identity import BuildProfile
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -36,12 +38,15 @@ class ReleaseSchemaDocumentTests(unittest.TestCase):
             "/tmp/source-pins-v1.schema.json",
             "other.schema.json",
             "#/$defs/../x",
+            "compatibility-lock-v1.schema.json#/properties/qualified_host",
+            "compatibility-lock-v1.schema.json#/properties/release",
         ):
             with self.subTest(reference=reference), tempfile.TemporaryDirectory() as raw:
-                path = Path(raw) / "root.json"
-                path.write_text(json.dumps({"$ref": reference}))
-                with self.assertRaises(CompatibilityLockError):
-                    load_release_schema(path)
+                for name in ("root.json", HOTFIX5_SCHEMA):
+                    path = Path(raw) / name
+                    path.write_text(json.dumps({"$ref": reference}))
+                    with self.assertRaises(CompatibilityLockError):
+                        load_release_schema(path)
 
     def test_references_are_required_in_bundle_and_old_inline_schemas_still_work(self):
         records = {role: {} for role, _destination in BUNDLE_DOCUMENTS.values()}
@@ -68,7 +73,7 @@ class ReleaseSchemaDocumentTests(unittest.TestCase):
             bundle = root / "bundle"
             source.mkdir()
             bundle.mkdir()
-            for relative, (_role, destination) in BUNDLE_DOCUMENTS.items():
+            for relative, (_role, destination) in HOTFIX5_DOCUMENTS.items():
                 contents = (REPOSITORY_ROOT / relative).read_bytes()
                 for path in (source / relative, bundle / destination):
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +102,11 @@ class ReleaseSchemaDocumentTests(unittest.TestCase):
             lock = {"source_pins": pins, "operator_documents": documents}
             repositories = {"core": BundleRepository("core", source, commit)}
             _verify_operator_document_sources(bundle, lock=lock, repositories=repositories)
+            hotfix = _capture_operator_documents(core, pins, build_profile=BuildProfile.HOTFIX_5)
+            self.assertIn("hotfix_lock_schema", hotfix)
+            _verify_operator_document_sources(
+                bundle, lock={**lock, "operator_documents": hotfix}, repositories=repositories
+            )
             for role in REFERENCED_SCHEMA_ROLES:
                 retained = documents.pop(role)
                 with (

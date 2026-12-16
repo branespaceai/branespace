@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -30,6 +31,27 @@ QUALIFIED_PLATFORM: Final = "darwin"
 QUALIFIED_MACHINE: Final = "arm64"
 QUALIFIED_MACOS_VERSION: Final = "27.0.1"
 QUALIFIED_MACOS_BUILD: Final = "26A434"
+
+
+class BuildProfile(StrEnum):
+    """Fixed Core build targets. The original host remains the only acceptance target."""
+
+    ORIGINAL = "original"
+    HOTFIX_5 = "hotfix.5"
+
+    @property
+    def macos(self) -> tuple[str, str]:
+        if self is BuildProfile.HOTFIX_5:
+            return ("27.2.1", "26B131")
+        return (QUALIFIED_MACOS_VERSION, QUALIFIED_MACOS_BUILD)
+
+    @property
+    def envelope(self) -> str:
+        if self is BuildProfile.HOTFIX_5:
+            return "macos_arm64_single_node_loopback.hotfix5.v1"
+        return "macos_arm64_single_node_loopback.v1"
+
+
 # Midnight UTC on the 0.1.0 release freeze date.
 SOURCE_DATE_EPOCH: Final = 1_795_996_800
 CONSOLE_ENTRY_POINTS: Final = {

@@ -277,21 +277,35 @@ class ReleaseGateCliTests(unittest.TestCase):
                 return_value=Path("/private/tmp/server/bin/python"),
             ) as install_server,
         ):
-            self.assertEqual(release.main(_DEPENDENCY_INSTALL_ARGS), 0)
+            self.assertEqual(
+                release.main((*_DEPENDENCY_INSTALL_ARGS, "--build-profile", "hotfix.5")), 0
+            )
             self.assertEqual(release.main(_server_install_args("/private/tmp/lock.json")), 0)
 
         install_dependencies.assert_called_once_with(
+            build_profile=release.BuildProfile.HOTFIX_5,
             runtime_pin="a" * 40,
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             python=Path("/private/tmp/dev/bin/python"),
         )
         install_server.assert_called_once_with(
+            build_profile=release.BuildProfile.ORIGINAL,
             runtime_pin="a" * 40,
             compatibility_lock=Path("/private/tmp/lock.json"),
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             artifact_directory=Path("/private/tmp/artifacts"),
             python=Path("/private/tmp/server/bin/python"),
         )
+
+    def test_builder_selection_does_not_apply_to_acceptance(self) -> None:
+        parser = release._build_parser()
+        with patch("sys.stderr", io.StringIO()):
+            for command in (
+                _DEPENDENCY_INSTALL_ARGS + ("--build-profile", "27.3"),
+                ("regression", "--build-profile", "hotfix.5"),
+            ):
+                with self.subTest(command=command), self.assertRaises(SystemExit):
+                    parser.parse_args(command)
 
     def test_parser_exposes_the_closed_run_gate_surface(self) -> None:
         argv = (

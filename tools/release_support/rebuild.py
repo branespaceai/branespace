@@ -19,7 +19,7 @@ from tools.release_support.archives import (
 )
 from tools.release_support.build import _qualified_output_directory, build_release_artifacts
 from tools.release_support.compatibility import _load_lock
-from tools.release_support.identity import ReleaseArtifacts, ReleaseValidationError
+from tools.release_support.identity import BuildProfile, ReleaseArtifacts, ReleaseValidationError
 from tools.release_support.inputs import validate_release_inputs
 
 
@@ -28,6 +28,7 @@ def verify_rebuild_artifacts(
     *,
     compatibility_lock: Path,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     dependency_wheelhouse: Path,
 ) -> ReleaseArtifacts:
     """Rebuild R and publish only if both archive bytes equal final L."""
@@ -43,13 +44,14 @@ def verify_rebuild_artifacts(
     candidate.rmdir()
     try:
         lock_bytes = read_regular_input(compatibility_lock, label="compatibility lock")
-        lock = _load_lock(compatibility_lock)
+        lock = _load_lock(compatibility_lock, build_profile=build_profile)
         if lock_bytes != canonical_json_bytes(lock):
             raise ReleaseValidationError("compatibility lock changed while it was read")
         _require_runtime_pin(lock, runtime_pin)
         artifacts = build_release_artifacts(
             candidate,
             runtime_pin=runtime_pin,
+            build_profile=build_profile,
             dependency_wheelhouse=dependency_wheelhouse,
         )
         records = _mapping(lock["artifacts"], label="artifacts")
@@ -64,7 +66,7 @@ def verify_rebuild_artifacts(
             found = f"sha256:{sha256_file(artifact)}"
             if record["sha256"] != found:
                 raise ReleaseValidationError(f"{role} rebuild digest differs from the final lock")
-        validate_release_inputs(runtime_pin=runtime_pin)
+        validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
         if read_regular_input(compatibility_lock, label="compatibility lock") != lock_bytes:
             raise ReleaseValidationError("compatibility lock changed during exact rebuild")
         publish_directory_no_replace(candidate, output)
@@ -84,7 +86,7 @@ def verify_rebuild_artifacts(
         validate_checksums(published)
         if read_regular_input(compatibility_lock, label="compatibility lock") != lock_bytes:
             raise ReleaseValidationError("compatibility lock changed after exact rebuild")
-        validate_release_inputs(runtime_pin=runtime_pin)
+        validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     except ReleaseValidationError as exc:
         raise ReleaseValidationError(
             "lock-matching artifacts were published, but final qualification failed; "

@@ -17,7 +17,11 @@ from tools.compatibility.compatibility_lock import (
     canonical_json_bytes,
     load_compatibility_lock,
 )
-from tools.compatibility.operator_documents import BUNDLE_DOCUMENTS, validate_official_inventory
+from tools.compatibility.operator_documents import (
+    BUNDLE_DOCUMENTS,
+    HOTFIX5_DOCUMENTS,
+    validate_official_inventory,
+)
 from tools.compatibility.provider_snapshot_provenance import verify_provider_snapshot_provenance
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
@@ -42,6 +46,7 @@ from tools.release_support.archives import (
 from tools.release_support.identity import (
     CORE_VERSION,
     REPOSITORY_ROOT,
+    BuildProfile,
     ReleaseArtifacts,
     ReleaseValidationError,
 )
@@ -90,10 +95,12 @@ def create_compatibility_lock(
     inference_model_id: str,
     embedding_source_model_id: str,
     embedding_target_model_id: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
 ) -> Path:
     """Derive every coordinate twice and publish one canonical absent lock file."""
 
     capture_arguments = {
+        "build_profile": build_profile,
         "runtime_pin": runtime_pin,
         "ollama_provider_repository": ollama_provider_repository,
         "ollama_provider_pin": ollama_provider_pin,
@@ -122,7 +129,9 @@ def create_compatibility_lock(
     )
     lock_bytes = canonical_json_bytes(first.lock)
     with LockPublication(destination, lock_bytes) as publication:
-        _validate_exact_lock_file(publication.validation_path, expected_bytes=lock_bytes)
+        _validate_exact_lock_file(
+            publication.validation_path, expected_bytes=lock_bytes, build_profile=build_profile
+        )
         second = _capture_lock_snapshot(**capture_arguments)
         if (
             canonical_json_bytes(second.lock) != lock_bytes
@@ -131,10 +140,14 @@ def create_compatibility_lock(
             or second.artifact_root != first.artifact_root
         ):
             raise ReleaseValidationError("release lock inputs changed during construction")
-        _validate_exact_lock_file(publication.validation_path, expected_bytes=lock_bytes)
+        _validate_exact_lock_file(
+            publication.validation_path, expected_bytes=lock_bytes, build_profile=build_profile
+        )
         publication.publish_or_recognize()
         try:
-            _validate_exact_lock_file(destination, expected_bytes=lock_bytes)
+            _validate_exact_lock_file(
+                destination, expected_bytes=lock_bytes, build_profile=build_profile
+            )
         except ReleaseValidationError as exc:
             raise ReleaseValidationError(
                 "compatibility lock was published but failed final validation; "
@@ -165,6 +178,7 @@ def _capture_lock_snapshot(
     inference_model_id: str,
     embedding_source_model_id: str,
     embedding_target_model_id: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
 ) -> LockSnapshot:
     repositories = _capture_repositories(
         runtime_pin=runtime_pin,
@@ -183,7 +197,7 @@ def _capture_lock_snapshot(
         spatial_local_lexical_repository=spatial_local_lexical_repository,
         spatial_local_lexical_pin=spatial_local_lexical_pin,
     )
-    validate_release_inputs(runtime_pin=runtime_pin)
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     source_roots = tuple(dict.fromkeys(repository.root for repository in repositories.values()))
     artifacts_root = _canonical_artifact_directory(
         artifact_directory,
@@ -203,7 +217,7 @@ def _capture_lock_snapshot(
     source_pins = {
         role: repository.source_pin.as_dict() for role, repository in repositories.items()
     }
-    operator_documents = _capture_operator_documents(core, source_pins)
+    operator_documents = _capture_operator_documents(core, source_pins, build_profile=build_profile)
     host = _capture_qualified_host()
     ollama = capture_ollama(
         base_url=ollama_base_url,
@@ -219,7 +233,7 @@ def _capture_lock_snapshot(
             "version": CORE_VERSION,
             "channel": "stable",
             "execution_profile": "agent.run.sequential.trusted_host.v1",
-            "support_envelope": "macos_arm64_single_node_loopback.v1",
+            "support_envelope": build_profile.envelope,
         },
         "source_pins": source_pins,
         "catalogs": catalogs.catalogs,
@@ -335,9 +349,12 @@ def _capture_dependency_locks(core: ExactRepository) -> dict[str, object]:
     return result
 
 
-def _capture_operator_documents(core: ExactRepository, source_pins: dict) -> dict[str, object]:
+def _capture_operator_documents(
+    core: ExactRepository, source_pins: dict, *, build_profile: BuildProfile = BuildProfile.ORIGINAL
+) -> dict[str, object]:
     result: dict[str, object] = {}
-    for source, (role, destination) in BUNDLE_DOCUMENTS.items():
+    documents = HOTFIX5_DOCUMENTS if build_profile is BuildProfile.HOTFIX_5 else BUNDLE_DOCUMENTS
+    for source, (role, destination) in documents.items():
         pinned = read_pinned_file(core, PurePosixPath(source))
         if pinned.executable or role in result:
             raise ReleaseValidationError("the operator document inventory is invalid")
@@ -520,10 +537,12 @@ def _canonical_lock_output(
     return output
 
 
-def _validate_exact_lock_file(path: Path, *, expected_bytes: bytes) -> None:
+def _validate_exact_lock_file(
+    path: Path, *, expected_bytes: bytes, build_profile: BuildProfile = BuildProfile.ORIGINAL
+) -> None:
     try:
         loaded = load_compatibility_lock(path)
-        four_role = load_four_role_lock(path)
+        four_role = load_four_role_lock(path, build_profile=build_profile)
     except (CompatibilityLockError, FourRoleAcceptanceError) as exc:
         raise ReleaseValidationError("constructed compatibility lock is invalid") from exc
     found = read_regular_input(path, label="compatibility lock")

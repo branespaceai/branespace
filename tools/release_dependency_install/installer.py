@@ -48,6 +48,7 @@ from tools.release_support.identity import (
     REPOSITORY_ROOT,
     SERVER_LOCK,
     SERVER_LOCKED_VERSIONS,
+    BuildProfile,
 )
 from tools.release_support.inputs import validate_release_inputs
 
@@ -80,6 +81,7 @@ class _InputCustody:
     runtime_pin: str
     dev_lock_bytes: bytes
     wheelhouse: LockedWheelhouseSnapshot
+    build_profile: BuildProfile = BuildProfile.ORIGINAL
     compatibility: _CompatibilitySnapshot | None = None
     server_lock_bytes: bytes | None = None
     artifacts: CoreArtifactSnapshot | None = None
@@ -109,13 +111,14 @@ class QualifiedExternalTestEnvironment:
 def install_dependencies(
     *,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     dependency_wheelhouse: Path,
     python: Path,
 ) -> Path:
     """Install the exact development lock and qualified pip into a fresh venv."""
 
     require_isolated_release_interpreter(context="dependency installation")
-    validate_release_inputs(runtime_pin=runtime_pin)
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     dev_lock_bytes = _read_runtime_lock(DEV_LOCK)
     wheelhouse = inspect_locked_wheelhouse(
         dependency_wheelhouse,
@@ -128,6 +131,7 @@ def install_dependencies(
     installed_wheels = _dependency_install_wheels(selected)
     expected = {**DEV_LOCKED_VERSIONS, "pip": QUALIFIED_PIP_VERSION}
     custody = _InputCustody(
+        build_profile=build_profile,
         runtime_pin=runtime_pin,
         dev_lock_bytes=dev_lock_bytes,
         wheelhouse=wheelhouse,
@@ -145,6 +149,7 @@ def install_dependencies(
 def install_server_environment(
     *,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     compatibility_lock: Path,
     dependency_wheelhouse: Path,
     artifact_directory: Path,
@@ -153,7 +158,7 @@ def install_server_environment(
     """Install exact server dependencies, pip, and L-bound Core into a fresh venv."""
 
     require_isolated_release_interpreter(context="server environment installation")
-    validate_release_inputs(runtime_pin=runtime_pin)
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     dev_lock_bytes = _read_runtime_lock(DEV_LOCK)
     server_lock_bytes = _read_runtime_lock(SERVER_LOCK)
     wheelhouse = inspect_locked_wheelhouse(
@@ -164,6 +169,7 @@ def install_server_environment(
     compatibility = _capture_compatibility_lock(compatibility_lock)
     _validate_lock_authority(
         compatibility.value,
+        build_profile=build_profile,
         runtime_pin=runtime_pin,
         dev_lock_bytes=dev_lock_bytes,
         server_lock_bytes=server_lock_bytes,
@@ -199,6 +205,7 @@ def install_server_environment(
         "branespace": CORE_VERSION,
     }
     custody = _InputCustody(
+        build_profile=build_profile,
         runtime_pin=runtime_pin,
         dev_lock_bytes=dev_lock_bytes,
         wheelhouse=wheelhouse,
@@ -245,6 +252,7 @@ def install_server_smoke_environment(
 def qualified_server_smoke_environment(
     *,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     dependency_wheelhouse: Path,
     artifact_directory: Path,
     python: Path,
@@ -254,6 +262,7 @@ def qualified_server_smoke_environment(
 
     plan = _prepare_server_smoke_environment(
         runtime_pin=runtime_pin,
+        build_profile=build_profile,
         dependency_wheelhouse=dependency_wheelhouse,
         artifact_directory=artifact_directory,
         python=python,
@@ -346,6 +355,7 @@ def _validate_external_test_plan_current(plan: _QualifiedEnvironmentPlan) -> Non
 def _prepare_server_smoke_environment(
     *,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     dependency_wheelhouse: Path,
     artifact_directory: Path,
     python: Path,
@@ -353,7 +363,7 @@ def _prepare_server_smoke_environment(
 ) -> _QualifiedEnvironmentPlan:
 
     require_isolated_release_interpreter(context="server smoke environment installation")
-    validate_release_inputs(runtime_pin=runtime_pin)
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     dev_lock_bytes = _read_runtime_lock(DEV_LOCK)
     server_lock_bytes = _read_runtime_lock(SERVER_LOCK)
     wheelhouse = inspect_locked_wheelhouse(
@@ -397,6 +407,7 @@ def _prepare_server_smoke_environment(
     return _QualifiedEnvironmentPlan(
         environment=environment,
         custody=_InputCustody(
+            build_profile=build_profile,
             runtime_pin=runtime_pin,
             dev_lock_bytes=dev_lock_bytes,
             wheelhouse=wheelhouse,
@@ -609,7 +620,7 @@ def _run_frozen_pip(
 
 
 def _validate_input_currentness(custody: _InputCustody) -> None:
-    validate_release_inputs(runtime_pin=custody.runtime_pin)
+    validate_release_inputs(runtime_pin=custody.runtime_pin, build_profile=custody.build_profile)
     if _read_runtime_lock(DEV_LOCK) != custody.dev_lock_bytes:
         raise ReleaseValidationError("development dependency lock changed during installation")
     validate_locked_wheelhouse_current(custody.wheelhouse)
@@ -736,6 +747,7 @@ def _validate_lock_authority(
     lock: Mapping[str, object],
     *,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     dev_lock_bytes: bytes,
     server_lock_bytes: bytes,
 ) -> None:
@@ -756,6 +768,8 @@ def _validate_lock_authority(
     if (
         core != {"repository_id": "branespace", "commit": runtime_pin}
         or host.get("pip_version") != QUALIFIED_PIP_VERSION
+        or (host.get("operating_system_version"), host.get("operating_system_build"))
+        != build_profile.macos
     ):
         raise ReleaseValidationError("compatibility lock does not qualify this runtime")
     for role, (bundle_path, contents) in expected_records.items():

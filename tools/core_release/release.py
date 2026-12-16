@@ -59,6 +59,7 @@ from tools.release_support.identity import (  # noqa: E402 - direct-script path 
     DEV_LOCK,
     SERVER_LOCK,
     SOURCE_DATE_EPOCH,
+    BuildProfile,
 )
 from tools.release_support.non_live import NON_LIVE_SCOPES  # noqa: E402
 from tools.release_support.smoke import (  # noqa: E402 - direct-script path bootstrap above
@@ -87,7 +88,15 @@ __all__ = (
 )
 
 
-def _add_runtime_pin_argument(parser: argparse.ArgumentParser) -> None:
+def _add_runtime_pin_argument(parser: argparse.ArgumentParser, *, builder: bool = False) -> None:
+    if builder:
+        parser.add_argument(
+            "--build-profile",
+            type=BuildProfile,
+            choices=tuple(BuildProfile),
+            default=BuildProfile.ORIGINAL,
+            help="select the exact Core build host and matching lock profile",
+        )
     parser.add_argument(
         "--runtime-pin",
         required=True,
@@ -181,7 +190,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "validate",
         help="validate package metadata, exact host, clean runtime pin, and locks",
     )
-    _add_runtime_pin_argument(validate)
+    _add_runtime_pin_argument(validate, builder=True)
     non_live = subparsers.add_parser(
         "non-live-tests",
         help="run the full non-live suite or a fixed first-stable test scope",
@@ -204,7 +213,7 @@ def _build_parser() -> argparse.ArgumentParser:
         ("all", "build artifacts and run the fresh-install smoke"),
     ):
         command = subparsers.add_parser(name, help=help_text)
-        _add_runtime_pin_argument(command)
+        _add_runtime_pin_argument(command, builder=True)
         command.add_argument("--dependency-wheelhouse", required=True, type=Path)
         command.add_argument(
             "--output-dir",
@@ -213,7 +222,7 @@ def _build_parser() -> argparse.ArgumentParser:
             help="new directory that will receive immutable release artifacts",
         )
     smoke = subparsers.add_parser("smoke", help="smoke an existing artifact directory")
-    _add_runtime_pin_argument(smoke)
+    _add_runtime_pin_argument(smoke, builder=True)
     smoke.add_argument("--dependency-wheelhouse", required=True, type=Path)
     smoke.add_argument("artifact_dir", type=Path)
     agentic_engine_tests = subparsers.add_parser(
@@ -267,7 +276,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "verify-rebuild",
         help="rebuild exact R and compare both archives to the final lock",
     )
-    _add_runtime_pin_argument(verify_rebuild)
+    _add_runtime_pin_argument(verify_rebuild, builder=True)
     verify_rebuild.add_argument("--compatibility-lock", required=True, type=Path)
     verify_rebuild.add_argument("--dependency-wheelhouse", required=True, type=Path)
     verify_rebuild.add_argument("--output-dir", required=True, type=Path)
@@ -287,14 +296,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "install-dependencies",
         help="install the exact offline dev-lock closure into a fresh environment",
     )
-    _add_runtime_pin_argument(install_dev)
+    _add_runtime_pin_argument(install_dev, builder=True)
     install_dev.add_argument("--dependency-wheelhouse", required=True, type=Path)
     install_dev.add_argument("--python", required=True, type=Path)
     install_server = subparsers.add_parser(
         "install-server",
         help="install the exact L-bound Core server closure into a fresh environment",
     )
-    _add_runtime_pin_argument(install_server)
+    _add_runtime_pin_argument(install_server, builder=True)
     install_server.add_argument("--compatibility-lock", required=True, type=Path)
     install_server.add_argument("--dependency-wheelhouse", required=True, type=Path)
     install_server.add_argument("--artifact-dir", required=True, type=Path)
@@ -303,7 +312,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "create-lock",
         help="derive and atomically publish the canonical compatibility lock",
     )
-    _add_runtime_pin_argument(create_lock)
+    _add_runtime_pin_argument(create_lock, builder=True)
     create_lock.add_argument("--ollama-provider-repository", required=True, type=Path)
     create_lock.add_argument("--ollama-provider-pin", required=True)
     create_lock.add_argument("--openai-provider-repository", required=True, type=Path)
@@ -499,7 +508,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         if args.command == "validate":
-            validate_release_inputs(runtime_pin=args.runtime_pin)
+            validate_release_inputs(runtime_pin=args.runtime_pin, build_profile=args.build_profile)
             print(f"Branespace Core {CORE_VERSION} release inputs are valid.")
             return 0
         if args.command == "non-live-tests":
@@ -519,6 +528,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             smoke_fresh_install(
                 artifacts,
                 runtime_pin=args.runtime_pin,
+                build_profile=args.build_profile,
                 dependency_wheelhouse=args.dependency_wheelhouse,
             )
             print(f"Fresh non-editable install smoke passed for {CORE_VERSION}.")
@@ -554,6 +564,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.output_dir,
                 compatibility_lock=args.compatibility_lock,
                 runtime_pin=args.runtime_pin,
+                build_profile=args.build_profile,
                 dependency_wheelhouse=args.dependency_wheelhouse,
             )
             print(f"Exact lock-matching rebuild written to {artifacts.directory}.")
@@ -569,6 +580,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "install-dependencies":
             python = install_dependencies(
                 runtime_pin=args.runtime_pin,
+                build_profile=args.build_profile,
                 dependency_wheelhouse=args.dependency_wheelhouse,
                 python=args.python,
             )
@@ -577,6 +589,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "install-server":
             python = install_server_environment(
                 runtime_pin=args.runtime_pin,
+                build_profile=args.build_profile,
                 compatibility_lock=args.compatibility_lock,
                 dependency_wheelhouse=args.dependency_wheelhouse,
                 artifact_directory=args.artifact_dir,
@@ -588,6 +601,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             output = create_compatibility_lock(
                 args.output,
                 runtime_pin=args.runtime_pin,
+                build_profile=args.build_profile,
                 ollama_provider_repository=args.ollama_provider_repository,
                 ollama_provider_pin=args.ollama_provider_pin,
                 openai_provider_repository=args.openai_provider_repository,
@@ -903,6 +917,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         artifacts = build_release_artifacts(
             args.output_dir,
             runtime_pin=args.runtime_pin,
+            build_profile=args.build_profile,
             dependency_wheelhouse=args.dependency_wheelhouse,
         )
         print(f"Validated release artifacts written to {artifacts.directory}")
@@ -910,6 +925,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             smoke_fresh_install(
                 artifacts,
                 runtime_pin=args.runtime_pin,
+                build_profile=args.build_profile,
                 dependency_wheelhouse=args.dependency_wheelhouse,
             )
             print(f"Fresh non-editable install smoke passed for {CORE_VERSION}.")

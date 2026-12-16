@@ -38,7 +38,7 @@ from tools.four_role_acceptance_support.base import (
     required_mapping,
 )
 from tools.release_foundation.source_coordinates import COMPACTION_PLUGIN_ID, SourcePin
-from tools.release_support.identity import QUALIFIED_MACOS_BUILD, QUALIFIED_MACOS_VERSION
+from tools.release_support.identity import BuildProfile
 
 SOURCE_ROLES = (
     "core",
@@ -151,7 +151,9 @@ class FourRoleLock:
         return matches[0]
 
 
-def load_four_role_lock(path: Path) -> FourRoleLock:
+def load_four_role_lock(
+    path: Path, *, build_profile: BuildProfile = BuildProfile.ORIGINAL
+) -> FourRoleLock:
     try:
         value = load_compatibility_lock(path)
         validated_bytes = canonical_json_bytes(value)
@@ -163,10 +165,11 @@ def load_four_role_lock(path: Path) -> FourRoleLock:
     sidecars_value = required_mapping(value.get("provider_sidecars"), "provider sidecars")
     probe = required_mapping(value.get("memory_candidate_probe"), "Memory candidate probe")
     host = required_mapping(value.get("qualified_host"), "qualified host")
+    version, build = build_profile.macos
     if host != {
         "operating_system": "macos",
-        "operating_system_version": QUALIFIED_MACOS_VERSION,
-        "operating_system_build": QUALIFIED_MACOS_BUILD,
+        "operating_system_version": version,
+        "operating_system_build": build,
         "architecture": "arm64",
         "python_implementation": "CPython",
         "python_version": "3.14.5",

@@ -23,7 +23,7 @@ from tools.release_support.bundle import (
     validate_closeout_derivation,
     verify_qualified_release_bundle,
 )
-from tools.release_support.identity import ReleaseValidationError
+from tools.release_support.identity import BuildProfile, ReleaseValidationError
 from tools.release_support.inputs import validate_release_inputs
 
 
@@ -91,18 +91,22 @@ def verify_release_bundle(
         raise ReleaseValidationError("release bundle lock changed during qualification")
 
 
-def _load_lock(path: Path) -> dict[str, object]:
+def _load_lock(
+    path: Path, *, build_profile: BuildProfile = BuildProfile.ORIGINAL
+) -> dict[str, object]:
     try:
         lock = load_compatibility_lock(path)
     except CompatibilityLockError as exc:
         raise ReleaseValidationError(f"compatibility lock is invalid: {exc}") from exc
-    _require_four_role_coordinates(path, lock)
+    _require_four_role_coordinates(path, lock, build_profile=build_profile)
     return lock
 
 
-def _require_four_role_coordinates(path: Path, lock: dict[str, object]) -> None:
+def _require_four_role_coordinates(
+    path: Path, lock: dict[str, object], *, build_profile: BuildProfile = BuildProfile.ORIGINAL
+) -> None:
     try:
-        four_role = load_four_role_lock(path)
+        four_role = load_four_role_lock(path, build_profile=build_profile)
     except FourRoleAcceptanceError as exc:
         raise ReleaseValidationError(
             "compatibility lock is not the exact four-role profile"

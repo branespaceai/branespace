@@ -34,6 +34,7 @@ from tools.release_support.environment import QualifiedDevEnvironment, qualified
 from tools.release_support.identity import (
     REPOSITORY_ROOT,
     SOURCE_DATE_EPOCH,
+    BuildProfile,
     ReleaseArtifacts,
     ReleaseValidationError,
 )
@@ -51,10 +52,11 @@ def build_release_artifacts(
     output_directory: Path,
     *,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     dependency_wheelhouse: Path,
 ) -> ReleaseArtifacts:
     """Build validated wheel/sdist artifacts into a new output directory."""
-    validate_release_inputs(runtime_pin=runtime_pin)
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     output_directory = _qualified_output_directory(output_directory)
     source_payloads = release_source_payloads_from_git(runtime_pin)
     with qualified_dev_environment(dependency_wheelhouse) as qualified:
@@ -64,6 +66,7 @@ def build_release_artifacts(
             qualified=qualified,
             before_publish=lambda: _require_qualified_inputs_current(
                 runtime_pin=runtime_pin,
+                build_profile=build_profile,
                 qualified=qualified,
             ),
         )
@@ -241,9 +244,10 @@ def _reproducible_build_environment(
 def _require_qualified_inputs_current(
     *,
     runtime_pin: str,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     qualified: QualifiedDevEnvironment,
 ) -> None:
-    validate_release_inputs(runtime_pin=runtime_pin)
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     qualified.require_current()
 
 

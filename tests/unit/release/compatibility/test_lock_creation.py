@@ -24,12 +24,13 @@ from tools.four_role_acceptance_support.base import (
     TARGET_EMBEDDING_MODEL_ID,
 )
 from tools.release_foundation.trusted_tools import sanitized_release_environment
+from tools.release_gate_runner.coordinates import load_input_snapshot
 from tools.release_lock_creation import git_capture as lock_creation_git
 from tools.release_lock_creation import ollama_capture as lock_creation_ollama
 from tools.release_lock_creation import orchestration as lock_creation
 from tools.release_lock_creation import publication as lock_publication
 from tools.release_support import bundle as release_bundle
-from tools.release_support.identity import ReleaseValidationError
+from tools.release_support.identity import BuildProfile, ReleaseValidationError
 
 
 @contextmanager
@@ -213,6 +214,52 @@ class CompatibilityLockCreationTests(unittest.TestCase):
                 output,
                 expected_bytes=output.read_bytes(),
             )
+
+    def test_hotfix_lock_binds_its_build_profile_and_historical_schema_dependencies(self) -> None:
+        profile = BuildProfile.HOTFIX_5
+        lock = lock_fixture()
+        lock["release"]["support_envelope"] = profile.envelope
+        lock["qualified_host"].update(
+            operating_system_version="27.2.1", operating_system_build="26B131"
+        )
+        documents = lock["operator_documents"]
+        for source, (role, destination) in lock_creation.HOTFIX5_DOCUMENTS.items():
+            raw = (lock_creation.REPOSITORY_ROOT / source).read_bytes()
+            documents[role] = {
+                "bundle_path": destination,
+                "sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
+            }
+        with _publication_workspace() as (root, make_snapshot):
+            output = root / "hotfix.json"
+            with patch.object(
+                lock_creation, "_capture_lock_snapshot", return_value=make_snapshot(lock)
+            ) as capture:
+                self._create(output, build_profile=profile)
+            self.assertEqual(
+                [c.kwargs["build_profile"] for c in capture.call_args_list], [profile, profile]
+            )
+            expected = output.read_bytes()
+            with self.assertRaisesRegex(ReleaseValidationError, "first-stable support envelope"):
+                load_input_snapshot(output)
+            with self.assertRaisesRegex(ReleaseValidationError, "constructed compatibility lock"):
+                lock_creation._validate_exact_lock_file(output, expected_bytes=expected)
+            for record, key, wrong in (
+                (lock["qualified_host"], "operating_system_build", "26A434"),
+                (lock["release"], "support_envelope", BuildProfile.ORIGINAL.envelope),
+                (documents["hotfix_lock_schema"], "sha256", "sha256:" + "1" * 64),
+                (documents["compatibility_lock_schema"], "sha256", "sha256:" + "2" * 64),
+                (documents["source_pins_schema"], "bundle_path", "docs/other.json"),
+                (lock["artifacts"]["core_wheel"], "sha256", "invalid"),
+            ):
+                with self.subTest(key=key, wrong=wrong), patch.dict(record, {key: wrong}):
+                    raw = lock_creation.canonical_json_bytes(lock)
+                    output.write_bytes(raw)
+                    with self.assertRaisesRegex(
+                        ReleaseValidationError, "constructed compatibility lock"
+                    ):
+                        lock_creation._validate_exact_lock_file(
+                            output, expected_bytes=raw, build_profile=profile
+                        )
 
     def test_create_lock_publishes_canonical_absent_file_from_two_equal_snapshots(self) -> None:
         with _publication_workspace() as (root, make_snapshot):
@@ -467,9 +514,10 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             vars(args),
         )
 
-    def _create(self, output: Path) -> Path:
+    def _create(self, output: Path, *, build_profile=BuildProfile.ORIGINAL) -> Path:
         return lock_creation.create_compatibility_lock(
             output,
+            build_profile=build_profile,
             runtime_pin="a" * 40,
             ollama_provider_repository=Path("/unused/ollama"),
             ollama_provider_pin="e" * 40,

@@ -22,6 +22,7 @@ from tools.compatibility.compatibility_lock import (
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_foundation.source_coordinates import SourcePin
+from tools.release_support.identity import BuildProfile
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 LOCK_ROLE_BY_WORKING_ROLE = {
@@ -185,6 +186,11 @@ def load_input_snapshot(lock_path: Path) -> InputSnapshot:
     )
     try:
         lock = load_compatibility_lock(lock_path)
+        if (
+            required_mapping(lock, "release").get("support_envelope")
+            != BuildProfile.ORIGINAL.envelope
+        ):
+            raise ReleaseValidationError("direct gates require the first-stable support envelope")
         procedures = load_acceptance_procedures(PROCEDURE_REGISTRY)
     except (CompatibilityLockError, OSError) as exc:
         raise ReleaseValidationError("direct gate release inputs are invalid") from exc

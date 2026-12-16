@@ -26,8 +26,6 @@ from tools.release_support.identity import (
     GIT_COMMIT_PATTERN,
     PLATFORM_WHEELS,
     QUALIFIED_MACHINE,
-    QUALIFIED_MACOS_BUILD,
-    QUALIFIED_MACOS_VERSION,
     QUALIFIED_PLATFORM,
     QUALIFIED_PYTHON,
     REPOSITORY_ROOT,
@@ -36,6 +34,7 @@ from tools.release_support.identity import (
     SERVER_LOCKED_VERSIONS,
     SHA256_PATTERN,
     VERSION_PATTERN,
+    BuildProfile,
     ReleaseValidationError,
     load_source_version_literal,
 )
@@ -43,6 +42,7 @@ from tools.release_support.identity import (
 
 def validate_release_inputs(
     *,
+    build_profile: BuildProfile = BuildProfile.ORIGINAL,
     check_host: bool = True,
     check_git: bool = True,
     runtime_pin: str | None = None,
@@ -51,7 +51,7 @@ def validate_release_inputs(
     if check_git:
         require_isolated_release_interpreter(context="qualified release tooling")
     if check_host:
-        validate_qualified_host()
+        validate_qualified_host(build_profile=build_profile)
     if check_git:
         validate_release_git_state(runtime_pin)
     validate_project_metadata()
@@ -110,17 +110,19 @@ def validate_qualified_dependency_coverage() -> None:
             )
 
 
-def validate_qualified_host() -> None:
+def validate_qualified_host(*, build_profile: BuildProfile = BuildProfile.ORIGINAL) -> None:
     _validate_target_host(context="release tooling")
+    if platform.python_implementation() != "CPython":
+        raise ReleaseValidationError("release tooling requires CPython")
+    if build_profile is BuildProfile.HOTFIX_5 and CORE_VERSION != "0.1.0":
+        raise ReleaseValidationError("the Hotfix 5 build profile is specific to Core 0.1.0")
     found_version = platform.mac_ver()[0]
     found_build = _macos_build_version()
-    if (found_version, found_build) != (
-        QUALIFIED_MACOS_VERSION,
-        QUALIFIED_MACOS_BUILD,
-    ):
+    expected_version, expected_build = build_profile.macos
+    if (found_version, found_build) != (expected_version, expected_build):
         raise ReleaseValidationError(
             "release tooling requires qualified macOS "
-            f"{QUALIFIED_MACOS_VERSION} build {QUALIFIED_MACOS_BUILD}; "
+            f"{expected_version} build {expected_build}; "
             f"found macOS {found_version or 'unknown'} build {found_build}"
         )
 

@@ -649,6 +649,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             found = build.build_release_artifacts(
                 Path("/tmp/branespace-release-fixture"),
                 runtime_pin=runtime_pin,
+                build_profile=identity.BuildProfile.HOTFIX_5,
                 dependency_wheelhouse=Path("/tmp/wheels"),
             )
             build_artifacts.call_args.kwargs["before_publish"]()
@@ -657,7 +658,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
         load_snapshot.assert_called_once_with(runtime_pin)
         self.assertEqual(
             validate.call_args_list,
-            [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
+            [call(runtime_pin=runtime_pin, build_profile=identity.BuildProfile.HOTFIX_5)] * 2,
         )
         self.assertIs(build_artifacts.call_args.kwargs["source_payloads"], snapshot)
 
@@ -888,6 +889,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             smoke.smoke_fresh_install(
                 artifacts,
                 runtime_pin=runtime_pin,
+                build_profile=identity.BuildProfile.HOTFIX_5,
                 dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             )
 
@@ -896,6 +898,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
         self.assertEqual(created.name, "venv")
         install.assert_called_once_with(
             runtime_pin=runtime_pin,
+            build_profile=identity.BuildProfile.HOTFIX_5,
             dependency_wheelhouse=Path("/private/tmp/wheelhouse"),
             artifact_directory=artifacts.directory,
             python=created / "bin/python",
