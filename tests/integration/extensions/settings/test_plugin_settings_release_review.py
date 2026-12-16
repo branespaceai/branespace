@@ -26,6 +26,10 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.capabilities.contract_declarations import (
+    parse_capability_contract_packages,
+)
+from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.extensions.plugin_settings import PLUGIN_SETTINGS_REPLACED_EVENT_TYPE
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -36,6 +40,10 @@ from branespace.kernel.services.extensions.plugins.activation import manifest_co
 from tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_authority_manifest import (
     _manifest_data,
 )
+from tests.contract.extensions.catalogs.manifests.test_tool_result_views import (
+    declaration as result_view,
+)
+from tests.support.capabilities.capability_contract_fixture import valid_package_value
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -52,13 +60,8 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         self.plugin.mkdir(parents=True)
         (self.plugin / "records_provider.py").write_text("def register(context):\n    pass\n")
         self.manifest = _manifest_data()
-        self.manifest.update(
-            connection_types=[],
-            capabilities={
-                "provides": [{"name": "model.embed", "risk_class": "high"}],
-                "requires": [],
-            },
-        )
+        self.manifest["connection_types"] = []
+        self._set_contract(valid_package_value())
         self.manifest["provider_runtime_artifacts"] = [
             {
                 "provider_id": "fixture.embeddings",
@@ -71,6 +74,24 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         self.manifest["domain_record_authority"]["modes"] = [{"id": "local", "kind": "core_local"}]
         self._activate()
         self.saved = self._save({"storage_mode": "local"}, None)
+
+    def _set_contract(self, package):
+        (contract,) = parse_capability_contract_packages([package])
+        owner = self.manifest["id"]
+        reference = dict(
+            steward_plugin_id=owner,
+            contract_id=contract.contract_id,
+            contract_digest=capability_contract_digest(steward_plugin_id=owner, package=contract),
+        )
+        self.manifest["capabilities"] = dict(
+            contracts=[package],
+            provides=[
+                dict(name="model.embed", risk_class="high"),
+                dict(name="fixture.run", risk_class="high", contract_references=[reference]),
+            ],
+            requires=[],
+        )
+        return reference
 
     def _activate(self):
         (self.plugin / "plugin.json").write_text(json.dumps(self.manifest))
@@ -192,6 +213,42 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         )
         with self.assertRaises(PluginSettingsRevisionConflictError):
             self._save(self.saved.settings, self.saved.revision, reviewed=True)
+
+    def test_reviewed_result_view_upgrade_keeps_settings_without_granting_tool_access(self):
+        previous = (self.plugin / "plugin.json").read_bytes()
+        package = valid_package_value()
+        package["contract_id"] = "fixture.run.v2"
+        package["response_schema"]["schema_id"] = "fixture.run.response.v2"
+        package["response_schema"]["schema"].update(
+            properties={"presentation_json": {"type": "string"}}, required=["presentation_json"]
+        )
+        view = result_view()
+        view["tool_result_access"].update(
+            provider_id=self.manifest["id"] + ".query",
+            capability_name="fixture.run",
+            contract_reference=self._set_contract(package),
+        )
+        self.manifest.update(version="1.0.1", view_types=[view])
+        self.manifest["runtime_artifacts"].append(view["script_path"])
+        script = self.plugin / view["script_path"]
+        script.parent.mkdir()
+        script.write_text("(() => {})();")
+        self._activate()
+        before = len(self._events())
+        with self.assertRaises(PluginSettingsReleaseReviewError):
+            self._save(self.saved.settings, self.saved.revision, reviewed=True)
+        digest = self.saved.manifest_digest.removeprefix("sha256:")
+        evidence = self.plugin / f"settings-{digest}.json"
+        evidence.write_bytes((self.plugin / "plugin.json").read_bytes())
+        with self.assertRaises(PluginSettingsReleaseReviewError):
+            self._save(self.saved.settings, self.saved.revision, reviewed=True)
+        evidence.write_bytes(previous)
+        result = self._save(self.saved.settings, self.saved.revision, reviewed=True)
+        self.assertEqual(result.settings, self.saved.settings)
+        self.assertEqual(result.plugin_version, "1.0.1")
+        self.assertEqual(
+            [e.event_type for e in self._events()[before:]], [PLUGIN_SETTINGS_REPLACED_EVENT_TYPE]
+        )
 
     def test_missing_previous_stage_cannot_authorize_a_packaging_renewal(self):
         (prior_stage,) = (self.home / "runtime_artifacts").iterdir()

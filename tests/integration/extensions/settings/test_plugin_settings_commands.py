@@ -52,7 +52,7 @@ from tests.support.memory.providers.plugin import (
     write_memory_settings_fixture,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import pinned_sqlite_provider, sqlite_storage_provider
 
 REPOSITORY_PLUGIN_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
@@ -376,7 +376,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
         runtime_snapshot=None,
     ):
         return replace_plugin_settings(
-            storage_provider=sqlite_storage_provider(self.app_home),
+            storage_provider=pinned_sqlite_provider(self.app_home),
             home=self.app_home,
             plugin_source_roots=self.source_roots,
             plugin_id=MEMORY_SETTINGS_PLUGIN_ID,

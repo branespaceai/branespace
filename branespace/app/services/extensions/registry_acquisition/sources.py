@@ -1,4 +1,4 @@
-"""Resolve only currently installed receipt-backed sources; never scan caches."""
+"""Resolve installed sources and their verified predecessors from receipts only."""
 
 from pathlib import Path
 
@@ -72,6 +72,39 @@ def _has_release_receipt(state, custody, activation):
     return receipt["source_root"] == str(root) and receipt["manifest_path"] == str(
         root / plugin_id / "plugin.json"
     )
+
+
+def previous_manifest_path(home, session, original, version):
+    """Locate inert evidence only. The caller must match the saved activation digest."""
+    plugin_id = original["plugin_id"]
+    installed = session.lifecycle.get(plugin_id)
+    if installed is None or installed.version != version:
+        return None
+    custody = PackageCustody(home)
+    path = Path(installed.manifest_path)
+    if not path.is_relative_to(custody.root):
+        # Source checkouts replace plugin.json in place. A previous manifest
+        # beside it is never discovered, staged or executed as a second plugin.
+        if installed.manifest_path != original["manifest_path"] or path.name != "plugin.json":
+            return None
+        digest = original["manifest_digest"].removeprefix("sha256:")
+        return path.with_name(f"settings-{digest}.json")
+
+    history_id = session.history.current().history_id
+    for source, state in _source_states(session):
+        if state.history_id != history_id or not _has_release_receipt(state, custody, original):
+            continue
+        current = state.receipts.get((plugin_id, version))
+        if (
+            current is None
+            or current["manifest_path"] != installed.manifest_path
+            or current["source_root"] != installed.source_root
+        ):
+            continue
+        receipt = state.receipts[plugin_id, original["version"]]
+        receipt_release(home, source, receipt)
+        return Path(receipt["manifest_path"])
+    return None
 
 
 def _matching_receipts(record, states):
