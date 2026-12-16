@@ -473,18 +473,34 @@ describe("OnboardingWizard transient secret custody", () => {
     } finally { dispose(); }
   });
 
-  test("reviewing local runtime setup preserves an existing Ollama connection", async () => {
-    const prepareProvider = vi.fn().mockResolvedValue({ restartRequired: false });
-    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+  test("Ollama setup offers explicit release repair and preserves the connection on a fresh review", async () => {
+    const openRepair = vi.fn();
+    const pluginId = snapshot(true).providers.find(p => p.providerKey === "ollama")!.pluginId;
+    const failure = new OnboardingCommandRejectedError("plugin_release_review_required", [], [pluginId]);
+    const prepareProvider = vi.fn().mockRejectedValueOnce(Object.assign(failure, { message: SECRET }))
+      .mockResolvedValue({ restartRequired: false });
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("review")),
       review: vi.fn().mockResolvedValue(runtimeStatus("review")), approve: vi.fn(), cancel: vi.fn() };
     const dispose = render(() => <OnboardingWizard operations={operations({ prepareProvider, runtimeSetup })}
-      agenticHost={undefined} registryOperations={registries()} />, document.body);
+      onOpenPluginRepair={openRepair} agenticHost={undefined} registryOperations={registries()} />, document.body);
     try {
       await openInferenceStep(document.body);
       document.querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
       textButton(document, "Set up local Ollama").click();
+      await waitFor(() => document.body.textContent?.includes("Install or prepare Ollama and models"));
+      textButton(document, "Check and review setup").click();
+      await waitFor(() => document.body.textContent?.includes("Review Ollama"));
+      expect(document.body.textContent).not.toContain(SECRET);
+      expect(document.body.textContent).not.toContain("Ollama could not be checked");
+      expect(document.body.textContent).not.toContain("Install or prepare Ollama and models");
+      expect(openRepair).not.toHaveBeenCalled();
+      textButton(document, "Review Ollama").click();
+      expect(openRepair).toHaveBeenCalledWith(pluginId);
+      expect(runtimeSetup.review).not.toHaveBeenCalled();
       textButton(document, "Check and review setup").click();
       await waitFor(() => runtimeSetup.review.mock.calls.length === 1);
+      await waitFor(() => document.body.textContent?.includes("Install or prepare Ollama and models"));
+      expect(document.body.textContent).not.toContain("Review Ollama");
       expect(prepareProvider).toHaveBeenCalledWith({ providerKey: "ollama", settings: {}, secretValues: {} });
       expect(runtimeSetup.approve).not.toHaveBeenCalled();
     } finally { dispose(); }
@@ -731,7 +747,7 @@ describe("Ollama setup review and recovery", () => {
     const operations = { inspect: vi.fn().mockReturnValue(pending.promise),
       review: vi.fn().mockResolvedValue(runtimeStatus("review")), approve: vi.fn(), cancel: vi.fn() };
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
-      inferenceModel="qwen3:0.6b" embeddingModel="qwen3-embedding:0.6b" prepare={vi.fn().mockResolvedValue(undefined)} useModels={vi.fn()} />, document.body);
+      inferenceModel="qwen3:0.6b" embeddingModel="qwen3-embedding:0.6b" prepare={vi.fn().mockResolvedValue(true)} useModels={vi.fn()} />, document.body);
     try {
       await waitFor(() => operations.inspect.mock.calls.length === 1);
       textButton(document, "Check and review setup").click();
@@ -767,7 +783,7 @@ describe("Ollama setup review and recovery", () => {
 
   test("closing during provider preparation does not start a setup review", async () => {
     const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
-    const pending = runtimeDeferred<void>();
+    const pending = runtimeDeferred<boolean>();
     const prepare = vi.fn().mockReturnValue(pending.promise);
     const operations = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
       review: vi.fn().mockResolvedValue(runtimeStatus("review")), approve: vi.fn(), cancel: vi.fn() };
@@ -777,7 +793,7 @@ describe("Ollama setup review and recovery", () => {
     textButton(document, "Check and review setup").click();
     await waitFor(() => prepare.mock.calls.length === 1);
     dispose();
-    pending.resolve();
+    pending.resolve(true);
     await new Promise(resolve => window.setTimeout(resolve, 0));
     expect(operations.review).not.toHaveBeenCalled();
   });
@@ -787,7 +803,7 @@ describe("Ollama setup review and recovery", () => {
     const review = runtimeStatus("review");
     const running = { ...runtimeStatus("running"), progress: { stage: "pulling", model: "qwen3:0.6b", completed_bytes: 10, total_bytes: 100 } };
     const operations = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")), review: vi.fn().mockResolvedValue(review), approve: vi.fn().mockResolvedValue(running), cancel: vi.fn() };
-    const prepare = vi.fn().mockResolvedValue(undefined), useModels = vi.fn();
+    const prepare = vi.fn().mockResolvedValue(true), useModels = vi.fn();
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
       inferenceModel="qwen3:0.6b" embeddingModel="qwen3-embedding:0.6b" prepare={prepare} useModels={useModels} />, document.body);
     try {
@@ -815,7 +831,7 @@ describe("Ollama setup review and recovery", () => {
       review: vi.fn().mockResolvedValue({ ...runtimeStatus("review"), interrupted_previous: true }),
       approve: vi.fn().mockRejectedValue(new Error("network lost")), cancel: vi.fn() };
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
-      inferenceModel="qwen3:0.6b" embeddingModel="qwen3-embedding:0.6b" prepare={vi.fn().mockResolvedValue(undefined)} useModels={vi.fn()} />, document.body);
+      inferenceModel="qwen3:0.6b" embeddingModel="qwen3-embedding:0.6b" prepare={vi.fn().mockResolvedValue(true)} useModels={vi.fn()} />, document.body);
     try {
       await waitFor(() => document.body.textContent?.includes("Install or prepare"));
       textButton(document, "Install or prepare Ollama and models").click();
@@ -853,7 +869,7 @@ describe("Ollama setup review and recovery", () => {
       cancel: vi.fn(),
     };
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
-      inferenceModel=" gemma4:e2b " embeddingModel=" embeddinggemma " prepare={vi.fn().mockResolvedValue(undefined)} useModels={vi.fn()} />, document.body);
+      inferenceModel=" gemma4:e2b " embeddingModel=" embeddinggemma " prepare={vi.fn().mockResolvedValue(true)} useModels={vi.fn()} />, document.body);
     try {
       await waitFor(() => operations.inspect.mock.calls.length === 1);
       textButton(document, "Check and review setup").click();

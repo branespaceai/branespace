@@ -85,7 +85,7 @@ class BoundedHttpsTransport(httpx2.BaseTransport):
                     raise ManagedHttpsError("Managed HTTPS transport is unavailable.")
                 with application_child_process(bundled_tls_environment()) as custody:
                     process = subprocess.Popen(
-                        [sys.executable, "-I", str(ISSUER_WORKER_PATH)],
+                        [sys.executable, "-I", "-B", str(ISSUER_WORKER_PATH)],
                         stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.DEVNULL,

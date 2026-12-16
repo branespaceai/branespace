@@ -263,6 +263,7 @@ class IssuerDeadlineTests(unittest.TestCase):
         self.assertEqual(result["issuer"], self.issuer.url)
         self.assertEqual(self.last_headers["X-Private-Test"], marker)
         for args, environment in launches:
+            self.assertIn("-B", args[0][1:-1], "Keep bytecode out of the signed runtime.")
             self.assertNotIn(marker, repr(args))
             self.assertNotIn(marker, repr(environment))
             self.assertNotIn(self.issuer.url, repr(args))

@@ -844,11 +844,26 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     snapshot, snapshotFresh: () => snapshotFresh() && snapshot() !== undefined, chatOnly, chooseChatOnly, chooseStandard, unconfirmedChat, checkChatSetup,
     operationsAvailable: () => props.operations !== undefined,
     get runtimeSetup() { return chatOnly() ? undefined : props.operations?.runtimeSetup; },
-    prepareOllamaSetup: async () => {
+    prepareOllamaSetup: async (signal: AbortSignal) => {
       if (!props.operations) throw new Error("Onboarding is unavailable.");
-      const result = await props.operations.prepareProvider({ providerKey: "ollama",
-        settings: inference.provider("ollama")?.defaultConnectionAvailable ? {} : { base_url: "http://127.0.0.1:11434" }, secretValues: {} });
-      if (result.restartRequired) throw new Error("Restart Branespace to use the activated Ollama provider.");
+      const provider = inference.provider("ollama");
+      if (provider && repairPluginIds().includes(provider.pluginId)) {
+        setRepairPluginIds([]);
+        setError(undefined);
+      }
+      try {
+        const result = await props.operations.prepareProvider({ providerKey: "ollama",
+          settings: provider?.defaultConnectionAvailable ? {} : { base_url: "http://127.0.0.1:11434" }, secretValues: {} });
+        if (result.restartRequired) throw new Error("Restart Branespace to use the activated Ollama provider.");
+        return true;
+      } catch (caught) {
+        if (signal.aborted) return false;
+        if (!(caught instanceof OnboardingCommandRejectedError) || caught.failureCode !== "plugin_release_review_required"
+          || !provider || !caught.repairPluginIds.includes(provider.pluginId)) throw caught;
+        setRepairPluginIds([provider.pluginId]);
+        setError(messageWithoutSecrets(caught, [], "prepare"));
+        return false;
+      }
     },
     useOllamaModels: (inferenceModel: string, embeddingModel: string) => {
       inference.patch("ollama", { settings: { ...inference.settings("ollama"), base_url: "http://127.0.0.1:11434" } });

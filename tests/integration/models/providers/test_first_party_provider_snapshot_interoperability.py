@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import (
@@ -12,11 +15,18 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
 from branespace.app.services.models.inference import (
     grant_model_inference_authority,
     invoke_local_model_inference,
 )
+from branespace.app.services.models.runtime_setup import values
+from branespace.app.services.models.runtime_setup.service import RuntimeSetupService
+from branespace.app.services.onboarding import provider_catalog
+from branespace.app.services.onboarding.storage import select_onboarding_storage
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
@@ -101,6 +111,74 @@ class FirstPartyProviderSnapshotInteroperabilityTests(unittest.TestCase):
             },
             account_catalog_provider_ids=(),
         )
+
+    def test_runtime_setup_rechecks_the_mounted_release_before_review_and_approval(self):
+        home = initialized_home(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        installed = _install_enable_activate(
+            app_home=home, plugin_id=OLLAMA_PLUGIN_ID, plugin_source_roots=PLUGIN_SOURCE_ROOTS
+        )
+        runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=PLUGIN_SOURCE_ROOTS)
+        mounted = mount_plugin_runtime(
+            home=home, source_roots=PLUGIN_SOURCE_ROOTS, loading_result=runtime
+        )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        setup = RuntimeSetupService(
+            home=home,
+            source_roots=PLUGIN_SOURCE_ROOTS,
+            mounted_runtime=mounted,
+            storage_provider=self.enterContext(select_onboarding_storage(home)).provider,
+        )
+        policy = provider_catalog.onboarding_provider_policy()
+        (identity,) = runtime.activated_manifest_digests
+        release = replace(
+            policy.by_plugin_id[OLLAMA_PLUGIN_ID],
+            version=installed.version,
+            manifest_contract_digest=identity.manifest_digest,
+            runtime_artifact_revision=identity.runtime_artifact_revision,
+        )
+        models = dict(inference_model="local", embedding_model="embed")
+        plan = (
+            dict.fromkeys(values.PLAN_STRINGS, "local")
+            | dict.fromkeys(values.PLAN_NUMBERS, 0)
+            | dict.fromkeys(values.PLAN_BOOLEANS, False)
+        )
+        plan.update(platform="macos", runtime_state="installed")
+        policy_read = self.enterContext(
+            patch.object(provider_catalog, "onboarding_provider_policy")
+        )
+        policy_read.return_value = replace(policy, by_plugin_id={OLLAMA_PLUGIN_ID: release})
+        with patch.object(setup, "_invoke", return_value={"plan": plan}):
+            review = setup.plan(**models)
+        self.assertEqual(review["state"], "review")
+
+        # A new host policy invalidates an otherwise current mounted release and its pending review.
+        for reason, candidate in (
+            ("runtime", replace(release, runtime_artifact_revision="sha256:" + "a" * 64)),
+            ("manifest", replace(release, manifest_contract_digest="sha256:" + "b" * 64)),
+            ("missing", None),
+        ):
+            releases = {OLLAMA_PLUGIN_ID: candidate} if candidate else {}
+            policy_read.return_value = replace(policy, by_plugin_id=releases)
+            with patch.object(
+                setup, "_transition", side_effect=AssertionError("setup job started")
+            ):
+                with (
+                    self.subTest(reason, step="plan"),
+                    self.assertRaises(values.RuntimeSetupUnavailable),
+                ):
+                    setup.plan(**models)
+                with (
+                    self.subTest(reason, step="approve"),
+                    self.assertRaises(values.RuntimeSetupUnavailable),
+                ):
+                    setup.approve(
+                        operation_id=review["operation_id"],
+                        plan_digest=review["plan_digest"],
+                        approve=True,
+                    )
+            with self.subTest(reason, step="status"):
+                self.assertEqual(setup.status()["state"], "review_expired")
+        self.assertEqual(setup.cancel(operation_id=review["operation_id"])["state"], "cancelled")
 
     def test_openai_public_invocation_fails_closed_without_a_connection(self) -> None:
         self._assert_public_inference_requires_connection(

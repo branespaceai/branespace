@@ -47,7 +47,7 @@ export interface OnboardingWizardViewModel {
   readonly checkChatSetup: () => Promise<void>;
   readonly operationsAvailable: Accessor<boolean>;
   readonly runtimeSetup?: RuntimeSetupOperations;
-  readonly prepareOllamaSetup: () => Promise<void>;
+  readonly prepareOllamaSetup: (signal: AbortSignal) => Promise<boolean>;
   readonly useOllamaModels: (inferenceModel: string, embeddingModel: string) => void;
   readonly registryOperations: PluginRegistryOperations | undefined;
   readonly expanded: Accessor<boolean>;

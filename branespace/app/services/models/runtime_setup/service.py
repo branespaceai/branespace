@@ -12,12 +12,16 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _require_mounted_runtime_current,
 )
+from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
+    _matches_loaded_policy_release,
+)
 from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
     CapabilityInvocationEnvelopePreparationResult,
 )
 from branespace.app.services.governance.capabilities.invocations.membrane import (
     _invoke_provider_handler_membrane,
 )
+from branespace.app.services.onboarding import provider_catalog
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -63,12 +67,18 @@ class RuntimeSetupService:
         self._progress = {}
 
     def _runtime(self):
-        return _require_mounted_runtime_current(
+        runtime = _require_mounted_runtime_current(
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,
             selected_plugin_ids=(PLUGIN_ID,),
         )
+        policy = provider_catalog.onboarding_provider_policy()
+        if PLUGIN_ID not in policy.by_plugin_id or not _matches_loaded_policy_release(
+            runtime, PLUGIN_ID, policy=policy
+        ):
+            raise RuntimeSetupUnavailable()
+        return runtime
 
     def _stamp(self, runtime):
         publication = runtime._publication_metadata
@@ -179,8 +189,19 @@ class RuntimeSetupService:
             }[job.state]
             if worker is not None:
                 state = "cancelling" if worker[1].is_set() else "running"
-            if state == "review" and time.time() >= job.payload["review_expires_at"]:
-                state = "review_expired"
+            if state == "review":
+                approved = provider_catalog.onboarding_provider_policy().by_plugin_id.get(PLUGIN_ID)
+                if (
+                    time.time() >= job.payload["review_expires_at"]
+                    or approved is None
+                    or job.payload["stamp"]["release"]
+                    != {
+                        "plugin_id": PLUGIN_ID,
+                        "manifest_digest": approved.manifest_contract_digest,
+                        "runtime_artifact_revision": approved.runtime_artifact_revision,
+                    }
+                ):
+                    state = "review_expired"
             return {
                 "schema_version": 1,
                 "operation_id": job.id,

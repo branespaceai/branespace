@@ -14,7 +14,7 @@ export function ProviderSetupTable(props: {
   selectionLocked?: boolean;
   single?: boolean;
   runtimeSetup?: RuntimeSetupOperations;
-  prepareOllamaSetup?: () => Promise<void>;
+  prepareOllamaSetup?: (signal: AbortSignal) => Promise<boolean>;
   useOllamaModels?: (inferenceModel: string, embeddingModel: string) => void;
   discoveringProviderKey?: string;
   discoveryDisabled: (provider: OnboardingProviderStatus) => boolean;
@@ -176,7 +176,7 @@ function embeddingHelp(provider: OnboardingProviderStatus, selection: ProviderSe
 export function OllamaSetupPanel(props: {
   operations: RuntimeSetupOperations; disabled: boolean; cliAvailable: boolean;
   inferenceModel: string; embeddingModel: string;
-  prepare: () => Promise<void>; useModels: (inferenceModel: string, embeddingModel: string) => void;
+  prepare: (signal: AbortSignal) => Promise<boolean>; useModels: (inferenceModel: string, embeddingModel: string) => void;
 }) {
   const [status, setStatus] = createSignal<RuntimeSetupStatus>();
   const [inferenceModel, setInferenceModel] = createSignal(props.inferenceModel);
@@ -216,8 +216,12 @@ export function OllamaSetupPanel(props: {
     const generation = beginRequest();
     setBusy(true); setError(undefined); setAcknowledged(false);
     try {
-      await props.prepare();
+      const prepared = await props.prepare(controller.signal);
       if (!currentRequest(generation)) return;
+      if (!prepared) {
+        if (status()?.state === "review") setStatus(undefined);
+        return;
+      }
       const normalize = (value: string) => {
         const trimmed = value.trim();
         return trimmed && !trimmed.includes(":") ? `${trimmed}:latest` : trimmed;
