@@ -857,9 +857,10 @@ jobs:
 
       - name: Build the disposable native test environment
         timeout-minutes: 5
-        run: >-
-          docker build --progress=plain --tag branespace-package-ci
-          "$RUNNER_TEMP/package-build"
+        run: |
+          DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/package-docker.XXXXXX")"
+          export DOCKER_CONFIG
+          docker build --progress=plain --tag branespace-package-ci "$RUNNER_TEMP/package-build"
 
       - name: Exercise desktop update, active work, next login and removal for two users
         # No signing/deployment secrets or host mounts enter this offline test.
