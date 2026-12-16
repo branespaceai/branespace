@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import re
 import socket
+import socketserver
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -126,6 +127,11 @@ class WebShellHTTPServer(ThreadingHTTPServer):
             WebShellRequestHandler,
             bind_and_activate=bind_and_activate,
         )
+
+    def server_bind(self) -> None:
+        # The listener is numeric loopback. HTTPServer would wait for reverse DNS.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def server_close(self) -> None:
         try:

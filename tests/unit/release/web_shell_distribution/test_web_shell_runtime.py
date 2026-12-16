@@ -711,6 +711,18 @@ class WebShellRuntimeTests(unittest.TestCase):
                     _close_test_fd(parent_write)
                     _stop_process(process)
 
+    def test_bind_keeps_the_literal_loopback_address(self) -> None:
+        with (
+            patch("socket.getfqdn", side_effect=AssertionError("unexpected reverse lookup")),
+            _runtime_http().create_server(
+                artifact_root=self.artifact_root,
+                host="127.0.0.1",
+                port=_unused_loopback_port(),
+                core_origin=f"http://127.0.0.1:{self.core.server_address[1]}",
+            ) as server,
+        ):
+            self.assertEqual((server.server_name, server.server_port), server.server_address)
+
     def test_ordinary_host_port_cli_remains_available(self) -> None:
         port = _unused_loopback_port()
         process = subprocess.Popen(
