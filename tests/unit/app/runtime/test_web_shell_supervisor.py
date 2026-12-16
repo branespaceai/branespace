@@ -546,7 +546,8 @@ class WebShellSupervisorTests(unittest.TestCase):
                     return_value=storage_owner,
                 ) as selection,
                 patch(
-                    "branespace.app.runtime.web_shell.supervisor.revoke_browser_bindings_for_origin_rebind",
+                    "branespace.app.services.governance.local_access.browser_bindings."
+                    "revoke_browser_bindings_for_origin_rebind",
                     side_effect=observe_rebind_marker,
                 ) as revoke_bindings,
                 patch(

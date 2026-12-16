@@ -55,10 +55,6 @@ from branespace.app.runtime.web_shell.release_custody import (
     materialize_verified_web_shell,
     verify_web_shell_release,
 )
-from branespace.app.services.governance.local_access.browser_bindings import (
-    BrowserBindingOriginRebindError,
-    revoke_browser_bindings_for_origin_rebind,
-)
 from branespace.bootstrap.home.installed_runtime import (
     InstalledRuntimeMetadata,
     InstalledRuntimeMetadataError,
@@ -719,6 +715,11 @@ def start_web_shell(
     native_custody: NativeRuntimeCustody | None = None,
 ) -> WebShellSession | None:
     """Start one verified pair and return explicit, idempotent stop custody."""
+
+    from branespace.app.services.governance.local_access.browser_bindings import (
+        BrowserBindingOriginRebindError,
+        revoke_browser_bindings_for_origin_rebind,
+    )
 
     if type(spec) is not WebShellLaunchSpec or not callable(trusted_launch_sink):
         raise WebShellLaunchError("Web Shell launch configuration is invalid.")

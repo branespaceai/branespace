@@ -76,7 +76,7 @@ assert not (root / "home").exists()
         server.assert_called_once_with(app_home=Path("instance"), port=0)
 
     def test_cli_metadata_import_does_not_require_posix_locking(self) -> None:
-        # Preload host stdlib, then simulate Windows' missing native primitives.
+        # Check the base install without optional packages or POSIX primitives.
         script = """
 import asyncio
 import importlib.abc
@@ -124,7 +124,7 @@ else:
     raise AssertionError("unavailable exact-child custody was accepted")
 """
         result = subprocess.run(
-            [sys.executable, "-B", "-c", script],
+            [sys.executable, "-S", "-B", "-c", script],
             capture_output=True,
             text=True,
             timeout=15,
