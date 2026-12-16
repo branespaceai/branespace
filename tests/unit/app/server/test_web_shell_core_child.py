@@ -9,12 +9,12 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from branespace.app.runtime.web_shell.processes import _pipe_argument, _popen
+from branespace.app.runtime.web_shell.protocol import WEB_SHELL_READY_TIMEOUT_SECONDS
 from branespace.app.server.application import web_shell_core_child
 from branespace.app.server.application.main import (
     SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
@@ -98,6 +98,9 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         self.addCleanup(os.close, death_r)
         death_writer = os.fdopen(death_w, "wb")
         self.addCleanup(death_writer.close)
+        ready, signal_ready = socket.socketpair()
+        self.addCleanup(ready.close)
+        self.addCleanup(signal_ready.close)
         process = _popen(
             [
                 sys.executable,
@@ -108,44 +111,29 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 str(listener.fileno()),
                 str(_pipe_argument(death_r)),
                 "parent-loss" if parent_loss else "rollover",
+                str(signal_ready.fileno()),
             ],
             pass_fds=(death_r,),
-            pass_sockets=(listener,),
+            pass_sockets=(listener, signal_ready),
             environment=dict(os.environ),
         )
+        self.enterContext(process)
         self.addCleanup(_stop_process, process)
         if retained is None:
             listener.close()
 
-        response_status: int | None = None
-        response_body: bytes | None = None
-        # The native Windows source rehearsal spends over five seconds importing
-        # the real application graph before HTTP startup (captured stack trace).
-        # This bounds cold startup only; request and shutdown budgets stay short.
-        deadline = time.monotonic() + (15.0 if os.name == "nt" else 5.0)
-        last_connection_error: BaseException | None = None
-        while response_status is None:
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
-            try:
-                connection.request("POST", "/runtime-rollover", body=b"")
-                response = connection.getresponse()
-                response_status = response.status
-                response_body = response.read()
-            except (ConnectionError, OSError, http.client.HTTPException) as exc:
-                last_connection_error = exc
-                if process.poll() is not None or time.monotonic() >= deadline:
-                    _stop_process(process)
-                    stdout, stderr = process.communicate(timeout=2)
-                    self.fail(
-                        "real Uvicorn server did not accept the rollover request: "
-                        f"{last_connection_error!r}\nstdout:\n{stdout}\nstderr:\n{stderr}"
-                    )
-                time.sleep(0.02)
-            finally:
-                connection.close()
-
-        self.assertEqual(response_status, 200)
-        self.assertEqual(response_body, b'{"ok":true}')
+        # Wait for the real startup callback before sending the single rollover request.
+        signal_ready.close()
+        ready.settimeout(WEB_SHELL_READY_TIMEOUT_SECONDS)
+        self.assertEqual(ready.recv(1), b"1")
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+        try:
+            connection.request("POST", "/runtime-rollover", body=b"")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), b'{"ok":true}')
+        finally:
+            connection.close()
         if parent_loss:
             # The test's writer is the only live parent endpoint. Closing it
             # exercises the product watcher and real Uvicorn lifespan together.
@@ -526,6 +514,7 @@ from branespace.app.server.application.web_shell_core_child import (
 )
 
 listener = socket.socket(fileno=int(sys.argv[1]))
+ready = socket.socket(fileno=int(sys.argv[4]))
 death = int(sys.argv[2])
 if os.name == "nt":
     import msvcrt
@@ -591,11 +580,12 @@ try:
         app=app,
         listener=listener,
         request_drain_signal=request_drain_signal,
-        publish_ready=lambda: None,
+        publish_ready=lambda: ready.sendall(b"1"),
         runtime_rollover_requested=lambda: rollover_latch.armed,
         parent_shutdown_requested=parent_lost.is_set,
     )
 finally:
+    ready.close()
     listener.close()
 state["drain"] = request_drain_signal.is_set()
 state["parent_lost"] = parent_lost.is_set()

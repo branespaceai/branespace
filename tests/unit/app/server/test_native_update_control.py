@@ -381,6 +381,14 @@ class InstanceUpdateCoordinationTests(unittest.TestCase):
         self.busy = set()
         self.fail_stop = set()
         self.fail_cancel = set()
+        # The fake owners respond synchronously. Advance only the coordinator's polling clock.
+        clock = self.enterContext(patch("branespace.app.runtime.custody.handoff.time"))
+        clock.monotonic.return_value = 0.0
+
+        def advance(seconds):
+            clock.monotonic.return_value += seconds
+
+        clock.sleep.side_effect = advance
         self.enterContext(
             patch(
                 "branespace.app.runtime.custody.handoff.request_installed_runtime_control",

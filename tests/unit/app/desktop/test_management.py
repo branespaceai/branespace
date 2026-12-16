@@ -178,9 +178,10 @@ class DesktopManagementTests(unittest.TestCase):
         fixture = paths.home.parent / "disposable-process"
         pid_file = paths.home.parent / "disposable-pid"
         fixture.write_text(
-            "#!/bin/sh\nprintf '%s\\n' \"$$\" > "
-            + shlex.quote(str(pid_file))
-            + "\nexec /bin/sleep 90\n"
+            f"#!/bin/sh\nset -e\npid={shlex.quote(str(pid_file))}\n"
+            'printf \'%s\\n\' "$$" > "$pid.tmp"\n'
+            '/bin/mv "$pid.tmp" "$pid"\n'
+            "exec /bin/sleep 90\n"
         )
         fixture.chmod(0o700)
         selected = replace(selected, interpreter=fixture)

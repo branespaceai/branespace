@@ -20,6 +20,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
+from branespace.app.runtime.web_shell.protocol import WEB_SHELL_READY_TIMEOUT_SECONDS
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
     materialize_artifact,
@@ -940,7 +941,7 @@ def _read_process_lines(
 ) -> tuple[bytes, ...]:
     if process.stdout is None:
         raise AssertionError("child stdout is unavailable")
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + WEB_SHELL_READY_TIMEOUT_SECONDS
     contents = bytearray()
     while contents.count(b"\n") < count:
         timeout = deadline - time.monotonic()
