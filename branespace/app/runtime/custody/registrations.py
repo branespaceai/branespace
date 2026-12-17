@@ -381,7 +381,7 @@ def _names(root: Path) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-def _capture(anchor: ServicePaths, application: Path, pending_update=None):
+def _capture(anchor: ServicePaths, application: Path, pending_update=None, *, retired=False):
     root = anchor.directory.parent
     directory(root, private=True)
     if pending_update is None:
@@ -445,7 +445,7 @@ def _capture(anchor: ServicePaths, application: Path, pending_update=None):
     if anchor.platform == "win32":
         if set(windows.task_names(anchor)) - known:
             raise DesktopServiceError("registration_changed")
-        return tuple(consumers)
+        return tuple(consumers), False
     # Saved orphan startup entries cannot disappear from an update merely because
     # their private selection was lost. Live manager state remains a separate
     # check by the installation owner before it prepares an update.
@@ -454,8 +454,12 @@ def _capture(anchor: ServicePaths, application: Path, pending_update=None):
     try:
         directory(startup_root)
     except FileNotFoundError:
-        if consumers and all(update_only(item.paths, item.selection) for item in consumers):
-            return tuple(consumers)
+        # A foreground-only enrollment never needs to create a startup directory.
+        # The same locked snapshot may also verify its last such retirement.
+        if (consumers or retired) and all(
+            update_only(item.paths, item.selection) for item in consumers
+        ):
+            return tuple(consumers), True
         raise
     for name in _names(startup_root):
         if (
@@ -466,7 +470,7 @@ def _capture(anchor: ServicePaths, application: Path, pending_update=None):
             )
         ):
             raise DesktopServiceError("registration_changed")
-    return tuple(consumers)
+    return tuple(consumers), False
 
 
 def retain_package_records(path: Path, records: tuple[bytes, ...]) -> None:
@@ -547,7 +551,10 @@ def read_package_records(path: Path) -> tuple[bytes, ...]:
 
 
 class RegistrationSnapshot:
-    def __init__(self, anchor, application, consumers, pending_update=None):
+    def __init__(
+        self, anchor, application, consumers, pending_update=None, *, startup_missing=False
+    ):
+        self._startup_missing = startup_missing
         self._anchor, self._application, self._consumers = anchor, application, consumers
         self._current_consumers, self._pending_update = consumers, pending_update
         self._owner = (os.getpid(), threading.current_thread())
@@ -587,9 +594,7 @@ class RegistrationSnapshot:
     def require_current(self) -> None:
         if not self._active or (os.getpid(), threading.current_thread()) != self._owner:
             raise DesktopServiceError("registration_inventory_unavailable")
-        if self._fingerprint(
-            _capture(self._anchor, self._application, self._pending_update)
-        ) != self._fingerprint(self._current_consumers):
+        if not self._capture_matches(self._current_consumers):
             raise DesktopServiceError("registration_changed")
 
     def require_package_intent(self, intent, records: tuple[bytes, ...]) -> None:
@@ -697,9 +702,16 @@ class RegistrationSnapshot:
                 self._current_consumers = expected
 
     def _capture_matches(self, consumers):
-        return self._fingerprint(
-            _capture(self._anchor, self._application, self._pending_update)
-        ) == self._fingerprint(consumers)
+        observed, missing = _capture(
+            self._anchor,
+            self._application,
+            self._pending_update,
+            retired=self._startup_missing and not consumers,
+        )
+        if missing and not self._startup_missing:
+            raise DesktopServiceError("registration_changed")
+        self._startup_missing = missing
+        return self._fingerprint(observed) == self._fingerprint(consumers)
 
     def retire(self, consumer: RegisteredConsumer, *, retirement_prefix=None) -> None:
         """Retire one settled consumer while retaining the private inventory lease.
@@ -758,10 +770,12 @@ def registered_consumers(anchor: ServicePaths, application: Path, *, pending_upd
     ):
         raise DesktopServiceError("invalid_app_bundle")
     with registration_locked(anchor.directory.parent), ExitStack() as custody:
-        consumers = _capture(anchor, application, pending_update)
+        consumers, missing = _capture(anchor, application, pending_update)
         for consumer in consumers:
             custody.enter_context(locked(consumer.paths.directory / "operator.lock"))
-        snapshot = RegistrationSnapshot(anchor, application, consumers, pending_update)
+        snapshot = RegistrationSnapshot(
+            anchor, application, consumers, pending_update, startup_missing=missing
+        )
         try:
             snapshot.require_current()
             yield snapshot

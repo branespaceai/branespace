@@ -447,6 +447,43 @@ class RegisteredConsumerInventoryTests(RegisteredConsumerInventoryFixture, unitt
             with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
                 snapshot.require_current()
 
+    def _workspace_without_login(self, *others):
+        self.enterContext(patch.object(management.SystemdUserService, "require_absent"))
+        self.enterContext(patch.object(LaunchAgent, "registered", return_value=False))
+        for paths, saved in ((self.paths, self.selection), *others):
+            startup_file(paths).unlink()
+            write_bytes(paths.update_only, selection.workspace_definition(paths, saved))
+        return startup_file(self.paths).parent
+
+    def test_last_workspace_retirement_leaves_another_application_intact(self):
+        other, saved = self.add_consumer("another-app", different_app=True)
+        self._workspace_without_login((other, saved)).rmdir()
+        before = read_bytes(other.selection), read_bytes(other.update_only)
+        with self.snapshot() as snapshot:
+            snapshot.retire(snapshot.consumers[0])
+            snapshot.require_current()
+        self.assertEqual((read_bytes(other.selection), read_bytes(other.update_only)), before)
+
+    def test_last_workspace_retirement_with_no_startup_directory(self):
+        startup = self._workspace_without_login()
+        startup.rmdir()
+        with self.snapshot() as snapshot:
+            snapshot.retire(snapshot.consumers[0])
+            snapshot.require_current()
+        self.assertFalse(startup.exists())
+        self.assertFalse(self.paths.selection.exists())
+        self.assertFalse(self.paths.update_only.exists())
+        with self.assertRaises(FileNotFoundError), self.snapshot():
+            self.fail("fresh inspection accepted missing inventory")
+
+    def test_retirement_rejects_loss_of_observed_startup_directory(self):
+        startup = self._workspace_without_login()
+        with self.snapshot() as snapshot:
+            startup.rmdir()
+            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+                snapshot.retire(snapshot.consumers[0])
+            self.assertTrue(self.paths.selection.exists())
+
     def test_orphan_definition_and_missing_definition_are_not_silently_ignored(self):
         contents = self.paths.selection.read_bytes()
         self.paths.selection.unlink()
