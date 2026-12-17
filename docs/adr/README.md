@@ -118,7 +118,7 @@ files remain preserved in Git at annotated tag `adr-baseline-2026-12-post-0.1.0`
 | [ADR-015](decisions/computer/ADR-015-supervised-computer-execution-and-selection.md) | `computer` | Supervised Computer Execution, Trusted-Host Authority, and Profile Selection | `122, 163` |
 | [ADR-016](decisions/surfaces/ADR-016-inbound-surfaces-http-managed-and-channels.md) | `surfaces` | Inbound Network and Messaging Surfaces: Local HTTP, Managed Service, and Channels | `005, 040, 170, 174` |
 | [ADR-017](decisions/surfaces/ADR-017-web-shell-topology-proxy-and-browser-binding.md) | `surfaces` | Web Shell Topology, Loopback Proxy, and Browser-Profile Cryptographic Binding *(desktop packaging in `ADR-018`)* | `006, 042, 126, 162` |
-| [ADR-018](decisions/surfaces/ADR-018-supervised-runtime-generations-onboarding-and-packaging.md) | `surfaces` | Supervised Runtime Generations, Host-Policy Onboarding Expansion, and Desktop Package Custody | `133, 142 (Proposed, retired), 146, 164` |
+| [ADR-018](decisions/surfaces/ADR-018-supervised-runtime-generations-onboarding-and-packaging.md) | `surfaces` | Supervised Runtime Generations, Host-Policy Onboarding Expansion, Desktop Package Custody and Linux Repository Continuity | `133, 142 (Proposed, retired), 146, 164` |
 | [ADR-019](decisions/surfaces/ADR-019-sandboxed-plugin-views-and-workspace-bridge.md) | `surfaces` | Sandboxed Plugin Application Views and Host-Mediated Workspace Bridge | `153` |
 | [ADR-020](decisions/agents/ADR-020-profile-routing-schedules-and-response-gates.md) | `agents` | Pre-Execution Profile Routing, Plugin Schedules, and Response Construction Gates | `125, 171, 172` |
 

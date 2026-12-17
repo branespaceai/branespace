@@ -76,51 +76,58 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
                 self.assertTrue((self.workspace / "failure.json").exists())
                 self.assertFalse((self.workspace / "public").exists())
 
-        old = self.root / "selected-old.json"
+    def test_original_predecessors_require_independent_pins_and_actual_admission(self):
+        old = self.root / "repository.json"
         previous = PackageCoordinates("branespace", "0.1.0", 1)
         current = PackageCoordinates("branespace", "0.1.0", 2)
-        current_facts = {**self.facts, "package_coordinates": current.record()}
-        selected = {
-            "package_coordinates": previous.record(),
-            "package": "branespace",
-            "architecture": "arm64",
-            "apt_distribution": "debian/13",
-            "channel": "production",
-            "fingerprint": "A" * 40,
-            "package_format": "deb",
-            "archive_payload_verified": True,
-            "release_admission_executed": True,
-        }
-        for change in (
-            {"package_coordinates": current.record()},
-            {"architecture": "x86_64"},
-            {"apt_distribution": "ubuntu/24.04"},
-            {"fingerprint": "B" * 40},
-            {"channel": "staging"},
-            {"package_format": "rpm"},
-            {"archive_payload_verified": False},
+        for fmt, field, distro, reader, options in (
+            ("deb", "apt_distribution", "debian/13", load_predecessor, {"channel": "production"}),
+            (
+                "rpm",
+                "dnf_distribution",
+                "centos/10",
+                history.load_predecessor,
+                {"verify_key": self.fail, "verify_rpm": self.fail},
+            ),
         ):
-            with self.subTest(change=change):
-                body = json.dumps(selected | change).encode()
-                old.write_bytes(body)
-                with self.assertRaises(ReleaseValidationError):
-                    load_predecessor(
-                        old,
-                        hashlib.sha256(body).hexdigest(),
-                        facts=current_facts,
-                        channel="production",
-                        fingerprint="A" * 40,
-                        work=self.workspace,
-                    )
-        with self.assertRaises(ReleaseValidationError):
-            load_predecessor(
-                old,
-                "0" * 64,
-                facts=current_facts,
+            facts = {
+                field: distro,
+                "architecture": "arm64",
+                "package_coordinates": current.record(),
+            }
+            selected = dict(
+                facts,
+                package_coordinates=previous.record(),
+                package="branespace",
                 channel="production",
                 fingerprint="A" * 40,
-                work=self.workspace,
+                package_format=fmt,
+                archive_payload_verified=True,
+                release_admission_executed=True,
             )
+            for change in (
+                {},  # The unmodified report gets the wrong independent pin.
+                {"package_coordinates": current.record()},
+                {"architecture": "x86_64"},
+                {field: "ubuntu/24.04"},
+                {"fingerprint": "B" * 40},
+                {"channel": "staging"},
+                {"package_format": "rpm" if fmt == "deb" else "deb"},
+                {"archive_payload_verified": False},
+                {"release_admission_executed": False, "historical_admission": "unknown"},
+                {"release_admission_executed": 1},
+            ):
+                body = json.dumps(selected | change).encode()
+                old.write_bytes(body)
+                pin = hashlib.sha256(body).hexdigest() if change else "0" * 64
+                with (
+                    self.subTest(fmt=fmt, change=change),
+                    self.assertRaises(ReleaseValidationError),
+                ):
+                    reader(
+                        old, pin, facts=facts, fingerprint="A" * 40, work=self.workspace, **options
+                    )
+                self.assertFalse(self.workspace.exists())
 
     def test_production_signers_require_distinct_independent_channel_pins(self):
         pins = self.root / "channel-keys.json"

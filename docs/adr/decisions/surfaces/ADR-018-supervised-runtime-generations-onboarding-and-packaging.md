@@ -169,11 +169,37 @@ loading Python, and immutable application trees stay strictly disjoint from priv
   `WindowsUserTask` (`LogonType = 3`, `RunLevel = 0`, explicit `SYSTEMDRIVE`, never a Windows
   Service).
 - **Linux (`linux`):** Root-owned `/opt/branespace` (`apt` `.deb` `DPkg::Pre-Install-Pkgs` v3 +
-  OpenPGP `Signed-By`; `dnf` `.rpm` `libdnf5` plugin + `branespace-dnf4-transaction` companion—which
-  survives `dnf remove branespace` until fresh proof of zero holds or registrations—+ OpenPGP RPM
-  signatures; GUI `pkexec --branespace-reviewed-update`) or personal
+  OpenPGP `Signed-By`; OpenPGP-signed RPMs with the `libdnf5` plugin on DNF5 or the
+  `branespace-dnf4-transaction` companion on DNF4, retained after removal until fresh proof of
+  zero holds or registrations; GUI `pkexec --branespace-reviewed-update`) or personal
   `~/.local/share/branespace/application` (`renameat2` `RENAME_EXCHANGE`), plus `SystemdUserService`
   (`Linger = "no"`, `UMask = 0077`).
+
+#### Linux repository history
+
+The issuer normally checks the preceding repository reports against independently retained
+digests. If all reports for the specified transition are missing, the release owner may
+explicitly authorize recovery after independent review. The issuer must stop on a partial set,
+an invalid report, conflicting evidence or a failed check. It cannot mix the two paths or switch
+automatically.
+
+The issuer verifies the entire selection before accessing the signing key. An independently
+pinned approval binds the active release, the exact successor, all affected feeds, the
+verification tools, the complete file inventory and an expiry. Check signed indexes, package
+signatures where applicable, contents, dependencies and immutable history against trusted
+identities. Each recovered feed’s predecessor must match an independently rebuilt application,
+pass fresh package inspection and pass the standard desktop check after inspection. Keep the
+same inspection and desktop checks for each successor.
+
+A changed selection or missing input stops the transition. Before the first signature for a
+feed, the issuer atomically records use of that feed’s authorization in durable state shared
+across builders. A consumed authorization cannot be replayed. An uncertain outcome requires
+reconciliation before further action.
+
+This review establishes which historical files can be retained. Original admission remains
+unknown. Every successor package must pass the usual build, inspection, signing, installation
+and publication checks. Keep the new repository reports, their independently recorded digests
+and the recovery record separately.
 
 ### 5. 5-Engine Custody, Post-Restore Fences, Digests, and Cloud-VM Operator Seam
 
