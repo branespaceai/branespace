@@ -6,7 +6,6 @@ import hashlib
 import os
 import stat
 from collections.abc import Callable, Mapping
-from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -490,42 +489,6 @@ def _validate_records(prepared: PreparedEvidence) -> None:
         raise FourRoleAcceptanceError("Acceptance evidence validation failed.") from exc
 
 
-def _private_evidence_directory(path: Path) -> tuple[Path, int]:
-    expanded = path.expanduser()
-    try:
-        before = expanded.lstat()
-        resolved = expanded.resolve(strict=True)
-    except OSError as exc:
-        raise FourRoleAcceptanceError("Acceptance evidence directory is unavailable.") from exc
-    if (
-        stat.S_ISLNK(before.st_mode)
-        or not stat.S_ISDIR(before.st_mode)
-        or resolved != expanded.absolute()
-        or before.st_uid != os.getuid()
-        or stat.S_IMODE(before.st_mode) != 0o700
-    ):
-        raise FourRoleAcceptanceError("Acceptance evidence directory is not private.")
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = -1
-    try:
-        descriptor = os.open(resolved, flags)
-        after = os.fstat(descriptor)
-    except OSError as exc:
-        if descriptor >= 0:
-            os.close(descriptor)
-        raise FourRoleAcceptanceError("Acceptance evidence directory is unavailable.") from exc
-    if (
-        (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
-        or not stat.S_ISDIR(after.st_mode)
-        or after.st_uid != os.getuid()
-        or stat.S_IMODE(after.st_mode) != 0o700
-    ):
-        os.close(descriptor)
-        raise FourRoleAcceptanceError("Acceptance evidence directory changed during validation.")
-    return resolved, descriptor
-
-
 def _require_absent_targets(
     directory_descriptor: int,
     records: tuple[GateEvidence, ...],
@@ -542,51 +505,6 @@ def _require_absent_targets(
         except OSError as exc:
             raise FourRoleAcceptanceError("Acceptance evidence target is unavailable.") from exc
         raise FourRoleAcceptanceError("Acceptance evidence target already exists.")
-
-
-def _stage_record(
-    directory_descriptor: int,
-    record: GateEvidence,
-    *,
-    name: str,
-) -> _StagedEvidence:
-    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL
-    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = -1
-    try:
-        descriptor = os.open(name, flags, 0o600, dir_fd=directory_descriptor)
-        os.fchmod(descriptor, 0o600)
-        view = memoryview(record.contents)
-        while view:
-            written = os.write(descriptor, view)
-            if written <= 0:
-                raise OSError("short acceptance evidence write")
-            view = view[written:]
-        os.fsync(descriptor)
-        status = os.fstat(descriptor)
-        stage = _StagedEvidence(name, descriptor, (status.st_dev, status.st_ino))
-        _require_stage_current(directory_descriptor, stage, record)
-        return stage
-    except FourRoleAcceptanceError:
-        if descriptor >= 0:
-            status = os.fstat(descriptor)
-            _unlink_owned_name(
-                directory_descriptor,
-                name=name,
-                identity=(status.st_dev, status.st_ino),
-            )
-            os.close(descriptor)
-        raise
-    except OSError as exc:
-        if descriptor >= 0:
-            status = os.fstat(descriptor)
-            _unlink_owned_name(
-                directory_descriptor,
-                name=name,
-                identity=(status.st_dev, status.st_ino),
-            )
-            os.close(descriptor)
-        raise FourRoleAcceptanceError("Acceptance evidence staging failed closed.") from exc
 
 
 def _require_stage_current(
@@ -666,44 +584,6 @@ def _validate_published_records(
             expected_links=expected_links,
         )
     _validate_records(prepared)
-
-
-def _rollback_owned_publications(
-    *,
-    stages: Mapping[str, _StagedEvidence],
-    linked: list[str],
-    directory_descriptor: int,
-) -> None:
-    for gate_id in reversed(linked):
-        _unlink_owned_name(
-            directory_descriptor,
-            name=_target_name(gate_id),
-            identity=stages[gate_id].identity,
-        )
-    for stage in stages.values():
-        _unlink_owned_name(
-            directory_descriptor,
-            name=stage.name,
-            identity=stage.identity,
-        )
-    with suppress(OSError):
-        os.fsync(directory_descriptor)
-
-
-def _unlink_owned_name(
-    directory_descriptor: int,
-    *,
-    name: str,
-    identity: tuple[int, int],
-) -> None:
-    try:
-        status = os.stat(name, dir_fd=directory_descriptor, follow_symlinks=False)
-        if (status.st_dev, status.st_ino) == identity:
-            os.unlink(name, dir_fd=directory_descriptor)
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
 
 
 def _require_directory_current(root: Path, directory_descriptor: int) -> None:

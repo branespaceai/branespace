@@ -547,15 +547,6 @@ def _canonical_path(value: object, *, label: str) -> Path:
         raise FourRoleAcceptanceError(f"{label} path is unavailable.") from exc
 
 
-def _absolute_path(value: object, *, label: str) -> Path:
-    if type(value) is not str or not value:
-        raise FourRoleAcceptanceError(f"{label} path is invalid.")
-    path = Path(value)
-    if not path.is_absolute():
-        raise FourRoleAcceptanceError(f"{label} path is invalid.")
-    return path.absolute()
-
-
 def _read_regular_file(path: Path, *, label: str) -> bytes:
     contents, _identity = _read_regular_file_with_identity(path, label=label)
     return contents
