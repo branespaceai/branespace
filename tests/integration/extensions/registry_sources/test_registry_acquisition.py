@@ -17,6 +17,7 @@ from branespace.app.runtime.registry_acquisition.profile import (
     AcquisitionRejected,
     RegistryInstallSourceConflict,
     digest,
+    encode,
 )
 from branespace.app.runtime.registry_acquisition.transport import RegistryFetcher
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
@@ -25,7 +26,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.extensions.registry_acquisition import commands
+from branespace.app.services.extensions.registry_acquisition import sources
 from branespace.app.services.extensions.registry_acquisition.commands import (
     acquire_plugin,
     probe_acquisition,
@@ -50,6 +51,7 @@ from tests.unit.app.services.registry_acquisition.repository_fixture import (
     VERSION,
     SignedRepository,
     example_package,
+    fixture_package,
 )
 
 from .test_plugin_registry_source_services import _discovery, _FakeTransport, _json_response
@@ -399,9 +401,7 @@ class RegistryAcquisitionTests(unittest.TestCase):
                 )
             storage.assert_not_called()
 
-    def test_source_revision_and_disablement_fence_download(self):
-        self.trust()
-        stale = self.arguments()
+    def disable_source(self):
         current = self.source()
         replace_plugin_registry_source(
             home=self.home,
@@ -412,6 +412,11 @@ class RegistryAcquisitionTests(unittest.TestCase):
             priority=0,
             command_origin="local.cli",
         )
+
+    def test_source_revision_and_disablement_fence_download(self):
+        self.trust()
+        stale = self.arguments()
+        self.disable_source()
         before = list(self.repository.requests)
         with self.assertRaises(AcquisitionAuthorityError):
             acquire_plugin(**stale, plugin_id=PLUGIN, version=VERSION, fetcher_factory=test_fetcher)
@@ -439,16 +444,7 @@ class RegistryAcquisitionTests(unittest.TestCase):
 
     def test_source_changed_during_root_fetch_cannot_commit_trust(self):
         def changed_source(origin):
-            current = self.source()
-            replace_plugin_registry_source(
-                home=self.home,
-                source_id=self.source_id,
-                expected_revision=current.revision,
-                display_name=current.document.display_name,
-                enabled=False,
-                priority=0,
-                command_origin="local.cli",
-            )
+            self.disable_source()
             return test_fetcher(origin)
 
         with self.assertRaises(AcquisitionAuthorityError):
@@ -539,7 +535,54 @@ class RegistryAcquisitionTests(unittest.TestCase):
         self.repository.release["registryId"] = official["id"]
         return loopback
 
-    @patch.object(commands, "__version__", "0.1.1")
+    def test_onboarding_requires_an_explicit_review_and_the_official_bootstrap(self):
+        from branespace.app.services.onboarding.plugin_readiness import (
+            OnboardingCommandError,
+            require_plugin_sources,
+        )
+        from branespace.app.services.onboarding.queries import inspect_onboarding
+        from tests.unit.app.services.onboarding.test_host_platform import _provider
+
+        fetch = self.trust_official()
+        repo = self.repository
+        source = repo.release["source"]
+        for revision, secret in enumerate(("api_key", "different", "api_key"), 2):
+            root = self.home / str(revision)
+            manifest, entry = _provider(root, "anthropic", version=f"9.0.{revision}", secret=secret)
+            files = {f.name: f.read_bytes() for f in (root / "provider.anthropic").iterdir()}
+            if revision > 2:
+                source["onboarding"] = entry["manifest_contract_digest"]
+            files.update({"LICENSE": b"test", "SOURCE.json": encode(source)})
+            repo.package, repo.release, repo.contents = fixture_package(files)
+            repo.release["registryId"] = self.source().document.registry_id
+            repo.publish(version=revision)
+            acquire_plugin(
+                **self.arguments(),
+                plugin_id=manifest.id,
+                version=manifest.version,
+                fetcher_factory=fetch,
+            )
+            roots = sources.acquired_source_roots(self.home, (), storage_provider=self.provider)
+            ready = partial(
+                require_plugin_sources,
+                home=self.home,
+                storage_provider=self.provider,
+                roots=roots,
+                plugin_ids=(manifest.id,),
+            )
+            with self.assertRaisesRegex(OnboardingCommandError, "not approved"):
+                ready()
+            with patch.object(sources, "OFFICIAL_ROOT_SHA256", digest(repo.bootstrap)):
+                status = inspect_onboarding(home=self.home, plugin_source_roots=roots)
+                item = next(p for p in status.providers if p.plugin_id == manifest.id)
+                self.assertEqual(bool(item.connection_secret_requirements), revision == 4)
+                if revision == 4:
+                    ready()
+                    self.disable_source()
+                with self.assertRaisesRegex(OnboardingCommandError, "not approved"):
+                    ready()
+
+    @patch.object(sources, "__version__", "0.1.1")
     def test_only_official_first_party_packages_use_the_supported_profiles(self):
         revisions = count(2)
 
@@ -581,13 +624,13 @@ class RegistryAcquisitionTests(unittest.TestCase):
         self.assertEqual(self.acquire(fetch)["state"], "installed")
         requests = self.repository.requests.copy()
         with (
-            patch.object(commands, field, "other"),
+            patch.object(sources, field, "other"),
             self.assertRaisesRegex(AcquisitionRejected, "compatibility"),
         ):
             reconcile_install(**self.arguments(), plugin_id=PLUGIN, version=VERSION)
         self.assertEqual(self.repository.requests, requests)
 
-    @patch.object(commands, "__version__", "0.1.1")
+    @patch.object(sources, "__version__", "0.1.1")
     def test_official_package_survives_a_distribution_patch(self):
         self.check_official_profile("0.1.0", "REGISTRY_CORE_BASELINE")
 

@@ -1,14 +1,48 @@
 """Resolve installed sources and their verified predecessors from receipts only."""
 
+import platform
+import sys
 from pathlib import Path
 
 from branespace.app.runtime.registry_acquisition.custody import PackageCustody
 from branespace.app.runtime.registry_acquisition.profile import (
     MAX_RELEASE,
+    PROFILE,
     AcquisitionRejected,
+    digest,
     release_document,
 )
+from branespace.app.services.extensions.registry.contracts import is_official_plugin_registry
 from branespace.kernel.services.extensions.registry_acquisition.facts import read_state
+from branespace.release_identity import (
+    REGISTRY_CORE_BASELINE,
+    REGISTRY_CORE_COMPATIBILITY,
+    __version__,
+)
+
+# SHA-256 of the existing official TUF bootstrap, independent of user-selected roots.
+OFFICIAL_ROOT_SHA256 = "484c9c34471559f54b74294570343a7c31931a7a17bf876e91c1417b479d3eab"
+
+
+def require_compatible(release, source):
+    value = release["compatibility"]
+    document = source.document
+    supported = (__version__,)
+    if release["profile"] == PROFILE and is_official_plugin_registry(
+        document.kind, document.registry_id, document.api_base_url
+    ):
+        supported = (REGISTRY_CORE_BASELINE, REGISTRY_CORE_COMPATIBILITY)
+    machine = platform.machine()
+    architecture = {"aarch64": "arm64", "ARM64": "arm64", "AMD64": "x86_64"}.get(machine, machine)
+    if (
+        value["coreVersion"] not in supported
+        or value["python"] != f"{sys.version_info.major}.{sys.version_info.minor}"
+        or sys.platform not in value["platforms"]
+        or architecture not in value["architectures"]
+    ):
+        raise AcquisitionRejected(
+            "This release does not declare compatibility with the current Core, Python or host."
+        )
 
 
 def receipt_release(home, source, receipt):
@@ -32,14 +66,19 @@ def receipt_release(home, source, receipt):
     return release
 
 
-def _source_states(session):
+def _source_states(session, *, official=False):
     after = None
     while True:
         page = session.registry_sources.list_records(
-            limit=100, after_source_id=after, include_deleted=True
+            limit=100, after_source_id=after, include_deleted=not official
         )
         for source in page:
-            yield source, read_state(session, source)
+            doc = source.document
+            if not official or (
+                doc.enabled
+                and is_official_plugin_registry(doc.kind, doc.registry_id, doc.api_base_url)
+            ):
+                yield source, read_state(session, source)
         if len(page) < 100:
             return
         after = page[-1].source_id
@@ -116,6 +155,25 @@ def _matching_receipts(record, states):
             and receipt["manifest_path"] == record.manifest_path
         ):
             yield source, receipt
+
+
+def official_receipts(session, records):
+    """Only current installed paths from the host-pinned, enabled official source."""
+    if not records:
+        return {}
+    history = session.history.current().history_id
+    for source, state in _source_states(session, official=True):
+        if (
+            state.history_id == history
+            and state.bootstrap
+            and digest(state.bootstrap) == OFFICIAL_ROOT_SHA256
+        ):
+            return {
+                record.manifest_path: pair
+                for record in records
+                for pair in _matching_receipts(record, ((source, state),))
+            }
+    return {}
 
 
 def has_installed_registry_receipt(session, custody, record):

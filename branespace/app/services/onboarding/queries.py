@@ -238,6 +238,8 @@ def project_onboarding_observation(
         raise OnboardingQueryError("onboarding status is temporarily unavailable.")
     return _project_onboarding_status(
         plugin_result=plugins,
+        home=app_home,
+        provider_updates=observation.provider_updates,
         chat_only_state=chat_state(observation, plugins, default_connections)
         if chat_only_eligible
         else "unavailable",
@@ -246,12 +248,12 @@ def project_onboarding_observation(
         default_inference=(
             None
             if observation.inference_default is None
-            else _inference_default_selection(inference_preset_result(observation.inference_record))
+            else _default_selection(inference_preset_result(observation.inference_record))
         ),
         default_embedding=(
             None
             if observation.embedding_default is None
-            else _embedding_default_selection(embedding_preset_result(observation.embedding_record))
+            else _default_selection(embedding_preset_result(observation.embedding_record))
         ),
         has_default=observation.inference_default is not None,
         has_embedding_default=observation.embedding_default is not None,
@@ -266,6 +268,8 @@ def project_onboarding_observation(
 def _project_onboarding_status(
     *,
     plugin_result,
+    home=None,
+    provider_updates=None,
     chat_only_state="unavailable",
     windows_setup_choice=False,
     connections,
@@ -292,6 +296,12 @@ def _project_onboarding_status(
         (item.plugin_id, item.connection_type_id): item for item in declared.connection_types()
     }
     policy = onboarding_provider_policy()
+    approved = dict(policy.by_plugin_id)
+    for record in discovery.records:
+        if record.manifest_path in (provider_updates or {}) and record.manifest.id in approved:
+            approved[record.manifest.id] = policy.reviewed_release(
+                record.manifest, record.manifest_path, home, provider_updates
+            )
     catalog_keys = {item.provider_key for item in policy.catalog_providers}
     providers: list[OnboardingProviderResult] = []
     for provider in policy.providers:
@@ -300,10 +310,11 @@ def _project_onboarding_status(
             plugin and (plugin.source_discovered or plugin.installed)
         ):
             continue
-        approved = policy.by_plugin_id[provider.plugin_id]
         connection_type = (
             connection_types.get((provider.plugin_id, provider.connection_type_id))
-            if plugin and plugin.source_manifest_digest == approved.manifest_contract_digest
+            if plugin
+            and plugin.source_manifest_digest
+            == approved[provider.plugin_id].manifest_contract_digest
             else None
         )
         default_available = default_connections[provider.connection_type_id]
@@ -451,9 +462,7 @@ def _onboarding_readiness(
             ),
             False,
         )
-    if not configured:
-        return "indeterminate", (), False
-    if not lifecycle_available or not activation_available:
+    if not (configured and lifecycle_available and activation_available):
         return "indeterminate", (), False
 
     requirements = {
@@ -526,85 +535,40 @@ def _readiness_blocker(
     entry: PluginListEntry | None,
 ) -> OnboardingReadinessBlockerResult | None:
     if entry is None or not entry.source_discovered:
-        return OnboardingReadinessBlockerResult(
-            plugin_id=plugin_id,
-            phase="source",
-            code="source_not_discovered",
-        )
+        return OnboardingReadinessBlockerResult(plugin_id, "source", "source_not_discovered")
     if requirement == "source":
         return None
     if entry.installed is not True:
-        return OnboardingReadinessBlockerResult(
-            plugin_id=plugin_id,
-            phase="lifecycle",
-            code="plugin_not_installed",
-        )
+        return OnboardingReadinessBlockerResult(plugin_id, "lifecycle", "plugin_not_installed")
     if entry.enabled is not True:
-        return OnboardingReadinessBlockerResult(
-            plugin_id=plugin_id,
-            phase="lifecycle",
-            code="plugin_not_enabled",
-        )
+        return OnboardingReadinessBlockerResult(plugin_id, "lifecycle", "plugin_not_enabled")
     if not entry.activated:
         return OnboardingReadinessBlockerResult(
-            plugin_id=plugin_id,
-            phase="activation",
-            code=entry.activation_failure_code or "activation_not_current",
+            plugin_id, "activation", entry.activation_failure_code or "activation_not_current"
         )
     if requirement == RUNTIME_READINESS and not entry.runtime_loaded:
-        return OnboardingReadinessBlockerResult(
-            plugin_id=plugin_id,
-            phase="runtime",
-            code="runtime_not_loaded",
-        )
+        return OnboardingReadinessBlockerResult(plugin_id, "runtime", "runtime_not_loaded")
     return None
 
 
-def _inference_default_selection(
-    preset: AgentRunCompositionPresetResult,
+def _default_selection(
+    preset: AgentRunCompositionPresetResult | ModelEmbeddingTargetPresetResult,
 ) -> OnboardingDefaultSelectionResult:
-    return OnboardingDefaultSelectionResult(
-        preset_id=preset.preset_id,
-        provider_key=_provider_key(
-            provider_id=preset.model_provider_id,
-            provider_plugin_id=preset.model_provider_plugin_id,
-            role="inference",
-        ),
-        provider_id=preset.model_provider_id,
-        provider_plugin_id=preset.model_provider_plugin_id,
-        model_id=preset.model_id,
-    )
-
-
-def _embedding_default_selection(
-    preset: ModelEmbeddingTargetPresetResult,
-) -> OnboardingDefaultSelectionResult:
-    return OnboardingDefaultSelectionResult(
-        preset_id=preset.preset_id,
-        provider_key=_provider_key(
-            provider_id=preset.embedding_provider_id,
-            provider_plugin_id=preset.embedding_provider_plugin_id,
-            role="embedding",
-        ),
-        provider_id=preset.embedding_provider_id,
-        provider_plugin_id=preset.embedding_provider_plugin_id,
-        model_id=preset.embedding_model_id,
-    )
-
-
-def _provider_key(
-    *,
-    provider_id: str,
-    provider_plugin_id: str,
-    role: Literal["inference", "embedding"],
-) -> str | None:
-    for provider in onboarding_providers():
-        expected_provider_id = (
-            provider.model_provider_id if role == "inference" else provider.embedding_provider_id
-        )
-        if expected_provider_id == provider_id and provider.plugin_id == provider_plugin_id:
-            return provider.provider_key
-    return None
+    embedding = isinstance(preset, ModelEmbeddingTargetPresetResult)
+    if embedding:
+        plugin_id, provider_id = preset.embedding_provider_plugin_id, preset.embedding_provider_id
+        model_id = preset.embedding_model_id
+    else:
+        plugin_id, provider_id = preset.model_provider_plugin_id, preset.model_provider_id
+        model_id = preset.model_id
+    release = onboarding_provider_policy().by_plugin_id.get(plugin_id)
+    key = None
+    if release is not None:
+        definition = release.definition
+        expected = definition.embedding_provider_id if embedding else definition.model_provider_id
+        if expected == provider_id:
+            key = definition.provider_key
+    return OnboardingDefaultSelectionResult(preset.preset_id, key, provider_id, plugin_id, model_id)
 
 
 def _plugin_result(

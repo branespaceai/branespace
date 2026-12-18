@@ -5,6 +5,7 @@ import time
 from dataclasses import asdict
 from types import MappingProxyType
 
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactError
 from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
@@ -190,17 +191,13 @@ class RuntimeSetupService:
             if worker is not None:
                 state = "cancelling" if worker[1].is_set() else "running"
             if state == "review":
-                approved = provider_catalog.onboarding_provider_policy().by_plugin_id.get(PLUGIN_ID)
-                if (
-                    time.time() >= job.payload["review_expires_at"]
-                    or approved is None
-                    or job.payload["stamp"]["release"]
-                    != {
-                        "plugin_id": PLUGIN_ID,
-                        "manifest_digest": approved.manifest_contract_digest,
-                        "runtime_artifact_revision": approved.runtime_artifact_revision,
-                    }
-                ):
+                try:
+                    if (
+                        time.time() >= job.payload["review_expires_at"]
+                        or self._stamp(self._runtime()) != job.payload["stamp"]
+                    ):
+                        state = "review_expired"
+                except ValueError, PluginRuntimeArtifactError:
                     state = "review_expired"
             return {
                 "schema_version": 1,

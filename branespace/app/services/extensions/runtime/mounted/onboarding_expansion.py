@@ -10,8 +10,9 @@ from branespace.app.runtime.computer.platforms import (
     resolve_local_computer_platform,
 )
 from branespace.app.services.onboarding.provider_catalog import (
+    ONBOARDING_COMMON_FOUNDATIONS,
+    RUNTIME_READINESS,
     OnboardingProviderPolicy,
-    OnboardingProviderPolicyError,
     onboarding_provider_policy,
     verify_approved_onboarding_manifest,
 )
@@ -32,17 +33,10 @@ from .mounted_currentness import (
 )
 from .publication_metadata import RuntimePublicationMetadata
 
-_ONBOARDING_NON_MODEL_RUNTIME_PLUGIN_IDS = (
-    frozenset(
-        {
-            "ai.branespace.core.agentic_engine",
-            "ai.branespace.context.compaction",
-            "ai.branespace.scheduler.local",
-            "ai.branespace.relevance.local_vector",
-            "ai.branespace.memory.local_vector",
-        }
-    )
-    | LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS
+_ONBOARDING_NON_MODEL_RUNTIME_PLUGIN_IDS = LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS | frozenset(
+    item.plugin_id
+    for item in ONBOARDING_COMMON_FOUNDATIONS
+    if item.readiness_requirement == RUNTIME_READINESS
 )
 
 
@@ -128,30 +122,22 @@ def expand_mounted_onboarding_runtime(
             )
             if observed is not current:
                 raise ValueError
-        if required.issubset(current_ids):
-            _require_closed_runtime(
+        included_ids = current_ids | required
+        _require_closed_runtime(
+            current,
+            loaded_plugin_ids=current_ids,
+            tolerated_failed_plugin_ids=_unrelated_failed_plugin_ids(
                 current,
-                loaded_plugin_ids=current_ids,
-                tolerated_failed_plugin_ids=_unrelated_failed_plugin_ids(
-                    current,
-                    protected_plugin_ids=(required | current_ids),
-                ),
-            )
+                protected_plugin_ids=included_ids,
+            ),
+        )
+        if required.issubset(current_ids):
             return OnboardingRuntimeExpansionResult(
                 changed=False,
                 loaded_plugin_ids=tuple(sorted(current_ids)),
                 expanded_plugin_ids=(),
                 loading_result=current,
             )
-        _require_closed_runtime(
-            current,
-            loaded_plugin_ids=current_ids,
-            tolerated_failed_plugin_ids=_unrelated_failed_plugin_ids(
-                current,
-                protected_plugin_ids=(required | current_ids),
-            ),
-        )
-        included_ids = current_ids | required
 
         candidate = load_plugin_runtime_providers(
             review_selection=_require_approved_pre_import_releases,
@@ -181,7 +167,7 @@ def expand_mounted_onboarding_runtime(
             loaded_plugin_ids=candidate_ids,
             tolerated_failed_plugin_ids=_unrelated_failed_plugin_ids(
                 candidate,
-                protected_plugin_ids=(required | current_ids),
+                protected_plugin_ids=included_ids,
             ),
         )
         if (
@@ -190,17 +176,12 @@ def expand_mounted_onboarding_runtime(
             or not added_ids.issubset(required)
         ):
             raise ValueError
-        _require_retained_identities(
+        _require_retained_participants(
             current=current,
             candidate=candidate,
             retained_plugin_ids=current_ids,
         )
-        _require_retained_contributions(
-            current=current,
-            candidate=candidate,
-            retained_plugin_ids=current_ids,
-        )
-        expanded = tuple(sorted(candidate_ids - current_ids))
+        expanded = tuple(sorted(added_ids))
         resource_bearing = not current.computer_provider_runtime_facets and bool(
             candidate.computer_provider_runtime_facets
         )
@@ -233,12 +214,7 @@ def expand_mounted_onboarding_runtime(
             )
             if not candidate_ids.issubset(published_ids):
                 raise ValueError
-            _require_retained_identities(
-                current=candidate,
-                candidate=published_current,
-                retained_plugin_ids=candidate_ids,
-            )
-            _require_retained_contributions(
+            _require_retained_participants(
                 current=candidate,
                 candidate=published_current,
                 retained_plugin_ids=candidate_ids,
@@ -373,16 +349,21 @@ def _host_onboarding_plugin_ids() -> frozenset[str]:
 def _require_approved_pre_import_releases(
     discovery: SourcePluginDiscovery,
     activated_plugins: tuple[ActivatedPluginManifest, ...],
+    home,
+    storage_provider,
+    history,
 ) -> None:
     if discovery.errors or discovery.conflicts:
         raise ValueError
-    releases = onboarding_provider_policy().by_plugin_id
+    policy = onboarding_provider_policy()
     for activated in activated_plugins:
-        if approved := releases.get(activated.plugin_id):
+        if activated.plugin_id in policy.by_plugin_id:
             verify_approved_onboarding_manifest(
                 activated.manifest,
                 runtime_artifact_revision=activated.runtime_artifact_revision,
-                approved=approved,
+                approved=policy.release_for(
+                    activated.manifest, activated.manifest_path, home, storage_provider, history
+                ),
                 manifest_digest=activated.manifest_digest,
             )
 
@@ -487,52 +468,54 @@ def _matches_loaded_policy_release(
         return True
     resolved_identities = _activated_identities(runtime) if identities is None else identities
     identity = resolved_identities.get(plugin_id)
-    if (
-        identity is None
-        or identity.manifest_digest != approved.manifest_contract_digest
-        or identity.runtime_artifact_revision != approved.runtime_artifact_revision
-    ):
+    if identity is None:
         return False
     publication = runtime._publication_metadata
     if type(publication) is RuntimePublicationMetadata and publication.activation_candidates:
         candidates = publication.materialize_activation_candidates(
             plugin_ids=frozenset({plugin_id})
         )
-        if not candidates or candidates[0].manifest is None:
+        if len(candidates) != 1 or candidates[0].manifest is None:
             return False
         try:
             verify_approved_onboarding_manifest(
                 candidates[0].manifest,
                 runtime_artifact_revision=identity.runtime_artifact_revision,
-                approved=approved,
+                approved=policy.release_for(
+                    candidates[0].manifest,
+                    candidates[0].manifest_path,
+                    publication.home,
+                    publication.storage_provider,
+                    publication.history,
+                ),
                 manifest_digest=identity.manifest_digest,
             )
-        except OnboardingProviderPolicyError:
+        except OSError, ValueError:
             return False
+    elif (
+        identity.manifest_digest != approved.manifest_contract_digest
+        or identity.runtime_artifact_revision != approved.runtime_artifact_revision
+    ):
+        return False
     descriptors = {
         (item.provider_id, item.provider_plugin_id, item.capability_name)
         for item in runtime.active_capabilities.descriptors()
         if item.provider_plugin_id == plugin_id
     }
     expected = approved.definition
-    if expected.model_provider_id is not None:
-        if (expected.model_provider_id, plugin_id, "model.infer") not in descriptors:
+    for provider_id, capability, authorities in (
+        (expected.model_provider_id, "model.infer", runtime.model_inference_authorities),
+        (expected.embedding_provider_id, "model.embed", runtime.model_embedding_authorities),
+    ):
+        if provider_id is None:
+            continue
+        if (provider_id, plugin_id, capability) not in descriptors:
             return False
         if not any(
-            authority.provider_id == expected.model_provider_id
+            authority.provider_id == provider_id
             and authority.provider_plugin_id == plugin_id
             and authority.connection_type_id == expected.connection_type_id
-            for authority in runtime.model_inference_authorities
-        ):
-            return False
-    if expected.embedding_provider_id is not None:
-        if (expected.embedding_provider_id, plugin_id, "model.embed") not in descriptors:
-            return False
-        if not any(
-            authority.provider_id == expected.embedding_provider_id
-            and authority.provider_plugin_id == plugin_id
-            and authority.connection_type_id == expected.connection_type_id
-            for authority in runtime.model_embedding_authorities
+            for authority in authorities
         ):
             return False
     return True
@@ -568,7 +551,7 @@ def _activated_identities(
     return identities
 
 
-def _require_retained_identities(
+def _require_retained_participants(
     *,
     current: PluginRuntimeLoadingResult,
     candidate: PluginRuntimeLoadingResult,
@@ -581,14 +564,6 @@ def _require_retained_identities(
         for plugin_id in retained_plugin_ids
     ):
         raise ValueError
-
-
-def _require_retained_contributions(
-    *,
-    current: PluginRuntimeLoadingResult,
-    candidate: PluginRuntimeLoadingResult,
-    retained_plugin_ids: frozenset[str],
-) -> None:
     if any(
         _plugin_contribution_projection(current, plugin_id)
         != _plugin_contribution_projection(candidate, plugin_id)
@@ -609,79 +584,57 @@ def _plugin_contribution_projection(
     if len(load_results) != 1 or not runtime.active_capabilities.has_plugin(plugin_id):
         raise ValueError
     load_result = load_results[0]
+
+    def fields(values, names=_PROVIDER_REF_FIELDS):
+        return tuple(
+            sorted(
+                _value_projection(item, names)
+                for item in values
+                if item.provider_plugin_id == plugin_id
+            )
+        )
+
+    def routed_facets(values, identity):
+        return tuple(
+            sorted(
+                (
+                    _provider_projection(facet.provider),
+                    identity(facet),
+                    facet.provider_plugin_version,
+                    facet.activated_manifest_digest,
+                    facet.runtime_artifact_revision,
+                    facet.provider_artifact_digest,
+                    tuple(facet.artifact_paths),
+                    _route_support_projection(facet.route_support),
+                )
+                for facet in values
+                if facet.provider_plugin_id == plugin_id
+            )
+        )
+
     return (
         runtime.active_capabilities.required_by_plugin(plugin_id),
-        _sorted_projection(
-            runtime.active_capabilities.descriptors(),
-            plugin_id=plugin_id,
-            field_names=(
-                "provider_id",
-                "provider_plugin_id",
-                "capability_name",
-                "risk_class",
-            ),
-        ),
+        fields(runtime.active_capabilities.descriptors(), _PROVIDER_DESCRIPTOR_FIELDS),
         (
             tuple(load_result.provider_ids),
             tuple(load_result.provider_handler_ids),
             _sidecar_projection(load_result.provider_contract_sidecars),
         ),
-        _sorted_projection(
-            runtime.provider_handlers,
-            plugin_id=plugin_id,
-            field_names=(
-                "provider_id",
-                "provider_plugin_id",
-                "capability_name",
-                "accepts_context",
-            ),
-        ),
+        fields(runtime.provider_handlers, (*_PROVIDER_REF_FIELDS, "accepts_context")),
         _sidecar_projection(
             sidecar
             for sidecar in runtime.provider_contract_sidecars
             if sidecar.provider_plugin_id == plugin_id
         ),
-        _sorted_projection(
-            runtime.model_inference_authorities,
-            plugin_id=plugin_id,
-            field_names=(
-                "provider_id",
-                "provider_plugin_id",
-                "provider_class",
-                "data_egress_class",
-                "connection_type_id",
-            ),
-        ),
-        _sorted_projection(
-            runtime.model_embedding_authorities,
-            plugin_id=plugin_id,
-            field_names=(
-                "provider_id",
-                "provider_plugin_id",
-                "provider_class",
-                "data_egress_class",
-                "connection_type_id",
-            ),
-        ),
-        _sorted_projection(
-            runtime.agent_tool_authorities,
-            plugin_id=plugin_id,
-            field_names=(
-                "provider_id",
-                "provider_plugin_id",
-                "capability_name",
-                "provider_class",
-                "data_egress_class",
-                "connection_type_id",
-            ),
-        ),
-        _resolver_projection(runtime.model_provider_option_resolvers, plugin_id),
-        _resolver_projection(runtime.model_provider_account_catalog_resolvers, plugin_id),
-        _resolver_projection(runtime.agent_tool_provider_option_resolvers, plugin_id),
-        _sorted_projection(
+        fields(runtime.model_inference_authorities, _MODEL_AUTHORITY_FIELDS),
+        fields(runtime.model_embedding_authorities, _MODEL_AUTHORITY_FIELDS),
+        fields(runtime.agent_tool_authorities, (*_PROVIDER_REF_FIELDS, *_AUTHORITY_FIELDS)),
+        fields(runtime.model_provider_option_resolvers),
+        fields(runtime.model_provider_account_catalog_resolvers),
+        fields(runtime.agent_tool_provider_option_resolvers),
+        fields(
             runtime.model_inference_downstream_requirements,
-            plugin_id=plugin_id,
-            field_names=(
+            (
                 "provider_id",
                 "provider_plugin_id",
                 "execution_profile",
@@ -690,37 +643,30 @@ def _plugin_contribution_projection(
                 "required",
             ),
         ),
-        _requirement_projection(runtime.agent_run_model_requirements, plugin_id),
-        _requirement_projection(runtime.agent_run_memory_aware_requirements, plugin_id),
-        _resolver_projection(runtime.memory_active_generation_pin_resolvers, plugin_id),
-        _sorted_projection(
+        fields(runtime.agent_run_model_requirements, _REQUIREMENT_FIELDS),
+        fields(runtime.agent_run_memory_aware_requirements, _REQUIREMENT_FIELDS),
+        fields(runtime.memory_active_generation_pin_resolvers),
+        fields(
             runtime.model_embedding_runtime_artifact_facets,
-            plugin_id=plugin_id,
-            field_names=(
-                "provider_id",
-                "provider_plugin_id",
-                "capability_name",
+            (
+                *_PROVIDER_REF_FIELDS,
                 "activated_manifest_digest",
                 "runtime_artifact_revision",
                 "provider_artifact_digest",
                 "artifact_paths",
             ),
         ),
-        _relevance_provider_facet_projection(
-            runtime.relevance_provider_runtime_facets,
-            plugin_id,
-        ),
-        _relevance_projection_planner_facet_projection(
+        _relevance_provider_facet_projection(runtime.relevance_provider_runtime_facets, plugin_id),
+        routed_facets(
             runtime.relevance_host_projection_planner_runtime_facets,
-            plugin_id,
+            lambda f: (f.facet_id, f.route_support_digest),
         ),
-        _relevance_projection_worker_facet_projection(
-            runtime.relevance_projection_worker_runtime_facets,
-            plugin_id,
+        routed_facets(
+            runtime.relevance_projection_worker_runtime_facets, lambda f: f.worker_facet_id
         ),
-        _relevance_authority_local_readiness_facet_projection(
+        routed_facets(
             runtime.relevance_authority_local_readiness_runtime_facets,
-            plugin_id,
+            lambda f: (f.facet_id, f.corpus_id),
         ),
         _worker_facet_projection(runtime.agent_run_sequential_worker_facets, plugin_id),
         _computer_facet_projection(runtime.computer_provider_runtime_facets, plugin_id),
@@ -728,10 +674,11 @@ def _plugin_contribution_projection(
 
 
 _PROVIDER_REF_FIELDS = ("provider_id", "provider_plugin_id", "capability_name")
+_PROVIDER_DESCRIPTOR_FIELDS = (*_PROVIDER_REF_FIELDS, "risk_class")
+_AUTHORITY_FIELDS = ("provider_class", "data_egress_class", "connection_type_id")
+_MODEL_AUTHORITY_FIELDS = ("provider_id", "provider_plugin_id", *_AUTHORITY_FIELDS)
 _SIDECAR_FIELDS = (
-    "provider_id",
-    "provider_plugin_id",
-    "capability_name",
+    *_PROVIDER_REF_FIELDS,
     "activated_manifest_digest",
     "runtime_artifact_revision",
     "steward_plugin_id",
@@ -740,22 +687,7 @@ _SIDECAR_FIELDS = (
 )
 
 
-def _resolver_projection(values: Iterable[object], plugin_id: str) -> tuple[object, ...]:
-    return _sorted_projection(values, plugin_id=plugin_id, field_names=_PROVIDER_REF_FIELDS)
-
-
-def _requirement_projection(values: Iterable[object], plugin_id: str) -> tuple[object, ...]:
-    return tuple(
-        sorted(
-            (
-                item.provider_id,
-                item.provider_plugin_id,
-                _closed_projection_value(item.payload),
-            )
-            for item in values
-            if item.provider_plugin_id == plugin_id
-        )
-    )
+_REQUIREMENT_FIELDS = ("provider_id", "provider_plugin_id", "payload")
 
 
 def _route_support_projection(support: object) -> tuple[object, ...]:
@@ -831,74 +763,6 @@ def _relevance_provider_facet_projection(
     return tuple(sorted(projected))
 
 
-def _relevance_projection_worker_facet_projection(
-    values: Iterable[object],
-    plugin_id: str,
-) -> tuple[object, ...]:
-    return tuple(
-        sorted(
-            (
-                _provider_projection(facet.provider),
-                facet.worker_facet_id,
-                facet.provider_plugin_version,
-                facet.activated_manifest_digest,
-                facet.runtime_artifact_revision,
-                facet.provider_artifact_digest,
-                tuple(facet.artifact_paths),
-                _route_support_projection(facet.route_support),
-            )
-            for facet in values
-            if facet.provider_plugin_id == plugin_id
-        )
-    )
-
-
-def _relevance_projection_planner_facet_projection(
-    values: Iterable[object],
-    plugin_id: str,
-) -> tuple[object, ...]:
-    return tuple(
-        sorted(
-            (
-                _provider_projection(facet.provider),
-                facet.facet_id,
-                facet.provider_plugin_version,
-                facet.activated_manifest_digest,
-                facet.runtime_artifact_revision,
-                facet.provider_artifact_digest,
-                tuple(facet.artifact_paths),
-                facet.route_support_digest,
-                _route_support_projection(facet.route_support),
-            )
-            for facet in values
-            if facet.provider_plugin_id == plugin_id
-        )
-    )
-
-
-def _relevance_authority_local_readiness_facet_projection(
-    values: Iterable[object],
-    plugin_id: str,
-) -> tuple[object, ...]:
-    return tuple(
-        sorted(
-            (
-                _provider_projection(facet.provider),
-                facet.facet_id,
-                facet.corpus_id,
-                facet.provider_plugin_version,
-                facet.activated_manifest_digest,
-                facet.runtime_artifact_revision,
-                facet.provider_artifact_digest,
-                tuple(facet.artifact_paths),
-                _route_support_projection(facet.route_support),
-            )
-            for facet in values
-            if facet.provider_plugin_id == plugin_id
-        )
-    )
-
-
 def _computer_facet_projection(values: Iterable[object], plugin_id: str) -> tuple[object, ...]:
     projected = []
     for facet in values:
@@ -925,9 +789,7 @@ def _computer_recipe_projection(recipe: object | None) -> object:
     return _value_projection(
         recipe,
         (
-            "provider_id",
-            "provider_plugin_id",
-            "capability_name",
+            *_PROVIDER_REF_FIELDS,
             "activated_manifest_digest",
             "runtime_artifact_revision",
             "runtime_artifact_paths",
@@ -944,25 +806,7 @@ def _sidecar_projection(values: Iterable[object]) -> tuple[object, ...]:
 
 
 def _provider_projection(value: object) -> tuple[object, ...]:
-    return _value_projection(
-        value,
-        ("provider_id", "provider_plugin_id", "capability_name", "risk_class"),
-    )
-
-
-def _sorted_projection(
-    values: Iterable[object],
-    *,
-    plugin_id: str,
-    field_names: tuple[str, ...],
-) -> tuple[object, ...]:
-    return tuple(
-        sorted(
-            _value_projection(item, field_names)
-            for item in values
-            if item.provider_plugin_id == plugin_id
-        )
-    )
+    return _value_projection(value, _PROVIDER_DESCRIPTOR_FIELDS)
 
 
 def _value_projection(value: object, field_names: tuple[str, ...]) -> tuple[object, ...]:

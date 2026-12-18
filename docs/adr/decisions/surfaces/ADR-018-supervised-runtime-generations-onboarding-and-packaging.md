@@ -85,17 +85,16 @@ arbitrary Python, or running background user workspaces as root or privileged Wi
 
 ### 3. Host-Controlled Onboarding Runtime Expansion and Starter Profiles (Zero Restart)
 
-- **Distribution and change:** The trusted host distribution ships a single reviewed provider policy
-  data resource consumed identically across desktop, standalone CLI, and development entry points.
-  A verified desktop installation binds the policy to the approved Core wheel and its package
-  `RECORD`; a standalone CLI relies on a trusted host installation; and development relies on the
-  deliberately reviewed Core checkout (a file path or installed `RECORD` alone never establishes
-  that trust). If the host cannot establish policy provenance, Core refuses new expansion and never
-  searches the working directory, user home, or plugin source roots for substitute authority. Core
-  selects the policy once per host generation so a different approved release takes effect through
-  updated host data in a new trusted generation, and adding a new eligible provider requires no
-  selection-logic edits in Core or the Web Shell while keeping discovery, ordinary activation,
-  runtime registration, and permissions separate.
+- **Distribution and change:** Desktop binds one host policy to the approved Core wheel and
+  `RECORD`. Standalone CLI and development require a trusted installation or reviewed checkout.
+  All read it once per generation and refuse expansion if unavailable. Bundled, local and offline
+  baseline releases keep their exact pins. An installed newer first-party provider may qualify
+  offline through the existing official Registry signer alone, only with explicit setup approval
+  for that manifest and verified runtime bytes in the signed package. Require the host-pinned
+  bootstrap root, enabled official source, current-history receipt and exact installed source in
+  verified custody (ADR-006). Recheck before import and reuse. No registry can change membership,
+  roles, tiers or preferences. The official signer can approve both distribution and setup,
+  so losing control of it affects both. An ordinary publication grants no setup eligibility.
 - **Closed expansion set (additive, non-widening):** One verified host policy bounds the eligible
   model providers for a host generation (`ADR-009`), binding each `plugin_id` and `version` to its
   approved manifest contract digest and runtime artifact revision (`ADR-006`). Both mounted and CLI

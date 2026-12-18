@@ -1,4 +1,4 @@
-# ADR-006: Plugin Supply Chain, Registry Compatibility Profiles, Acquisition and Activation
+# ADR-006: Plugin Supply Chain, Registry Compatibility, Acquisition and Setup Eligibility
 
 Date: 2026-12-09
 
@@ -88,6 +88,11 @@ the exact distribution version. Core checks before download and again at install
 including receipt reconciliation. Only authorized official list requests may send the
 marker to select an alternate. Older clients keep the default listing. Browse hints
 grant no authority.
+
+The official publisher can explicitly approve a particular first-party provider release for
+setup in its signed package inventory. This uses the existing Registry signing authority.
+Only the host can select the eligible providers and official bootstrap root (ADR-018).
+Listing, acquisition, activation and permission remain separate decisions.
 
 Each immutable signed release (`branespace.registry.package.v1` or SPDX `.v2`) binds registry ID,
 plugin ID/version, `manifestSha256`, `.bspkg` digest/size, immutable `(repository, commit,

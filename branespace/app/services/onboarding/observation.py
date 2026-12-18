@@ -31,7 +31,11 @@ from branespace.kernel.ports.extensions.configuration import PluginConfiguration
 from branespace.kernel.ports.extensions.plugins import PluginActivationCurrentFacts
 from branespace.kernel.ports.substrate.transactions import TransactionError, TransactionScopeError
 
-from .provider_catalog import LOCAL_MEMORY_PLUGIN_ID, onboarding_providers
+from .provider_catalog import (
+    LOCAL_MEMORY_PLUGIN_ID,
+    onboarding_provider_policy,
+    onboarding_providers,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +53,7 @@ class OnboardingObservation:
     activation_error: str | None = None
     lifecycle_error: str | None = None
     memory_settings_error: bool = False
+    provider_updates: dict | None = None
 
 
 def acquire_onboarding_observation(provider: ConversationStorageProvider) -> OnboardingObservation:
@@ -118,6 +123,7 @@ def acquire_onboarding_observation(provider: ConversationStorageProvider) -> Onb
             activation_error,
             lifecycle_error,
             memory_settings_error,
+            onboarding_provider_policy().updates(session, lifecycle_records),
         )
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
     if cleanup is not None and cleanup.confirmed is not True:

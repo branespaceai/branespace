@@ -123,7 +123,16 @@ def inspect_plugin_runtime_loading(
         return runtime_inspection_from_loading_result(runtime, source_roots=source_roots)
 
 
-_ReviewSelection = Callable[[SourcePluginDiscovery, tuple[ActivatedPluginManifest, ...]], None]
+_ReviewSelection = Callable[
+    [
+        SourcePluginDiscovery,
+        tuple[ActivatedPluginManifest, ...],
+        Path,
+        PluginRuntimeStorageProvider,
+        CoreHistoryAdmission,
+    ],
+    None,
+]
 
 
 def load_plugin_runtime_providers(
@@ -203,7 +212,9 @@ def _load_plugin_runtime_providers(
             activated for activated in activated_plugins if activated.plugin_id in included
         )
     if review_selection is not None:
-        review_selection(discovery, activated_plugins)
+        review_selection(
+            discovery, activated_plugins, app_home, storage_provider, publication_history
+        )
     require_prepared_record_schemas(
         storage_provider, activated_plugins, expected_history=publication_history
     )

@@ -1,8 +1,6 @@
 """Trusted local commands; authorization precedes home access and egress."""
 
 import base64
-import platform
-import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,7 +12,6 @@ from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.runtime.registry_acquisition.custody import PackageCustody
 from branespace.app.runtime.registry_acquisition.profile import (
     METADATA_LIMITS,
-    PROFILE,
     AcquisitionRejected,
     RegistryInstallSourceConflict,
     digest,
@@ -32,7 +29,6 @@ from branespace.app.services.extensions.management.persistence.storage import (
     ValidatedConfigurationTransactions,
     plugin_configuration_storage_scope,
 )
-from branespace.app.services.extensions.registry.contracts import is_official_plugin_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.services.commands import CommandPolicy
@@ -42,13 +38,8 @@ from branespace.kernel.services.extensions.registry_acquisition.facts import (
     require_source,
 )
 from branespace.kernel.services.extensions.registry_acquisition.service import commit_fact
-from branespace.release_identity import (
-    REGISTRY_CORE_BASELINE,
-    REGISTRY_CORE_COMPATIBILITY,
-    __version__,
-)
 
-from .sources import has_installed_registry_receipt, receipt_release
+from .sources import has_installed_registry_receipt, receipt_release, require_compatible
 
 POLICY = CommandPolicy(
     descriptors=tuple(
@@ -218,27 +209,6 @@ def trust_acquisition(
         }
 
 
-def _compatible(release, source):
-    value = release["compatibility"]
-    document = source.document
-    supported = (__version__,)
-    if release["profile"] == PROFILE and is_official_plugin_registry(
-        document.kind, document.registry_id, document.api_base_url
-    ):
-        supported = (REGISTRY_CORE_BASELINE, REGISTRY_CORE_COMPATIBILITY)
-    machine = platform.machine()
-    architecture = {"aarch64": "arm64", "ARM64": "arm64", "AMD64": "x86_64"}.get(machine, machine)
-    if (
-        value["coreVersion"] not in supported
-        or value["python"] != f"{sys.version_info.major}.{sys.version_info.minor}"
-        or sys.platform not in value["platforms"]
-        or architecture not in value["architectures"]
-    ):
-        raise AcquisitionRejected(
-            "This release does not declare compatibility with the current Core, Python or host."
-        )
-
-
 def _fresh(blobs):
     if any(metadata(raw, role).signed.is_expired() for role, raw in blobs.items()):
         raise AcquisitionRejected("Registry metadata expired before package admission.")
@@ -298,7 +268,7 @@ def acquire_plugin(
             release_raw, release = repository.release(
                 registry_id=source.document.registry_id, plugin_id=plugin_id, version=version
             )
-            _compatible(release, source)
+            require_compatible(release, source)
             package = repository.package(release)
             root = custody.materialize(package, release)
             custody.put_blob(release_raw)
@@ -382,7 +352,7 @@ def _install(
         return lifecycle_admission.change_plugin(
             _install, provider, home, source, history_id, receipt, command_origin, actor_id
         )
-    _compatible(receipt_release(home, source, receipt), source)
+    require_compatible(receipt_release(home, source, receipt), source)
     discovery = discover_source_plugins((Path(receipt["source_root"]),))
     with provider.session() as session:
 

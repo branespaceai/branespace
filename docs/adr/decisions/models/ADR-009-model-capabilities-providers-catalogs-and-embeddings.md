@@ -115,8 +115,8 @@ model plugin IDs, static model tables, tokenizers, or wire protocols; concrete a
   `ReasoningEffort` uses the closed 8-value enum `default | none | minimal | low | medium | high |
   xhigh | max`, where Profile overrides (`scope_type = "agent.run.profile"`, `key =
   "reasoning_effort"`) supersede connection settings and `default` sends no vendor override.
-- **Model provider selection:** The host distribution policy defined by `ADR-018` owns each stable
-  onboarding `provider_key`, approved plugin release, tier, role bindings, and initial preferences.
+- **Model provider selection:** The host policy (`ADR-018`) owns onboarding keys, roles, tiers and
+  preferences. An official Registry review can change only the exact release identity.
   Each key identifies one `connection_type_id`, and each supported role binds an explicit
   `provider_id`. Core rejects duplicate keys and ambiguous role bindings, verifies
   `connection_type_id` and capability declarations against the verified manifest, and before use

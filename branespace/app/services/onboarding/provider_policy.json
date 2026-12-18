@@ -29,8 +29,7 @@
       "suggested_embedding_model_ids": [
         "text-embedding-3-small",
         "text-embedding-3-large"
-      ],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "ollama",
@@ -45,8 +44,6 @@
       "model_provider_id": "ai.branespace.provider.ollama.local",
       "embedding_provider_id": "ai.branespace.provider.ollama.embedding",
       "required_secret_names": [],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
       "suggested_base_url": "http://127.0.0.1:11434"
     },
     {
@@ -62,8 +59,6 @@
       "model_provider_id": "ai.branespace.provider.vllm.local",
       "embedding_provider_id": "ai.branespace.provider.vllm.embedding",
       "required_secret_names": [],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
       "suggested_base_url": "http://127.0.0.1:8000"
     },
     {
@@ -80,10 +75,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "google",
@@ -99,10 +91,7 @@
       "embedding_provider_id": "ai.branespace.provider.gemini.embedding",
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "bedrock",
@@ -118,10 +107,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "azure",
@@ -137,10 +123,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "vertex",
@@ -156,10 +139,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "service_account_json"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "cloudflare",
@@ -175,10 +155,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "deepseek",
@@ -194,10 +171,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "groq",
@@ -213,10 +187,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "lmstudio",
@@ -231,8 +202,6 @@
       "model_provider_id": "ai.branespace.provider.lmstudio.local",
       "embedding_provider_id": "ai.branespace.provider.lmstudio.embedding",
       "required_secret_names": [],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
       "suggested_base_url": "http://127.0.0.1:1234"
     },
     {
@@ -249,10 +218,7 @@
       "embedding_provider_id": "ai.branespace.provider.mistral.embedding",
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "openrouter",
@@ -268,10 +234,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "xai",
@@ -287,10 +250,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "cerebras",
@@ -306,10 +266,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "fireworks",
@@ -325,10 +282,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "huggingface",
@@ -344,10 +298,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "llamacpp",
@@ -362,8 +313,6 @@
       "model_provider_id": "ai.branespace.provider.llamacpp.local",
       "embedding_provider_id": "ai.branespace.provider.llamacpp.embedding",
       "required_secret_names": [],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
       "suggested_base_url": "http://127.0.0.1:9931"
     },
     {
@@ -380,10 +329,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     },
     {
       "provider_key": "together",
@@ -399,10 +345,7 @@
       "embedding_provider_id": null,
       "required_secret_names": [
         "api_key"
-      ],
-      "suggested_model_ids": [],
-      "suggested_embedding_model_ids": [],
-      "suggested_base_url": null
+      ]
     }
   ]
 }

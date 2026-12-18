@@ -1,5 +1,6 @@
 """Real signed metadata served by an isolated loopback HTTP repository."""
 
+import json
 import threading
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -48,13 +49,18 @@ def example_package(version=VERSION):
         "LICENSE": b"AGPL-3.0-only test fixture\n",
         "skills/example/SKILL.md": b"---\nname: example\ndescription: An inert test skill.\n---\n\nTest.\n",
     }
+    return fixture_package(contents)
+
+
+def fixture_package(contents):
+    manifest = json.loads(contents["plugin.json"])
     raw = package_bytes(contents)
     release = {
         "schemaVersion": 1,
         "profile": PROFILE,
         "registryId": REGISTRY,
-        "pluginId": PLUGIN,
-        "version": version,
+        "pluginId": manifest["id"],
+        "version": manifest["version"],
         "name": manifest["name"],
         "manifestSha256": digest(contents["plugin.json"]),
         "package": {

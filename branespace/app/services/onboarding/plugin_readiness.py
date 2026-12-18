@@ -102,12 +102,14 @@ def require_plugin_sources(
         source_records = {record.manifest.id: record for record in discovery.records}
         unapproved: list[str] = []
         for plugin_id in policy_ids:
-            approved = policy.by_plugin_id[plugin_id]
             record = source_records.get(plugin_id)
             activation = activations.get(plugin_id)
             try:
                 if record is None:
                     raise OnboardingProviderPolicyError("missing provider source record.")
+                approved = policy.release_for(
+                    record.manifest, record.manifest_path, resolve_home(home), storage_provider
+                )
                 revision = plugin_runtime_source_revision(
                     plugin_id=plugin_id,
                     source_root=Path(record.manifest_path).parent,

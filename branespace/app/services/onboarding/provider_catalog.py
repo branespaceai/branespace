@@ -7,15 +7,19 @@ import re
 import stat
 import urllib.parse
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
 from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
-from branespace.app.runtime.plugins.manifest_io import _read_bounded_regular_manifest
+from branespace.app.runtime.plugins.manifest_io import (
+    _read_bounded_regular_manifest,
+)
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime_artifacts import (
+    RuntimeArtifactFile,
+    derive_runtime_artifact_revision,
     validate_runtime_artifact_digest,
     validate_runtime_artifact_plugin_id,
 )
@@ -80,6 +84,19 @@ class OnboardingProviderDefinition:
     suggested_embedding_model_ids: tuple[str, ...]
     suggested_base_url: str | None
 
+    def supports(self, manifest: PluginManifest) -> bool:
+        provided = {capability.name for capability in manifest.capabilities.provides}
+        connection = next(
+            (item for item in manifest.connection_types if item.id == self.connection_type_id), None
+        )
+        return (
+            connection is not None
+            and tuple(k for k, v in connection.secret_requirements.items() if v.required)
+            == self.required_secret_names
+            and (self.model_provider_id is None or "model.infer" in provided)
+            and (self.embedding_provider_id is None or "model.embed" in provided)
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class OnboardingInitialPreferences:
@@ -108,87 +125,130 @@ class OnboardingProviderPolicy:
     catalog_providers: tuple[OnboardingProviderDefinition, ...]
     providers: tuple[OnboardingProviderDefinition, ...]
 
+    def updates(self, session, records):
+        from branespace.app.services.extensions.registry_acquisition.sources import (
+            official_receipts,
+        )
+
+        return official_receipts(
+            session,
+            [
+                r
+                for r in records
+                if r is not None
+                and (base := self.by_plugin_id.get(r.plugin_id))
+                and r.version != base.version
+            ],
+        )
+
+    def release_for(self, manifest, path, home, storage_provider, history=None):
+        base = self.by_plugin_id[manifest.id]
+        if manifest.version == base.version:
+            return base
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            if history is not None:
+                session.history.require_current(history)
+            updates = self.updates(session, (session.lifecycle.get(manifest.id),))
+        return self.reviewed_release(manifest, path, home, updates)
+
+    def reviewed_release(self, manifest, path, home, updates):
+        """Check package custody after releasing the selected-store snapshot."""
+        base = self.by_plugin_id[manifest.id]
+        if (
+            path not in updates
+            or not base.definition.supports(manifest)
+            or not _VERSION_PATTERN.fullmatch(manifest.version)
+            or tuple(map(int, manifest.version.split(".")))
+            <= tuple(map(int, base.version.split(".")))
+        ):
+            return base
+        from branespace.app.runtime.registry_acquisition.profile import PROFILE, digest, encode
+        from branespace.app.services.extensions.registry_acquisition.sources import (
+            receipt_release,
+            require_compatible,
+        )
+
+        source, receipt = updates[path]
+        try:
+            release = receipt_release(home, source, receipt)
+            require_compatible(release, source)
+        except OSError, ValueError:
+            return base
+        contract = manifest_contract_digest(manifest)
+        files = {f["path"]: f for f in release["files"]}
+        if (
+            manifest.type != "provider"
+            or release["profile"] != PROFILE
+            or release["pluginId"] != manifest.id
+            or release["version"] != manifest.version
+            or files.get("SOURCE.json", {}).get("sha256")
+            != digest(encode({**release["source"], "onboarding": contract}))
+            or not manifest.runtime_artifacts
+            or not set(manifest.runtime_artifacts).issubset(files)
+            or any(
+                name.casefold() == "source.json"
+                for name in (*manifest.runtime_artifacts, *manifest.migrations)
+            )
+        ):
+            return base
+        # Registry archives materialize regular, non-executable files.
+        revision = derive_runtime_artifact_revision(
+            plugin_id=manifest.id,
+            artifacts=[
+                RuntimeArtifactFile(
+                    name, False, files[name]["sizeBytes"], "sha256:" + files[name]["sha256"]
+                )
+                for name in manifest.runtime_artifacts
+            ],
+        )
+        return replace(
+            base,
+            version=manifest.version,
+            manifest_contract_digest=contract,
+            runtime_artifact_revision=revision,
+        )
+
 
 ONBOARDING_COMMON_FOUNDATIONS = (
     OnboardingFoundationDefinition(
-        plugin_id=COMPACTION_STEWARD_PLUGIN_ID,
-        label="Core context compaction contract",
-        readiness_requirement=SOURCE_READINESS,
+        COMPACTION_STEWARD_PLUGIN_ID, "Core context compaction contract", SOURCE_READINESS
+    ),
+    OnboardingFoundationDefinition(COMPACTION_PLUGIN_ID, "Context compaction", RUNTIME_READINESS),
+    OnboardingFoundationDefinition(
+        "ai.branespace.core.conversations", "Conversation message source", ACTIVATION_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id=COMPACTION_PLUGIN_ID,
-        label="Context compaction",
-        readiness_requirement=RUNTIME_READINESS,
+        "ai.branespace.core.artifacts", "Core artifact contracts", SOURCE_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id="ai.branespace.core.conversations",
-        label="Conversation message source",
-        readiness_requirement=ACTIVATION_READINESS,
+        "ai.branespace.core.models", "Core model contracts", SOURCE_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id="ai.branespace.core.artifacts",
-        label="Core artifact contracts",
-        readiness_requirement=SOURCE_READINESS,
+        "ai.branespace.core.agent_runtime", "Core agent runtime contracts", SOURCE_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id="ai.branespace.core.models",
-        label="Core model contracts",
-        readiness_requirement=SOURCE_READINESS,
+        MEMORY_STEWARD_PLUGIN_ID, "Core Memory contracts", SOURCE_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id="ai.branespace.core.agent_runtime",
-        label="Core agent runtime contracts",
-        readiness_requirement=SOURCE_READINESS,
+        COMPUTER_RESOURCES_STEWARD_PLUGIN_ID, "Core computer-resource contracts", SOURCE_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id=MEMORY_STEWARD_PLUGIN_ID,
-        label="Core Memory contracts",
-        readiness_requirement=SOURCE_READINESS,
+        TOOLS_STEWARD_PLUGIN_ID, "Core image-generation and Web-search contracts", SOURCE_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id=COMPUTER_RESOURCES_STEWARD_PLUGIN_ID,
-        label="Core computer-resource contracts",
-        readiness_requirement=SOURCE_READINESS,
+        SPATIAL_SEMANTICS_STEWARD_PLUGIN_ID, "Core spatial semantics contract", SOURCE_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id=TOOLS_STEWARD_PLUGIN_ID,
-        label="Core image-generation and Web-search contracts",
-        readiness_requirement=SOURCE_READINESS,
+        DOMAIN_RECORDS_STEWARD_PLUGIN_ID, "Core domain-record contracts", SOURCE_READINESS
     ),
     OnboardingFoundationDefinition(
-        plugin_id=SPATIAL_SEMANTICS_STEWARD_PLUGIN_ID,
-        label="Core spatial semantics contract",
-        readiness_requirement=SOURCE_READINESS,
+        RELEVANCE_STEWARD_PLUGIN_ID, "Core relevance contracts", SOURCE_READINESS
     ),
+    OnboardingFoundationDefinition(AGENT_PLUGIN_ID, "Agentic engine", RUNTIME_READINESS),
+    OnboardingFoundationDefinition(LOCAL_MEMORY_PLUGIN_ID, "Local Memory", RUNTIME_READINESS),
+    OnboardingFoundationDefinition(LOCAL_SCHEDULER_PLUGIN_ID, "Local Scheduler", RUNTIME_READINESS),
     OnboardingFoundationDefinition(
-        plugin_id=DOMAIN_RECORDS_STEWARD_PLUGIN_ID,
-        label="Core domain-record contracts",
-        readiness_requirement=SOURCE_READINESS,
-    ),
-    OnboardingFoundationDefinition(
-        plugin_id=RELEVANCE_STEWARD_PLUGIN_ID,
-        label="Core relevance contracts",
-        readiness_requirement=SOURCE_READINESS,
-    ),
-    OnboardingFoundationDefinition(
-        plugin_id=AGENT_PLUGIN_ID,
-        label="Agentic engine",
-        readiness_requirement=RUNTIME_READINESS,
-    ),
-    OnboardingFoundationDefinition(
-        plugin_id=LOCAL_MEMORY_PLUGIN_ID,
-        label="Local Memory",
-        readiness_requirement=RUNTIME_READINESS,
-    ),
-    OnboardingFoundationDefinition(
-        plugin_id=LOCAL_SCHEDULER_PLUGIN_ID,
-        label="Local Scheduler",
-        readiness_requirement=RUNTIME_READINESS,
-    ),
-    OnboardingFoundationDefinition(
-        plugin_id=LOCAL_RELEVANCE_PLUGIN_ID,
-        label="Local vector relevance",
-        readiness_requirement=RUNTIME_READINESS,
+        LOCAL_RELEVANCE_PLUGIN_ID, "Local vector relevance", RUNTIME_READINESS
     ),
 )
 ONBOARDING_ACTIVATION_ONLY_PLUGIN_IDS = frozenset(
@@ -235,7 +295,7 @@ def _distinct(values: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _strings(items: Any, count: int, max_bytes: int) -> tuple[str, ...]:
-    if type(items) is not list or len(items) > count:
+    if type(items) not in (list, tuple) or len(items) > count:
         raise OnboardingProviderPolicyError("invalid onboarding provider policy list.")
     return _distinct(tuple(_text(item, max_bytes) for item in items))
 
@@ -291,9 +351,9 @@ def _release(
     model_provider_id,
     embedding_provider_id,
     required_secret_names,
-    suggested_model_ids,
-    suggested_embedding_model_ids,
-    suggested_base_url,
+    suggested_model_ids=(),
+    suggested_embedding_model_ids=(),
+    suggested_base_url=None,
 ) -> ApprovedOnboardingProviderRelease:
     key = _text(provider_key, 64)
     ver = _text(version, 64)
@@ -428,27 +488,12 @@ def verify_approved_onboarding_manifest(
     actual_digest = (
         manifest_contract_digest(manifest) if manifest_digest is None else manifest_digest
     )
-    provided = {capability.name for capability in manifest.capabilities.provides}
-    connections = {connection.id: connection for connection in manifest.connection_types}
-    connection = connections.get(expected.connection_type_id)
-    required_secrets = (
-        None
-        if connection is None
-        else tuple(
-            name
-            for name, requirement in connection.secret_requirements.items()
-            if requirement.required
-        )
-    )
     if (
         manifest.id != expected.plugin_id
         or manifest.version != approved.version
         or actual_digest != approved.manifest_contract_digest
         or runtime_artifact_revision != approved.runtime_artifact_revision
-        or connection is None
-        or required_secrets != expected.required_secret_names
-        or (expected.model_provider_id is not None and "model.infer" not in provided)
-        or (expected.embedding_provider_id is not None and "model.embed" not in provided)
+        or not expected.supports(manifest)
     ):
         raise OnboardingProviderPolicyError(
             f"plugin release {manifest.id} is not approved for onboarding."
