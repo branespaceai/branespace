@@ -74,58 +74,52 @@ ACCEPTANCE_GATE_NAMES = (
     "pre_closeout_clean_source_worktrees",
 )
 
+OPERATOR_DOCUMENT_PATHS = {
+    "changelog": "docs/release/0.1.0rc1-release-notes.md",
+    "security_policy": ".github/SECURITY.md",
+    "support_policy": "docs/release/0.1.0rc1-support-envelope.md",
+    "release_readme": "docs/release/README.md",
+    "backup_restore_rollback": "docs/release/0.1.0rc1-backup-restore-rollback.md",
+    "compatibility_lock_and_bundle": ("docs/release/0.1.0rc1-compatibility-lock-and-bundle.md"),
+    "installation_and_verification": ("docs/release/0.1.0rc1-installation-and-verification.md"),
+    "operator_recovery": "docs/release/0.1.0rc1-operator-recovery.md",
+    "web_shell_integration": "docs/release/0.1.0rc1-web-shell-integration-v1.md",
+    "compatibility_lock_schema": ("docs/release/schemas/compatibility-lock-v1.schema.json"),
+    "acceptance_audit_schema": ("docs/release/schemas/acceptance-audit-v1.schema.json"),
+    "release_tag_receipt_schema": ("docs/release/schemas/release-tag-receipt-v1.schema.json"),
+    "acceptance_procedure_registry": ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+    "subgoal4_release_plan": ("docs/release/0.1.0rc1-production-release-convergence.md"),
+    "web_shell_presenter_proof_vector": (
+        "tests/fixtures/governance/web_shell_presenter_proof_v1.json"
+    ),
+}
+
 
 def _materialize_bundle(root: Path) -> dict[str, object]:
-    core_manifests = (
-        (
-            "catalogs/core/core.models/plugin.json",
-            "ai.branespace.core.models",
-        ),
-        (
-            "catalogs/core/core.agent_runtime/plugin.json",
-            "ai.branespace.core.agent_runtime",
-        ),
-        (
-            "catalogs/core/core.memory/plugin.json",
-            "ai.branespace.core.memory",
-        ),
-        (
-            "catalogs/core/core.computer_resources/plugin.json",
-            "ai.branespace.core.computer_resources",
-        ),
-        (
-            "catalogs/core/core.spatial_semantics/plugin.json",
-            "ai.branespace.core.spatial_semantics",
-        ),
-    )
-    manifests = {
-        "ollama": (
-            "catalogs/ollama_provider/provider.ollama/plugin.json",
-            "ai.branespace.provider.ollama",
-        ),
-        "openai": (
-            "catalogs/openai_provider/provider.openai/plugin.json",
-            "ai.branespace.provider.openai",
-        ),
-        "public_text_link_filter": (
-            "catalogs/public_text_link_filter/provider.public_text_link_filter/plugin.json",
-            "ai.branespace.provider.public_text_link_filter",
-        ),
-        "agentic_engine": (
-            "catalogs/agentic_engine/agentic_engine/plugin.json",
-            "ai.branespace.core.agentic_engine",
-        ),
-        "memory": ("catalogs/memory/memory/plugin.json", "ai.branespace.memory.local_vector"),
-        "macos_computer_resource": (
-            "catalogs/macos_computer_resource/provider.computer.local_macos/plugin.json",
-            "ai.branespace.provider.computer.local_macos",
-        ),
-        "spatial_local_lexical": (
-            "catalogs/spatial_local_lexical/spatial.local_lexical/plugin.json",
-            "ai.branespace.spatial.local_lexical",
-        ),
+    lock = _lock_fixture()
+    core_manifests = {
+        f"catalogs/core/{name}/plugin.json": f"ai.branespace.{name}"
+        for name in (
+            "core.models",
+            "core.agent_runtime",
+            "core.memory",
+            "core.computer_resources",
+            "core.spatial_semantics",
+        )
     }
-    for relative, plugin_id in (*core_manifests, *manifests.values()):
+    manifests = {
+        "ollama": "catalogs/ollama_provider/provider.ollama/plugin.json",
+        "openai": "catalogs/openai_provider/provider.openai/plugin.json",
+        "public_text_link_filter": "catalogs/public_text_link_filter/provider.public_text_link_filter/plugin.json",
+        "agentic_engine": "catalogs/agentic_engine/agentic_engine/plugin.json",
+        "memory": "catalogs/memory/memory/plugin.json",
+        "macos_computer_resource": "catalogs/macos_computer_resource/provider.computer.local_macos/plugin.json",
+        "spatial_local_lexical": "catalogs/spatial_local_lexical/spatial.local_lexical/plugin.json",
+    }
+    plugin_manifests = {
+        path: lock["plugins"][role]["plugin_id"] for role, path in manifests.items()
+    }
+    for relative, plugin_id in (core_manifests | plugin_manifests).items():
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(canonical_json_bytes({"id": plugin_id, "version": "test"}))
@@ -142,42 +136,23 @@ def _materialize_bundle(root: Path) -> dict[str, object]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(contents)
     _privatize_tree(root)
-    lock = _lock_fixture()
-    catalog_roots = {
-        "core": root / "catalogs/core",
-        "ollama_provider": root / "catalogs/ollama_provider",
-        "openai_provider": root / "catalogs/openai_provider",
-        "public_text_link_filter": root / "catalogs/public_text_link_filter",
-        "agentic_engine": root / "catalogs/agentic_engine",
-        "memory": root / "catalogs/memory",
-        "macos_computer_resource": root / "catalogs/macos_computer_resource",
-        "spatial_local_lexical": root / "catalogs/spatial_local_lexical",
-    }
-    for role, catalog_root in catalog_roots.items():
-        lock["catalogs"][role]["tree_sha256"] = catalog_tree_sha256(catalog_root)
-    plugin_catalog = {
-        "ollama": manifests["ollama"][0],
-        "openai": manifests["openai"][0],
-        "public_text_link_filter": manifests["public_text_link_filter"][0],
-        "agentic_engine": manifests["agentic_engine"][0],
-        "memory": manifests["memory"][0],
-        "macos_computer_resource": manifests["macos_computer_resource"][0],
-        "spatial_local_lexical": manifests["spatial_local_lexical"][0],
-    }
-    for role, relative in plugin_catalog.items():
+    for role in lock["source_pins"]:
+        catalog = lock["catalogs"][role]
+        catalog["tree_sha256"] = catalog_tree_sha256(root / catalog["bundle_path"])
+    for role, relative in manifests.items():
         lock["plugins"][role]["source_manifest_sha256"] = _digest((root / relative).read_bytes())
     for section_name in ("dependency_locks", "artifacts", "operator_documents"):
         for record in lock[section_name].values():
             record["sha256"] = _digest((root / record["bundle_path"]).read_bytes())
 
     (root / LOCK_FILENAME).write_bytes(canonical_json_bytes(lock))
+    evidence = _GateEvidence(lock)
+    (root / "evidence").mkdir(exist_ok=True)
     for name in ACCEPTANCE_GATE_NAMES:
-        evidence_path = root / f"evidence/{name}.json"
-        evidence_path.parent.mkdir(parents=True, exist_ok=True)
-        evidence_path.write_bytes(canonical_json_bytes(_acceptance_evidence(lock, name)))
+        (root / f"evidence/{name}.json").write_bytes(evidence.render(name))
     audit_path = root / ACCEPTANCE_AUDIT_BUNDLE_PATH
     audit_path.parent.mkdir(parents=True, exist_ok=True)
-    audit_path.write_bytes(canonical_json_bytes(_acceptance_audit(lock)))
+    audit_path.write_bytes(canonical_json_bytes(evidence.audit()))
     _write_checksums(root)
     return lock
 
@@ -200,6 +175,16 @@ def _privatize_tree(root: Path) -> None:
 
 
 def _lock_fixture() -> dict[str, object]:
+    sources = {
+        "core": ("branespace", "core"),
+        "ollama_provider": ("provider.ollama", "ollama-provider"),
+        "openai_provider": ("provider.openai", "openai-provider"),
+        "public_text_link_filter": ("provider.public_text_link_filter", "public-text-link-filter"),
+        "agentic_engine": ("agentic_engine", "agentic-engine"),
+        "memory": ("memory", "memory"),
+        "macos_computer_resource": ("agentic_computer_resource_local", "computer"),
+        "spatial_local_lexical": ("spatial.local_lexical", "spatial-local-lexical"),
+    }
     plugin_ids = {
         "ollama": "ai.branespace.provider.ollama",
         "openai": "ai.branespace.provider.openai",
@@ -297,63 +282,14 @@ def _lock_fixture() -> dict[str, object]:
             "support_envelope": "macos_arm64_single_node_loopback.v1",
         },
         "source_pins": {
-            "core": {"repository_id": "branespace", "commit": _commit("core")},
-            "ollama_provider": {
-                "repository_id": "provider.ollama",
-                "commit": _commit("ollama-provider"),
-            },
-            "openai_provider": {
-                "repository_id": "provider.openai",
-                "commit": _commit("openai-provider"),
-            },
-            "public_text_link_filter": {
-                "repository_id": "provider.public_text_link_filter",
-                "commit": _commit("public-text-link-filter"),
-            },
-            "agentic_engine": {
-                "repository_id": "agentic_engine",
-                "commit": _commit("agentic-engine"),
-            },
-            "memory": {"repository_id": "memory", "commit": _commit("memory")},
-            "macos_computer_resource": {
-                "repository_id": "agentic_computer_resource_local",
-                "commit": _commit("computer"),
-            },
-            "spatial_local_lexical": {
-                "repository_id": "spatial.local_lexical",
-                "commit": _commit("spatial-local-lexical"),
-            },
+            role: {"repository_id": repo, "commit": _commit(label)}
+            for role, (repo, label) in sources.items()
         },
         "catalogs": {
             "digest_protocol": "branespace.release_catalog_tree.v1",
-            "core": {"bundle_path": "catalogs/core", "tree_sha256": _digest(b"core")},
-            "ollama_provider": {
-                "bundle_path": "catalogs/ollama_provider",
-                "tree_sha256": _digest(b"ollama-provider"),
-            },
-            "openai_provider": {
-                "bundle_path": "catalogs/openai_provider",
-                "tree_sha256": _digest(b"openai-provider"),
-            },
-            "public_text_link_filter": {
-                "bundle_path": "catalogs/public_text_link_filter",
-                "tree_sha256": _digest(b"public-text-link-filter"),
-            },
-            "agentic_engine": {
-                "bundle_path": "catalogs/agentic_engine",
-                "tree_sha256": _digest(b"agentic-engine"),
-            },
-            "memory": {
-                "bundle_path": "catalogs/memory",
-                "tree_sha256": _digest(b"memory"),
-            },
-            "macos_computer_resource": {
-                "bundle_path": "catalogs/macos_computer_resource",
-                "tree_sha256": _digest(b"computer"),
-            },
-            "spatial_local_lexical": {
-                "bundle_path": "catalogs/spatial_local_lexical",
-                "tree_sha256": _digest(b"spatial-local-lexical"),
+            **{
+                role: {"bundle_path": f"catalogs/{role}", "tree_sha256": _digest(label.encode())}
+                for role, (_, label) in sources.items()
             },
         },
         "plugins": plugins,
@@ -429,122 +365,108 @@ def _lock_fixture() -> dict[str, object]:
             },
         },
     }
-    operator_documents = {
-        "changelog": "docs/release/0.1.0rc1-release-notes.md",
-        "security_policy": ".github/SECURITY.md",
-        "support_policy": "docs/release/0.1.0rc1-support-envelope.md",
-        "release_readme": "docs/release/README.md",
-        "backup_restore_rollback": "docs/release/0.1.0rc1-backup-restore-rollback.md",
-        "compatibility_lock_and_bundle": ("docs/release/0.1.0rc1-compatibility-lock-and-bundle.md"),
-        "installation_and_verification": ("docs/release/0.1.0rc1-installation-and-verification.md"),
-        "operator_recovery": "docs/release/0.1.0rc1-operator-recovery.md",
-        "web_shell_integration": "docs/release/0.1.0rc1-web-shell-integration-v1.md",
-        "compatibility_lock_schema": ("docs/release/schemas/compatibility-lock-v1.schema.json"),
-        "acceptance_audit_schema": ("docs/release/schemas/acceptance-audit-v1.schema.json"),
-        "release_tag_receipt_schema": ("docs/release/schemas/release-tag-receipt-v1.schema.json"),
-        "acceptance_procedure_registry": ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
-        "subgoal4_release_plan": ("docs/release/0.1.0rc1-production-release-convergence.md"),
-        "web_shell_presenter_proof_vector": (
-            "tests/fixtures/governance/web_shell_presenter_proof_v1.json"
-        ),
-    }
+    documents = _operator_document_material()
     lock["operator_documents"] = {
         role: {
             "bundle_path": relative,
-            "sha256": _digest(_operator_document_material()[relative]),
+            "sha256": _digest(documents[relative]),
         }
-        for role, relative in operator_documents.items()
+        for role, relative in OPERATOR_DOCUMENT_PATHS.items()
     }
     return lock
 
 
 def _operator_document_material() -> dict[str, bytes]:
-    paths = (
-        "docs/release/0.1.0rc1-release-notes.md",
-        ".github/SECURITY.md",
-        "docs/release/0.1.0rc1-support-envelope.md",
-        "docs/release/README.md",
-        "docs/release/0.1.0rc1-backup-restore-rollback.md",
-        "docs/release/0.1.0rc1-compatibility-lock-and-bundle.md",
-        "docs/release/0.1.0rc1-installation-and-verification.md",
-        "docs/release/0.1.0rc1-operator-recovery.md",
-        "docs/release/0.1.0rc1-web-shell-integration-v1.md",
-        "docs/release/schemas/compatibility-lock-v1.schema.json",
-        "docs/release/schemas/acceptance-audit-v1.schema.json",
-        "docs/release/schemas/release-tag-receipt-v1.schema.json",
-        ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
-        "docs/release/0.1.0rc1-production-release-convergence.md",
-        "tests/fixtures/governance/web_shell_presenter_proof_v1.json",
-    )
-    result = {path: f"test operator document: {path}\n".encode() for path in paths}
+    result = {
+        path: f"test operator document: {path}\n".encode()
+        for path in OPERATOR_DOCUMENT_PATHS.values()
+    }
     result[ACCEPTANCE_PROCEDURES_BUNDLE_PATH] = ACCEPTANCE_PROCEDURES_PATH.read_bytes()
     return result
 
 
 def _acceptance_audit(lock: dict[str, object]) -> dict[str, object]:
-    return {
-        "schema_id": "branespace.release_acceptance_audit.v1",
-        "schema_version": 1,
-        "compatibility_lock_sha256": _digest(canonical_json_bytes(lock)),
-        "release": copy.deepcopy(lock["release"]),
-        "source_pins": copy.deepcopy(lock["source_pins"]),
-        "qualified_host": copy.deepcopy(lock["qualified_host"]),
-        "gates": {
-            name: {
-                "status": "passed",
-                "evidence": {
-                    "bundle_path": f"evidence/{name}.json",
-                    "sha256": _digest(canonical_json_bytes(_acceptance_evidence(lock, name))),
-                },
-            }
-            for name in ACCEPTANCE_GATE_NAMES
-        },
-    }
+    return _GateEvidence(lock).audit()
 
 
 def _acceptance_evidence(lock: dict[str, object], gate_name: str) -> dict[str, object]:
-    procedures = load_acceptance_procedures(ACCEPTANCE_PROCEDURES_PATH)
-    procedure = procedures["procedures"][gate_name]
-    final_gate = gate_name == "pre_closeout_clean_source_worktrees"
-    evidence = {
-        "schema_id": "branespace.release_acceptance_evidence.v1",
-        "schema_version": 1,
-        "gate_id": gate_name,
-        "procedure_id": procedure["procedure_id"],
-        "procedure_sha256": _digest(canonical_json_bytes(procedure)),
-        "compatibility_lock_sha256": _digest(canonical_json_bytes(lock)),
-        "started_at_utc": ("2026-08-08T12:00:00Z" if final_gate else "2026-08-08T11:59:59Z"),
-        "completed_at_utc": ("2026-08-08T12:00:01Z" if final_gate else "2026-08-08T12:00:00Z"),
-        "result": "passed",
-        "exit_code": 0,
-        "required_checks_run": 1,
-        "required_checks_passed": 1,
-        "required_checks_failed": 0,
-        "required_checks_skipped": 0,
-        "summary": f"test-only evidence for {gate_name}",
-    }
-    if procedure["details_kind"] == "four_role":
-        evidence["four_role_details"] = _four_role_details(
-            lock,
-            surface="cli" if gate_name == "four_role_cli_live" else "http",
-        )
-    elif procedure["details_kind"] == "web_shell":
-        evidence["web_shell_details"] = _web_shell_details(lock)
-    else:
-        details = {
-            "schema_id": "branespace.release_generic_gate_details.v1",
-            "procedure_id": procedure["procedure_id"],
-            "derivation": procedure["evidence_source"],
+    return _GateEvidence(lock).record(gate_name)
+
+
+class _GateEvidence:
+    """Render each gate once for one compatibility lock."""
+
+    def __init__(self, lock: dict[str, object]) -> None:
+        self.lock = lock
+        self.lock_digest = _digest(canonical_json_bytes(lock))
+        self.procedures = load_acceptance_procedures(ACCEPTANCE_PROCEDURES_PATH)["procedures"]
+        self.rendered: dict[str, bytes] = {}
+
+    def audit(self) -> dict[str, object]:
+        return {
+            "schema_id": "branespace.release_acceptance_audit.v1",
+            "schema_version": 1,
+            "compatibility_lock_sha256": self.lock_digest,
+            "release": copy.deepcopy(self.lock["release"]),
+            "source_pins": copy.deepcopy(self.lock["source_pins"]),
+            "qualified_host": copy.deepcopy(self.lock["qualified_host"]),
+            "gates": {
+                name: {
+                    "status": "passed",
+                    "evidence": {
+                        "bundle_path": f"evidence/{name}.json",
+                        "sha256": _digest(self.render(name)),
+                    },
+                }
+                for name in ACCEPTANCE_GATE_NAMES
+            },
         }
-        if procedure["evidence_source"] == "four_role_derived":
-            details["source_cli_evidence_sha256"] = _digest(
-                canonical_json_bytes(_acceptance_evidence(lock, "four_role_cli_live"))
+
+    def render(self, gate_name: str) -> bytes:
+        if gate_name not in self.rendered:
+            self.rendered[gate_name] = canonical_json_bytes(self.record(gate_name))
+        return self.rendered[gate_name]
+
+    def record(self, gate_name: str) -> dict[str, object]:
+        lock = self.lock
+        procedure = self.procedures[gate_name]
+        final_gate = gate_name == "pre_closeout_clean_source_worktrees"
+        evidence = {
+            "schema_id": "branespace.release_acceptance_evidence.v1",
+            "schema_version": 1,
+            "gate_id": gate_name,
+            "procedure_id": procedure["procedure_id"],
+            "procedure_sha256": _digest(canonical_json_bytes(procedure)),
+            "compatibility_lock_sha256": self.lock_digest,
+            "started_at_utc": ("2026-08-08T12:00:00Z" if final_gate else "2026-08-08T11:59:59Z"),
+            "completed_at_utc": ("2026-08-08T12:00:01Z" if final_gate else "2026-08-08T12:00:00Z"),
+            "result": "passed",
+            "exit_code": 0,
+            "required_checks_run": 1,
+            "required_checks_passed": 1,
+            "required_checks_failed": 0,
+            "required_checks_skipped": 0,
+            "summary": f"test-only evidence for {gate_name}",
+        }
+        if procedure["details_kind"] == "four_role":
+            evidence["four_role_details"] = _four_role_details(
+                lock,
+                surface="cli" if gate_name == "four_role_cli_live" else "http",
             )
-            details["source_http_evidence_sha256"] = _digest(
-                canonical_json_bytes(_acceptance_evidence(lock, "four_role_http_live"))
-            )
-        evidence["generic_details"] = details
-    return evidence
+        elif procedure["details_kind"] == "web_shell":
+            evidence["web_shell_details"] = _web_shell_details(lock)
+        else:
+            details = {
+                "schema_id": "branespace.release_generic_gate_details.v1",
+                "procedure_id": procedure["procedure_id"],
+                "derivation": procedure["evidence_source"],
+            }
+            if procedure["evidence_source"] == "four_role_derived":
+                for surface in ("cli", "http"):
+                    name = f"four_role_{surface}_live"
+                    details[f"source_{surface}_evidence_sha256"] = _digest(self.render(name))
+            evidence["generic_details"] = details
+        return evidence
 
 
 def _web_shell_details(lock: dict[str, object]) -> dict[str, object]:
