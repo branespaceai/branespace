@@ -363,12 +363,15 @@ class RetainedLeaderPublicApiTests(unittest.TestCase):
         )
         self.assertEqual(signalled.returncode, -signal.SIGTERM)
 
-        captured = foundation_process.run_captured_process_bytes(
-            _python("print('bytes')"),
-            **options,
-            label="captured bytes control",
+        command = _python("import os;os.write(1,b'bytes\\n');os.write(2,b'err')")
+        capture = foundation_process.run_captured_process_bytes
+        self.assertEqual(capture(command, **options, label="bytes", maximum_bytes=6), b"bytes\n")
+        self.assertEqual(
+            capture(command, **options, label="merged", capture_stderr=True, maximum_bytes=9),
+            b"bytes\nerr",
         )
-        self.assertEqual(captured, b"bytes\n")
+        with self.assertRaisesRegex(ReleaseValidationError, "^merged output exceeded its bound$"):
+            capture(command, **options, label="merged", capture_stderr=True, maximum_bytes=8)
         foundation_process.run_process_no_output(
             _python("pass"),
             **options,
