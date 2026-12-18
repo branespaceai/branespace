@@ -7,13 +7,18 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from contextlib import nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import (
+    ordinary_safari_session,
+    review_context,
+    webdriver_session,
+)
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.acceptance.accessibility_fixture import (
     ACCESSIBILITY_FIXTURE_SCENARIOS,
@@ -75,18 +80,20 @@ class SignedAccessibilityReviewTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls._temporary.cleanup()
 
-    def test_valid_detached_review_projects_two_closed_signed_sessions(self) -> None:
-        coordinates = _coordinates()
-        value = _review(coordinates, anchor=self._anchor)
-        raw, signature = self._signed(value)
-
-        validated = validate_signed_accessibility_owner_review_bytes(
-            raw,
-            signature,
-            expected_coordinates=coordinates,
+    def setUp(self) -> None:
+        self.coordinates = _coordinates()
+        self.validate = partial(
+            validate_signed_accessibility_owner_review_bytes,
+            expected_coordinates=self.coordinates,
             trust_anchor=self._anchor,
             now=_NOW,
         )
+
+    def test_valid_detached_review_projects_two_closed_signed_sessions(self) -> None:
+        value = _review(self.coordinates, anchor=self._anchor)
+        raw, signature = self._signed(value)
+
+        validated = self.validate(raw, signature)
 
         self.assertEqual(validated.value, value)
         self.assertEqual(
@@ -117,13 +124,12 @@ class SignedAccessibilityReviewTests(unittest.TestCase):
             anchor.fingerprint,
             "sha256:866eba2e68f9032c8b061768cfeb48ff9fd81efb391eb1c7499a082181337732",
         )
-        coordinates = _coordinates()
-        raw, signature = self._signed(_review(coordinates, anchor=self._anchor))
+        raw, signature = self._signed(_review(self.coordinates, anchor=self._anchor))
         with self.assertRaisesRegex(WebShellAcceptanceError, "signature binding is invalid"):
             validate_signed_accessibility_owner_review_bytes(
                 raw,
                 signature,
-                expected_coordinates=coordinates,
+                expected_coordinates=self.coordinates,
                 now=_NOW,
             )
         for field in ("REPOSITORY_REVIEWER_PRINCIPAL", "REPOSITORY_REVIEWER_ED25519_PUBLIC_KEY"):
@@ -159,98 +165,60 @@ class SignedAccessibilityReviewTests(unittest.TestCase):
                 for run in draft["probe_runs"].values():
                     self.assertEqual(run["coordinates"], coordinates)
                 with self.assertRaises(WebShellAcceptanceError):
-                    validate_signed_accessibility_owner_review_bytes(
-                        template,
-                        signature,
-                        expected_coordinates=coordinates,
-                        trust_anchor=self._anchor,
-                        now=_NOW,
-                    )
+                    self.validate(template, signature, expected_coordinates=coordinates)
 
     def test_detached_signature_rejects_content_namespace_and_key_drift(self) -> None:
-        coordinates = _coordinates()
-        value = _review(coordinates, anchor=self._anchor)
+        value = _review(self.coordinates, anchor=self._anchor)
         raw, signature = self._signed(value)
         changed = deepcopy(value)
         changed["reviewer_identity"] = "A Different Reviewer"
 
         with self.assertRaisesRegex(WebShellAcceptanceError, "verification failed"):
-            validate_signed_accessibility_owner_review_bytes(
-                canonical_json_bytes(changed),
-                signature,
-                expected_coordinates=coordinates,
-                trust_anchor=self._anchor,
-                now=_NOW,
-            )
+            self.validate(canonical_json_bytes(changed), signature)
 
         wrong_namespace = self._sign(raw, namespace="unrelated.namespace")
         with self.assertRaisesRegex(WebShellAcceptanceError, "verification failed"):
-            validate_signed_accessibility_owner_review_bytes(
-                raw,
-                wrong_namespace,
-                expected_coordinates=coordinates,
-                trust_anchor=self._anchor,
-                now=_NOW,
-            )
+            self.validate(raw, wrong_namespace)
 
         other_key = self._root / "other-reviewer"
         _generate_ed25519_key(other_key)
         wrong_key_signature = self._sign(raw, key=other_key)
         with self.assertRaisesRegex(WebShellAcceptanceError, "verification failed"):
-            validate_signed_accessibility_owner_review_bytes(
-                raw,
-                wrong_key_signature,
-                expected_coordinates=coordinates,
-                trust_anchor=self._anchor,
-                now=_NOW,
-            )
+            self.validate(raw, wrong_key_signature)
 
         with self.assertRaisesRegex(WebShellAcceptanceError, "signature is invalid"):
-            validate_signed_accessibility_owner_review_bytes(
-                raw,
-                b"UNASSIGNED\n",
-                expected_coordinates=coordinates,
-                trust_anchor=self._anchor,
-                now=_NOW,
-            )
+            self.validate(raw, b"UNASSIGNED\n")
 
         with self.assertRaisesRegex(WebShellAcceptanceError, "owner review is invalid"):
-            validate_signed_accessibility_owner_review_bytes(
-                b"x" * (512 * 1024 + 1),
-                signature,
-                expected_coordinates=coordinates,
-                trust_anchor=self._anchor,
-                now=_NOW,
-            )
+            self.validate(b"x" * (512 * 1024 + 1), signature)
 
     def test_signed_semantic_drift_still_fails_closed(self) -> None:
-        coordinates = _coordinates()
         cases: list[tuple[str, dict[str, object], str]] = []
 
-        duplicate = _review(coordinates, anchor=self._anchor)
+        duplicate = _review(self.coordinates, anchor=self._anchor)
         duplicate["probe_runs"]["reduced_motion"]["session"]["session_id_sha256"] = duplicate[
             "probe_runs"
         ]["ordinary_motion"]["session"]["session_id_sha256"]
         duplicate = _recompute_probe_digest(duplicate, "reduced_motion")
         cases.append(("duplicate sessions", duplicate, "not distinct"))
 
-        self_review = _review(coordinates, anchor=self._anchor)
+        self_review = _review(self.coordinates, anchor=self._anchor)
         self_review["reviewer_identity"] = self_review["artifact_preparer_identity"]
         cases.append(("self review", self_review, "independently identified"))
 
-        failed = _review(coordinates, anchor=self._anchor)
+        failed = _review(self.coordinates, anchor=self._anchor)
         failed["checklist"]["manual_paths_complete"]["outcome"] = "fail"
         cases.append(("failed checklist", failed, "did not pass"))
 
-        disclosure = _review(coordinates, anchor=self._anchor)
+        disclosure = _review(self.coordinates, anchor=self._anchor)
         disclosure["checklist"]["visible_focus"]["notes"] = "/Users/reviewer/private"
         cases.append(("free-form note", disclosure, "owner review is invalid"))
 
-        future = _review(coordinates, anchor=self._anchor)
+        future = _review(self.coordinates, anchor=self._anchor)
         future["reviewed_at_utc"] = "2026-08-25T07:00:01Z"
         cases.append(("future timestamp", future, "timestamp is invalid"))
 
-        drifted_transcript = _review(coordinates, anchor=self._anchor)
+        drifted_transcript = _review(self.coordinates, anchor=self._anchor)
         drifted_transcript["probe_runs"]["ordinary_motion"]["transcript"]["visible_focus"][
             "observation_sha256"
         ] = _digest(b"changed observation")
@@ -260,41 +228,22 @@ class SignedAccessibilityReviewTests(unittest.TestCase):
             with self.subTest(label=label):
                 raw, signature = self._signed(candidate)
                 with self.assertRaisesRegex(WebShellAcceptanceError, expected_error):
-                    validate_signed_accessibility_owner_review_bytes(
-                        raw,
-                        signature,
-                        expected_coordinates=coordinates,
-                        trust_anchor=self._anchor,
-                        now=_NOW,
-                    )
+                    self.validate(raw, signature)
 
     def test_exact_release_coordinates_and_signature_binding_are_enforced(self) -> None:
-        coordinates = _coordinates()
-        value = _review(coordinates, anchor=self._anchor)
+        value = _review(self.coordinates, anchor=self._anchor)
         raw, signature = self._signed(value)
 
-        changed_coordinates = dict(coordinates)
+        changed_coordinates = dict(self.coordinates)
         changed_coordinates["core_wheel_sha256"] = _digest(b"different wheel")
         with self.assertRaisesRegex(WebShellAcceptanceError, "release coordinates"):
-            validate_signed_accessibility_owner_review_bytes(
-                raw,
-                signature,
-                expected_coordinates=changed_coordinates,
-                trust_anchor=self._anchor,
-                now=_NOW,
-            )
+            self.validate(raw, signature, expected_coordinates=changed_coordinates)
 
         changed_binding = deepcopy(value)
         changed_binding["signature_binding"]["reviewer_principal"] = "different@test"
         changed_raw, changed_signature = self._signed(changed_binding)
         with self.assertRaisesRegex(WebShellAcceptanceError, "signature binding"):
-            validate_signed_accessibility_owner_review_bytes(
-                changed_raw,
-                changed_signature,
-                expected_coordinates=coordinates,
-                trust_anchor=self._anchor,
-                now=_NOW,
-            )
+            self.validate(changed_raw, changed_signature)
 
     def test_only_exact_comment_free_ed25519_anchor_is_accepted(self) -> None:
         with self.assertRaisesRegex(WebShellAcceptanceError, "public key"):
@@ -321,16 +270,9 @@ class SignedAccessibilityReviewTests(unittest.TestCase):
             public_key=self._anchor.public_key,
             fingerprint=_digest(b"forged fingerprint"),
         )
-        coordinates = _coordinates()
-        raw, signature = self._signed(_review(coordinates, anchor=forged))
+        raw, signature = self._signed(_review(self.coordinates, anchor=forged))
         with self.assertRaisesRegex(WebShellAcceptanceError, "trust anchor"):
-            validate_signed_accessibility_owner_review_bytes(
-                raw,
-                signature,
-                expected_coordinates=coordinates,
-                trust_anchor=forged,
-                now=_NOW,
-            )
+            self.validate(raw, signature, trust_anchor=forged)
 
     def _signed(self, value: dict[str, object]) -> tuple[bytes, bytes]:
         raw = canonical_json_bytes(value)
@@ -461,32 +403,9 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
                 "integration_contract": SimpleNamespace(contents=content, sha256=_digest(content)),
             },
         )
-        peer = Mock(base_url="http://127.0.0.1:49159")
-        peer.observation.return_value = SimpleNamespace(completed_scenario_count=9)
-        workspace = Mock()
-        workspace.prepare_ollama_agentic_profile.return_value = SimpleNamespace(
-            model_id="locked-model", endpoint_kind="scripted_loopback"
-        )
-        workspace.launch.return_value = nullcontext(SimpleNamespace(launch=object()))
-        workspace.require_quiescent.return_value = SimpleNamespace(
-            orphan_child_count=0, orphan_listener_count=0
-        )
-        browser = SimpleNamespace(reduced_motion=False)
-        product = Mock()
-        product.finish_session.return_value = _session(b"ordinary functional", reduced=False)
-        ui = Mock()
+        direct_session = _session(b"ordinary functional", reduced=False)
         with (
-            patch.object(
-                accessibility_phase, "scripted_ollama", return_value=nullcontext(peer)
-            ) as peer_factory,
-            patch.object(
-                accessibility_phase,
-                "installed_web_shell_workspace",
-                return_value=nullcontext(workspace),
-            ),
-            patch.object(accessibility_phase, "safari_phase", return_value=nullcontext(browser)),
-            patch.object(accessibility_phase, "ProductUi", return_value=product),
-            patch.object(accessibility_phase, "AgenticUi", return_value=ui),
+            ordinary_safari_session(direct_session, completed_scenarios=9) as safari,
             patch.object(
                 accessibility_phase,
                 "prepare_accessibility_semantic_fixture",
@@ -499,9 +418,9 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
         ):
             evidence = accessibility_phase.run(context)
         self.assertEqual(evidence["signed_review_sessions"], [])
-        self.assertEqual(evidence["webdriver_sessions"], [product.finish_session.return_value])
-        self.assertTrue(peer_factory.call_args.kwargs["semantic_turns"])
-        seed.assert_called_once_with(ui, peer)
+        self.assertEqual(evidence["webdriver_sessions"], [direct_session])
+        self.assertTrue(safari.peer_factory.call_args.kwargs["semantic_turns"])
+        seed.assert_called_once_with(safari.ui, safari.peer)
         full_probe.assert_not_called()
         signer.assert_not_called()
 
@@ -589,14 +508,8 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
             probe_evidence_sha256=(_digest(b"ordinary probe"), _digest(b"reduced probe")),
             reviewer_key_fingerprint=_digest(b"reviewer key"),
         )
-        context = SimpleNamespace(
-            captures={
-                "accessibility_review": SimpleNamespace(contents=b"review"),
-                "accessibility_review_signature": SimpleNamespace(
-                    contents=b"signature",
-                    sha256=signature_digest,
-                ),
-            },
+        context = review_context(
+            signature_digest,
             lock={
                 "models": {
                     "inference": {
@@ -606,25 +519,7 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
                 }
             },
         )
-        peer = Mock()
-        peer.base_url = "http://127.0.0.1:54321"
-        peer.observation.return_value = SimpleNamespace(
-            completed_scenario_count=len(ACCESSIBILITY_FIXTURE_SCENARIOS)
-        )
-        workspace = Mock()
-        workspace.prepare_ollama_agentic_profile.return_value = SimpleNamespace(
-            model_id="locked-model",
-            endpoint_kind="scripted_loopback",
-        )
-        workspace.launch.return_value = nullcontext(SimpleNamespace(launch=object()))
-        workspace.require_quiescent.return_value = SimpleNamespace(
-            orphan_child_count=0,
-            orphan_listener_count=0,
-        )
-        browser = SimpleNamespace(reduced_motion=False)
-        product_ui = Mock()
-        product_ui.finish_session.return_value = _session(b"gate direct", reduced=False)
-        ui = Mock()
+        direct_session = _session(b"gate direct", reduced=False)
         observations = {
             check_id: _digest(f"direct:{check_id}".encode("ascii"))
             for check_id in PROBE_CHECK_IDS["ordinary_motion"]
@@ -641,23 +536,9 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
                 "validate_signed_accessibility_owner_review_bytes",
                 return_value=review,
             ) as validate,
-            patch.object(
-                accessibility_phase,
-                "scripted_ollama",
-                return_value=nullcontext(peer),
-            ),
-            patch.object(
-                accessibility_phase,
-                "installed_web_shell_workspace",
-                return_value=nullcontext(workspace),
-            ),
-            patch.object(
-                accessibility_phase,
-                "safari_phase",
-                return_value=nullcontext(browser),
-            ),
-            patch.object(accessibility_phase, "ProductUi", return_value=product_ui),
-            patch.object(accessibility_phase, "AgenticUi", return_value=ui),
+            ordinary_safari_session(
+                direct_session, completed_scenarios=len(ACCESSIBILITY_FIXTURE_SCENARIOS)
+            ) as safari,
             patch.object(
                 accessibility_phase,
                 "prepare_accessibility_semantic_fixture",
@@ -678,8 +559,8 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
             b"signature",
             expected_coordinates=coordinates,
         )
-        prepare_fixture.assert_called_once_with(ui, peer)
-        probe.assert_called_once_with(browser, motion_mode="ordinary_motion")
+        prepare_fixture.assert_called_once_with(safari.ui, safari.peer)
+        probe.assert_called_once_with(safari.browser, motion_mode="ordinary_motion")
         self.assertEqual(evidence["webdriver_sessions"], [_session(b"gate direct", reduced=False)])
         self.assertEqual(evidence["signed_review_sessions"], list(signed_sessions))
         self.assertEqual(
@@ -690,16 +571,7 @@ class AccessibilityPhaseBindingTests(unittest.TestCase):
         )
 
     def test_row_never_launches_safari_when_signed_review_is_untrusted(self) -> None:
-        context = SimpleNamespace(
-            lock={},
-            captures={
-                "accessibility_review": SimpleNamespace(contents=b"review"),
-                "accessibility_review_signature": SimpleNamespace(
-                    contents=b"signature",
-                    sha256=_digest(b"signature"),
-                ),
-            },
-        )
+        context = review_context(_digest(b"signature"), lock={})
         with (
             patch.object(
                 accessibility_phase,
@@ -771,15 +643,7 @@ def _probe(coordinates: dict[str, str], motion_mode: str, session_seed: bytes) -
 
 
 def _session(seed: bytes, *, reduced: bool) -> dict[str, object]:
-    return {
-        "session_id_sha256": _digest(seed),
-        "fresh_w3c_session": True,
-        "origin_storage_preflight_empty": True,
-        "origin_cache_storage_preflight_empty": True,
-        "origin_storage_postcondition_empty": True,
-        "origin_cache_storage_postcondition_empty": True,
-        "reduced_motion": reduced,
-    }
+    return webdriver_session(_digest(seed), reduced_motion=reduced)
 
 
 def _observations(motion_mode: str) -> dict[str, str]:

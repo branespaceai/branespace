@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import (
+    ordinary_safari_session,
+    review_context,
+    webdriver_session,
+)
 from tools.web_shell.acceptance.accessibility_fixture import (
     ACCESSIBILITY_FIXTURE_SCENARIOS,
 )
@@ -23,18 +27,6 @@ def _inventory(count: int = 7) -> SpatialTargetInventory:
     return SpatialTargetInventory(
         tuple((f"brane-{index}", f"session-{index}", f"turn-{index}") for index in range(count))
     )
-
-
-def _session(identifier: str, *, reduced_motion: bool) -> dict[str, object]:
-    return {
-        "session_id_sha256": identifier,
-        "fresh_w3c_session": True,
-        "origin_storage_preflight_empty": True,
-        "origin_cache_storage_preflight_empty": True,
-        "origin_storage_postcondition_empty": True,
-        "origin_cache_storage_postcondition_empty": True,
-        "reduced_motion": reduced_motion,
-    }
 
 
 class AccessibilityMenuProbeTests(unittest.TestCase):
@@ -231,11 +223,11 @@ class AccessibilityPhaseCompositionTests(unittest.TestCase):
             signature_sha256="sha256:" + ("b" * 64),
             signed_review_sessions=(
                 {
-                    **_session("sha256:" + ("c" * 64), reduced_motion=False),
+                    **webdriver_session("sha256:" + ("c" * 64), reduced_motion=False),
                     "evidence_tier": "independent_signed_review",
                 },
                 {
-                    **_session("sha256:" + ("d" * 64), reduced_motion=True),
+                    **webdriver_session("sha256:" + ("d" * 64), reduced_motion=True),
                     "evidence_tier": "independent_signed_review",
                 },
             ),
@@ -245,34 +237,8 @@ class AccessibilityPhaseCompositionTests(unittest.TestCase):
             ),
             reviewer_key_fingerprint="sha256:" + ("1" * 64),
         )
-        context = SimpleNamespace(
-            lock={},
-            captures={
-                "accessibility_review": SimpleNamespace(contents=b"review"),
-                "accessibility_review_signature": SimpleNamespace(
-                    contents=b"signature",
-                    sha256=review.signature_sha256,
-                ),
-            },
-        )
-        peer = Mock(base_url="http://127.0.0.1:1")
-        peer.observation.return_value = SimpleNamespace(
-            completed_scenario_count=len(ACCESSIBILITY_FIXTURE_SCENARIOS)
-        )
-        workspace = Mock()
-        workspace.prepare_ollama_agentic_profile.return_value = SimpleNamespace(
-            model_id="locked-model",
-            endpoint_kind="scripted_loopback",
-        )
-        workspace.require_quiescent.return_value = SimpleNamespace(
-            orphan_child_count=0,
-            orphan_listener_count=0,
-        )
-        workspace.launch.return_value = nullcontext(SimpleNamespace(launch=object()))
-        browser = SimpleNamespace(reduced_motion=False)
-        product_ui = Mock()
-        direct_session = _session("sha256:" + ("a" * 64), reduced_motion=False)
-        product_ui.finish_session.return_value = direct_session
+        context = review_context(review.signature_sha256, lock={})
+        direct_session = webdriver_session(_DIGEST, reduced_motion=False)
         fixture_sessions = tuple(f"session-{index}" for index in range(9))
 
         with (
@@ -291,23 +257,9 @@ class AccessibilityPhaseCompositionTests(unittest.TestCase):
                 "_locked_inference_coordinate",
                 return_value=("locked-model", "1" * 64),
             ),
-            patch.object(
-                accessibility_phase,
-                "scripted_ollama",
-                return_value=nullcontext(peer),
-            ),
-            patch.object(
-                accessibility_phase,
-                "installed_web_shell_workspace",
-                return_value=nullcontext(workspace),
-            ),
-            patch.object(
-                accessibility_phase,
-                "safari_phase",
-                return_value=nullcontext(browser),
-            ),
-            patch.object(accessibility_phase, "ProductUi", return_value=product_ui),
-            patch.object(accessibility_phase, "AgenticUi", return_value=Mock()),
+            ordinary_safari_session(
+                direct_session, completed_scenarios=len(ACCESSIBILITY_FIXTURE_SCENARIOS)
+            ) as safari,
             patch.object(
                 accessibility_phase,
                 "prepare_accessibility_semantic_fixture",
@@ -323,7 +275,7 @@ class AccessibilityPhaseCompositionTests(unittest.TestCase):
 
         prepare_fixture.assert_called_once()
         self.assertEqual(prepare_fixture.call_args.kwargs, {})
-        run_probe.assert_called_once_with(browser, motion_mode="ordinary_motion")
+        run_probe.assert_called_once_with(safari.browser, motion_mode="ordinary_motion")
         self.assertEqual(result["webdriver_sessions"], [direct_session])
         self.assertEqual(result["signed_review_sessions"], list(review.signed_review_sessions))
 
