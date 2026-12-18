@@ -63,21 +63,17 @@ def inspect_locked_wheel(
 ) -> WheelComponent:
     """Validate one lock-authenticated wheel and return its legal metadata."""
 
-    return _inspect_wheel_component(
-        coordinate,
-        contents,
-        scope=scope,
-        project_license=False,
-    )
+    component, _ = _inspect_wheel(coordinate, contents, scope=scope, project_license=False)
+    return component
 
 
-def _inspect_wheel_component(
+def _inspect_wheel(
     coordinate: LockCoordinate,
     contents: bytes,
     *,
     scope: str,
     project_license: bool,
-) -> WheelComponent:
+) -> tuple[WheelComponent, Message]:
     if scope not in {"runtime", "build"}:
         raise ReleaseLegalError("Python dependency scope is invalid")
     if hashlib.sha256(contents).hexdigest() != coordinate.sha256:
@@ -104,7 +100,7 @@ def _inspect_wheel_component(
     selected = canonical_project_license(declared) if project_license else select_license(declared)
     legal = _wheel_legal_texts(payloads, dist_info=dist_info, metadata=metadata)
     embedded = _embedded_cyclonedx(payloads, dist_info=dist_info, name=coordinate.name)
-    return WheelComponent(
+    component = WheelComponent(
         coordinate=coordinate,
         scope=scope,
         declared_license=declared,
@@ -113,27 +109,19 @@ def _inspect_wheel_component(
         legal_texts=legal,
         embedded_cyclonedx=embedded,
     )
+    return component, metadata
 
 
 def inspect_core_wheel(filename: str, contents: bytes, *, strict_public: bool) -> CoreArtifact:
     """Inspect the exact Branespace Core wheel as a redistributed artifact."""
 
     coordinate = _core_wheel_coordinate(filename, contents)
-    component = _inspect_wheel_component(
-        coordinate,
-        contents,
-        scope="runtime",
-        project_license=True,
+    component, metadata = _inspect_wheel(
+        coordinate, contents, scope="runtime", project_license=True
     )
     if component.embedded_cyclonedx is not None:
         raise ReleaseLegalError("Core wheel contains an unowned embedded dependency SBOM")
     _validate_core_legal(component.legal_texts, strict_public=strict_public)
-    payloads = _wheel_payloads(contents)
-    _, metadata, _ = _wheel_metadata(
-        payloads,
-        expected_name=component.coordinate.name,
-        expected_version=component.coordinate.version,
-    )
     requires_python, provides_extra, requires_dist = _core_dependency_metadata(metadata)
     return CoreArtifact(
         kind="wheel",
@@ -413,13 +401,13 @@ def _wheel_legal_texts(
 
 
 def _embedded_cyclonedx(payloads: dict[str, bytes], *, dist_info: str, name: str) -> bytes | None:
-    paths = sorted(path for path in payloads if path.startswith(f"{dist_info}/sboms/"))
-    if name == "pydantic-core":
-        expected = f"{dist_info}/sboms/pydantic-core.cyclonedx.json"
-        if paths != [expected]:
-            raise ReleaseLegalError("pydantic-core embedded CycloneDX inventory is invalid")
-        return payloads[expected]
-    return None
+    if name != "pydantic-core":
+        return None
+    paths = [path for path in payloads if path.startswith(f"{dist_info}/sboms/")]
+    expected = f"{dist_info}/sboms/pydantic-core.cyclonedx.json"
+    if paths != [expected]:
+        raise ReleaseLegalError("pydantic-core embedded CycloneDX inventory is invalid")
+    return payloads[expected]
 
 
 def _sdist_payloads(contents: bytes, *, expected_root: str) -> dict[str, bytes]:

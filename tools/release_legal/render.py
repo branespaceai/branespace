@@ -228,7 +228,7 @@ def _legal_tree(
     payloads: dict[str, bytes] = {}
     records: dict[str, dict[str, object]] = {}
 
-    def add(text: LegalText, origin: dict[str, str]) -> None:
+    def add(text: LegalText, *, component: str, scope: str) -> None:
         path = f"licenses/{text.sha256}.txt"
         prior = payloads.get(path)
         if prior is not None and prior != text.contents:
@@ -247,40 +247,25 @@ def _legal_tree(
         for kind in text.kinds:
             if kind not in record["kinds"]:
                 record["kinds"].append(kind)
+        origin = {"component": component, "scope": scope, "source_path": text.source_path}
         if origin not in record["origins"]:
             record["origins"].append(origin)
 
     for artifact in core:
         for text in artifact.legal_texts:
-            add(
-                text,
-                {
-                    "component": f"branespace@{artifact.version}",
-                    "scope": "core",
-                    "source_path": text.source_path,
-                },
-            )
+            add(text, component=f"branespace@{artifact.version}", scope="core")
     for component in dependencies:
+        identity = f"{component.coordinate.name}@{component.coordinate.version}"
         for text in component.legal_texts:
-            add(
-                text,
-                {
-                    "component": f"{component.coordinate.name}@{component.coordinate.version}",
-                    "scope": component.scope,
-                    "source_path": text.source_path,
-                },
-            )
+            add(text, component=identity, scope=component.scope)
     if cargo_legal is not None:
         by_digest = {text.sha256: text for text in cargo_legal.texts}
         for record in cargo_legal.records:
             for digest in record.text_sha256s:
                 add(
                     by_digest[digest],
-                    {
-                        "component": f"cargo-sha256:{record.package_sha256}",
-                        "scope": "pydantic-core-static",
-                        "source_path": by_digest[digest].source_path,
-                    },
+                    component=f"cargo-sha256:{record.package_sha256}",
+                    scope="pydantic-core-static",
                 )
     output_records: list[dict[str, object]] = []
     digest = hashlib.sha256()

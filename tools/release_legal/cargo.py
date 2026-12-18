@@ -123,14 +123,12 @@ def inspect_cargo_legal_corpus(
         raise ReleaseLegalError("Cargo legal corpus manifest root is invalid")
     expected = {item.package_sha256: item for item in inventory.required}
     records: dict[str, CargoLegalRecord] = {}
-    used_texts: set[str] = set()
     output_texts: dict[str, LegalText] = {}
     for raw in value["components"]:
-        record, referenced, texts = _corpus_component(raw, expected=expected, files=relatives)
+        record, texts = _corpus_component(raw, expected=expected, files=relatives)
         if record.package_sha256 in records:
             raise ReleaseLegalError("Cargo legal corpus contains duplicate components")
         records[record.package_sha256] = record
-        used_texts.update(referenced)
         for digest, text in texts.items():
             prior = output_texts.get(digest)
             if prior is None:
@@ -146,7 +144,7 @@ def inspect_cargo_legal_corpus(
                 )
     if set(records) != set(expected):
         raise ReleaseLegalError("Cargo legal corpus does not cover every static component")
-    expected_paths = {"manifest.json", *(f"texts/{digest}.txt" for digest in used_texts)}
+    expected_paths = {"manifest.json", *(f"texts/{digest}.txt" for digest in output_texts)}
     if set(relatives) != expected_paths:
         raise ReleaseLegalError("Cargo legal corpus contains missing or unreferenced files")
     return CargoLegalCorpus(
@@ -314,7 +312,7 @@ def _corpus_component(
     *,
     expected: dict[str, CargoComponent],
     files: dict[str, CapturedFile],
-) -> tuple[CargoLegalRecord, set[str], dict[str, LegalText]]:
+) -> tuple[CargoLegalRecord, dict[str, LegalText]]:
     if type(value) is not dict or set(value) != {
         "files",
         "name",
@@ -336,7 +334,6 @@ def _corpus_component(
         raise ReleaseLegalError("Cargo legal corpus component coordinate does not match the SBOM")
     required_ids = selected_license_ids(component.selected_license)
     covered_ids: set[str] = set()
-    referenced: set[str] = set()
     output_texts: dict[str, LegalText] = {}
     has_attribution = False
     for raw in value["files"]:
@@ -351,7 +348,7 @@ def _corpus_component(
             captured is None
             or _DIGEST.fullmatch(text_digest) is None
             or captured.sha256 != text_digest
-            or text_digest in referenced
+            or text_digest in output_texts
             or type(kinds) is not list
             or not kinds
             or len(kinds) != len(set(kinds))
@@ -362,26 +359,23 @@ def _corpus_component(
             or ("license" in kinds) != bool(license_ids)
         ):
             raise ReleaseLegalError("Cargo legal corpus file does not bind exact obligations")
-        referenced.add(text_digest)
         covered_ids.update(license_ids)
         has_attribution |= bool({"copyright", "notice"} & set(kinds))
         if "copyright" in kinds and b"copyright" not in captured.contents.lower():
             raise ReleaseLegalError("Cargo copyright text lacks an explicit copyright statement")
-        text = legal_text(
+        output_texts[text_digest] = legal_text(
             captured.contents,
             source_path=path,
-            declared_kinds=tuple(sorted(kinds)),
+            declared_kinds=tuple(kinds),
         )
-        output_texts[text_digest] = text
     if covered_ids != set(required_ids) or not has_attribution:
         raise ReleaseLegalError("Cargo legal corpus component obligations are incomplete")
     return (
         CargoLegalRecord(
             package_sha256=digest,
             selected_license=component.selected_license,
-            text_sha256s=tuple(sorted(referenced)),
+            text_sha256s=tuple(sorted(output_texts)),
         ),
-        referenced,
         output_texts,
     )
 
