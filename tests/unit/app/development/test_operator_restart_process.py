@@ -18,12 +18,9 @@ class OperatorRestartProcessTests(unittest.TestCase):
         frozen, executable = process_fixture._frozen_cli(self)
         port, command = process_fixture._serve_command(proof.home, executable)
         errors = []
-        process, launches, threads = process_fixture._start_cli(
+        process, launch, launches, threads = process_fixture._start_cli(
             self, command, frozen, errors, markers=("Traceback", "ERROR", "CancelledError")
         )
-        launch = process_fixture._wait_for_launch(process, launches)
-        if launch is None:
-            self.fail("disposable Core did not become ready")
         restart = "/api/v1/shell/runtime/restart"
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=3) as client:
             proof.pair(client, launch)

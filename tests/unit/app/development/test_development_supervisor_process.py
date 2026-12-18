@@ -51,6 +51,9 @@ def _frozen_cli(case):
         frozen / "branespace",
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
+    # Ignore ambient bytecode prefixes so restarts use only this copy's cache.
+    compile_command = [sys.executable, "-IB", "-m", "compileall", "-qq", frozen / "branespace"]
+    subprocess.run(compile_command, check=True, timeout=30)
     # The real supervisor starts its child with -I from /. Freeze both
     # processes through one disposable interpreter, not merely CLI cwd.
     environment = frozen.parent / "environment"
@@ -117,10 +120,6 @@ def _start_cli(case, command, cwd, errors, *, markers=_DRAIN_ERRORS):
     )
     for thread in threads:
         thread.start()
-    return process, launches, threads
-
-
-def _wait_for_launch(process, launches):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         try:
@@ -130,8 +129,10 @@ def _wait_for_launch(process, launches):
                 break
             continue
         if line.startswith(_LAUNCH + " "):
-            return parse_qs(urlsplit(line.removeprefix(_LAUNCH).strip()).fragment)
-    return None
+            case.assertIsNone(process.poll(), f"real CLI exited during launch ({errors})")
+            launch = parse_qs(urlsplit(line.removeprefix(_LAUNCH).strip()).fragment)
+            return process, launch, launches, threads
+    case.fail(f"real CLI did not publish a trusted launch ({errors})")
 
 
 def _next_generation(proof, client, previous, *, timeout):
@@ -233,9 +234,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
             additional_source_arguments = ["--plugin-source-root", str(catalog)]
         port, command = _serve_command(proof.home, executable, *additional_source_arguments)
         drain_failures = []
-        process, launches, threads = _start_cli(self, command, frozen, drain_failures)
-        launch = _wait_for_launch(process, launches)
-        self.assertIsNotNone(launch, f"real CLI did not publish a trusted launch; {drain_failures}")
+        process, launch, launches, threads = _start_cli(self, command, frozen, drain_failures)
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=3) as client:
             proof.pair(client, launch)
             current = proof.renew(client)
@@ -366,9 +365,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         with socket.socket() as connection:
             self.assertNotEqual(connection.connect_ex(("127.0.0.1", port)), 0)
 
-        process, launches, threads = _start_cli(self, command, frozen, drain_failures)
-        restarted = _wait_for_launch(process, launches) is not None and process.poll() is None
-        self.assertTrue(restarted, f"rapid full restart failed; {drain_failures}")
+        process, _, _, threads = _start_cli(self, command, frozen, drain_failures)
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=3) as client:
             # The old browser binding renews without consuming the new launch.
             resumed = proof.renew(client)
