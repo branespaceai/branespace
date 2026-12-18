@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from tools.release_foundation.errors import ReleaseValidationError
@@ -51,6 +51,22 @@ PROJECT_BY_ROLE = MappingProxyType(
         "memory": "memory",
         "macos_computer_resource": "agentic_computer_resource_local",
         "spatial_local_lexical": "spatial.local_lexical",
+    }
+)
+
+# Catalog role -> (manifest directory within its project, plugin key in the lock).
+EXTERNAL_CATALOG_LAYOUT = MappingProxyType(
+    {
+        "ollama_provider": (PurePosixPath("."), "ollama"),
+        "openai_provider": (PurePosixPath("."), "openai"),
+        "public_text_link_filter": (PurePosixPath("."), "public_text_link_filter"),
+        "agentic_engine": (PurePosixPath("."), "agentic_engine"),
+        "memory": (PurePosixPath("."), "memory"),
+        "macos_computer_resource": (
+            PurePosixPath("plugins/provider.computer.local_macos"),
+            "macos_computer_resource",
+        ),
+        "spatial_local_lexical": (PurePosixPath("."), "spatial_local_lexical"),
     }
 )
 

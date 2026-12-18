@@ -14,7 +14,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
-from tools.compatibility.compatibility_lock import CompatibilityLockError, catalog_tree_sha256
+from tools.compatibility.compatibility_lock import (
+    EXPECTED_CATALOG_PLUGIN_DIRECTORIES,
+    CompatibilityLockError,
+    catalog_tree_sha256,
+)
 from tools.four_role_acceptance_support.base import (
     AGENTIC_PLUGIN_ID,
     COMPUTER_PLUGIN_ID,
@@ -46,6 +50,7 @@ from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_foundation.source_coordinates import (
     COMPACTION_PLUGIN_ID,
     COMPACTION_PROJECT,
+    EXTERNAL_CATALOG_LAYOUT,
     compaction_source_subpath,
 )
 from tools.release_foundation.trusted_tools import trusted_git_executable
@@ -160,19 +165,23 @@ def materialize_clean_checkouts(config: AcceptanceConfig) -> AcceptanceConfig:
     return qualified
 
 
+def _catalog_plugins(config: AcceptanceConfig) -> dict[str, tuple[RepositoryPin, str]]:
+    return {
+        "ollama_provider": (config.ollama_provider, OLLAMA_PLUGIN_ID),
+        "public_text_link_filter": (
+            config.public_text_link_filter,
+            PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
+        ),
+        "agentic_engine": (config.agentic_engine, AGENTIC_PLUGIN_ID),
+        "memory": (config.memory, MEMORY_PLUGIN_ID),
+        "macos_computer_resource": (config.computer, COMPUTER_PLUGIN_ID),
+    }
+
+
 def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
     config.release_catalogs.mkdir(mode=0o700)
-    role_roots = {
-        role: config.release_catalogs / role
-        for role in (
-            "core",
-            "ollama_provider",
-            "public_text_link_filter",
-            "agentic_engine",
-            "memory",
-            "macos_computer_resource",
-        )
-    }
+    plugins = _catalog_plugins(config)
+    role_roots = {role: config.release_catalogs / role for role in ("core", *plugins)}
     for root in role_roots.values():
         root.mkdir(mode=0o700)
     staged: list[PluginSourceEvidence] = []
@@ -185,46 +194,15 @@ def stage_catalog(config: AcceptanceConfig) -> CatalogEvidence:
                 expected_id=f"ai.branespace.{dirname}",
             )
         )
-    staged.append(
-        stage_manifest_plugin(
-            pin=config.ollama_provider,
-            source_relative=PurePosixPath("."),
-            destination=role_roots["ollama_provider"] / "provider.ollama",
-            expected_id=OLLAMA_PLUGIN_ID,
+    for role, (pin, plugin_id) in plugins.items():
+        staged.append(
+            stage_manifest_plugin(
+                pin=pin,
+                source_relative=EXTERNAL_CATALOG_LAYOUT[role][0],
+                destination=role_roots[role] / EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role][0],
+                expected_id=plugin_id,
+            )
         )
-    )
-    staged.append(
-        stage_manifest_plugin(
-            pin=config.public_text_link_filter,
-            source_relative=PurePosixPath("."),
-            destination=role_roots["public_text_link_filter"] / "provider.public_text_link_filter",
-            expected_id=PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
-        )
-    )
-    staged.append(
-        stage_manifest_plugin(
-            pin=config.agentic_engine,
-            source_relative=PurePosixPath("."),
-            destination=role_roots["agentic_engine"] / "agentic_engine",
-            expected_id=AGENTIC_PLUGIN_ID,
-        )
-    )
-    staged.append(
-        stage_manifest_plugin(
-            pin=config.memory,
-            source_relative=PurePosixPath("."),
-            destination=role_roots["memory"] / "memory",
-            expected_id=MEMORY_PLUGIN_ID,
-        )
-    )
-    staged.append(
-        stage_manifest_plugin(
-            pin=config.computer,
-            source_relative=PurePosixPath("plugins/provider.computer.local_macos"),
-            destination=role_roots["macos_computer_resource"] / "provider.computer.local_macos",
-            expected_id=COMPUTER_PLUGIN_ID,
-        )
-    )
     agentic = config.agentic_engine
     staged.append(
         stage_manifest_plugin(
@@ -267,14 +245,7 @@ def _catalog_tree_sha256(root: Path) -> str:
 def current_role_catalog_digests(config: AcceptanceConfig) -> tuple[tuple[str, str], ...]:
     return tuple(
         (role, _catalog_tree_sha256(config.release_catalogs / role))
-        for role in (
-            "core",
-            "ollama_provider",
-            "public_text_link_filter",
-            "agentic_engine",
-            "memory",
-            "macos_computer_resource",
-        )
+        for role in ("core", *_catalog_plugins(config))
     )
 
 
@@ -314,7 +285,11 @@ def stage_manifest_plugin(
         safe_relative = safe_manifest_relative_path(relative)
         target = destination.joinpath(*safe_relative.parts)
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        target.write_bytes(read_pinned_regular_file(pin, source_relative / safe_relative))
+        target.write_bytes(
+            manifest_bytes
+            if relative == "plugin.json"
+            else read_pinned_regular_file(pin, source_relative / safe_relative)
+        )
         os.chmod(target, 0o600)
     actual = {
         path.relative_to(destination).as_posix()

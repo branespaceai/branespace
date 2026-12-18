@@ -33,6 +33,8 @@ from tools.release_foundation.source_coordinates import (
     COMPACTION_PLUGIN_ID,
     COMPACTION_PROJECT,
     CORE_STEWARD_LAYOUT,
+    EXTERNAL_CATALOG_LAYOUT,
+    PROJECT_BY_ROLE,
     SourcePin,
     compaction_source_subpath,
     locate_project_source,
@@ -52,16 +54,7 @@ LOCKED_PLUGIN_IDS = {
     "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
     "spatial_local_lexical": "ai.branespace.spatial.local_lexical",
 }
-CATALOG_PATHS = {
-    "core": "catalogs/core",
-    "ollama_provider": "catalogs/ollama_provider",
-    "openai_provider": "catalogs/openai_provider",
-    "public_text_link_filter": "catalogs/public_text_link_filter",
-    "agentic_engine": "catalogs/agentic_engine",
-    "memory": "catalogs/memory",
-    "macos_computer_resource": "catalogs/macos_computer_resource",
-    "spatial_local_lexical": "catalogs/spatial_local_lexical",
-}
+CATALOG_PATHS = {role: f"catalogs/{role}" for role in PROJECT_BY_ROLE}
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,16 +204,7 @@ def capture_catalogs(
 ) -> CatalogCapture:
     """Stage the exact manifest whitelists and derive all locked coordinates."""
 
-    if set(repositories) != {
-        "core",
-        "ollama_provider",
-        "openai_provider",
-        "public_text_link_filter",
-        "agentic_engine",
-        "memory",
-        "macos_computer_resource",
-        "spatial_local_lexical",
-    }:
+    if set(repositories) != PROJECT_BY_ROLE.keys():
         raise ReleaseValidationError("release source repository inventory is invalid")
     if retained_files:
         raise ReleaseValidationError("retained catalog output must be empty")
@@ -241,33 +225,12 @@ def capture_catalogs(
             retained_files=pending_files,
         )
         _add_capture(captures, capture)
-    external = (
-        ("ollama_provider", PurePosixPath("."), LOCKED_PLUGIN_IDS["ollama"]),
-        ("openai_provider", PurePosixPath("."), LOCKED_PLUGIN_IDS["openai"]),
-        (
-            "public_text_link_filter",
-            PurePosixPath("."),
-            LOCKED_PLUGIN_IDS["public_text_link_filter"],
-        ),
-        ("agentic_engine", PurePosixPath("."), LOCKED_PLUGIN_IDS["agentic_engine"]),
-        ("memory", PurePosixPath("."), LOCKED_PLUGIN_IDS["memory"]),
-        (
-            "macos_computer_resource",
-            PurePosixPath("plugins/provider.computer.local_macos"),
-            LOCKED_PLUGIN_IDS["macos_computer_resource"],
-        ),
-        (
-            "spatial_local_lexical",
-            PurePosixPath("."),
-            LOCKED_PLUGIN_IDS["spatial_local_lexical"],
-        ),
-    )
-    for role, source_root, expected_id in external:
+    for role, (source_root, plugin_role) in EXTERNAL_CATALOG_LAYOUT.items():
         capture = _capture_plugin(
             repositories[role],
             source_root=source_root,
             destination=(catalog_roots[role] / EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role][0]),
-            expected_id=expected_id,
+            expected_id=LOCKED_PLUGIN_IDS[plugin_role],
             retained_files=pending_files,
         )
         _add_capture(captures, capture)
@@ -284,15 +247,8 @@ def capture_catalogs(
         ),
     )
     if set(captures) != {
-        COMPACTION_PLUGIN_ID,
         *(plugin_id for _directory, plugin_id in CORE_PLUGIN_LAYOUT),
-        LOCKED_PLUGIN_IDS["ollama"],
-        LOCKED_PLUGIN_IDS["openai"],
-        LOCKED_PLUGIN_IDS["public_text_link_filter"],
-        LOCKED_PLUGIN_IDS["agentic_engine"],
-        LOCKED_PLUGIN_IDS["memory"],
-        LOCKED_PLUGIN_IDS["macos_computer_resource"],
-        LOCKED_PLUGIN_IDS["spatial_local_lexical"],
+        *LOCKED_PLUGIN_IDS.values(),
     }:
         raise ReleaseValidationError("release catalog plugin inventory is invalid")
     catalogs: dict[str, object] = {"digest_protocol": "branespace.release_catalog_tree.v1"}

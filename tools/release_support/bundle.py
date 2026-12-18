@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
@@ -82,6 +82,7 @@ from tools.release_foundation.source_coordinates import (
     COMPACTION_PLUGIN_ID,
     COMPACTION_PROJECT,
     CORE_STEWARD_LAYOUT,
+    EXTERNAL_CATALOG_LAYOUT,
     PROJECT_BY_ROLE,
     SourcePin,
     compaction_source_subpath,
@@ -163,8 +164,7 @@ def construct_release_bundle(
     if pinned_lock != lock_bytes:
         raise ReleaseValidationError("compatibility lock is not the exact closeout Git blob")
     _validate_bundle_path_topology(lock)
-    for repository in plugin_repositories:
-        _validate_repository(repository)
+    _validate_repositories(plugin_repositories)
     core = BundleRepository("core", REPOSITORY_ROOT, runtime_pin)
     _validate_repository(core)
     source_roots = tuple(
@@ -213,8 +213,7 @@ def construct_release_bundle(
         _require_exact_bundle_lock(stage, verified, expected=lock_bytes)
         validate_release_inputs(runtime_pin=runtime_pin)
         validate_closeout_derivation(closeout, runtime_pin=runtime_pin)
-        for repository in plugin_repositories:
-            _validate_repository(repository)
+        _validate_repositories(plugin_repositories)
         fsync_directory_tree(stage)
         try:
             final_stage_lock = verify_closed_bundle(stage)
@@ -278,44 +277,19 @@ def verify_qualified_release_bundle(
     repositories = {
         "core": BundleRepository("core", REPOSITORY_ROOT, runtime_pin),
         "closeout": closeout,
-        "ollama_provider": BundleRepository(
-            "ollama_provider",
-            ollama_provider_root,
-            _pin(lock, "ollama_provider"),
-        ),
-        "openai_provider": BundleRepository(
-            "openai_provider",
-            openai_provider_root,
-            _pin(lock, "openai_provider"),
-        ),
-        "public_text_link_filter": BundleRepository(
-            "public_text_link_filter",
-            public_text_link_filter_root,
-            _pin(lock, "public_text_link_filter"),
-        ),
-        "agentic_engine": BundleRepository(
-            "agentic_engine",
-            agentic_engine_root,
-            _pin(lock, "agentic_engine"),
-        ),
-        "memory": BundleRepository("memory", memory_root, _pin(lock, "memory")),
-        "macos_computer_resource": BundleRepository(
-            "macos_computer_resource",
-            macos_computer_root,
-            _pin(lock, "macos_computer_resource"),
-        ),
-        "spatial_local_lexical": BundleRepository(
-            "spatial_local_lexical",
-            spatial_local_lexical_root,
-            _pin(lock, "spatial_local_lexical"),
-        ),
     }
-    repositories = {
-        role: repository if role in {"core", "closeout"} else _bind_project(repository, lock)
-        for role, repository in repositories.items()
+    projects = {
+        "ollama_provider": ollama_provider_root,
+        "openai_provider": openai_provider_root,
+        "public_text_link_filter": public_text_link_filter_root,
+        "agentic_engine": agentic_engine_root,
+        "memory": memory_root,
+        "macos_computer_resource": macos_computer_root,
+        "spatial_local_lexical": spatial_local_lexical_root,
     }
-    for repository in repositories.values():
-        _validate_repository(repository)
+    for role, project in projects.items():
+        repositories[role] = _bind_project(BundleRepository(role, project, _pin(lock, role)), lock)
+    _validate_repositories(repositories.values())
     _verify_bundle_sources(canonical_root, lock=lock, repositories=repositories)
     validate_closeout_derivation(closeout, runtime_pin=runtime_pin)
     try:
@@ -561,45 +535,21 @@ def _stage_catalogs(
     catalogs = _mapping(lock["catalogs"], label="catalogs")
     plugins = _mapping(lock["plugins"], label="plugins")
     seen_ids: set[str] = set()
-    core_root = _catalog_root(stage, catalogs, "core")
+    roots = {role: _catalog_root(stage, catalogs, role) for role in PROJECT_BY_ROLE}
     for directory, plugin_id in CORE_CATALOG_PLUGINS:
         _stage_manifest_plugin(
             repository=repositories["core"],
             source_root=PurePosixPath("plugins") / directory,
-            destination=core_root / directory,
+            destination=roots["core"] / directory,
             expected_plugin_id=plugin_id,
             locked_plugin=None,
             seen_ids=seen_ids,
         )
-    external = (
-        ("ollama_provider", PurePosixPath("."), "ollama"),
-        ("openai_provider", PurePosixPath("."), "openai"),
-        (
-            "public_text_link_filter",
-            PurePosixPath("."),
-            "public_text_link_filter",
-        ),
-        ("agentic_engine", PurePosixPath("."), "agentic_engine"),
-        ("memory", PurePosixPath("."), "memory"),
-        (
-            "macos_computer_resource",
-            PurePosixPath("plugins/provider.computer.local_macos"),
-            "macos_computer_resource",
-        ),
-        (
-            "spatial_local_lexical",
-            PurePosixPath("."),
-            "spatial_local_lexical",
-        ),
-    )
-    for catalog_role, source_root, plugin_role in external:
+    for role, (source_root, plugin_role) in EXTERNAL_CATALOG_LAYOUT.items():
         _stage_manifest_plugin(
-            repository=repositories[catalog_role],
+            repository=repositories[role],
             source_root=source_root,
-            destination=(
-                _catalog_root(stage, catalogs, catalog_role)
-                / EXPECTED_CATALOG_PLUGIN_DIRECTORIES[catalog_role][0]
-            ),
+            destination=(roots[role] / EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role][0]),
             expected_plugin_id=str(_mapping(plugins[plugin_role], label=plugin_role)["plugin_id"]),
             locked_plugin=plugins[plugin_role],
             seen_ids=seen_ids,
@@ -611,7 +561,7 @@ def _stage_catalogs(
                 agentic, source_subpath=compaction_source_subpath(agentic.source_subpath)
             ),
             source_root=PurePosixPath("."),
-            destination=_catalog_root(stage, catalogs, "agentic_engine") / COMPACTION_PROJECT,
+            destination=roots["agentic_engine"] / COMPACTION_PROJECT,
             expected_plugin_id=COMPACTION_PLUGIN_ID,
             locked_plugin=plugins["context_compaction"],
             seen_ids=seen_ids,
@@ -664,7 +614,9 @@ def _stage_manifest_plugin(
         _write_file_at(
             destination,
             safe,
-            _read_pinned_file(repository, source_root / PurePosixPath(safe)),
+            manifest_bytes
+            if relative == "plugin.json"
+            else _read_pinned_file(repository, source_root / PurePosixPath(safe)),
         )
 
 
@@ -789,6 +741,16 @@ def _bind_project(repository: BundleRepository, lock: Mapping[str, object]) -> B
 def _read_pinned_file(repository: BundleRepository, relative: PurePosixPath) -> bytes:
     project_relative = PurePosixPath(_safe_relative(relative.as_posix()))
     return _read_git_file(repository, PurePosixPath(repository.source_subpath) / project_relative)
+
+
+def _validate_repositories(repositories: Iterable[BundleRepository]) -> None:
+    # Each project has already been bound to its own pin. Recheck shared Git roots once per pass.
+    checked = set()
+    for repository in repositories:
+        key = (repository.root, repository.commit)
+        if key not in checked:
+            _validate_repository(repository)
+            checked.add(key)
 
 
 def _validate_repository(repository: BundleRepository) -> None:

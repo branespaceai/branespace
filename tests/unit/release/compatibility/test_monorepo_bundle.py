@@ -13,6 +13,7 @@ from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.plugin_source_release.model import ROLE_CONTRACTS
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.source_coordinates import SourcePin, locate_project_source
+from tools.release_lock_creation import git_capture
 from tools.release_support import bundle
 
 
@@ -20,29 +21,60 @@ class MonorepoBundleTests(unittest.TestCase):
     def test_every_bundle_catalog_reads_only_its_locked_project_blobs(self):
         with tempfile.TemporaryDirectory() as raw:
             fixture, mono, lock = monorepo_fixture(Path(raw))
-            sources = {r.role: r for r in fixture.spec.repositories}
-            seen = set()
-            for contract in ROLE_CONTRACTS:
-                source = sources[contract.role]
+            core = _repository(fixture.root / "core")
+            template = json.loads((mono / "agentic_engine/plugin.json").read_bytes())
+            for directory, plugin_id in bundle.CORE_CATALOG_PLUGINS:
+                plugin = core / "plugins" / directory
+                plugin.mkdir(parents=True)
+                (plugin / "plugin.json").write_text(
+                    json.dumps({**template, "id": plugin_id, "runtime_artifacts": []})
+                )
+            compaction = mono / "context.compaction"
+            compaction.mkdir()
+            (compaction / "plugin.json").write_text(
+                json.dumps({**template, "id": bundle.COMPACTION_PLUGIN_ID})
+            )
+            (compaction / "runtime.py").write_text("# compaction\n")
+            commit = _commit(mono)
+            sources = {"core": git_capture.ExactRepository.locate("core", core, _commit(core))}
+            repositories = {"core": bundle.BundleRepository("core", core, sources["core"].commit)}
+            for source in fixture.spec.repositories:
+                role, project = source.role, mono / source.source_subpath
+                lock["source_pins"][role]["commit"] = commit
+                sources[role] = git_capture.ExactRepository.locate(role, project, commit)
                 repository = bundle._bind_project(
-                    bundle.BundleRepository(
-                        contract.role, mono / source.source_subpath, source.commit
-                    ),
-                    lock,
+                    bundle.BundleRepository(role, project, commit), lock
                 )
                 self.assertEqual(repository.root, mono)
                 self.assertEqual(repository.source_subpath, source.source_subpath)
-                bundle._validate_repository(repository)
-                target = fixture.root / "bundle-catalog" / contract.role
-                bundle._stage_manifest_plugin(
-                    repository=repository,
-                    source_root=contract.source_root,
-                    destination=target,
-                    expected_plugin_id=contract.plugin_id,
-                    locked_plugin=lock["plugins"][contract.plugin_key],
-                    seen_ids=seen,
+                repositories[role] = repository
+            with patch.object(
+                bundle, "_validate_repository", wraps=bundle._validate_repository
+            ) as check:
+                previous = bundle.BundleRepository(
+                    "agentic_engine", mono, fixture.spec.repositories[0].commit
                 )
-                origin = mono / source.source_subpath / contract.source_root
+                bundle._validate_repositories((*repositories.values(), previous))
+                self.assertEqual(check.call_count, 3)
+            # Fixture plugins do not offer model capabilities.
+            with patch.object(git_capture, "_derive_sidecars", return_value={}):
+                captured = git_capture.capture_catalogs(sources, workspace=fixture.root / "capture")
+            lock.update(catalogs=captured.catalogs, plugins=captured.plugins)
+            stage = fixture.root / "bundle"
+            bundle._stage_catalogs(stage, lock=lock, repositories=repositories)
+            lock["catalogs"]["memory"]["bundle_path"] = "catalogs/agentic_engine"
+            with self.assertRaisesRegex(ReleaseValidationError, "paths overlap"):
+                bundle._stage_catalogs(
+                    fixture.root / "collision", lock=lock, repositories=repositories
+                )
+            catalogs = stage / "catalogs"
+            self.assertEqual(
+                (catalogs / "agentic_engine/context.compaction/runtime.py").read_bytes(),
+                (compaction / "runtime.py").read_bytes(),
+            )
+            for contract in ROLE_CONTRACTS:
+                target = catalogs / contract.role / contract.catalog_directory
+                origin = mono / contract.repository_id / contract.source_root
                 manifest = json.loads((origin / "plugin.json").read_bytes())
                 expected = {"plugin.json", *manifest["runtime_artifacts"], *manifest["migrations"]}
                 actual = {

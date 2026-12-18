@@ -263,15 +263,10 @@ class ReleaseToolTests(unittest.TestCase):
             "source_manifest_sha256": f"sha256:{hashlib.sha256(manifest).hexdigest()}",
         }
 
-        def read_pinned(
-            _repository: release_bundle.BundleRepository,
-            relative: object,
-        ) -> bytes:
-            values = {
-                "plugin.json": manifest,
-                "runtime.py": b"PINNED = True\n",
-            }
-            return values[str(relative)]
+        files = {"plugin.json": manifest, "runtime.py": b"PINNED = True\n"}
+
+        def read_pinned(_repository: release_bundle.BundleRepository, relative: object) -> bytes:
+            return files.pop(str(relative))
 
         with tempfile.TemporaryDirectory() as temporary:
             destination = Path(temporary) / "catalog"
