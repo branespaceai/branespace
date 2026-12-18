@@ -66,6 +66,23 @@ from tests.unit.release.web_shell_delivery.windows_tasks import (
 )
 
 
+def stub(test, target, name, **options):
+    return test.enterContext(patch.object(target, name, **options))
+
+
+def selected_evidence(selected, update_id, storage):
+    return {
+        "schema": registration_update._SCHEMA,
+        "update_id": update_id,
+        "installation_id": selected.installation_id,
+        "was_running": True,
+        "before_sha256": "b" * 64,
+        "after_sha256": hashlib.sha256(json_bytes(selected.payload())).hexdigest(),
+        "storage_before_sha256": "c" * 64,
+        "storage_after_sha256": hashlib.sha256(storage).hexdigest(),
+    }
+
+
 class ResumeProtocolTests(unittest.TestCase):
     def setUp(self):
         self.home = Path.cwd() / "inert-resume-protocol"
@@ -105,46 +122,24 @@ class ResumeProtocolTests(unittest.TestCase):
         self.channel.share_listeners.return_value = (b"core", b"shell")
         self.listener = Mock()
         self.listener.accept.return_value = (self.channel, None)
-        self.enterContext(
-            patch.object(windows_control, "WindowsControlListener", return_value=self.listener)
-        )
-        self.agent = self.enterContext(patch.object(windows, "WindowsUserTask")).return_value
-        self.enterContext(
-            patch.object(
-                native_resume,
-                "_windows_selected",
-                return_value=(self.selected, self.evidence, object(), "b" * 64),
-            )
-        )
-        self.enterContext(patch.object(runtime, "require_storage_maintenance"))
+        stub(self, windows_control, "WindowsControlListener", return_value=self.listener)
+        self.agent = stub(self, windows, "WindowsUserTask").return_value
+        selection = self.selected, self.evidence, object(), "b" * 64
+        stub(self, native_resume, "_windows_selected", return_value=selection)
+        stub(self, runtime, "require_storage_maintenance")
         self.proof = Mock()
-        self.enterContext(
-            patch.object(
-                registration_update,
-                "_windows_registration_completion",
-                return_value=nullcontext(self.proof),
-            )
-        )
-        self.enterContext(
-            patch.object(
-                native_resume, "_read", return_value={**self.plan.evidence(), "phase": "completed"}
-            )
-        )
-        self.incoming = self.enterContext(patch.object(control, "receive_control_payload"))
-        self.incoming.side_effect = [
-            self.message,
-            *[
-                self.message | {"phase": phase}
-                for phase in ("received", "reserved", "held", "running")
-            ],
-        ]
-        self.outgoing = self.enterContext(
-            patch.object(
-                control,
-                "send_control_payload",
-                side_effect=lambda channel, value: self.events.append(value["phase"]),
-            )
-        )
+        completion = nullcontext(self.proof)
+        stub(self, registration_update, "_windows_registration_completion", return_value=completion)
+        completed = self.plan.evidence() | {"phase": "completed"}
+        stub(self, native_resume, "_read", return_value=completed)
+        self.incoming = stub(self, control, "receive_control_payload")
+        phases = ("received", "reserved", "held", "running")
+        self.incoming.side_effect = [self.message] + [self.message | {"phase": p} for p in phases]
+
+        def send(channel, value):
+            self.events.append(value["phase"])
+
+        stub(self, control, "send_control_payload", side_effect=send)
         for owner, method, label in (
             (self.preparation.transfers[self.home], "offer_runtime", "offer"),
             (self.preparation.transfers[self.home], "yield_runtime", "yield"),
@@ -242,49 +237,28 @@ class SelectedResumeAuthorityTests(unittest.TestCase):
             spec=SimpleNamespace(expected_compatibility_record_sha256="sha256:" + "a" * 64),
         )
         binding = SimpleNamespace(to_bytes=lambda: b"binding")
-        self.evidence = {
-            "schema": registration_update._SCHEMA,
-            "update_id": str(uuid4()),
-            "installation_id": self.selected.installation_id,
-            "was_running": True,
-            "before_sha256": "b" * 64,
-            "after_sha256": hashlib.sha256(json_bytes(self.selected.payload())).hexdigest(),
-            "storage_before_sha256": "c" * 64,
-            "storage_after_sha256": hashlib.sha256(b"binding").hexdigest(),
-            "phase": "selected",
-        }
+        self.evidence = selected_evidence(self.selected, str(uuid4()), binding.to_bytes())
+        self.evidence["phase"] = "selected"
         write_bytes(root / registration_update._FILENAME, json_bytes(self.evidence))
-        self.enterContext(patch.object(native_resume, "load", return_value=self.selected))
-        self.enterContext(
-            patch.object(native_resume, "capture_settled_binding", return_value=binding)
-        )
-        self.request = self.enterContext(
-            patch.object(native_resume, "read_bytes", return_value=b"original")
-        )
-        self.shared = self.enterContext(
-            patch.object(native_resume.SharedPackageRegistration, "for_selection")
+        stub(self, native_resume, "load", return_value=self.selected)
+        stub(self, native_resume, "capture_settled_binding", return_value=binding)
+        stub(self, native_resume, "read_bytes", return_value=b"original")
+        self.shared = stub(
+            self, native_resume.SharedPackageRegistration, "for_selection"
         ).return_value
         self.shared._command = root / "application/bin/Branespace.exe"
-        record = (
-            b"fixture\nsid\nlabel\ninstallation\n"
-            + self.evidence["after_sha256"].encode()
-            + b"\ndefinition\nactive\n"
-        )
+        digest = self.evidence["after_sha256"].encode()
+        record = b"fixture\nsid\nlabel\ninstallation\n" + digest + b"\ndefinition\nactive\n"
         self.shared._record.return_value = record
-        before = record.replace(self.evidence["after_sha256"].encode(), b"b" * 64)
-        self.decoded = self.enterContext(
-            patch.object(
-                application_guard,
-                "windows_package_request",
-                return_value=(None, root / "application", (before,), "a" * 64, "d" * 64),
-            )
+        before = record.replace(digest, b"b" * 64)
+        request = None, root / "application", (before,), "a" * 64, "d" * 64
+        self.decoded = stub(
+            self, application_guard, "windows_package_request", return_value=request
         )
-        self.completed = self.enterContext(
-            patch.object(
-                application, "windows_update_completion", side_effect=lambda *args: nullcontext()
-            )
+        self.completed = stub(
+            self, application, "windows_update_completion", side_effect=lambda *args: nullcontext()
         )
-        self.task = self.enterContext(patch.object(windows, "WindowsUserTask")).return_value
+        self.task = stub(self, windows, "WindowsUserTask").return_value
 
     def test_exact_selected_record_requires_protected_completion_and_active_task_definition(self):
         selection, evidence, application_path, digest = native_resume._windows_selected(
@@ -599,6 +573,12 @@ class RunningPackageFixtureTests(unittest.TestCase):
                 True,
             )
 
+    def diagnostic(self, kind, private):
+        files = list((self.home / "logs").glob(f"fixture-{kind}-*.json"))
+        self.assertEqual(len(files), 1)
+        self.assertNotIn(private, files[0].read_text())
+        return json.loads(files[0].read_bytes())
+
     def test_owner_preflight_failure_retains_location_without_raw_error_or_retry(self):
         from contextlib import contextmanager
 
@@ -617,13 +597,10 @@ class RunningPackageFixtureTests(unittest.TestCase):
             self.fail("Failed preflight yielded")
         self.assertIs(caught.exception, error)
         self.assertEqual(calls, ["inspect"])
-        files = list((self.home / "logs").glob("fixture-update-*.json"))
-        self.assertEqual(len(files), 1)
-        record = json.loads(files[0].read_bytes())
+        record = self.diagnostic("update", "private diagnostic input")
         self.assertEqual(record["stage"], "inspection")
         self.assertEqual(record["exception"], "DesktopServiceError")
         self.assertEqual(record["frames"][-1]["function"], "inspect")
-        self.assertNotIn("private diagnostic input", files[0].read_text())
 
     def test_participant_failure_survives_unwritable_diagnostic(self):
         from branespace.app.runtime.desktop import files
@@ -655,16 +632,13 @@ class RunningPackageFixtureTests(unittest.TestCase):
             result = self.windows._task_request(self.paths, "publish", object())
         self.assertIs(result, expected)
         execute.assert_called_once()
-        files = list((self.home / "logs").glob("fixture-task-*.json"))
-        self.assertEqual(len(files), 1)
-        record = json.loads(files[0].read_bytes())
+        record = self.diagnostic("task", "private request content")
         self.assertEqual(
             set(record), {"operation", "elapsed_seconds", "phases", "phase_milliseconds"}
         )
         self.assertEqual(record["operation"], "publish")
         self.assertEqual(record["phases"], ["script-entered"])
         self.assertEqual(record["phase_milliseconds"], {"script-entered": 2})
-        self.assertNotIn("private request content", files[0].read_text())
 
     def test_task_timeout_is_preserved_without_replay_or_raw_diagnostics(self):
         error = subprocess.TimeoutExpired(
@@ -678,12 +652,9 @@ class RunningPackageFixtureTests(unittest.TestCase):
                 self.windows._task_request(self.paths, "publish", object())
         self.assertIs(caught.exception, error)
         execute.assert_called_once()
-        files = list((self.home / "logs").glob("fixture-task-*.json"))
-        self.assertEqual(len(files), 1)
-        record = json.loads(files[0].read_bytes())
+        record = self.diagnostic("task", "private request content")
         self.assertEqual(record["phases"], ["registration-dispatch"])
         self.assertEqual(record["phase_milliseconds"], {"registration-dispatch": 14200})
-        self.assertNotIn("private request content", files[0].read_text())
 
 
 @unittest.skipUnless(os.name == "nt", "Native ordinary Windows account required")
@@ -701,7 +672,7 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
         with runtime.personal_storage_runtime(self.paths.home):
             pass
         self.listeners = tuple(self.enterContext(_reserve_loopback_listener()) for _ in range(2))
-        self._ports = tuple(listener.getsockname()[1] for listener in self.listeners)
+        self.ports = tuple(listener.getsockname()[1] for listener in self.listeners)
         for listener in self.listeners:
             listener.listen(4)
         self.metadata = persist_installed_runtime_metadata(
@@ -717,16 +688,7 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
         )
         save(self.paths, self.selected)
         self.update = str(uuid4())
-        self.evidence = {
-            "schema": registration_update._SCHEMA,
-            "update_id": self.update,
-            "installation_id": self.selected.installation_id,
-            "before_sha256": "b" * 64,
-            "after_sha256": hashlib.sha256(json_bytes(self.selected.payload())).hexdigest(),
-            "storage_before_sha256": "c" * 64,
-            "storage_after_sha256": hashlib.sha256(self.storage_bytes()).hexdigest(),
-            "was_running": True,
-        }
+        self.evidence = selected_evidence(self.selected, self.update, self.storage_bytes())
         write_bytes(
             self.paths.directory / registration_update._FILENAME,
             json_bytes(self.evidence | {"phase": "selected"}),
@@ -738,45 +700,33 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
             evidence=lambda: self.evidence,
         )
         self.stack = self.enterContext(ExitStack())
-        self.transfer = self.stack.enter_context(runtime.windows_storage_transfer(self.paths.home))
+        home = self.paths.home
+        self.transfer = self.stack.enter_context(runtime.windows_storage_transfer(home))
         self.preparation = SimpleNamespace(
             snapshot=SimpleNamespace(
                 _current_consumers=(SimpleNamespace(paths=self.paths, selection=self.selected),),
                 require_current=Mock(),
             ),
-            transfers={self.paths.home: self.transfer},
-            storage={self.paths.home: self.transfer.claim()},
-            runtimes={
-                self.paths.home: self.stack.enter_context(
-                    _acquire_installed_runtime_lock(self.paths.home)
-                )
-            },
+            transfers={home: self.transfer},
+            storage={home: self.transfer.claim()},
+            runtimes={home: self.stack.enter_context(_acquire_installed_runtime_lock(home))},
             runner_gates={},
         )
         gate = self.stack.enter_context(ExitStack())
         gate.enter_context(locked(self.paths.directory / "runner.lock"))
-        self.preparation.runner_gates[self.paths.home] = gate
+        self.preparation.runner_gates[home] = gate
         self.receipt = SimpleNamespace(
             state="retired",
-            listeners=WindowsListenerCustody(self.paths.home, self.listeners, self.metadata),
+            listeners=WindowsListenerCustody(home, self.listeners, self.metadata),
         )
-        self.enterContext(
-            patch.object(native_resume, "_windows_selected", side_effect=fixture_selected)
-        )
-        self.enterContext(
-            patch.object(
-                registration_update,
-                "_windows_registration_completion",
-                return_value=nullcontext(lambda: None),
-            )
-        )
+        stub(self, native_resume, "_windows_selected", side_effect=fixture_selected)
+        completion = nullcontext(lambda: None)
+        stub(self, registration_update, "_windows_registration_completion", return_value=completion)
         self.start_task = Mock()
         request = running_package_support.resume_task_request(
             self.paths, self.selected, self.start_task
         )
-        self.scheduler = self.enterContext(
-            patch.object(windows, "_task_request", side_effect=request)
-        )
+        stub(self, windows, "_task_request", side_effect=request)
         self.process = None
         self.addCleanup(self.cleanup_child)
 
@@ -796,10 +746,6 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
 
     def storage_bytes(self):
         return b"fixture-storage"
-
-    @property
-    def ports(self):
-        return self._ports
 
     def tearDown(self):
         self.assertEqual(load_installed_runtime_metadata(self.paths.home), self.metadata)
@@ -840,6 +786,12 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
             self.fail("Native service ended: " + self.process.stderr.read())
         return value
 
+    def assert_service_exit(self, *args, timeout):
+        output, error = self.process.communicate(*args, timeout=timeout)
+        self.assertEqual(
+            (self.process.returncode, output.strip(), error), (0, "resumed-service-exit:0", "")
+        )
+
     def invoke(self, mode="normal"):
         self.start_task.side_effect = lambda: self.start(mode)
         return native_resume.restart_windows_registered_consumer(
@@ -873,17 +825,13 @@ class WindowsServiceResumeNativeTests(WindowsServiceResumeNativeFixture):
             self.fail("Second runner entered the continuation")
         self.process.stdin.write("probe\n")
         self.process.stdin.flush()
-        for listener in (self.metadata.shell_port,):
-            with self.assertRaises(OSError):
-                _reserve_loopback_listener(listener)
+        with self.assertRaises(OSError):
+            _reserve_loopback_listener(self.metadata.shell_port)
         for port in self.ports:
             with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
                 client.sendall(b"fixture")
         self.assertEqual(self.line(), "retained-listeners-reached")
-        output, error = self.process.communicate("release\n", timeout=15)
-        self.assertEqual(
-            (self.process.returncode, output.strip(), error), (0, "resumed-service-exit:0", "")
-        )
+        self.assert_service_exit("release\n", timeout=15)
         self.assertEqual(runner.read_state(self.paths)["state"], "stopped")
         with runtime.personal_storage_maintenance(self.paths.home):
             pass
@@ -893,10 +841,7 @@ class WindowsServiceResumeNativeTests(WindowsServiceResumeNativeFixture):
     def test_peer_loss_before_reserved_ack_preserves_hold_and_does_not_restart(self):
         with self.assertRaises((OSError, control.WebShellControlError)):
             self.invoke("disconnect")
-        output, error = self.process.communicate(timeout=15)
-        self.assertEqual(
-            (self.process.returncode, output.strip(), error), (0, "resumed-service-exit:0", "")
-        )
+        self.assert_service_exit(timeout=15)
         self.assertEqual(registration_update._read(self.paths)["phase"], "selected")
         runtime.require_storage_maintenance(
             self.preparation.storage[self.paths.home], self.paths.home
@@ -963,10 +908,7 @@ class WindowsRunningResumeNativeTests(WindowsServiceResumeNativeFixture):
             self.paths.home, control.WebShellControlRequest.create("shutdown")
         )
         self.assertEqual(stopped.state, "ok")
-        output, error = self.process.communicate(timeout=30)
-        self.assertEqual(
-            (self.process.returncode, output.strip(), error), (0, "resumed-service-exit:0", "")
-        )
+        self.assert_service_exit(timeout=30)
         self.assertEqual(runner.read_state(self.paths)["state"], "stopped")
         with runtime.personal_storage_maintenance(self.paths.home):
             self.assertEqual(read_bindings(self.paths.home), before)

@@ -256,24 +256,17 @@ class PackagePreparationTests(unittest.TestCase):
 
     def protocol(self, commands, *, bad_binding=False, running=False, snapshot_exit_error=False):
         raw = (
-            "branespace.windows_package_preparation.v1\n"
-            + self.update
-            + "\n"
-            + "d" * 64
-            + "\n"
-            + "e" * 64
-            + "\n"
-            + "b" * 64
-            + "\n/installed\nowned-records\n"
+            f"branespace.windows_package_preparation.v1\n{self.update}\n"
+            f"{'d' * 64}\n{'e' * 64}\n{'b' * 64}\n/installed\nowned-records\n"
         ).encode()
         digest = hashlib.sha256(raw).hexdigest().encode()
+        request_binding = b"0" * 64 if bad_binding else digest
 
         def frame(body):
             return len(body).to_bytes(4, "big") + body
 
         incoming = frame(raw) + b"".join(
-            frame(command.encode() + b"\n" + (b"0" * 64 if bad_binding else digest) + b"\n")
-            for command in commands
+            frame(command.encode() + b"\n" + request_binding + b"\n") for command in commands
         )
         plan = replace(self.plan, was_running=running)
         observations = []
@@ -327,8 +320,10 @@ class PackagePreparationTests(unittest.TestCase):
         attempt = self.paths.directory.parent.parent / "package-updates" / self.update
         return result, responses, observations, attempt
 
-    def assert_unavailable(self, result, replies, *before):
+    def assert_unavailable(self, response, *before):
+        result, replies, _, attempt = response
         self.assertEqual((result, replies), (1, [*before, "unavailable"]))
+        return attempt
 
     def test_protocol_terminal_reply_follows_private_custody_and_snapshot_exit(self):
         result, responses, observations, attempt = self.protocol(["prepare", "cancel"])
@@ -360,19 +355,19 @@ class PackagePreparationTests(unittest.TestCase):
             self.assert_attempt_released(attempt, "completed")
 
     def test_protocol_lost_peer_cancels_pre_stop_custody_without_claiming_confirmation(self):
-        result, responses, _observations, attempt = self.protocol(["prepare"])
-        self.assert_unavailable(result, responses, "inspected", "ready")
+        response = self.protocol(["prepare"])
+        attempt = self.assert_unavailable(response, "inspected", "ready")
         self.assert_attempt_released(attempt, "cancelled")
 
     def test_protocol_mismatched_binding_cannot_prepare(self):
-        result, responses, _observations, attempt = self.protocol(["prepare"], bad_binding=True)
-        self.assert_unavailable(result, responses, "inspected")
+        response = self.protocol(["prepare"], bad_binding=True)
+        attempt = self.assert_unavailable(response, "inspected")
         self.assert_attempt_released(attempt, "cancelled")
 
     def test_protocol_refuses_stop_and_repeated_prepare_without_replaying(self):
         for commands in (["prepare", "prepare"], ["stop"]):
             self.new_attempt()
-            result, responses, _observations, attempt = self.protocol(commands)
+            result, responses, _, attempt = self.protocol(commands)
             self.assertEqual(result, 1)
             self.assertEqual(responses[-1], "unavailable")
             self.assertEqual(responses.count("ready"), int(commands[0] == "prepare"))
@@ -382,10 +377,8 @@ class PackagePreparationTests(unittest.TestCase):
         for ending in ([], ["stop"], ["cancel"]):
             self.new_attempt()
             with stopped_task() as idle:
-                result, responses, _observations, attempt = self.protocol(
-                    ["prepare", "stop", *ending]
-                )
-            self.assert_unavailable(result, responses, "inspected", "ready", "stopped")
+                response = self.protocol(["prepare", "stop", *ending])
+            attempt = self.assert_unavailable(response, "inspected", "ready", "stopped")
             self.assertEqual(read_json(attempt / "state.json")["phase"], "stopped")
             idle.assert_called_once_with(self.selected)
             self.assert_released()
@@ -414,9 +407,7 @@ class PackagePreparationTests(unittest.TestCase):
         ):
             self.new_attempt()
             with stopped_task():
-                result, replies, _observations, attempt = self.protocol(
-                    ["prepare", "stop", *ending]
-                )
+                result, replies, _, attempt = self.protocol(["prepare", "stop", *ending])
             self.assertEqual(result, 1)
             self.assertEqual(replies[-1], "unavailable")
             self.assertNotIn("admitted", replies)
@@ -431,17 +422,15 @@ class PackagePreparationTests(unittest.TestCase):
                 side_effect=OSError("Uncertain native backup"),
             ) as capture,
         ):
-            result, replies, _observations, attempt = self.protocol(
-                ["prepare", "stop", "backup", "admit"]
-            )
-        self.assert_unavailable(result, replies, "inspected", "ready", "stopped")
+            response = self.protocol(["prepare", "stop", "backup", "admit"])
+        attempt = self.assert_unavailable(response, "inspected", "ready", "stopped")
         capture.assert_called_once()
         self.assert_attempt_released(attempt, "backing_up")
 
     def test_missing_native_reservation_cannot_stop_or_admit_storage(self):
         with stopped_task(reservation_error=OSError("fixture absent hold")) as idle:
-            result, responses, _observations, attempt = self.protocol(["prepare", "stop"])
-        self.assert_unavailable(result, responses, "inspected", "ready")
+            response = self.protocol(["prepare", "stop"])
+        attempt = self.assert_unavailable(response, "inspected", "ready")
         self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
         idle.assert_not_called()
         self.assert_released()
@@ -485,8 +474,8 @@ class PackagePreparationTests(unittest.TestCase):
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "stopping")
 
     def test_protocol_admission_requires_stop_and_retains_nonterminal_success(self):
-        result, responses, _observations, attempt = self.protocol(["admit"])
-        self.assert_unavailable(result, responses, "inspected")
+        response = self.protocol(["admit"])
+        attempt = self.assert_unavailable(response, "inspected")
         self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
         for ending in ([], ["admit"], ["cancel"]):
             self.new_attempt()
@@ -494,10 +483,8 @@ class PackagePreparationTests(unittest.TestCase):
                 stopped_task(),
                 patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
             ):
-                result, responses, _observations, attempt = self.protocol(
-                    [*self.ADMISSION_COMMANDS, *ending]
-                )
-            self.assert_unavailable(result, responses, *self.ADMISSION_REPLIES)
+                response = self.protocol([*self.ADMISSION_COMMANDS, *ending])
+            attempt = self.assert_unavailable(response, *self.ADMISSION_REPLIES)
             self.assert_attempt_released(attempt, "storage_admitted")
 
     def test_protocol_selection_requires_admission_and_never_claims_completion(self):
@@ -508,16 +495,14 @@ class PackagePreparationTests(unittest.TestCase):
                 patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
                 patch.object(registration_update, "publish_registration_update") as publish,
             ):
-                result, responses, _observations, attempt = self.protocol(
-                    [*self.ADMISSION_COMMANDS, "select", *ending]
-                )
-            self.assert_unavailable(result, responses, *self.ADMISSION_REPLIES, "selected")
+                response = self.protocol([*self.ADMISSION_COMMANDS, "select", *ending])
+            attempt = self.assert_unavailable(response, *self.ADMISSION_REPLIES, "selected")
             publish.assert_called_once()
             self.assert_attempt_released(attempt, "selected")
 
     def test_protocol_prior_request_is_retained_and_never_replayed(self):
         self.protocol(["cancel"])
-        result, responses, _observations, attempt = self.protocol(["prepare", "cancel"])
+        result, responses, _, attempt = self.protocol(["prepare", "cancel"])
         self.assertEqual((result, responses), (1, ["unavailable"]))
         self.assert_attempt_released(attempt, "cancelled")
 
@@ -526,19 +511,15 @@ class PackagePreparationTests(unittest.TestCase):
         group.prepare.return_value = "ready"
         group.cancel.return_value = "unavailable"
         with patch.object(updates, "InstanceUpdateGroup", return_value=group):
-            result, responses, _observations, attempt = self.protocol(
-                ["prepare", "cancel"], running=True
-            )
-        self.assert_unavailable(result, responses, "inspected", "ready")
+            response = self.protocol(["prepare", "cancel"], running=True)
+        attempt = self.assert_unavailable(response, "inspected", "ready")
         self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelling")
         group.cancel.assert_called_once_with(timeout_seconds=15)
         group.stop.assert_not_called()
 
     def test_protocol_snapshot_cleanup_failure_cannot_publish_terminal_success(self):
-        result, responses, _observations, _attempt = self.protocol(
-            ["prepare", "cancel"], snapshot_exit_error=True
-        )
-        self.assert_unavailable(result, responses, "inspected", "ready")
+        response = self.protocol(["prepare", "cancel"], snapshot_exit_error=True)
+        self.assert_unavailable(response, "inspected", "ready")
         self.assert_released()
 
 

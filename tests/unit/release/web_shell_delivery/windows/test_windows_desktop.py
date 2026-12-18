@@ -199,16 +199,20 @@ class WindowsDesktopTests(unittest.TestCase):
         window.perform.assert_called_once_with("stop")
         window.foreground.terminate.assert_not_called()
 
-    def closable_window(self):
+    def ticking_window(self):
         window = self.window()
         window.results = queue.Queue()
         window.root = Mock()
         window.dialogs = Mock()
-        window.destroy = Mock()
         window.refresh = Mock()
+        window.next_refresh = time.monotonic() + 60
+        return window
+
+    def closable_window(self):
+        window = self.ticking_window()
         window._continue_review = Mock()
         window.stopping_foreground = False
-        window.next_refresh = time.monotonic() + 60
+        window.destroy = Mock()
         window.close()
         return window
 
@@ -232,15 +236,10 @@ class WindowsDesktopTests(unittest.TestCase):
                 child.terminate.assert_not_called()
 
     def test_windows_stop_waits_for_its_foreground_child_after_native_acknowledgement(self):
-        window = self.window()
-        window.results = queue.Queue()
-        window.root = Mock()
-        window.dialogs = Mock()
-        window.refresh = Mock()
+        window = self.ticking_window()
         window._continue_review = Mock()
         window.stopping_foreground = False
         window.after_stop = None
-        window.next_refresh = time.monotonic() + 60
         child = window.foreground
         window.stop()
         window._request.assert_called_once_with("stop", "foreground-stop")
@@ -266,14 +265,9 @@ class WindowsDesktopTests(unittest.TestCase):
         window._request.assert_called_once_with("stop", "close")
 
     def update_window(self):
-        window = self.window()
+        window = self.ticking_window()
         window.foreground = None
-        window.results = queue.Queue()
-        window.root = Mock()
-        window.dialogs = Mock()
         window.destroy = Mock()
-        window.refresh = Mock()
-        window.next_refresh = time.monotonic() + 60
         return window
 
     def test_update_is_an_explicit_proposal_and_keeps_window_until_launch_confirmation(self):
@@ -484,17 +478,7 @@ class WindowsDistributionTests(unittest.TestCase):
                 },
             }
         )
-        files.write_bytes(self.root / "release/compatibility-lock.json", self.lock)
-        files.write_bytes(self.root / "release/shell-compatibility.json", self.record)
-        files.write_bytes(
-            self.root / "desktop.json",
-            self.encode(
-                {
-                    "schema": "branespace.desktop_app.v1",
-                    "compatibility_sha256": self.digest(self.record),
-                }
-            ),
-        )
+        self.write_compatibility()
         self.configuration = {
             "origin": "https://releases.example.test",
             "channel": "staging",
@@ -576,18 +560,16 @@ class WindowsDistributionTests(unittest.TestCase):
         record = json.loads(self.record)
         record["core"]["compatibility_lock_sha256"] = self.digest(self.lock)
         self.record = self.encode(record)
-        files.write_bytes(self.root / "release/compatibility-lock.json", self.lock, replace=True)
-        files.write_bytes(self.root / "release/shell-compatibility.json", self.record, replace=True)
-        files.write_bytes(
-            self.root / "desktop.json",
-            self.encode(
-                {
-                    "schema": "branespace.desktop_app.v1",
-                    "compatibility_sha256": self.digest(self.record),
-                }
-            ),
-            replace=True,
-        )
+        self.write_compatibility(replace=True)
+
+    def write_compatibility(self, **options):
+        files.write_bytes(self.root / "release/compatibility-lock.json", self.lock, **options)
+        files.write_bytes(self.root / "release/shell-compatibility.json", self.record, **options)
+        desktop = {
+            "schema": "branespace.desktop_app.v1",
+            "compatibility_sha256": self.digest(self.record),
+        }
+        files.write_bytes(self.root / "desktop.json", self.encode(desktop), **options)
 
     def test_update_configuration_accepts_exact_prepared_desktop_inputs(self):
         self.select_desktop_inputs(self.desktop_input_record())
@@ -685,17 +667,14 @@ class WindowsDistributionTests(unittest.TestCase):
         ):
             shown = updates.check(self.root)
             self.assertEqual(shown["status"], "available")
-            self.assertEqual(
-                updates.select_update(self.root, expected_proposal=shown["proposal_sha256"])[
-                    "status"
-                ],
-                "selected",
-            )
+            proposal = shown["proposal_sha256"]
+            selected = updates.select_update(self.root, expected_proposal=proposal)
+            self.assertEqual(selected["status"], "selected")
             value = files.read_json(self.root / "distribution.json")
             value["signer_sha256"] = ["e" * 64]
             files.write_bytes(self.root / "distribution.json", self.encode(value), replace=True)
             self.assertEqual(
-                updates.select_update(self.root, expected_proposal=shown["proposal_sha256"]),
+                updates.select_update(self.root, expected_proposal=proposal),
                 {
                     "state": "update_selection",
                     "status": "failed",
@@ -756,29 +735,21 @@ class WindowsDistributionTests(unittest.TestCase):
 
     def test_changed_offer_private_application_and_arbitrary_delivery_never_elevate(self):
         proposal = self.update_context()
+
+        def assert_failed(expected):
+            result = windows.launch_application_update(self.root, expected_proposal=expected)
+            self.assertEqual(result["status"], "failed")
+
         with patch.object(windows, "_elevate_application_update") as elevate:
-            self.assertEqual(
-                windows.launch_application_update(self.root, expected_proposal="f" * 64)["status"],
-                "failed",
-            )
+            assert_failed("f" * 64)
             with patch.object(inputs_windows, "shared_directory", return_value=False):
-                self.assertEqual(
-                    windows.launch_application_update(self.root, expected_proposal=proposal)[
-                        "status"
-                    ],
-                    "failed",
-                )
+                assert_failed(proposal)
             for changes in ({"path": "/downloads/other/payload.json"}, {"bytes": 4097}):
                 offer = self.offer()
                 offer["delivery"].update(changes)
                 with patch.object(updates, "fetch_index", return_value=self.index(offer)):
                     changed = updates.check(self.root)["proposal_sha256"]
-                    self.assertEqual(
-                        windows.launch_application_update(self.root, expected_proposal=changed)[
-                            "status"
-                        ],
-                        "failed",
-                    )
+                    assert_failed(changed)
             elevate.assert_not_called()
 
     def test_installed_updater_binds_policy_and_contains_the_existing_verifier(self):
