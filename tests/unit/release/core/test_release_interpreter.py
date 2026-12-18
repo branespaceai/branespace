@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, call, patch
 
@@ -79,6 +79,24 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 with self.assertRaises(ReleaseValidationError):
                     external_tests._canonical_external_repository(project, role="agentic_engine")
 
+    @contextmanager
+    def _verifier_inputs(self, qualified, installed, catalog):
+        with (
+            patch.object(external_tests, "_require_repository_verifier"),
+            patch.object(
+                external_tests, "qualified_dev_environment", return_value=nullcontext(qualified)
+            ),
+            patch.object(
+                external_tests,
+                "qualified_artifact_dev_environment",
+                return_value=nullcontext(installed),
+            ),
+            patch.object(
+                external_tests, "_materialize_core_contract_catalog", return_value=catalog
+            ) as materialize,
+        ):
+            yield materialize
+
     def test_repository_owned_external_verifier_commands_and_environments(self) -> None:
         runtime_pin = "a" * 40
         repository = Path("/private/tmp/external-repository")
@@ -123,22 +141,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 "_canonical_external_repository",
                 side_effect=canonical,
             ),
-            patch.object(external_tests, "_require_repository_verifier"),
-            patch.object(
-                external_tests,
-                "qualified_dev_environment",
-                return_value=nullcontext(qualified),
-            ),
-            patch.object(
-                external_tests,
-                "qualified_artifact_dev_environment",
-                return_value=nullcontext(installed),
-            ),
-            patch.object(
-                external_tests,
-                "_materialize_core_contract_catalog",
-                return_value=catalog,
-            ) as materialize,
+            self._verifier_inputs(qualified, installed, catalog) as materialize,
             patch.object(external_tests, "run_command") as run,
             redirect_stderr(io.StringIO()) as progress,
         ):
@@ -159,34 +162,23 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             materialize.call_args.kwargs["specifications"],
             external_tests._AGENTIC_CORE_CONTRACTS,
         )
-        commands = [item.args[0] for item in run.call_args_list]
+        verifier = ("/installed/python", "-I", "-B", "scripts/verify.py")
+        providers = (
+            "--openai-provider-repository",
+            str(openai_repository),
+            "--ollama-provider-repository",
+            str(ollama_repository),
+        )
         self.assertEqual(
-            commands,
+            [item.args[0] for item in run.call_args_list],
             [
+                (*verifier, "--core-commit", runtime_pin, *providers),
                 (
-                    "/installed/python",
-                    "-I",
-                    "-B",
-                    "scripts/verify.py",
-                    "--core-commit",
-                    runtime_pin,
-                    "--openai-provider-repository",
-                    str(openai_repository),
-                    "--ollama-provider-repository",
-                    str(ollama_repository),
-                ),
-                (
-                    "/installed/python",
-                    "-I",
-                    "-B",
-                    "scripts/verify.py",
+                    *verifier,
                     "--installed-core",
                     "--core-contract-catalog",
                     str(catalog.root),
-                    "--openai-provider-repository",
-                    str(openai_repository),
-                    "--ollama-provider-repository",
-                    str(ollama_repository),
+                    *providers,
                 ),
             ],
         )
@@ -266,22 +258,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 "_canonical_external_repository",
                 return_value=repository,
             ),
-            patch.object(external_tests, "_require_repository_verifier"),
-            patch.object(
-                external_tests,
-                "qualified_dev_environment",
-                return_value=nullcontext(qualified),
-            ),
-            patch.object(
-                external_tests,
-                "qualified_artifact_dev_environment",
-                return_value=nullcontext(installed),
-            ),
-            patch.object(
-                external_tests,
-                "_materialize_core_contract_catalog",
-                return_value=catalog,
-            ) as materialize,
+            self._verifier_inputs(qualified, installed, catalog) as materialize,
             patch.object(external_tests, "run_command") as run,
         ):
             external_tests.run_macos_computer_test_suite(
@@ -323,15 +300,24 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
 
     def test_contract_catalog_is_exact_private_and_rejects_physical_drift(self) -> None:
         specifications = external_tests._AGENTIC_CORE_CONTRACTS
+
         source_by_path = {
-            specification.source: (REPOSITORY_ROOT / specification.source).read_bytes()
-            for specification in specifications
+            spec.source: (REPOSITORY_ROOT / spec.source).read_bytes()
+            for spec in (*specifications, *external_tests._MACOS_CORE_CONTRACTS)
         }
 
-        def pinned(repository: ExactRepository, relative: PurePosixPath) -> Mock:
-            self.assertEqual(repository.commit, "a" * 40)
-            self.assertEqual(repository.root, REPOSITORY_ROOT.resolve(strict=True))
-            return Mock(contents=source_by_path[relative], executable=False)
+        def materialize(root, specs):
+            def pinned(repository: ExactRepository, relative: PurePosixPath) -> Mock:
+                self.assertEqual(repository.commit, "a" * 40)
+                self.assertEqual(repository.root, REPOSITORY_ROOT.resolve(strict=True))
+                return Mock(contents=source_by_path[relative], executable=False)
+
+            with patch.object(external_tests, "read_pinned_file", side_effect=pinned):
+                return external_tests._materialize_core_contract_catalog(
+                    root,
+                    runtime_pin="a" * 40,
+                    specifications=specs,
+                )
 
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -343,78 +329,36 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 specifications=tuple(reversed(specifications)),
             )
 
-        macos_specifications = external_tests._MACOS_CORE_CONTRACTS
-        macos_source = {
-            specification.source: (REPOSITORY_ROOT / specification.source).read_bytes()
-            for specification in macos_specifications
-        }
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve() / "catalog"
-            with patch.object(
-                external_tests,
-                "read_pinned_file",
-                side_effect=lambda _repository, relative: Mock(
-                    contents=macos_source[relative],
-                    executable=False,
-                ),
-            ):
-                macos_catalog = external_tests._materialize_core_contract_catalog(
-                    root,
-                    runtime_pin="a" * 40,
-                    specifications=macos_specifications,
+        for specs, directories in (
+            (external_tests._MACOS_CORE_CONTRACTS, {"core.computer_resources"}),
+            (
+                specifications,
+                {"core.models", "core.agent_runtime", "core.tools", "core.context_assembly"},
+            ),
+        ):
+            with self.subTest(directories=directories), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve() / "catalog"
+                catalog = materialize(root, specs)
+                self.assertEqual(
+                    {path.relative_to(root).as_posix() for path in root.rglob("*")},
+                    directories | {f"{name}/plugin.json" for name in directories},
                 )
-            self.assertEqual(
-                {path.relative_to(root).as_posix() for path in root.rglob("*")},
-                {
-                    "core.computer_resources",
-                    "core.computer_resources/plugin.json",
-                },
-            )
-            macos_catalog.require_current()
-
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve() / "catalog"
-            with patch.object(external_tests, "read_pinned_file", side_effect=pinned):
-                catalog = external_tests._materialize_core_contract_catalog(
-                    root,
-                    runtime_pin="a" * 40,
-                    specifications=specifications,
-                )
-            self.assertEqual(
-                {path.relative_to(root).as_posix() for path in root.rglob("*")},
-                {
-                    "core.models",
-                    "core.models/plugin.json",
-                    "core.agent_runtime",
-                    "core.agent_runtime/plugin.json",
-                    "core.tools",
-                    "core.tools/plugin.json",
-                    "core.context_assembly",
-                    "core.context_assembly/plugin.json",
-                },
-            )
-            self.assertEqual(root.stat().st_mode & 0o777, 0o700)
-            for specification in specifications:
-                directory = root / specification.directory
-                manifest = directory / "plugin.json"
-                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
-                self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
-                self.assertEqual(manifest.read_bytes(), source_by_path[specification.source])
-            catalog.require_current()
-            (root / "extra.json").write_bytes(b"{}\n")
-            with self.assertRaisesRegex(ReleaseValidationError, "inventory changed"):
+                self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+                for spec in specs:
+                    directory = root / spec.directory
+                    manifest = directory / "plugin.json"
+                    self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+                    self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(manifest.read_bytes(), source_by_path[spec.source])
                 catalog.require_current()
+                (root / "extra.json").write_bytes(b"{}\n")
+                with self.assertRaisesRegex(ReleaseValidationError, "inventory changed"):
+                    catalog.require_current()
 
-        tamper_cases = ("bytes", "mode", "missing", "symlink")
-        for tamper in tamper_cases:
+        for tamper in ("bytes", "mode", "missing", "symlink"):
             with self.subTest(tamper=tamper), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary).resolve() / "catalog"
-                with patch.object(external_tests, "read_pinned_file", side_effect=pinned):
-                    catalog = external_tests._materialize_core_contract_catalog(
-                        root,
-                        runtime_pin="a" * 40,
-                        specifications=specifications,
-                    )
+                catalog = materialize(root, specifications)
                 target = root / "core.models" / "plugin.json"
                 if tamper == "bytes":
                     target.write_bytes(b"{}\n")
@@ -467,7 +411,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
     def test_non_live_runs_exact_inventory_fast_and_extended_argv(self) -> None:
         runtime_pin = "a" * 40
         private_home = Path("/private/tmp/qualified-non-live-home")
-        qualified_environment = {
+        expected_environment = {
             "HOME": str(private_home),
             "LANG": "C",
             "LC_ALL": "C",
@@ -481,6 +425,8 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             "XDG_CACHE_HOME": str(private_home / ".cache"),
             "XDG_CONFIG_HOME": str(private_home / ".config"),
             "XDG_DATA_HOME": str(private_home / ".local/share"),
+        }
+        forbidden = {
             "GIT_CONFIG_COUNT": "5",
             "GIT_NO_REPLACE_OBJECTS": "1",
             "OPENAI_API_KEY": "must-not-cross-test-boundary",
@@ -488,7 +434,7 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             "VIRTUAL_ENV": "/private/tmp/ambient-venv",
             "BRANESPACE_RUN_LIVE_TESTS": "1",
         }
-        qualified = Mock(python=Path(sys.executable), environment=qualified_environment)
+        qualified = Mock(python=Path(sys.executable), environment=expected_environment | forbidden)
         installed = Mock(python=Path("/qualified/artifact-dev/bin/python"))
         events: list[str] = []
         qualified.require_current.side_effect = lambda: events.append("qualified")
@@ -512,65 +458,25 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                     artifact_directory=Path("/tmp/artifacts"),
                 )
 
+        command = (str(installed.python), "-B", "tools/repository/test_tiers.py")
         self.assertEqual(
             [item.args[0] for item in run.call_args_list],
             [
-                (str(installed.python), "-B", "tools/repository/test_tiers.py", "validate"),
-                (
-                    str(installed.python),
-                    "-B",
-                    "tools/repository/test_tiers.py",
-                    "run",
-                    "fast",
-                    "-v",
-                    "--parallel",
-                ),
-                (
-                    str(installed.python),
-                    "-B",
-                    "tools/repository/test_tiers.py",
-                    "run",
-                    "extended",
-                    "-v",
-                    "--parallel",
-                ),
+                (*command, "validate"),
+                (*command, "run", "fast", "-v", "--parallel"),
+                (*command, "run", "extended", "-v", "--parallel"),
             ],
         )
-        expected_environment = {
-            key: qualified_environment[key]
-            for key in (
-                "HOME",
-                "LANG",
-                "LC_ALL",
-                "PATH",
-                "PIP_DISABLE_PIP_VERSION_CHECK",
-                "PYTHONDONTWRITEBYTECODE",
-                "PYTHONHASHSEED",
-                "PYTHONNOUSERSITE",
-                "RUFF_NO_CACHE",
-                "TMPDIR",
-                "XDG_CACHE_HOME",
-                "XDG_CONFIG_HOME",
-                "XDG_DATA_HOME",
-            )
-        }
-        self.assertEqual(
-            [item.kwargs["environment"] for item in run.call_args_list],
-            [expected_environment] * 3,
-        )
-        self.assertEqual(
-            [item.kwargs["child_umask"] for item in run.call_args_list],
-            [0o022] * 3,
-        )
+        for invocation in run.call_args_list:
+            self.assertEqual(invocation.kwargs["environment"], expected_environment)
+            self.assertEqual(invocation.kwargs["child_umask"], 0o022)
+            self.assertIs(invocation.kwargs["stream_output"], True)
+            self.assertTrue(forbidden.keys().isdisjoint(invocation.kwargs["environment"]))
         phase_timeouts = [item.kwargs["timeout_seconds"] for item in run.call_args_list]
         self.assertEqual(phase_timeouts, [900, 1800, 18000])
         self.assertEqual(
             sum(phase_timeouts) + non_live.AGGREGATE_ENVELOPE_SECONDS,
             non_live.CORE_NON_LIVE_GATE_TIMEOUT_SECONDS,
-        )
-        self.assertEqual(
-            [item.kwargs["stream_output"] for item in run.call_args_list],
-            [True] * 3,
         )
         self.assertEqual(
             progress.getvalue().splitlines(),
@@ -583,37 +489,13 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 "branespace-release-phase-v1 phase=extended state=passed",
             ],
         )
-        self.assertNotIn("GIT_NO_REPLACE_OBJECTS", expected_environment)
-        self.assertNotIn("OPENAI_API_KEY", expected_environment)
-        self.assertNotIn("PYTHONPATH", expected_environment)
-        self.assertNotIn("VIRTUAL_ENV", expected_environment)
-        self.assertNotIn("BRANESPACE_RUN_LIVE_TESTS", expected_environment)
         self.assertEqual(
             validate.call_args_list,
             [call(runtime_pin=runtime_pin), call(runtime_pin=runtime_pin)],
         )
         self.assertEqual(qualified.require_current.call_count, 6)
         self.assertEqual(installed.require_current.call_count, 6)
-        self.assertEqual(
-            events,
-            [
-                "qualified",
-                "installed",
-                "run",
-                "installed",
-                "qualified",
-                "qualified",
-                "installed",
-                "run",
-                "installed",
-                "qualified",
-                "qualified",
-                "installed",
-                "run",
-                "installed",
-                "qualified",
-            ],
-        )
+        self.assertEqual(events, ["qualified", "installed", "run", "installed", "qualified"] * 3)
 
         cases = (
             (ReleaseValidationError("release build command timed out"), "timeout"),

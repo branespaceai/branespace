@@ -204,6 +204,37 @@ def qualified_artifact_dev_environment(
         qualified.require_current()
 
 
+@contextmanager
+def _installed_verifier(
+    *,
+    runtime_pin: str,
+    dependency_wheelhouse: Path,
+    artifact_directory: Path,
+    prefix: str,
+    specifications: Sequence[_CoreContractSpec],
+) -> Iterator[
+    tuple[QualifiedDevEnvironment, QualifiedExternalTestEnvironment, _CoreContractCatalog]
+]:
+    """Keep the developer environment, private catalog and installed Core alive together."""
+    with qualified_dev_environment(dependency_wheelhouse) as qualified:
+        qualified.require_current()
+        with tempfile.TemporaryDirectory(prefix=prefix) as temporary:
+            root = Path(temporary).resolve()
+            catalog = _materialize_core_contract_catalog(
+                root / "core-contract-catalog",
+                runtime_pin=runtime_pin,
+                specifications=specifications,
+            )
+            with qualified_artifact_dev_environment(
+                runtime_pin=runtime_pin,
+                dependency_wheelhouse=dependency_wheelhouse,
+                artifact_directory=artifact_directory,
+                root=root,
+                qualified=qualified,
+            ) as installed:
+                yield qualified, installed, catalog
+
+
 def run_agentic_engine_test_suite(
     *,
     runtime_pin: str,
@@ -223,90 +254,55 @@ def run_agentic_engine_test_suite(
             openai_provider_repository=openai_provider_repository,
             ollama_provider_repository=ollama_provider_repository,
         )
-        openai = Path(provider_environment[OPENAI_PROVIDER_REPOSITORY_ENV])
-        ollama = Path(provider_environment[OLLAMA_PROVIDER_REPOSITORY_ENV])
+        providers = (
+            "--openai-provider-repository",
+            provider_environment[OPENAI_PROVIDER_REPOSITORY_ENV],
+            "--ollama-provider-repository",
+            provider_environment[OLLAMA_PROVIDER_REPOSITORY_ENV],
+        )
         multiplier = _agentic_engine_timeout_multiplier()
-        with qualified_dev_environment(dependency_wheelhouse) as qualified:
-            qualified.require_current()
-            with tempfile.TemporaryDirectory(
-                prefix="branespace-agentic-engine-verifiers-"
-            ) as temporary:
-                root = Path(temporary).resolve()
-                catalog = _materialize_core_contract_catalog(
-                    root / "core-contract-catalog",
-                    runtime_pin=runtime_pin,
-                    specifications=_AGENTIC_CORE_CONTRACTS,
-                )
-                with qualified_artifact_dev_environment(
-                    runtime_pin=runtime_pin,
-                    dependency_wheelhouse=dependency_wheelhouse,
-                    artifact_directory=artifact_directory,
-                    root=root,
-                    qualified=qualified,
-                ) as installed:
-                    source_environment = _verifier_environment(
-                        qualified.environment,
-                        timeout_multiplier=multiplier,
-                    )
-                    source_environment["BRANESPACE_REPO"] = str(
-                        REPOSITORY_ROOT.resolve(strict=True)
-                    )
-                    installed_environment = _verifier_environment(
-                        qualified.environment,
-                        timeout_multiplier=multiplier,
-                    )
-                    phases = (
-                        (
-                            "source_verifier",
-                            (
-                                # The verifier imports the pinned source tree. Isolated worker
-                                # subprocesses load Core from the matching verified wheel.
-                                str(installed.python),
-                                "-I",
-                                "-B",
-                                "scripts/verify.py",
-                                "--core-commit",
-                                runtime_pin,
-                                "--openai-provider-repository",
-                                str(openai),
-                                "--ollama-provider-repository",
-                                str(ollama),
-                            ),
-                            source_environment,
-                            _AGENTIC_SOURCE_VERIFIER_TIMEOUT_SECONDS,
-                        ),
-                        (
-                            "installed_verifier",
-                            (
-                                str(installed.python),
-                                "-I",
-                                "-B",
-                                "scripts/verify.py",
-                                "--installed-core",
-                                "--core-contract-catalog",
-                                str(catalog.root),
-                                "--openai-provider-repository",
-                                str(openai),
-                                "--ollama-provider-repository",
-                                str(ollama),
-                            ),
-                            installed_environment,
-                            _AGENTIC_INSTALLED_VERIFIER_TIMEOUT_SECONDS,
-                        ),
-                    )
-                    for phase, command, environment, timeout_seconds in phases:
-                        _run_repository_verifier_phase(
-                            phase=phase,
-                            command=command,
-                            repository=repository,
-                            environment=environment,
-                            timeout_seconds=timeout_seconds,
-                            require_current=(
-                                qualified.require_current,
-                                installed.require_current,
-                                catalog.require_current,
-                            ),
-                        )
+        with _installed_verifier(
+            runtime_pin=runtime_pin,
+            dependency_wheelhouse=dependency_wheelhouse,
+            artifact_directory=artifact_directory,
+            prefix="branespace-agentic-engine-verifiers-",
+            specifications=_AGENTIC_CORE_CONTRACTS,
+        ) as (qualified, installed, catalog):
+            # Only the source phase imports the pinned tree. Both use the installed interpreter.
+            command = (str(installed.python), "-I", "-B", "scripts/verify.py")
+            environment = _verifier_environment(
+                qualified.environment, timeout_multiplier=multiplier
+            )
+            current = (
+                qualified.require_current,
+                installed.require_current,
+                catalog.require_current,
+            )
+            _run_repository_verifier_phase(
+                phase="source_verifier",
+                command=(*command, "--core-commit", runtime_pin, *providers),
+                repository=repository,
+                environment={
+                    **environment,
+                    "BRANESPACE_REPO": str(REPOSITORY_ROOT.resolve(strict=True)),
+                },
+                timeout_seconds=_AGENTIC_SOURCE_VERIFIER_TIMEOUT_SECONDS,
+                require_current=current,
+            )
+            _run_repository_verifier_phase(
+                phase="installed_verifier",
+                command=(
+                    *command,
+                    "--installed-core",
+                    "--core-contract-catalog",
+                    str(catalog.root),
+                    *providers,
+                ),
+                repository=repository,
+                environment=environment,
+                timeout_seconds=_AGENTIC_INSTALLED_VERIFIER_TIMEOUT_SECONDS,
+                require_current=current,
+            )
     except BaseException as primary:
         _attach_final_input_validation(primary, runtime_pin=runtime_pin)
         raise
@@ -325,47 +321,33 @@ def run_macos_computer_test_suite(
     try:
         repository = _canonical_external_repository(Path.cwd(), role="macos_computer_resource")
         _require_repository_verifier(repository, label="macOS computer")
-        with qualified_dev_environment(dependency_wheelhouse) as qualified:
-            qualified.require_current()
-            with tempfile.TemporaryDirectory(
-                prefix="branespace-macos-computer-verifier-"
-            ) as temporary:
-                root = Path(temporary).resolve()
-                catalog = _materialize_core_contract_catalog(
-                    root / "core-contract-catalog",
-                    runtime_pin=runtime_pin,
-                    specifications=_MACOS_CORE_CONTRACTS,
-                )
-                with qualified_artifact_dev_environment(
-                    runtime_pin=runtime_pin,
-                    dependency_wheelhouse=dependency_wheelhouse,
-                    artifact_directory=artifact_directory,
-                    root=root,
-                    qualified=qualified,
-                ) as installed:
-                    environment = _verifier_environment(
-                        qualified.environment,
-                        timeout_multiplier=1,
-                    )
-                    environment[MACOS_CORE_CATALOG_ROOT_ENV] = str(catalog.root)
-                    _run_repository_verifier_phase(
-                        phase="installed_verifier",
-                        command=(
-                            str(installed.python),
-                            "-I",
-                            "-B",
-                            "scripts/verify.py",
-                            "--installed-core",
-                        ),
-                        repository=repository,
-                        environment=environment,
-                        timeout_seconds=_MACOS_INSTALLED_VERIFIER_TIMEOUT_SECONDS,
-                        require_current=(
-                            qualified.require_current,
-                            installed.require_current,
-                            catalog.require_current,
-                        ),
-                    )
+        with _installed_verifier(
+            runtime_pin=runtime_pin,
+            dependency_wheelhouse=dependency_wheelhouse,
+            artifact_directory=artifact_directory,
+            prefix="branespace-macos-computer-verifier-",
+            specifications=_MACOS_CORE_CONTRACTS,
+        ) as (qualified, installed, catalog):
+            environment = _verifier_environment(qualified.environment, timeout_multiplier=1)
+            environment[MACOS_CORE_CATALOG_ROOT_ENV] = str(catalog.root)
+            _run_repository_verifier_phase(
+                phase="installed_verifier",
+                command=(
+                    str(installed.python),
+                    "-I",
+                    "-B",
+                    "scripts/verify.py",
+                    "--installed-core",
+                ),
+                repository=repository,
+                environment=environment,
+                timeout_seconds=_MACOS_INSTALLED_VERIFIER_TIMEOUT_SECONDS,
+                require_current=(
+                    qualified.require_current,
+                    installed.require_current,
+                    catalog.require_current,
+                ),
+            )
     except BaseException as primary:
         _attach_final_input_validation(primary, runtime_pin=runtime_pin)
         raise
