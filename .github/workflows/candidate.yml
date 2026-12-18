@@ -16,7 +16,11 @@ concurrency:
 jobs:
   candidate:
     if: github.event_name == 'workflow_dispatch' || github.event.deleted == false
-    name: Fast and focused integration tests
+    name: Candidate / ${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ["fast 1/4", "fast 2/4", "fast 3/4", "fast 4/4", first-stable-focused]
     runs-on: macos-15
     timeout-minutes: 90
     defaults:
@@ -63,7 +67,6 @@ jobs:
           printf 'Core %s · Plugins %s\n' "$GITHUB_SHA" "$PLUGINS_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install the locked dependencies and the candidate Core
-        id: install
         env:
           DEV_LOCK: ${{ steps.selection.outputs.dev_lock }}
         run: |
@@ -82,11 +85,7 @@ jobs:
           "$venv/bin/python" -m pip check
           "$venv/bin/python" -I -B -c 'import branespace, pyodbc, sys; from pathlib import Path; assert Path(branespace.__file__).is_relative_to(sys.prefix)'
           "$venv/bin/python" -B -c 'import tests.unit.substrate.storage.authorization.test_sqlserver_closed_reads, tests.integration.relevance.performance.test_sqlserver_fact_revisions'
-          echo "$venv/bin" >> "$GITHUB_PATH"
 
-      - name: Fast tests
-        run: python -B -m tools.development.candidate_ci fast
-
-      - name: Focused integration tests
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: python -B -m tools.development.candidate_ci first-stable-focused
+      - name: Run the selected tests
+        run: |
+          "$RUNNER_TEMP/candidate-venv/bin/python" -B -m tools.development.candidate_ci "${{ matrix.lane }}"

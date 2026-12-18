@@ -180,36 +180,15 @@ jobs:
           fi
           "$venv/bin/python" -I -B -c "import branespace, pyodbc, sys; from pathlib import Path; assert sys.prefix != sys.base_prefix and Path(branespace.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())"
           "$venv/bin/python" -B -c "import tests.unit.substrate.storage.authorization.test_sqlserver_closed_reads"
-          echo "$venv/bin" >> "$GITHUB_PATH"
 
       - name: Validate the explicit test tier inventory
         if: ${{ matrix.shard == 1 }}
         run: |
-          test "$(command -v python)" = "$RUNNER_TEMP/core-fast-venv/bin/python"
-          python -B tools/repository/test_tiers.py validate
+          "$RUNNER_TEMP/core-fast-venv/bin/python" -B tools/repository/test_tiers.py validate
 
       - name: Run Core fast shard ${{ matrix.shard }}/4
-        shell: bash
         run: |
-          set -uo pipefail
-          test "$(command -v python)" = "$RUNNER_TEMP/core-fast-venv/bin/python"
-          start_epoch=$(date +%s)
-          log_file="$RUNNER_TEMP/core-fast-shard-${{ matrix.shard }}.log"
-          if python -B tools/repository/test_tiers.py run fast -v --parallel --isolated-env --shard "${{ matrix.shard }}/4" 2>&1 | tee "$log_file"; then
-            run_status=0
-          else
-            run_status=$?
-          fi
-          elapsed=$(( $(date +%s) - start_epoch ))
-          receipt=$(grep -E '^Verified non-live results: ' "$log_file" | tail -n 1 || true)
-          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-            if [ "$run_status" -eq 0 ] && [ -n "$receipt" ]; then
-              printf -- '- **core-fast (%s/4) passed** (`%ss`): %s\n' "${{ matrix.shard }}" "$elapsed" "$receipt" >> "$GITHUB_STEP_SUMMARY"
-            else
-              printf -- '- **core-fast (%s/4) failed** (`%ss`, exit `%s`): %s\n' "${{ matrix.shard }}" "$elapsed" "$run_status" "${receipt:-missing completion receipt}" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
-          test "$run_status" -eq 0 && test -n "$receipt"
+          "$RUNNER_TEMP/core-fast-venv/bin/python" -B -m tools.development.candidate_ci "fast ${{ matrix.shard }}/4"
 
   core-golden-smoke:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}

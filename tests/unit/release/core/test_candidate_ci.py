@@ -70,12 +70,19 @@ class CandidateCITests(unittest.TestCase):
             'python -B -m tools.development.hosted_ci_lanes prepare-candidate-selection >> "$GITHUB_OUTPUT"',
             content,
         )
-        commands = [s["run"] for s in steps if "tools.development.candidate_ci" in s.get("run", "")]
+        self.assertIs(job["strategy"]["fail-fast"], False)
+        lanes = job["strategy"]["matrix"]["lane"]
         self.assertEqual(
-            commands,
-            [f"python -B -m tools.development.candidate_ci {lane}" for lane in candidate_ci.LANES],
+            [candidate_ci.LANES[lane] for lane in lanes],
+            [("run", "fast", "--shard", f"{n}/4") for n in range(1, 5)]
+            + [("first-stable-focused",)],
         )
-        self.assertIn("steps.install.outcome == 'success'", steps[-1]["if"])
+        self.assertEqual(content.count("tools.development.candidate_ci"), 1)
+        self.assertEqual(
+            steps[-1]["run"].strip(),
+            '"$RUNNER_TEMP/candidate-venv/bin/python" -B -m tools.development.candidate_ci "${{ matrix.lane }}"',
+        )
+        self.assertNotIn("if", steps[-1])
         self.assertNotIn("release.py", content)
 
     @unittest.skipUnless(
@@ -134,6 +141,7 @@ raise SystemExit(0 if success else 1)
                 self.assertIn(totals, summary.getvalue())
                 self.assertIn(logged, log.getvalue())
                 if logged:
+                    self.assertRegex(summary.getvalue(), r"\d+s · `sha256:[0-9a-f]{64}`")
                     self.assertIn("skipped 'controlled skip'", log.getvalue())
 
 
@@ -161,8 +169,12 @@ class HostedCILanesTests(unittest.TestCase):
         fast_steps = "\n".join(s.get("run", "") for s in jobs["core-fast"]["steps"])
         self.assertIn('venv="$RUNNER_TEMP/core-fast-venv"', fast_steps)
         self.assertIn("--require-hashes", fast_steps)
-        self.assertIn("set -uo pipefail", fast_steps)
-        self.assertIn('test "$run_status" -eq 0 && test -n "$receipt"', fast_steps)
+        self.assertEqual(jobs["core-fast"]["strategy"]["matrix"]["shard"], [1, 2, 3, 4])
+        self.assertIn(
+            '"$RUNNER_TEMP/core-fast-venv/bin/python" -B -m '
+            'tools.development.candidate_ci "fast ${{ matrix.shard }}/4"',
+            fast_steps,
+        )
 
         golden_job = jobs["core-golden-smoke"]
         self.assertEqual(golden_job["runs-on"], "ubuntu-24.04")

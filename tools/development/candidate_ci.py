@@ -1,4 +1,4 @@
-"""Run one candidate test lane with the source-owned worker and show its checked totals."""
+"""Run one CI test lane with the source-owned worker and show its checked totals."""
 
 from __future__ import annotations
 
@@ -8,20 +8,26 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import TextIO
 
 from tools.release_gate_runner.nonlive_tests import worker_environment
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
-LANES = {"fast": ("run", "fast"), "first-stable-focused": ("first-stable-focused",)}
+LANES = {
+    "fast": ("run", "fast"),
+    "first-stable-focused": ("first-stable-focused",),
+    **{f"fast {i}/4": ("run", "fast", "--shard", f"{i}/4") for i in range(1, 5)},
+}
 _COVERAGE = re.compile(
-    r"Verified non-live results: (\d+) test IDs, sha256:[0-9a-f]{64}, "
+    r"Verified non-live results: (\d+) test IDs, (sha256:[0-9a-f]{64}), "
     r"(\d+) run, (\d+) skip reports\."
 )
 
 
 def report_lane(lane: str, command: list[str], summary: TextIO) -> int:
+    start = time.monotonic()
     coverage = None
     with tempfile.TemporaryDirectory(prefix="brane-ci-", dir="/tmp") as temporary:
         env = worker_environment(Path(temporary).resolve() / "home")
@@ -47,10 +53,11 @@ def report_lane(lane: str, command: list[str], summary: TextIO) -> int:
             f"- **{lane} failed** before reporting complete coverage (exit {status}).", file=summary
         )
         return status or 1
-    selected, ran, skips = coverage
+    selected, digest, ran, skips = coverage
     result = "passed" if status == 0 else "failed"
     print(
-        f"- **{lane} {result}** · {selected} selected IDs · {ran} tests run · {skips} skip reports.",
+        f"- **{lane} {result}** · {selected} selected IDs · {ran} tests run · {skips} skip reports"
+        f" · {time.monotonic() - start:.0f}s · `{digest}`.",
         file=summary,
     )
     return status
