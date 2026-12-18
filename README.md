@@ -6,7 +6,6 @@
 </picture>
 
 [![Core and Web Shell CI](https://github.com/branespaceai/branespace/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/branespaceai/branespace/actions/workflows/ci.yml)
-[![Windows application build](https://github.com/branespaceai/branespace/actions/workflows/windows-application.yml/badge.svg?branch=main)](https://github.com/branespaceai/branespace/actions/workflows/windows-application.yml)
 [![Python 3.14](https://img.shields.io/badge/Python-3.14-3776ab)](pyproject.toml)
 [![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-346147)](LICENSE)
 

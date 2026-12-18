@@ -13,41 +13,19 @@ on:
         required: false
         type: boolean
         default: false
-      signing_access_only:
-        description: Access check only; leave application-build catalogs unsigned
-        required: false
-        type: boolean
-        default: true
-      windows_payload_manifest:
-        description: Exact locally prepared Windows payload manifest; catalog or Chocolatey recipe signing
-        required: false
-        type: string
-      windows_payload_manifest_sha256:
-        description: Independently selected SHA-256 of that manifest
-        required: false
-        type: string
-      windows_installation_owner:
-        description: Owner for the Windows application build
-        type: choice
-        default: direct
-        options: [direct, chocolatey]
-      windows_package_revision:
-        description: Immutable Windows application/recipe revision (1-9999)
-        type: string
-        default: "1"
       focused_check:
         description: Select a focused disposable rehearsal; other checks are skipped
         required: false
         type: choice
         default: all
-        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-signing, windows-signing-nuget, windows-signing-chocolatey, windows-signing-payload, windows-signing-application, windows-signing-credential, windows-application, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-early-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
+        options: [all, macos-packages, macos-owner-cancel, macos-install-x64, windows-chocolatey, windows-chocolatey-custody, windows-download, windows-runtime, windows-startup, windows-owner, windows-inspection, windows-files, windows-recovery, windows-pending-recovery, windows-early-recovery, windows-completion, windows-continuation, windows-registration, windows-removal, windows-vm-fixture, windows-storage, windows-media, windows-resources, windows-listeners, linux-dnf, application-updates]
 
 permissions:
   contents: read
 
 concurrency:
   group: core-regression-${{ github.workflow }}-${{ github.ref }}-${{ inputs.focused_check || 'all' }}
-  cancel-in-progress: ${{ inputs.focused_check != 'windows-signing' && inputs.focused_check != 'windows-signing-nuget' && inputs.focused_check != 'windows-signing-chocolatey' && inputs.focused_check != 'windows-signing-payload' && inputs.focused_check != 'windows-signing-application' && !(inputs.focused_check == 'windows-application' && inputs.signing_access_only == false) }}
+  cancel-in-progress: true
 
 jobs:
   change-scope:
@@ -1078,147 +1056,3 @@ jobs:
 
       - name: Run the unqualified artifact regression and discard its outputs
         run: python tools/core_release/release.py regression
-
-  windows-signing:
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      (inputs.focused_check == 'windows-signing' || inputs.focused_check == 'windows-signing-payload' || inputs.focused_check == 'windows-signing-nuget' || inputs.focused_check == 'windows-signing-chocolatey') &&
-      github.repository == 'branespaceai/branespace' && github.event.repository.private == true &&
-      github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
-    uses: ./.github/workflows/windows-signing.yml
-    secrets:
-      ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
-      ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
-      ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
-      ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
-    with:
-      focused_check: ${{ inputs.focused_check }}
-      signing_access_only: ${{ inputs.signing_access_only }}
-      windows_payload_manifest: ${{ inputs.windows_payload_manifest }}
-      windows_payload_manifest_sha256: ${{ inputs.windows_payload_manifest_sha256 }}
-      recipe_revision: ${{ inputs.windows_package_revision }}
-
-  windows-signing-application:
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-signing-application' &&
-      inputs.signing_access_only == false && github.repository == 'branespaceai/branespace' &&
-      github.event.repository.private == true && github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
-    name: Windows / signed native application inputs (unqualified)
-    runs-on: windows-2025
-    timeout-minutes: 8
-    environment: windows-signing
-    steps:
-      - name: Check out the selected private R&D revision
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: Install the focused test Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: "3.14.5"
-
-      - name: Verify signing refusal and partial-output handling without credentials
-        run: >-
-          python -B -m unittest
-          tests.unit.release.web_shell_delivery.windows_signing.test_probe
-          tests.unit.release.web_shell_delivery.windows_signing.test_application
-
-      - name: Build the three native entries without signing credentials
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          $inputs=Join-Path $env:RUNNER_TEMP 'branespace-native-inputs'
-          $null=New-Item -ItemType Directory -Path $inputs
-          foreach($entry in @('desktop','service','installer')) {
-            $output=Join-Path $env:RUNNER_TEMP ('branespace-build-'+$entry)
-            $built=& ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory $output -EntryPoint $entry
-            Copy-Item -LiteralPath $built.executable -Destination $inputs
-          }
-
-      - name: Sign and verify the exact native entries
-        shell: pwsh
-        env:
-          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
-          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
-          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
-          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
-          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
-        run: >-
-          & ./tools/web_shell/windows/signing/probe.ps1
-          -OutputDirectory (Join-Path $env:RUNNER_TEMP 'branespace-application-signing')
-          -ApplicationInputs (Join-Path $env:RUNNER_TEMP 'branespace-native-inputs')
-
-      - name: Retain only native inputs and sanitized diagnostics privately
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-native-inputs-${{ github.sha }}-${{ github.run_attempt }}
-          retention-days: 7
-          if-no-files-found: ignore
-          path: |
-            ${{ runner.temp }}/branespace-application-signing/signed-native/
-            ${{ runner.temp }}/branespace-application-signing/result.json
-            ${{ runner.temp }}/branespace-build-desktop/build.json
-            ${{ runner.temp }}/branespace-build-service/build.json
-            ${{ runner.temp }}/branespace-build-installer/build.json
-
-  windows-signing-credential:
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-signing-credential' &&
-      github.repository == 'branespaceai/branespace' && github.event.repository.private == true &&
-      github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
-    name: Windows / explicit signing certificate access (unqualified)
-    runs-on: windows-2025
-    timeout-minutes: 5
-    environment: windows-signing
-    steps:
-      - name: Check out the selected private R&D revision
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: Install the diagnostic Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: "3.14.5"
-
-      - name: Inspect the explicitly selected certificate without signing
-        shell: pwsh
-        env:
-          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
-          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
-          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
-        run: >-
-          python -B tools/web_shell/windows/signing/credential_access.py
-          --output (Join-Path $env:RUNNER_TEMP 'branespace-credential-access')
-
-  windows-application:
-    if: github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-application'
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/windows-application.yml
-    with:
-      installation_owner: ${{ inputs.windows_installation_owner }}
-      revision: ${{ inputs.windows_package_revision }}
-    secrets:
-      STARTER_SOURCE_TOKEN: ${{ secrets.STARTER_SOURCE_TOKEN }}
-
-  windows-application-signing:
-    needs: windows-application
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.focused_check == 'windows-application' &&
-      inputs.signing_access_only == false && github.repository == 'branespaceai/branespace' &&
-      github.event.repository.private == true && github.ref == 'refs/heads/codex/macos-package-coordinator-rnd'
-    uses: ./.github/workflows/windows-signing.yml
-    secrets:
-      ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
-      ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
-      ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
-      ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
-    with:
-      focused_check: windows-signing-payload
-      signing_access_only: false
-      windows_payload_manifest_base64: ${{ needs.windows-application.outputs.manifest_base64 }}
-      windows_payload_manifest_sha256: ${{ needs.windows-application.outputs.manifest_sha256 }}

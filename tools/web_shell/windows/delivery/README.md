@@ -178,10 +178,13 @@ all ZIP directories, and reads back every archived file. The manifest is
 written only after the archive and installer are complete. Existing output paths
 are refused, and partial files remain available after failure.
 
-The output still needs a signed `payload.cat`. Use the restricted
-[catalog signing job](../signing/README.md), then reverify all four payload files
-with the native verifier before installation. Package preparation creates no
-instance, performs no signing request and supplies no release qualification.
+Check `payload.json` against its independently approved SHA-256. Create a
+version 2 Windows catalog over that one file and submit `payload.cat` for
+[batch signing](../signing/README.md#preparing-the-files-for-one-batch).
+Verify the returned publisher, timestamp and sole member's name and digest.
+Recheck all four files with the native verifier before installation.
+Package preparation creates no instance, performs no signing request and
+supplies no release qualification.
 
 The complete signed-application rehearsal at Core/Shell
 `8d20b3fdc4365abc995615dde4a08098c27970f5` passed the offline payload route on

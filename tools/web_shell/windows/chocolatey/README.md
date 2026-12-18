@@ -81,7 +81,7 @@ NuGet package-signing route: CodeSignTool signed one inert file-only package;
 Microsoft's native verifier checked the pinned author and timestamp; Chocolatey
 2.7.4 installed and removed it in an isolated standard-user directory. The
 native verifier also rejected a different signer, changed contents and unsigned
-input. See [the signing record](../signing/README.md#native-nuget-feasibility).
+input. See [the signing record](https://github.com/branespaceai/branespace/blob/8392d9d843e7068c8cb29391ba39e10779a22427/tools/web_shell/windows/signing/README.md#native-nuget-feasibility).
 This does not establish automatic Chocolatey verification of signer pins or
 complete the application Update path. That feasibility check preceded bundling
 the verifier in Chocolatey-owned applications.
