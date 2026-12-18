@@ -26,7 +26,7 @@ from tools.compatibility.operator_documents import (
 from tools.compatibility.provider_snapshot_provenance import verify_provider_snapshot_provenance
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
-from tools.release_foundation.bundle_io import read_regular_input
+from tools.release_foundation.bundle_io import file_identity, read_regular_input
 from tools.release_foundation.process import run_captured_process_text
 from tools.release_foundation.trusted_tools import sanitized_release_environment
 from tools.release_lock_creation.git_capture import (
@@ -314,7 +314,7 @@ def _capture_artifacts(
         "SHA256SUMS",
     }
     try:
-        directory_identity = _file_identity(directory.stat(follow_symlinks=False))
+        directory_identity = file_identity(directory.stat(follow_symlinks=False))
         entries = tuple(directory.iterdir())
     except OSError as exc:
         raise ReleaseValidationError("artifact directory is unavailable") from exc
@@ -347,7 +347,7 @@ def _capture_artifacts(
             or status.st_nlink != 1
         ):
             raise ReleaseValidationError("release artifact file identity is unsafe")
-        captured[role] = (contents, _file_identity(status))
+        captured[role] = (contents, file_identity(status))
     expected_checksums = (
         f"{_plain_digest(captured['core_wheel'][0])}  {artifacts.wheel.name}\n"
         f"{_plain_digest(captured['core_sdist'][0])}  {artifacts.sdist.name}\n"
@@ -364,11 +364,11 @@ def _capture_artifacts(
     ):
         final_contents = read_regular_input(path, label=role)
         final_status = path.stat(follow_symlinks=False)
-        if (final_contents, _file_identity(final_status)) != captured[role]:
+        if (final_contents, file_identity(final_status)) != captured[role]:
             raise ReleaseValidationError("release artifacts changed during inspection")
     try:
         final_entries = tuple(directory.iterdir())
-        final_directory_identity = _file_identity(directory.stat(follow_symlinks=False))
+        final_directory_identity = file_identity(directory.stat(follow_symlinks=False))
     except OSError as exc:
         raise ReleaseValidationError("artifact directory changed during inspection") from exc
     if (
@@ -502,20 +502,6 @@ def _paths_overlap(paths: tuple[Path, ...]) -> bool:
 
 def _overlap(left: Path, right: Path) -> bool:
     return left == right or left in right.parents or right in left.parents
-
-
-def _file_identity(status: os.stat_result) -> tuple[int, ...]:
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_mode,
-        status.st_uid,
-        status.st_gid,
-        status.st_nlink,
-        status.st_size,
-        status.st_mtime_ns,
-        status.st_ctime_ns,
-    )
 
 
 def _plain_digest(contents: bytes) -> str:

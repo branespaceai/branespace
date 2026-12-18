@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from collections.abc import Sequence
@@ -21,6 +22,25 @@ from tools.release_foundation.trusted_tools import (
 )
 
 MAX_RELEASE_INPUT_BYTES = 128 * 1024 * 1024
+
+
+def decode_strict_json(contents: bytes) -> object:
+    """Decode UTF-8 release input, rejecting duplicate keys and nonstandard constants."""
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    def reject_constant(_value: str) -> object:
+        raise ValueError("constant")
+
+    return json.loads(
+        contents.decode("utf-8"), object_pairs_hook=unique, parse_constant=reject_constant
+    )
 
 
 class RepositoryCoordinate(Protocol):
@@ -96,7 +116,23 @@ def git_bytes(
     return contents
 
 
-def read_regular_input(path: Path, *, label: str) -> bytes:
+def file_identity(status: os.stat_result) -> tuple[int, ...]:
+    return (
+        status.st_dev,
+        status.st_ino,
+        status.st_mode,
+        status.st_uid,
+        status.st_gid,
+        status.st_nlink,
+        status.st_size,
+        status.st_mtime_ns,
+        status.st_ctime_ns,
+    )
+
+
+def read_regular_input(
+    path: Path, *, label: str, change_message: str = "changed while it was read"
+) -> bytes:
     descriptor = -1
     try:
         flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -129,7 +165,7 @@ def read_regular_input(path: Path, *, label: str) -> bytes:
             after.st_mtime_ns,
         )
         if len(contents) > MAX_RELEASE_INPUT_BYTES or identity_before != identity_after:
-            raise ReleaseValidationError(f"{label} changed while it was read")
+            raise ReleaseValidationError(f"{label} {change_message}")
         return contents
     except OSError as exc:
         raise ReleaseValidationError(f"{label} is unavailable") from exc

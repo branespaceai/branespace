@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -294,7 +293,12 @@ def _capture_plugin(
     retained_files: dict[Path, PinnedFile] | None = None,
 ) -> PluginCapture:
     manifest_source = read_pinned_file(repository, source_root / "plugin.json")
-    manifest_mapping = _strict_json_object(manifest_source.contents)
+    try:
+        manifest_mapping = bundle_io.decode_strict_json(manifest_source.contents)
+    except (ValueError, RecursionError) as exc:
+        raise ReleaseValidationError("a pinned plugin manifest is not strict JSON") from exc
+    if type(manifest_mapping) is not dict:
+        raise ReleaseValidationError("a pinned plugin manifest must be one object")
     try:
         manifest = PluginManifest.from_source_mapping(manifest_mapping)
     except PluginManifestValidationError as exc:
@@ -435,28 +439,6 @@ def _derive_sidecars(
             "contract_digest": contract_digest,
         }
     return result
-
-
-def _strict_json_object(contents: bytes) -> dict[str, object]:
-    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    try:
-        value = json.loads(
-            contents.decode("utf-8"),
-            object_pairs_hook=unique,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
-        )
-    except (UnicodeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
-        raise ReleaseValidationError("a pinned plugin manifest is not strict JSON") from exc
-    if type(value) is not dict:
-        raise ReleaseValidationError("a pinned plugin manifest must be one object")
-    return value
 
 
 def _safe_relative(path: PurePosixPath) -> PurePosixPath:

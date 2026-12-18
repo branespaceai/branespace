@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
@@ -33,7 +32,7 @@ from tools.plugin_source_release.model import (
 from tools.plugin_source_release.runtime_dependencies import (
     corroborate_runtime_dependency_declaration,
 )
-from tools.release_foundation.bundle_io import git_text
+from tools.release_foundation.bundle_io import decode_strict_json, git_text
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import (
     MAX_GIT_METADATA_BYTES,
@@ -195,7 +194,12 @@ def derive_catalog_from_source(
         manifest_file = by_path[manifest_relative]
     except KeyError as exc:
         raise PluginSourceReleaseError("pinned plugin manifest is absent") from exc
-    manifest_mapping = _strict_json_object(manifest_file.contents, label="plugin manifest")
+    try:
+        manifest_mapping = decode_strict_json(manifest_file.contents)
+    except (ValueError, RecursionError) as exc:
+        raise PluginSourceReleaseError("plugin manifest is not strict JSON") from exc
+    if type(manifest_mapping) is not dict:
+        raise PluginSourceReleaseError("plugin manifest must be one JSON object")
     try:
         manifest = PluginManifest.from_source_mapping(manifest_mapping)
     except PluginManifestValidationError as exc:
@@ -335,28 +339,6 @@ def _capture_full_tree(tree: GitFiles, project: PurePosixPath) -> tuple[Captured
     if max(listing_bytes, max(sizes)) > MAX_PINNED_FILE_BYTES or sum(sizes) > _MAX_SOURCE_BYTES:
         raise PluginSourceReleaseError("pinned plugin source tree exceeds the size limit")
     return tuple(sorted(files, key=lambda file: file.relative))
-
-
-def _strict_json_object(contents: bytes, *, label: str) -> dict[str, object]:
-    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        value: dict[str, object] = {}
-        for key, child in pairs:
-            if key in value:
-                raise ValueError("duplicate key")
-            value[key] = child
-        return value
-
-    try:
-        parsed = json.loads(
-            contents.decode("utf-8"),
-            object_pairs_hook=unique,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
-        )
-    except (UnicodeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
-        raise PluginSourceReleaseError(f"{label} is not strict JSON") from exc
-    if type(parsed) is not dict:
-        raise PluginSourceReleaseError(f"{label} must be one JSON object")
-    return parsed
 
 
 def _source_relative(root: PurePosixPath, relative: str) -> str:

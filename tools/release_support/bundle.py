@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 import tempfile
@@ -36,40 +35,23 @@ from tools.compatibility.operator_documents import (
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
 from tools.release_foundation.bundle_io import (
-    canonical_absent_output as _canonical_absent_output,
-)
-from tools.release_foundation.bundle_io import (
-    canonical_evidence_directory as _canonical_evidence_directory,
-)
-from tools.release_foundation.bundle_io import (
-    canonical_existing_bundle_root as _canonical_existing_bundle_root,
+    canonical_absent_output,
+    canonical_evidence_directory,
+    canonical_existing_bundle_root,
+    decode_strict_json,
+    git_bytes,
+    git_text,
+    read_regular_input,
+    resolve_under,
+    safe_relative,
+    write_file,
+    write_file_at,
 )
 from tools.release_foundation.bundle_io import (
     canonical_external_input_directory as _canonical_external_input_directory,
 )
 from tools.release_foundation.bundle_io import (
-    git_bytes as _git_bytes,
-)
-from tools.release_foundation.bundle_io import (
-    git_text as _git_text,
-)
-from tools.release_foundation.bundle_io import (
     read_pinned_file as _read_git_file,
-)
-from tools.release_foundation.bundle_io import (
-    read_regular_input as _read_regular_input,
-)
-from tools.release_foundation.bundle_io import (
-    resolve_under as _resolve_under,
-)
-from tools.release_foundation.bundle_io import (
-    safe_relative as _safe_relative,
-)
-from tools.release_foundation.bundle_io import (
-    write_file as _write_file,
-)
-from tools.release_foundation.bundle_io import (
-    write_file_at as _write_file_at,
 )
 from tools.release_foundation.publication import (
     fsync_directory_tree,
@@ -186,7 +168,7 @@ def construct_release_bundle(
         or evidence_directory in artifact_directory.parents
     ):
         raise ReleaseValidationError("artifact and evidence directories must be disjoint")
-    output = _canonical_absent_output(
+    output = canonical_absent_output(
         output_directory,
         forbidden_roots=source_roots + (artifact_directory, evidence_directory),
     )
@@ -263,8 +245,8 @@ def verify_qualified_release_bundle(
         raise ReleaseValidationError(f"release bundle is invalid: {exc}") from exc
     _require_pin(lock, "core", runtime_pin)
     _validate_bundle_path_topology(lock)
-    canonical_root = _canonical_existing_bundle_root(root)
-    lock_bytes = _read_regular_input(
+    canonical_root = canonical_existing_bundle_root(root)
+    lock_bytes = read_regular_input(
         canonical_root / "compatibility-lock.json",
         label="bundled compatibility lock",
     )
@@ -317,7 +299,7 @@ def _verify_bundle_sources(
 
 
 def _verify_closeout_audit_source(root: Path, *, closeout: BundleRepository) -> None:
-    bundled = _read_regular_input(
+    bundled = read_regular_input(
         root / CLOSEOUT_DOCUMENT[1],
         label="bundled acceptance audit",
     )
@@ -374,11 +356,11 @@ def _verify_core_archives(
     paths: dict[str, Path] = {}
     for role in ("core_wheel", "core_sdist"):
         record = _mapping(records[role], label=f"artifacts.{role}")
-        relative = _safe_relative(record["bundle_path"])
+        relative = safe_relative(record["bundle_path"])
         name = PurePosixPath(relative).name
         contents = _read_bundle_record(root, record, label=role)
         destination = proof / "artifacts" / name
-        _write_file_at(destination.parent, destination.name, contents)
+        write_file_at(destination.parent, destination.name, contents)
         paths[role] = destination
     validate_wheel(paths["core_wheel"], source_payloads=source_payloads)
     validate_sdist(paths["core_sdist"], source_payloads=source_payloads)
@@ -390,8 +372,8 @@ def _read_bundle_record(
     *,
     label: str,
 ) -> bytes:
-    relative = _safe_relative(record["bundle_path"])
-    contents = _read_regular_input(_resolve_under(root, relative), label=label)
+    relative = safe_relative(record["bundle_path"])
+    contents = read_regular_input(resolve_under(root, relative), label=label)
     _require_bytes_digest(contents, record["sha256"], label=label)
     return contents
 
@@ -405,7 +387,7 @@ def _populate_bundle(
     evidence_directory: Path,
     repositories: Mapping[str, BundleRepository],
 ) -> None:
-    _write_file(stage, "compatibility-lock.json", lock_bytes)
+    write_file(stage, "compatibility-lock.json", lock_bytes)
     _stage_core_artifacts(stage, lock=lock, artifact_directory=artifact_directory)
     _stage_dependency_locks(stage, lock=lock, core=repositories["core"])
     _stage_catalogs(stage, lock=lock, repositories=repositories)
@@ -417,7 +399,7 @@ def _populate_bundle(
         contents = _read_pinned_file(repositories["core"], PurePosixPath(source))
         _require_bytes_digest(contents, record["sha256"], label=role)
         require_schema_dependencies(role, contents, documents)
-        _write_file(stage, destination, contents)
+        write_file(stage, destination, contents)
     _stage_acceptance_material(
         stage,
         lock=lock,
@@ -435,13 +417,13 @@ def _stage_acceptance_material(
     closeout: BundleRepository,
 ) -> None:
     audit_bytes = _read_pinned_file(closeout, PurePosixPath(CLOSEOUT_DOCUMENT[0]))
-    _write_file(stage, CLOSEOUT_DOCUMENT[1], audit_bytes)
+    write_file(stage, CLOSEOUT_DOCUMENT[1], audit_bytes)
     try:
         audit = load_acceptance_audit(stage / CLOSEOUT_DOCUMENT[1], lock=lock)
         procedures = load_acceptance_procedures(stage / ACCEPTANCE_PROCEDURES_BUNDLE_PATH)
     except CompatibilityLockError as exc:
         raise ReleaseValidationError(f"closeout acceptance material is invalid: {exc}") from exc
-    source_root = _canonical_evidence_directory(evidence_directory)
+    source_root = canonical_evidence_directory(evidence_directory)
     expected_names = {f"{gate_id}.json" for gate_id in acceptance_gate_names()}
     try:
         found_names = {
@@ -456,9 +438,9 @@ def _stage_acceptance_material(
         )
     for gate_id in acceptance_gate_names():
         source = source_root / f"{gate_id}.json"
-        contents = _read_regular_input(source, label=f"{gate_id} acceptance evidence")
+        contents = read_regular_input(source, label=f"{gate_id} acceptance evidence")
         destination = f"evidence/{gate_id}.json"
-        _write_file(stage, destination, contents)
+        write_file(stage, destination, contents)
         try:
             validate_acceptance_evidence(
                 stage / destination,
@@ -482,9 +464,9 @@ def _stage_core_artifacts(
     runtime_pin = _pin(lock, "core")
     source_payloads = release_source_payloads_from_git(runtime_pin)
     artifacts = artifacts_from_directory(artifact_directory)
-    wheel_bytes = _read_regular_input(artifacts.wheel, label="core_wheel")
-    sdist_bytes = _read_regular_input(artifacts.sdist, label="core_sdist")
-    checksum_bytes = _read_regular_input(artifacts.checksums, label="core artifact checksums")
+    wheel_bytes = read_regular_input(artifacts.wheel, label="core_wheel")
+    sdist_bytes = read_regular_input(artifacts.sdist, label="core_sdist")
+    checksum_bytes = read_regular_input(artifacts.checksums, label="core artifact checksums")
     expected_checksums = (
         f"{hashlib.sha256(wheel_bytes).hexdigest()}  {artifacts.wheel.name}\n"
         f"{hashlib.sha256(sdist_bytes).hexdigest()}  {artifacts.sdist.name}\n"
@@ -499,11 +481,11 @@ def _stage_core_artifacts(
     ):
         record = _mapping(records[role], label=f"artifacts.{role}")
         _require_bytes_digest(contents, record["sha256"], label=role)
-        relative = _safe_relative(record["bundle_path"])
+        relative = safe_relative(record["bundle_path"])
         if PurePosixPath(relative).name != source.name:
             raise ReleaseValidationError(f"{role} bundle filename differs from the artifact")
-        _write_file(stage, relative, contents)
-        staged[role] = _resolve_under(stage, relative)
+        write_file(stage, relative, contents)
+        staged[role] = resolve_under(stage, relative)
     validate_wheel(staged["core_wheel"], source_payloads=source_payloads)
     validate_sdist(staged["core_sdist"], source_payloads=source_payloads)
 
@@ -523,7 +505,7 @@ def _stage_dependency_locks(
         contents = _read_pinned_file(core, PurePosixPath(source_relative))
         record = _mapping(records[role], label=f"dependency_locks.{role}")
         _require_bytes_digest(contents, record["sha256"], label=role)
-        _write_file(stage, _safe_relative(record["bundle_path"]), contents)
+        write_file(stage, safe_relative(record["bundle_path"]), contents)
 
 
 def _stage_catalogs(
@@ -568,7 +550,7 @@ def _stage_catalogs(
         )
     for role in sorted(catalogs.keys() - {"digest_protocol"}):
         record = _mapping(catalogs[role], label=f"catalogs.{role}")
-        root = _resolve_under(stage, _safe_relative(record["bundle_path"]))
+        root = resolve_under(stage, safe_relative(record["bundle_path"]))
         if catalog_tree_sha256(root) != record["tree_sha256"]:
             raise ReleaseValidationError(f"constructed {role} catalog digest differs from the lock")
 
@@ -583,7 +565,12 @@ def _stage_manifest_plugin(
     seen_ids: set[str],
 ) -> None:
     manifest_bytes = _read_pinned_file(repository, source_root / "plugin.json")
-    manifest = _strict_json_object(manifest_bytes, label="plugin manifest")
+    try:
+        manifest = decode_strict_json(manifest_bytes)
+    except ValueError as exc:
+        raise ReleaseValidationError("plugin manifest is not strict JSON") from exc
+    if type(manifest) is not dict:
+        raise ReleaseValidationError("plugin manifest must be one JSON object")
     plugin_id = manifest.get("id")
     version = manifest.get("version")
     if plugin_id != expected_plugin_id or type(version) is not str or not version:
@@ -610,8 +597,8 @@ def _stage_manifest_plugin(
         raise ReleaseValidationError("a pinned plugin repeats an artifact declaration")
     destination.mkdir(mode=0o700, parents=True, exist_ok=True)
     for relative in declared:
-        safe = _safe_relative(relative)
-        _write_file_at(
+        safe = safe_relative(relative)
+        write_file_at(
             destination,
             safe,
             manifest_bytes
@@ -622,7 +609,7 @@ def _stage_manifest_plugin(
 
 def _catalog_root(stage: Path, catalogs: Mapping[str, object], role: str) -> Path:
     record = _mapping(catalogs[role], label=f"catalogs.{role}")
-    root = _resolve_under(stage, _safe_relative(record["bundle_path"]))
+    root = resolve_under(stage, safe_relative(record["bundle_path"]))
     if root.exists() or root.is_symlink():
         raise ReleaseValidationError("release catalog bundle paths overlap")
     root.mkdir(mode=0o700, parents=True)
@@ -636,11 +623,11 @@ def _write_bundle_checksums(root: Path) -> None:
         if relative == "SHA256SUMS":
             raise ReleaseValidationError("release bundle checksum path already exists")
         lines.append(f"{sha256_file(path)}  {relative}\n")
-    _write_file(root, "SHA256SUMS", "".join(lines).encode("ascii"))
+    write_file(root, "SHA256SUMS", "".join(lines).encode("ascii"))
 
 
 def _load_lock(path: Path) -> tuple[dict[str, object], bytes]:
-    contents = _read_regular_input(path, label="compatibility lock")
+    contents = read_regular_input(path, label="compatibility lock")
     try:
         lock = load_compatibility_lock(path)
     except CompatibilityLockError as exc:
@@ -674,7 +661,7 @@ def _require_exact_bundle_lock(
     *,
     expected: bytes,
 ) -> None:
-    raw = _read_regular_input(root / "compatibility-lock.json", label="bundled lock")
+    raw = read_regular_input(root / "compatibility-lock.json", label="bundled lock")
     if raw != expected or canonical_json_bytes(lock) != expected:
         raise ReleaseValidationError("release bundle does not contain the authoritative lock bytes")
 
@@ -692,14 +679,14 @@ def _validate_bundle_path_topology(lock: Mapping[str, object]) -> None:
     ]
     catalogs = _mapping(lock["catalogs"], label="catalogs")
     paths.extend(
-        _safe_relative(_mapping(catalogs[role], label=f"catalogs.{role}")["bundle_path"])
+        safe_relative(_mapping(catalogs[role], label=f"catalogs.{role}")["bundle_path"])
         for role in catalogs
         if role != "digest_protocol"
     )
     for section_name in ("dependency_locks", "artifacts", "operator_documents"):
         section = _mapping(lock[section_name], label=section_name)
         paths.extend(
-            _safe_relative(_mapping(record, label=section_name)["bundle_path"])
+            safe_relative(_mapping(record, label=section_name)["bundle_path"])
             for record in section.values()
         )
     if len(paths) != len(set(paths)):
@@ -739,7 +726,7 @@ def _bind_project(repository: BundleRepository, lock: Mapping[str, object]) -> B
 
 
 def _read_pinned_file(repository: BundleRepository, relative: PurePosixPath) -> bytes:
-    project_relative = PurePosixPath(_safe_relative(relative.as_posix()))
+    project_relative = PurePosixPath(safe_relative(relative.as_posix()))
     return _read_git_file(repository, PurePosixPath(repository.source_subpath) / project_relative)
 
 
@@ -761,14 +748,14 @@ def _validate_repository(repository: BundleRepository) -> None:
         resolved = root.resolve(strict=True)
     except OSError as exc:
         raise ReleaseValidationError(f"{repository.role} repository is unavailable") from exc
-    found_root = _git_text(resolved, "rev-parse", "--show-toplevel")
+    found_root = git_text(resolved, "rev-parse", "--show-toplevel")
     try:
         canonical_found = Path(found_root).resolve(strict=True)
     except OSError as exc:
         raise ReleaseValidationError(f"{repository.role} Git root is unavailable") from exc
     if canonical_found != resolved:
         raise ReleaseValidationError(f"{repository.role} path is not its Git root")
-    _git_bytes(resolved, "cat-file", "-e", f"{repository.commit}^{{commit}}")
+    git_bytes(resolved, "cat-file", "-e", f"{repository.commit}^{{commit}}")
 
 
 def validate_clean_repository_pin(repository: BundleRepository) -> None:
@@ -811,7 +798,7 @@ def validate_closeout_derivation(
 
 
 def _raw_commit_coordinates(repository: Path, commit: str) -> tuple[str, tuple[str, ...]]:
-    raw = _git_bytes(repository, "cat-file", "commit", commit)
+    raw = git_bytes(repository, "cat-file", "commit", commit)
     if len(raw) > 1024 * 1024 or b"\0" in raw or b"\r" in raw:
         raise ReleaseValidationError("release commit object is malformed")
     header, separator, _message = raw.partition(b"\n\n")
@@ -842,7 +829,7 @@ def _raw_tree_entries(
 ) -> dict[str, tuple[str, str, str]]:
     records = tuple(
         record
-        for record in _git_bytes(
+        for record in git_bytes(
             repository,
             "ls-tree",
             "-r",
@@ -857,7 +844,7 @@ def _raw_tree_entries(
         try:
             metadata, encoded_path = record.split(b"\t", 1)
             mode, kind, object_id = metadata.decode("ascii").split(" ")
-            path = _safe_relative(encoded_path.decode("utf-8"))
+            path = safe_relative(encoded_path.decode("utf-8"))
         except (UnicodeError, ValueError) as exc:
             raise ReleaseValidationError("release tree metadata is malformed") from exc
         if path in entries or mode not in {"100644", "100755"} or kind != "blob":
@@ -871,28 +858,6 @@ def _raw_tree_entries(
 def read_pinned_file(repository: BundleRepository, relative: PurePosixPath) -> bytes:
     """Read one bounded regular file directly from an exact Git object."""
     return _read_pinned_file(repository, relative)
-
-
-def _strict_json_object(contents: bytes, *, label: str) -> dict[str, object]:
-    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    try:
-        value = json.loads(
-            contents.decode("utf-8"),
-            object_pairs_hook=unique_object,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
-        )
-    except (UnicodeError, ValueError, json.JSONDecodeError) as exc:
-        raise ReleaseValidationError(f"{label} is not strict JSON") from exc
-    if type(value) is not dict:
-        raise ReleaseValidationError(f"{label} must be one JSON object")
-    return value
 
 
 def _require_bytes_digest(contents: bytes, expected: object, *, label: str) -> None:

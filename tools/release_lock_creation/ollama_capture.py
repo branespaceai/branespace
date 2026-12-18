@@ -20,6 +20,7 @@ from tools.four_role_acceptance_support.base import (
     TARGET_EMBEDDING_MODEL_DIGEST,
     TARGET_EMBEDDING_MODEL_ID,
 )
+from tools.release_foundation.bundle_io import file_identity
 from tools.release_foundation.loopback_http import request_loopback_json
 from tools.release_foundation.process import run_captured_process_bytes
 from tools.release_foundation.trusted_tools import sanitized_release_environment
@@ -260,16 +261,16 @@ def _capture_client_executable() -> _ExecutableCapture:
         named_after = OLLAMA_EXECUTABLE.lstat()
         if (
             total != before.st_size
-            or _file_identity(named_before) != _file_identity(before)
-            or _file_identity(after) != _file_identity(before)
-            or _file_identity(named_after) != _file_identity(before)
+            or file_identity(named_before) != file_identity(before)
+            or file_identity(after) != file_identity(before)
+            or file_identity(named_after) != file_identity(before)
             or stat.S_ISLNK(named_before.st_mode)
         ):
             raise ReleaseValidationError("the Ollama client executable changed while read")
         return _ExecutableCapture(
             OLLAMA_EXECUTABLE,
             f"sha256:{digest.hexdigest()}",
-            _file_identity(after),
+            file_identity(after),
         )
     except OSError as exc:
         raise ReleaseValidationError("the Ollama client executable is unavailable") from exc
@@ -364,20 +365,6 @@ def _required_version(value: object, key: str, *, label: str) -> str:
     if type(version) is not str or VERSION_PATTERN.fullmatch(version) is None:
         raise ReleaseValidationError(f"{label} version is invalid")
     return version
-
-
-def _file_identity(status: os.stat_result) -> tuple[int, ...]:
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_mode,
-        status.st_uid,
-        status.st_gid,
-        status.st_nlink,
-        status.st_size,
-        status.st_mtime_ns,
-        status.st_ctime_ns,
-    )
 
 
 __all__ = ("OllamaCapture", "capture_ollama")

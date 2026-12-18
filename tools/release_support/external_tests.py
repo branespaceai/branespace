@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import stat
@@ -21,6 +20,7 @@ from tools.release_dependency_install import (
     QualifiedExternalTestEnvironment,
     qualified_external_test_environment,
 )
+from tools.release_foundation.bundle_io import decode_strict_json
 from tools.release_foundation.source_coordinates import PROJECT_BY_ROLE
 from tools.release_lock_creation.git_capture import ExactRepository, read_pinned_file
 from tools.release_support.build import run_command
@@ -507,7 +507,12 @@ def _materialize_core_contract_catalog(
         source = read_pinned_file(repository, specification.source)
         if source.executable:
             raise ReleaseValidationError("Core contract manifest must not be executable")
-        manifest_mapping = _strict_json_object(source.contents)
+        try:
+            manifest_mapping = decode_strict_json(source.contents)
+        except (ValueError, RecursionError) as exc:
+            raise ReleaseValidationError("Core contract manifest is not strict JSON") from exc
+        if type(manifest_mapping) is not dict:
+            raise ReleaseValidationError("Core contract manifest must be one object")
         try:
             manifest = PluginManifest.from_source_mapping(manifest_mapping)
         except PluginManifestValidationError as exc:
@@ -696,28 +701,6 @@ def _require_repository_verifier(repository: Path, *, label: str) -> None:
         or resolved != path
     ):
         raise ReleaseValidationError(f"{label} repository verifier is unsafe")
-
-
-def _strict_json_object(contents: bytes) -> dict[str, object]:
-    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        value: dict[str, object] = {}
-        for key, item in pairs:
-            if key in value:
-                raise ValueError("duplicate key")
-            value[key] = item
-        return value
-
-    try:
-        value = json.loads(
-            contents.decode("utf-8"),
-            object_pairs_hook=unique,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
-        )
-    except (UnicodeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
-        raise ReleaseValidationError("Core contract manifest is not strict JSON") from exc
-    if type(value) is not dict:
-        raise ReleaseValidationError("Core contract manifest must be one object")
-    return value
 
 
 def _require_private_directory(path: Path, *, label: str) -> None:
