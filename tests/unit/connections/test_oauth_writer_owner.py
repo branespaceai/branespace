@@ -107,13 +107,13 @@ class StoppedToolOwnerWitnessTests(unittest.TestCase):
         from branespace.app.runtime.oauth import writer_owner as oauth_writer_owner
 
         self.module = oauth_writer_owner
-        self.temporary = tempfile.TemporaryDirectory(prefix="branespace-stopped-tool-")
-        self.addCleanup(self.temporary.cleanup)
-        self.home = Path(self.temporary.name)
+        self.home = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="branespace-stopped-tool-"))
+        )
         (self.home / "config").mkdir(mode=0o700)
         self.generation = str(uuid4())
         code = """
-import http.server,json,sys,threading
+import http.server,json,socketserver,sys,threading
 from pathlib import Path
 from branespace.bootstrap.storage.runtime import personal_storage_runtime
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -121,27 +121,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
   body=json.dumps({'runtime_generation_id':sys.argv[2]}).encode()
   self.send_response(200);self.end_headers();self.wfile.write(body)
  def log_message(self,*args):pass
-with personal_storage_runtime(Path(sys.argv[1])):
- server=http.server.HTTPServer(('127.0.0.1',0),Handler)
+# Only the port matters. HTTPServer also looks up the host name.
+class Server(socketserver.TCPServer):
+ allow_reuse_address=True
+with personal_storage_runtime(Path(sys.argv[1])), Server(('127.0.0.1',0),Handler) as server:
  threading.Thread(target=server.serve_forever,daemon=True).start()
- print(server.server_port,flush=True)
+ print(server.server_address[1],flush=True)
  sys.stdin.readline()
- server.shutdown();server.server_close()
+ server.shutdown()
 """
-        self.process = subprocess.Popen(
-            [
-                sys.executable,
-                "-B",
-                "-c",
-                code,
-                str(self.home),
-                self.generation,
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        self.process = self._start_runtime(code, self.generation)
         self.addCleanup(self.stop)
         self.port = int(self.process.stdout.readline())
         from datetime import UTC, datetime
@@ -155,6 +144,15 @@ with personal_storage_runtime(Path(sys.argv[1])):
         while datetime.now(UTC).timestamp() < guard_birth + 1:
             sleep(0.02)
         self.dispatched_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def _start_runtime(self, code, *args):
+        return subprocess.Popen(
+            [sys.executable, "-B", "-c", code, str(self.home), *args],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
 
     def stop(self):
         if self.process.poll() is None:
@@ -196,13 +194,7 @@ with personal_storage_runtime(Path(sys.argv[1])):
  print('held',flush=True)
  sys.stdin.readline()
 """
-        sibling = subprocess.Popen(
-            [sys.executable, "-B", "-c", code, str(self.home)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        sibling = self._start_runtime(code)
         self.addCleanup(
             lambda: sibling.communicate("done\n", timeout=5) if sibling.poll() is None else None
         )
