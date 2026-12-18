@@ -15,12 +15,11 @@ import sys
 import sysconfig
 import time
 import zipfile
-from contextlib import suppress
 from pathlib import Path
 
 from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 from branespace.app.runtime.web_shell.runtime_support import host_architecture
-from branespace.bootstrap.windows.custody import create_private_directory, private_directory
+from branespace.bootstrap.windows.custody import private_directory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.preparation import commands, python_input, tree
 
@@ -129,8 +128,7 @@ def prepare_runtime(*, archive: Path, output: Path, architecture: str = "x86_64"
     if output.exists() or output.is_symlink():
         raise ReleaseValidationError("Windows Python preparation requires a fresh output")
     captured = python_input.inspect_python_input(archive, architecture=architecture)
-    create_private_directory(output)
-    try:
+    with tree.build_workspace(output, failure_file="stopped.json"):
         original = output / "extracted"
         extract_runtime(captured, original)
         inventory = {**captured.files, **{p: {"directory": True} for p in captured.directories}}
@@ -182,19 +180,6 @@ def prepare_runtime(*, archive: Path, output: Path, architecture: str = "x86_64"
         }
         write_bytes(output / "python-base.json", json_bytes(report))
         return runtime
-    except BaseException as error:
-        with suppress(Exception):
-            write_bytes(
-                output / "stopped.json",
-                json_bytes(
-                    {
-                        "qualified": False,
-                        "error_type": type(error).__name__,
-                        "files_retained": True,
-                    }
-                ),
-            )
-        raise
 
 
 def main() -> int:

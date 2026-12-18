@@ -12,11 +12,10 @@ import argparse
 import hashlib
 import json
 import re
-from contextlib import suppress
 from pathlib import Path
 
 from branespace.app.runtime.desktop.files import json_bytes, write_bytes
-from branespace.bootstrap.windows.custody import create_private_directory, private_directory
+from branespace.bootstrap.windows.custody import private_directory
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE
@@ -159,8 +158,7 @@ def prepare_runtime(
         starter_archive, expected_starter_sha256
     )
     images = capture_launchers(launchers, architecture=architecture)
-    create_private_directory(workspace)
-    try:
+    with tree.build_workspace(workspace):
         application = workspace / "application"
         tree.write_tree(application, starter_files)
         runtime = python_runtime.prepare_runtime(
@@ -233,19 +231,6 @@ def prepare_runtime(
         )
         application.rename(output)  # Windows refuses an existing destination.
         return record
-    except BaseException as error:
-        with suppress(Exception):
-            write_bytes(
-                workspace / "failure.json",
-                json_bytes(
-                    {
-                        "qualified": False,
-                        "error_type": type(error).__name__,
-                        "files_retained": True,
-                    }
-                ),
-            )
-        raise
 
 
 def main() -> int:

@@ -13,7 +13,6 @@ import os
 import re
 import stat
 import zipfile
-from contextlib import suppress
 from pathlib import Path
 
 from branespace.app.runtime.desktop.application import APP_SCHEMA, RELEASE_FILES
@@ -144,8 +143,7 @@ def prepare_payload(
     ):
         raise ReleaseValidationError("Installer differs from its selected bytes")
     python_input.require_pe_image(image, machine=target.machine, executable=True)
-    create_private_directory(workspace)
-    try:
+    with tree.build_workspace(workspace):
         application_bundle.verify_application(application, workspace, "payload-application")
         contents = tree.read_tree(application)
         version = validate_application(contents, expected_digest, architecture=architecture)
@@ -177,15 +175,6 @@ def prepare_payload(
         }
         write_bytes(workspace / "result.json", json_bytes(report))
         return report
-    except BaseException as error:
-        with suppress(Exception):
-            write_bytes(
-                workspace / "failure.json",
-                json_bytes(
-                    {"qualified": False, "error_type": type(error).__name__, "files_retained": True}
-                ),
-            )
-        raise
 
 
 def main() -> int:

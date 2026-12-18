@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import os
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path, PurePosixPath
 
+from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 from branespace.bootstrap.windows.custody import create_private_directory, private_directory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.preparation.python_input import _path
@@ -19,6 +20,23 @@ from tools.web_shell.windows.preparation.python_input import _path
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_TREE_BYTES = 512 * 1024 * 1024
 MAX_ENTRIES = 32768
+
+
+@contextmanager
+def build_workspace(root: Path, *, failure_file: str = "failure.json"):
+    """Reserve a fresh private workspace and retain partial files on failure."""
+    create_private_directory(root)
+    try:
+        yield
+    except BaseException as error:
+        with suppress(Exception):
+            write_bytes(
+                root / failure_file,
+                json_bytes(
+                    {"qualified": False, "error_type": type(error).__name__, "files_retained": True}
+                ),
+            )
+        raise
 
 
 def native_source_bytes(name: str, raw: bytes) -> bytes:

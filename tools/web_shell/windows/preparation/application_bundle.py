@@ -11,7 +11,6 @@ import argparse
 import hashlib
 import json
 import re
-from contextlib import suppress
 from pathlib import Path
 
 from branespace.app.runtime.desktop.application import APP_SCHEMA, RELEASE_FILES
@@ -22,7 +21,6 @@ from branespace.app.runtime.web_shell.installed_core import (
     strict_canonical_object,
     validate_desktop_runtime_binding,
 )
-from branespace.bootstrap.windows.custody import create_private_directory
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
@@ -245,8 +243,7 @@ def assemble_application(
         {"schema": APP_SCHEMA, "compatibility_sha256": expected_digest}
     )
     tree.tree_paths(contents)
-    create_private_directory(workspace)
-    try:
+    with tree.build_workspace(workspace):
         application = workspace / "application"
         tree.write_tree(application, contents)
         if distribution is not None:
@@ -270,15 +267,6 @@ def assemble_application(
         }
         write_bytes(output / "application-assembly.json", json_bytes(report))
         return report
-    except BaseException as error:
-        with suppress(Exception):
-            write_bytes(
-                workspace / "failure.json",
-                json_bytes(
-                    {"qualified": False, "error_type": type(error).__name__, "files_retained": True}
-                ),
-            )
-        raise
 
 
 def main() -> int:
