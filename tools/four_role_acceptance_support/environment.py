@@ -99,14 +99,8 @@ def validate_installed_runtime(
         raise FourRoleAcceptanceError("Dependency wheelhouse closure is invalid.") from exc
 
     server_coordinates = _server_lock_coordinates(server_lock_bytes)
-    expected_packages = {
-        name: coordinate.version for name, coordinate in server_coordinates.items()
-    }
-    expected = {
-        **expected_packages,
-        "branespace": CORE_VERSION,
-        "pip": "26.1.1",
-    }
+    expected = {name: coordinate.version for name, coordinate in server_coordinates.items()}
+    expected.update(branespace=CORE_VERSION, pip="26.1.1")
     site_packages = _authoritative_site_packages(config)
     try:
         core_wheel, core_identity = _locked_core_wheel(site_packages, lock=lock)
@@ -120,7 +114,7 @@ def validate_installed_runtime(
     ):
         raise FourRoleAcceptanceError("Installed runtime changed during acceptance.")
     try:
-        selected_wheels = {name: wheelhouse[name] for name in (*expected_packages, "pip")}
+        selected_wheels = {name: wheelhouse[name] for name in (*server_coordinates, "pip")}
     except KeyError as exc:
         raise FourRoleAcceptanceError(
             "Server dependency lock is not a subset of the development wheelhouse."
@@ -136,8 +130,12 @@ def validate_installed_runtime(
             raise FourRoleAcceptanceError(
                 "Server dependency wheel differs from the development wheelhouse."
             )
+    filenames = {filename for filename, _identity in wheelhouse.file_identities}
+    if any(wheel.filename not in filenames for wheel in selected_wheels.values()):
+        raise FourRoleAcceptanceError("Dependency wheelhouse snapshot is incomplete.")
+    # Keep the authenticated wheel bytes; installed dependencies must have no direct URL.
     locked_wheels = {
-        name: _installed_wheel_coordinate(wheelhouse, wheel)
+        name: LockedWheel(wheel.filename, wheel.version, wheel.sha256, wheel.contents)
         for name, wheel in selected_wheels.items()
     }
     locked_wheels["branespace"] = core_wheel
@@ -173,23 +171,6 @@ def validate_installed_runtime(
     return snapshot
 
 
-def _installed_wheel_coordinate(
-    wheelhouse: LockedWheelhouseSnapshot,
-    wheel: LockedWheel,
-) -> LockedWheel:
-    """Reject dependency direct URLs while retaining exact authenticated bytes."""
-
-    if wheel.filename not in dict(wheelhouse.file_identities):
-        raise FourRoleAcceptanceError("Dependency wheelhouse snapshot is incomplete.")
-    return LockedWheel(
-        filename=wheel.filename,
-        version=wheel.version,
-        sha256=wheel.sha256,
-        contents=wheel.contents,
-        source_url=None,
-    )
-
-
 def require_runtime_environment_current(snapshot: RuntimeEnvironmentSnapshot) -> None:
     """Re-prove the exact wheelhouse, Core artifact, and installed site closure."""
 
@@ -210,12 +191,6 @@ def require_runtime_environment_current(snapshot: RuntimeEnvironmentSnapshot) ->
         )
     except ReleaseValidationError as exc:
         raise FourRoleAcceptanceError("Installed runtime is no longer current.") from exc
-
-
-def _server_lock_packages(value: bytes) -> dict[str, str]:
-    return {
-        name: coordinate.version for name, coordinate in _server_lock_coordinates(value).items()
-    }
 
 
 def _server_lock_coordinates(value: bytes) -> dict[str, _LockedDependencyCoordinate]:

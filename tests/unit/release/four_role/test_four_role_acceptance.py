@@ -611,15 +611,12 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             workspace = root / "workspace"
             workspace.mkdir()
             config = _minimal_config(core=core, workspace=workspace)
-            packages = [
-                [name, version]
-                for name, version in live_environment._server_lock_packages(server_bytes).items()
-            ]
+            coordinates = live_environment._server_lock_coordinates(server_bytes)
+            packages = [[name, coordinate.version] for name, coordinate in coordinates.items()]
             packages.extend((["branespace", "0.1.0"], ["pip", "26.1.1"]))
             inspection = {"packages": packages}
             site_packages = root / "site-packages"
             site_packages.mkdir()
-            coordinates = live_environment._server_lock_coordinates(server_bytes)
             wheelhouse = {
                 name: LockedWheel(
                     filename=coordinate.filename,
@@ -660,93 +657,43 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             with (
                 patch.object(live_environment, "require_isolated_release_interpreter"),
                 patch.object(
-                    live_environment,
-                    "inspect_locked_wheelhouse",
-                    return_value=wheelhouse_snapshot,
-                ) as wheelhouse_capture,
+                    live_environment, "inspect_locked_wheelhouse", return_value=wheelhouse_snapshot
+                ) as capture,
                 patch.object(
-                    live_environment,
-                    "_authoritative_site_packages",
-                    return_value=site_packages,
+                    live_environment, "_authoritative_site_packages", return_value=site_packages
                 ),
                 patch.object(
-                    live_environment,
-                    "_locked_core_wheel",
-                    return_value=(core_wheel, identity),
+                    live_environment, "_locked_core_wheel", return_value=(core_wheel, identity)
                 ),
-                patch.object(live_environment, "_validate_site_packages") as site_check,
-                patch.object(live_environment, "_inspect_interpreter", return_value=inspection),
-                patch.object(live_environment, "_validate_installed_wheel") as wheel_check,
-                patch.object(live_environment, "require_runtime_environment_current"),
             ):
-                live_environment.validate_installed_runtime(config, lock=lock)
-            wheel_check.assert_called_once()
-            site_check.assert_called_once()
-            wheelhouse_capture.assert_called_once_with(
-                config.dependency_wheelhouse,
-                dev_bytes,
-            )
+                with (
+                    patch.object(live_environment, "_validate_site_packages") as site_check,
+                    patch.object(live_environment, "_inspect_interpreter", return_value=inspection),
+                    patch.object(live_environment, "_validate_installed_wheel") as wheel_check,
+                    patch.object(live_environment, "require_runtime_environment_current"),
+                ):
+                    live_environment.validate_installed_runtime(config, lock=lock)
+                wheel_check.assert_called_once()
+                site_check.assert_called_once()
+                capture.assert_called_once_with(config.dependency_wheelhouse, dev_bytes)
 
-            mismatched = dict(wheelhouse)
-            first_name = next(iter(coordinates))
-            first_wheel = mismatched[first_name]
-            mismatched[first_name] = LockedWheel(
-                filename=first_wheel.filename,
-                version=first_wheel.version,
-                sha256="0" * 64,
-                contents=first_wheel.contents,
-                source_url=first_wheel.source_url,
-            )
-            mismatched_snapshot = LockedWheelhouseSnapshot(
-                root=config.dependency_wheelhouse,
-                root_identity=wheelhouse_snapshot.root_identity,
-                file_identities=wheelhouse_snapshot.file_identities,
-                _wheels=tuple(sorted(mismatched.items())),
-            )
-            with (
-                patch.object(live_environment, "require_isolated_release_interpreter"),
-                patch.object(
-                    live_environment,
-                    "inspect_locked_wheelhouse",
-                    return_value=mismatched_snapshot,
-                ),
-                patch.object(
-                    live_environment,
-                    "_authoritative_site_packages",
-                    return_value=site_packages,
-                ),
-                patch.object(
-                    live_environment,
-                    "_locked_core_wheel",
-                    return_value=(core_wheel, identity),
-                ),
-                self.assertRaisesRegex(FourRoleAcceptanceError, "dependency wheel differs"),
-            ):
-                live_environment.validate_installed_runtime(config, lock=lock)
+                mismatched = dict(wheelhouse)
+                first_name = next(iter(coordinates))
+                mismatched[first_name] = replace(mismatched[first_name], sha256="0" * 64)
+                capture.return_value = replace(
+                    wheelhouse_snapshot, _wheels=tuple(sorted(mismatched.items()))
+                )
+                with self.assertRaisesRegex(FourRoleAcceptanceError, "dependency wheel differs"):
+                    live_environment.validate_installed_runtime(config, lock=lock)
 
-            inspection["packages"].append(["unlocked-package", "1.0"])
-            with (
-                patch.object(live_environment, "require_isolated_release_interpreter"),
-                patch.object(
-                    live_environment,
-                    "inspect_locked_wheelhouse",
-                    return_value=wheelhouse_snapshot,
-                ),
-                patch.object(
-                    live_environment,
-                    "_authoritative_site_packages",
-                    return_value=site_packages,
-                ),
-                patch.object(
-                    live_environment,
-                    "_locked_core_wheel",
-                    return_value=(core_wheel, identity),
-                ),
-                patch.object(live_environment, "_validate_site_packages"),
-                patch.object(live_environment, "_inspect_interpreter", return_value=inspection),
-                self.assertRaisesRegex(FourRoleAcceptanceError, "package closure"),
-            ):
-                live_environment.validate_installed_runtime(config, lock=lock)
+                capture.return_value = wheelhouse_snapshot
+                inspection["packages"].append(["unlocked-package", "1.0"])
+                with (
+                    patch.object(live_environment, "_validate_site_packages"),
+                    patch.object(live_environment, "_inspect_interpreter", return_value=inspection),
+                    self.assertRaisesRegex(FourRoleAcceptanceError, "package closure"),
+                ):
+                    live_environment.validate_installed_runtime(config, lock=lock)
 
     def test_installed_core_must_resolve_to_the_exact_hash_locked_local_wheel(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -790,7 +737,8 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 expected_sha256=digest,
             )
 
-            live_environment._validate_installed_wheel(
+            validate = partial(
+                live_environment._validate_installed_wheel,
                 config=config,
                 lock=lock,
                 inspection=inspection,
@@ -798,16 +746,10 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 expected_wheel=expected_wheel,
                 expected_identity=expected_identity,
             )
+            validate()
             wheel.write_bytes(b"drifted wheel bytes")
             with self.assertRaisesRegex(FourRoleAcceptanceError, "wheel authority"):
-                live_environment._validate_installed_wheel(
-                    config=config,
-                    lock=lock,
-                    inspection=inspection,
-                    site_packages=distribution.resolve(),
-                    expected_wheel=expected_wheel,
-                    expected_identity=expected_identity,
-                )
+                validate()
 
     def test_virtual_environment_config_disables_foreign_site_packages(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
