@@ -267,7 +267,6 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         )
 
     def prepare_real_service(self, *, capture_logs=False):
-        import shlex
         import socket
 
         from branespace.bootstrap.home.installed_runtime import replace_installed_runtime_metadata
@@ -280,25 +279,10 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         replace_installed_runtime_metadata(
             self.home, expected=original_metadata, replacement=self.metadata
         )
-        source = Path(__file__).resolve().parents[4]
-        driver = (
-            f"import sys;sys.path.insert(0,{str(source)!r});"
-            "from tests.unit.release.web_shell_delivery.posix.fixtures import native_resume_fixture;"
-            f"native_resume_fixture({str(self.root)!r},{sys.executable!r})"
-        )
+        script = self.resume_script(capture_logs=capture_logs)
         for bundle in (self.app, self.candidate):
             runtime = bundle / self.relative_resources / "runtime/bin/python3.14"
-            runtime.write_text(
-                "#!/bin/sh\nexec "
-                + shlex.join([sys.executable, "-I", "-B", "-c", driver])
-                + ' "$@"'
-                + (
-                    " >> " + shlex.quote(str(self.root / "service.log")) + " 2>&1"
-                    if capture_logs
-                    else ""
-                )
-                + "\n"
-            )
+            runtime.write_text(script)
         write_restart_release(
             self, self.root / "fixture-release.json", interpreter=self.selected.interpreter
         )
@@ -308,7 +292,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
     def start_real_service(self, *, with_previous_consumer=False):
         import time
 
-        source = self.previous_source() if with_previous_consumer else None
+        source = self.fixture_source(previous=True) if with_previous_consumer else None
         self.prepare_real_service()
         self.service = subprocess.Popen(
             [str(self.native_command), "shell", "service", "run", "--home", str(self.home)],
@@ -343,24 +327,12 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
             self.service.terminate()
         self.service.wait(timeout=10)
 
-    def previous_source(self):
-        source = Path(self.build.name) / "previous-core"
-        marker = source / "branespace/disposable_previous_revision.py"
-        if not marker.exists():
-            shutil.copytree(
-                Path(__file__).resolve().parents[4] / "branespace",
-                marker.parent,
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
-            marker.write_text("# Prior fixture revision.\n")
-        return source
-
     def previous_home(self, source=None):
         """Share only prior code. Each home gets a cold CLI and real migrations."""
         home = self.root / "second-home"
         result = subprocess.run(
             [sys.executable, "-B", "-m", "branespace", "init", "--home", str(home)],
-            cwd=source or self.previous_source(),
+            cwd=source or self.fixture_source(previous=True),
             capture_output=True,
             text=True,
             timeout=30,

@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -320,7 +321,7 @@ def native_core_fixture(arguments):
         return core_child._core_child_main(arguments)
 
 
-def native_resume_fixture(root_path, real_python):
+def native_resume_fixture(root_path, real_python, bootstrap):
     """Synthetic release authentication around real native exec/Core/Shell.
 
     This substitutes installed-package coordinates, user-home lookup and Linux
@@ -329,13 +330,12 @@ def native_resume_fixture(root_path, real_python):
     It is never included in an application or called by an installer.
     """
     args = sys.argv[1:]
-    source = Path(__file__).resolve().parents[5]
     prefix = ["-I", "-B", "-m", "branespace.app.runtime.custody.native_resume"]
     service = args[:7] == ["-I", "-B", "-m", "branespace", "shell", "service", "run"]
     if args[:4] != prefix and not service:
         if args[:4] == ["-I", "-B", "-m", "branespace"]:
             driver = (
-                f"import sys,runpy;sys.path.insert(0,{str(source)!r});"
+                f"{bootstrap}import runpy;"
                 "sys.argv[0]='branespace';runpy.run_module('branespace',run_name='__main__')"
             )
             os.execv(real_python, [real_python, "-I", "-B", "-c", driver, *args[4:]])
@@ -401,7 +401,7 @@ def native_resume_fixture(root_path, real_python):
                 "-I",
                 "-B",
                 "-c",
-                f"import sys;sys.path.insert(0,{str(source)!r});"
+                f"{bootstrap}"
                 "from tests.unit.release.web_shell_delivery.posix.fixtures import native_core_fixture;"
                 "sys.exit(native_core_fixture(sys.argv[1:]))",
                 *command[command.index("--core-child") + 1 :],
@@ -541,6 +541,7 @@ class NativeApplicationGuardFixture:
     def setUpClass(cls):
         cls.build = tempfile.TemporaryDirectory(prefix="brane-guard-build-")
         cls.addClassCleanup(cls.build.cleanup)
+        cls.sources = {}
         root = Path(cls.build.name)
         binary, objects = _guard_build(sys.platform)
         if sys.platform == "linux":
@@ -555,6 +556,36 @@ class NativeApplicationGuardFixture:
             shutil.copyfile(obj, destination)
             if is_c:
                 cls.c_objects.append(str(destination))
+
+    def fixture_source(self, *, previous=False):
+        """Share only precompiled code. Each service starts cold with its own home."""
+        if previous not in self.sources:
+            source = Path(tempfile.mkdtemp(dir=self.build.name))
+            package = source / "branespace"
+            shutil.copytree(
+                Path(__file__).resolve().parents[5] / "branespace",
+                package,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+            if previous:
+                (package / "disposable_previous_revision.py").write_text(
+                    "# Prior fixture revision.\n"
+                )
+            command = [sys.executable, "-IB", "-m", "compileall", "-qq", package]
+            subprocess.run(command, check=True, timeout=30)
+            self.sources[previous] = source
+        return self.sources[previous]
+
+    def resume_script(self, *, capture_logs=False):
+        roots = [str(self.fixture_source()), str(Path(__file__).resolve().parents[5])]
+        bootstrap = f"import sys;sys.path[:0]={roots!r};"
+        driver = (
+            f"{bootstrap}from {__name__} import native_resume_fixture;"
+            f"native_resume_fixture({str(self.root)!r},{sys.executable!r},{bootstrap!r})"
+        )
+        command = shlex.join([sys.executable, "-I", "-B", "-c", driver])
+        redirect = f" >> {shlex.quote(str(self.root / 'service.log'))} 2>&1" if capture_logs else ""
+        return f'#!/bin/sh\nexec {command} "$@"{redirect}\n'
 
     def setUp(self):
         self.root = Path(

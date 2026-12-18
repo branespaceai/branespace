@@ -8,7 +8,6 @@ import hashlib
 import http.client
 import json
 import os
-import shlex
 import socket
 import subprocess
 import sys
@@ -306,15 +305,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         self.interpreter = self._application_files(self.application_name)
         self.release_root = self.resources / "release"
         self.release_root.mkdir()
-        source = Path(__file__).resolve().parents[5]
-        driver = (
-            f"import sys;sys.path.insert(0,{str(source)!r});"
-            "from tests.unit.release.web_shell_delivery.posix.fixtures import native_resume_fixture;"
-            f"native_resume_fixture({str(self.root)!r},{sys.executable!r})"
-        )
-        self.interpreter.write_text(
-            "#!/bin/sh\nexec " + shlex.join([sys.executable, "-I", "-B", "-c", driver]) + ' "$@"\n'
-        )
+        self.interpreter.write_text(self.resume_script())
         self.interpreter.chmod(0o700)
         self._guard_candidate(observation.update_id, "version.txt", "next")
         self.intent = {key: value for key, value in self.request.items() if key != "mode"}
