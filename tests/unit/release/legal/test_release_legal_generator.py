@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import zipfile
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
 from unittest import mock
 
@@ -22,9 +23,7 @@ from tools.release_legal import (
 )
 from tools.release_legal.cargo import inspect_cargo_legal_corpus, inspect_pydantic_core_sbom
 from tools.release_legal.custody import capture_tree
-from tools.release_legal.legal_policy import (
-    CoreLegalAnchor,
-)
+from tools.release_legal.legal_policy import CoreLegalAnchor
 from tools.release_legal.licenses import select_license
 from tools.release_legal.model import LockCoordinate
 from tools.release_legal.render import _legal_tree
@@ -83,52 +82,53 @@ CORE_REQUIREMENTS = (
 
 class ReleaseLegalGeneratorTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.fixture = _Fixture(self.root)
         self.fixture.build()
-        self.pip_patch = mock.patch(
-            "tools.release_legal.locks.QUALIFIED_PIP",
-            self.fixture.coordinates["pip"],
+        self.enterContext(
+            mock.patch("tools.release_legal.locks.QUALIFIED_PIP", self.fixture.coordinates["pip"])
         )
-        self.compatibility_patch = mock.patch(
-            "tools.release_legal.qualification.validate_compatibility_lock_bytes",
-            side_effect=lambda contents: json.loads(contents),
-        )
-        self.legal_anchor_patch = mock.patch(
-            "tools.release_legal.legal_policy.APPROVED_CORE_LEGAL_ANCHOR",
-            CoreLegalAnchor(
-                license_sha256=hashlib.sha256(CORE_LICENSE).hexdigest(),
-                notice_sha256=hashlib.sha256(CORE_NOTICE).hexdigest(),
-                copyright_sha256=hashlib.sha256(CORE_COPYRIGHT).hexdigest(),
-                licensing_sha256=hashlib.sha256(CORE_LICENSING).hexdigest(),
-                declared_license=CORE_PROJECT_LICENSE,
-                selected_license=CORE_PROJECT_LICENSE,
-            ),
-        )
-        self.pip_patch.start()
-        self.compatibility_patch.start()
-        self.legal_anchor_patch.start()
-
-    def tearDown(self) -> None:
-        self.legal_anchor_patch.stop()
-        self.compatibility_patch.stop()
-        self.pip_patch.stop()
-        self.temporary.cleanup()
-
-    def test_strict_public_fails_without_owner_approved_core_license(self) -> None:
-        with (
+        self.enterContext(
             mock.patch(
-                "tools.release_legal.legal_policy.APPROVED_CORE_LEGAL_ANCHOR",
-                CoreLegalAnchor(
-                    license_sha256=None,
-                    notice_sha256=hashlib.sha256(CORE_NOTICE).hexdigest(),
-                ),
-            ),
-            self.assertRaisesRegex(ReleaseLegalError, "LICENSE exact bytes are unavailable"),
+                "tools.release_legal.qualification.validate_compatibility_lock_bytes",
+                side_effect=lambda contents: json.loads(contents),
+            )
+        )
+        anchor = CoreLegalAnchor(
+            license_sha256=hashlib.sha256(CORE_LICENSE).hexdigest(),
+            notice_sha256=hashlib.sha256(CORE_NOTICE).hexdigest(),
+            copyright_sha256=hashlib.sha256(CORE_COPYRIGHT).hexdigest(),
+            licensing_sha256=hashlib.sha256(CORE_LICENSING).hexdigest(),
+            declared_license=CORE_PROJECT_LICENSE,
+            selected_license=CORE_PROJECT_LICENSE,
+        )
+        self.enterContext(
+            mock.patch("tools.release_legal.legal_policy.APPROVED_CORE_LEGAL_ANCHOR", anchor)
+        )
+
+    def _reject_missing_anchor(self, anchor, message):
+        with (
+            mock.patch("tools.release_legal.legal_policy.APPROVED_CORE_LEGAL_ANCHOR", anchor),
+            self.assertRaisesRegex(ReleaseLegalError, message),
         ):
             generate_compliance(self.fixture.spec(self.root / "out"))
         self.assertFalse((self.root / "out").exists())
+
+    def test_strict_public_fails_without_owner_approved_core_license(self) -> None:
+        self._reject_missing_anchor(
+            CoreLegalAnchor(
+                license_sha256=None, notice_sha256=hashlib.sha256(CORE_NOTICE).hexdigest()
+            ),
+            "LICENSE exact bytes are unavailable",
+        )
+
+    def test_strict_public_fails_without_owner_approved_core_notice(self) -> None:
+        self._reject_missing_anchor(
+            CoreLegalAnchor(
+                license_sha256=hashlib.sha256(CORE_LICENSE).hexdigest(), notice_sha256=None
+            ),
+            "NOTICE exact bytes are unavailable",
+        )
 
     def test_generates_deterministic_strict_public_external_dependency_evidence(self) -> None:
         first = generate_compliance(self.fixture.spec(self.root / "first"))
@@ -200,43 +200,49 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
         output = generate_compliance(self.fixture.spec(self.root / "out")).output
         notices = output / "THIRD_PARTY_NOTICES"
         original_notices = notices.read_bytes()
-        notices.write_bytes(original_notices + b"changed\n")
-        os.chmod(notices, 0o600)
+        _write_private(notices, original_notices + b"changed\n")
         with self.assertRaisesRegex(ReleaseLegalError, "differs from the exact release inputs"):
             verify_compliance(self.fixture.spec(output))
 
-        notices.write_bytes(original_notices)
-        os.chmod(notices, 0o600)
+        _write_private(notices, original_notices)
         extra = output / "unbound.txt"
-        extra.write_bytes(b"unbound\n")
-        os.chmod(extra, 0o600)
+        _write_private(extra, b"unbound\n")
         with self.assertRaisesRegex(ReleaseLegalError, "differs from the exact release inputs"):
             verify_compliance(self.fixture.spec(output))
+
+    def _legal_cli(self, command, *destination):
+        return release.main(
+            (
+                command,
+                "--compatibility-lock",
+                str(self.fixture.compatibility_lock),
+                "--artifact-dir",
+                str(self.root),
+                "--dependency-wheelhouse",
+                str(self.fixture.wheelhouse),
+                "--document-namespace",
+                "https://example.invalid/spdx/branespace/fixture",
+                *destination,
+            )
+        )
+
+    def _cli_identity(self, command, *destination):
+        with (
+            mock.patch.multiple(
+                release,
+                SERVER_LOCK=self.fixture.server_lock,
+                DEV_LOCK=self.fixture.dev_lock,
+                SOURCE_DATE_EPOCH=1_800_000_000,
+                _REPOSITORY_ROOT=self.root,
+            ),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
+        ):
+            self.assertEqual(self._legal_cli(command, *destination), 0)
+        return json.loads(stdout.getvalue())
 
     def test_authoritative_cli_generates_then_independently_verifies_exact_identity(self) -> None:
         output = self.root / "cli-legal"
-        common = (
-            "--compatibility-lock",
-            str(self.fixture.compatibility_lock),
-            "--artifact-dir",
-            str(self.root),
-            "--dependency-wheelhouse",
-            str(self.fixture.wheelhouse),
-            "--document-namespace",
-            "https://example.invalid/spdx/branespace/fixture",
-        )
-        with (
-            mock.patch.object(release, "SERVER_LOCK", self.fixture.server_lock),
-            mock.patch.object(release, "DEV_LOCK", self.fixture.dev_lock),
-            mock.patch.object(release, "SOURCE_DATE_EPOCH", 1_800_000_000),
-            mock.patch.object(release, "_REPOSITORY_ROOT", self.root),
-            mock.patch("sys.stdout", new_callable=io.StringIO) as created_stdout,
-        ):
-            self.assertEqual(
-                release.main(("create-core-legal", *common, "--output-dir", str(output))),
-                0,
-            )
-        created_identity = json.loads(created_stdout.getvalue())
+        created_identity = self._cli_identity("create-core-legal", "--output-dir", str(output))
         manifest = json.loads((output / "manifest.json").read_bytes())
         self.assertEqual(manifest["profile"], "strict_public")
         self.assertFalse(manifest["distribution"]["wheelhouse_redistributed"])
@@ -253,15 +259,7 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
         self.assertEqual(
             created_identity["legal_tree_sha256"], manifest["legal_texts"]["tree_sha256"]
         )
-        with (
-            mock.patch.object(release, "SERVER_LOCK", self.fixture.server_lock),
-            mock.patch.object(release, "DEV_LOCK", self.fixture.dev_lock),
-            mock.patch.object(release, "SOURCE_DATE_EPOCH", 1_800_000_000),
-            mock.patch.object(release, "_REPOSITORY_ROOT", self.root),
-            mock.patch("sys.stdout", new_callable=io.StringIO) as verified_stdout,
-        ):
-            self.assertEqual(release.main(("verify-core-legal", *common, str(output))), 0)
-        self.assertEqual(json.loads(verified_stdout.getvalue()), created_identity)
+        self.assertEqual(self._cli_identity("verify-core-legal", str(output)), created_identity)
 
     def test_authoritative_cli_maps_fail_closed_policy_errors_to_release_errors(self) -> None:
         with (
@@ -272,20 +270,8 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
             ),
             mock.patch("sys.stderr", new_callable=io.StringIO) as stderr,
         ):
-            result = release.main(
-                (
-                    "create-core-legal",
-                    "--compatibility-lock",
-                    str(self.fixture.compatibility_lock),
-                    "--artifact-dir",
-                    str(self.root),
-                    "--dependency-wheelhouse",
-                    str(self.fixture.wheelhouse),
-                    "--document-namespace",
-                    "https://example.invalid/spdx/branespace/fixture",
-                    "--output-dir",
-                    str(self.root / "cli-legal"),
-                )
+            result = self._legal_cli(
+                "create-core-legal", "--output-dir", str(self.root / "cli-legal")
             )
 
         self.assertEqual(result, 2)
@@ -306,29 +292,13 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
         provenance = sorted(path.name for path in (identity.output / "provenance").iterdir())
         self.assertEqual(provenance, ["pydantic-core.cyclonedx.json"])
 
-    def test_strict_public_fails_without_owner_approved_core_notice(self) -> None:
-        with (
-            mock.patch(
-                "tools.release_legal.legal_policy.APPROVED_CORE_LEGAL_ANCHOR",
-                CoreLegalAnchor(
-                    license_sha256=hashlib.sha256(CORE_LICENSE).hexdigest(),
-                    notice_sha256=None,
-                ),
-            ),
-            self.assertRaisesRegex(ReleaseLegalError, "NOTICE exact bytes are unavailable"),
-        ):
-            generate_compliance(self.fixture.spec(self.root / "out"))
-        self.assertFalse((self.root / "out").exists())
-
     def test_rejects_core_source_legal_bytes_that_differ_from_owner_anchor(self) -> None:
-        self.fixture.source_license.write_bytes(b"fabricated Apache label\n")
-        os.chmod(self.fixture.source_license, 0o600)
+        _write_private(self.fixture.source_license, b"fabricated Apache label\n")
         with self.assertRaisesRegex(ReleaseLegalError, "owner-approved exact bytes"):
             generate_compliance(self.fixture.spec(self.root / "out"))
 
     def test_rejects_changed_source_licensing_document(self) -> None:
-        self.fixture.source_licensing.write_bytes(CORE_LICENSING + b"changed\n")
-        os.chmod(self.fixture.source_licensing, 0o600)
+        _write_private(self.fixture.source_licensing, CORE_LICENSING + b"changed\n")
         with self.assertRaisesRegex(ReleaseLegalError, "owner-approved exact bytes"):
             generate_compliance(self.fixture.spec(self.root / "out"))
 
@@ -427,8 +397,7 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
 
     def test_rejects_locked_wheel_hash_mismatch(self) -> None:
         path = self.fixture.wheelhouse / self.fixture.coordinates["anyio"].filename
-        path.write_bytes(path.read_bytes() + b"changed")
-        os.chmod(path, 0o600)
+        _write_private(path, path.read_bytes() + b"changed")
         with self.assertRaisesRegex(ReleaseLegalError, "locked SHA-256"):
             generate_compliance(self.fixture.spec(self.root / "out"))
 
@@ -437,24 +406,20 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseLegalError, "declared legal file is missing"):
             generate_compliance(self.fixture.spec(self.root / "missing-license"))
 
-        self.fixture.replace_dependency_wheel(
-            "anyio",
-            license_expression="GPL-3.0-only",
-        )
+        self.fixture.replace_dependency_wheel("anyio", license_expression="GPL-3.0-only")
         with self.assertRaisesRegex(ReleaseLegalError, "mandatory GPL-family"):
             generate_compliance(self.fixture.spec(self.root / "gpl"))
 
     def test_rejects_symlink_or_hardlink_alias_inputs(self) -> None:
         path = self.fixture.wheelhouse / self.fixture.coordinates["anyio"].filename
         target = self.root / "wheel-copy"
-        target.write_bytes(path.read_bytes())
-        os.chmod(target, 0o600)
+        _write_private(target, path.read_bytes())
         path.unlink()
         path.symlink_to(target)
         with self.assertRaisesRegex(ReleaseLegalError, "safe regular file"):
             generate_compliance(self.fixture.spec(self.root / "symlink-out"))
 
-        self.fixture.rebuild_wheel("anyio")
+        self.fixture.replace_dependency_wheel("anyio")
         alias = self.root / "core-wheel-alias"
         os.link(self.fixture.core_wheel, alias)
         with self.assertRaisesRegex(ReleaseLegalError, "safe regular file"):
@@ -470,8 +435,9 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
             nonlocal calls
             calls += 1
             if calls == 5:
-                self.fixture.core_wheel.write_bytes(self.fixture.core_wheel.read_bytes() + b"race")
-                os.chmod(self.fixture.core_wheel, 0o600)
+                _write_private(
+                    self.fixture.core_wheel, self.fixture.core_wheel.read_bytes() + b"race"
+                )
             return original(path, label=label, maximum=maximum)
 
         with (
@@ -552,18 +518,12 @@ class _Fixture:
     def build(self) -> None:
         self.wheelhouse.mkdir(mode=0o700)
         self.source_notice.parent.mkdir(parents=True, mode=0o700)
-        self.source_license.write_bytes(CORE_LICENSE)
-        self.source_notice.write_bytes(CORE_NOTICE)
-        self.source_copyright.write_bytes(CORE_COPYRIGHT)
-        self.source_licensing.write_bytes(CORE_LICENSING)
-        os.chmod(self.source_license, 0o600)
-        os.chmod(self.source_notice, 0o600)
-        os.chmod(self.source_copyright, 0o600)
-        os.chmod(self.source_licensing, 0o600)
-        versions = {name: "1.0.0" for name in (*RUNTIME_NAMES, *BUILD_NAMES)}
-        versions["pydantic-core"] = "2.46.4"
+        _write_private(self.source_license, CORE_LICENSE)
+        _write_private(self.source_notice, CORE_NOTICE)
+        _write_private(self.source_copyright, CORE_COPYRIGHT)
+        _write_private(self.source_licensing, CORE_LICENSING)
         for name in (*RUNTIME_NAMES, *BUILD_NAMES):
-            self._write_dependency_wheel(name, versions[name])
+            self._write_dependency_wheel(name, "2.46.4" if name == "pydantic-core" else "1.0.0")
         self._write_dependency_wheel("pip", "26.1.1")
         self._write_locks()
         self._write_core_wheel()
@@ -588,60 +548,18 @@ class _Fixture:
             core_source_licensing=self.source_licensing,
         )
 
-    def rebuild_wheel(self, name: str) -> None:
-        coordinate = self.coordinates[name]
-        self._write_dependency_wheel(name, coordinate.version)
+    def replace_dependency_wheel(self, name: str, **options) -> None:
+        self._write_dependency_wheel(name, self.coordinates[name].version, **options)
         self._write_locks()
-
-    def replace_dependency_wheel(
-        self,
-        name: str,
-        *,
-        license_expression: str = "MIT",
-        include_license: bool = True,
-    ) -> None:
-        coordinate = self.coordinates[name]
-        contents = _wheel_bytes(
-            name,
-            coordinate.version,
-            coordinate.filename,
-            license_expression=license_expression,
-            include_license=include_license,
-        )
-        path = self.wheelhouse / coordinate.filename
-        path.write_bytes(contents)
-        os.chmod(path, 0o600)
-        self.coordinates[name] = replace(
-            coordinate,
-            sha256=hashlib.sha256(contents).hexdigest(),
-        )
-        self._write_locks()
+        self._write_compatibility_lock()
 
     def replace_qualified_coordinate_with_unrelated(self) -> None:
         original = self.coordinates.pop("anyio")
         (self.wheelhouse / original.filename).unlink()
         name = "totally-unrelated"
-        version = "9.9.9"
-        filename = _wheel_filename(name, version)
-        contents = _wheel_bytes(name, version, filename)
-        path = self.wheelhouse / filename
-        path.write_bytes(contents)
-        os.chmod(path, 0o600)
-        self.coordinates[name] = LockCoordinate(
-            name=name,
-            version=version,
-            filename=filename,
-            sha256=hashlib.sha256(contents).hexdigest(),
-            url=f"https://files.pythonhosted.org/packages/aa/bb/{filename}",
-        )
-        runtime = tuple(name if item == "anyio" else item for item in RUNTIME_NAMES)
-        development = tuple(
-            name if item == "anyio" else item for item in (*RUNTIME_NAMES, *BUILD_NAMES)
-        )
-        self.server_lock.write_bytes(_lock_bytes(self.coordinates, runtime))
-        self.dev_lock.write_bytes(_lock_bytes(self.coordinates, development))
-        os.chmod(self.server_lock, 0o600)
-        os.chmod(self.dev_lock, 0o600)
+        self._write_dependency_wheel(name, "9.9.9")
+        # Leave the qualification lock unchanged to detect the valid-looking replacement.
+        self._write_locks(tuple(name if item == "anyio" else item for item in RUNTIME_NAMES))
 
     def cargo_corpus(self, *, include_attribution: bool = True) -> Path:
         root = self.root / "cargo-legal"
@@ -650,18 +568,13 @@ class _Fixture:
         texts.mkdir(mode=0o700)
         components = []
         for index, component in enumerate(self.cargo_components):
-            contents = (
-                f"License evidence for {component['name']}\n"
-                + (
-                    f"Copyright Fixture {index}\n"
-                    if include_attribution
-                    else "Attribution unavailable\n"
-                )
-            ).encode()
+            attribution = (
+                f"Copyright Fixture {index}" if include_attribution else "Attribution unavailable"
+            )
+            contents = f"License evidence for {component['name']}\n{attribution}\n".encode()
             digest = hashlib.sha256(contents).hexdigest()
             path = texts / f"{digest}.txt"
-            path.write_bytes(contents)
-            os.chmod(path, 0o600)
+            _write_private(path, contents)
             components.append(
                 {
                     "files": [
@@ -683,11 +596,10 @@ class _Fixture:
             "schema_version": 1,
         }
         manifest_path = root / "manifest.json"
-        manifest_path.write_bytes(_json(manifest))
-        os.chmod(manifest_path, 0o600)
+        _write_private(manifest_path, _json(manifest))
         return root
 
-    def _write_dependency_wheel(self, name: str, version: str) -> None:
+    def _write_dependency_wheel(self, name: str, version: str, **options) -> None:
         filename = _wheel_filename(name, version)
         if name == "pydantic-core":
             sbom = self._cargo_sbom()
@@ -695,12 +607,11 @@ class _Fixture:
             sbom = _json({"bomFormat": "CycloneDX", "specVersion": "1.6"})
         else:
             sbom = None
-        contents = _wheel_bytes(name, version, filename, sbom=sbom)
+        contents = _wheel_bytes(name, version, filename, sbom=sbom, **options)
         path = self.wheelhouse / filename
         if path.exists() or path.is_symlink():
             path.unlink()
-        path.write_bytes(contents)
-        os.chmod(path, 0o600)
+        _write_private(path, contents)
         self.coordinates[name] = LockCoordinate(
             name=name,
             version=version,
@@ -711,48 +622,38 @@ class _Fixture:
             else f"https://files.pythonhosted.org/packages/aa/bb/{filename}",
         )
 
-    def _write_locks(self) -> None:
-        self.server_lock.write_bytes(_lock_bytes(self.coordinates, RUNTIME_NAMES))
-        self.dev_lock.write_bytes(_lock_bytes(self.coordinates, (*RUNTIME_NAMES, *BUILD_NAMES)))
-        os.chmod(self.server_lock, 0o600)
-        os.chmod(self.dev_lock, 0o600)
-        if (
-            self.compatibility_lock.exists()
-            and self.core_wheel.exists()
-            and self.core_sdist.exists()
-        ):
-            self._write_compatibility_lock()
+    def _write_locks(self, runtime=RUNTIME_NAMES) -> None:
+        _write_private(self.server_lock, _lock_bytes(self.coordinates, runtime))
+        _write_private(self.dev_lock, _lock_bytes(self.coordinates, (*runtime, *BUILD_NAMES)))
 
     def _write_compatibility_lock(self) -> None:
+        def entry(path: Path, bundle_path: str):
+            return {
+                "bundle_path": bundle_path,
+                "sha256": f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}",
+            }
+
         value = {
             "artifacts": {
-                "core_sdist": {
-                    "bundle_path": f"artifacts/{self.core_sdist.name}",
-                    "sha256": f"sha256:{hashlib.sha256(self.core_sdist.read_bytes()).hexdigest()}",
-                },
-                "core_wheel": {
-                    "bundle_path": f"artifacts/{self.core_wheel.name}",
-                    "sha256": f"sha256:{hashlib.sha256(self.core_wheel.read_bytes()).hexdigest()}",
-                },
+                "core_sdist": entry(self.core_sdist, f"artifacts/{self.core_sdist.name}"),
+                "core_wheel": entry(self.core_wheel, f"artifacts/{self.core_wheel.name}"),
             },
             "dependency_locks": {
-                "dev_macos_arm64_py314": {
-                    "bundle_path": "locks/pylock.dev-macos-arm64-py314.toml",
-                    "sha256": f"sha256:{hashlib.sha256(self.dev_lock.read_bytes()).hexdigest()}",
-                },
-                "server_macos_arm64_py314": {
-                    "bundle_path": "locks/pylock.server-macos-arm64-py314.toml",
-                    "sha256": f"sha256:{hashlib.sha256(self.server_lock.read_bytes()).hexdigest()}",
-                },
+                "dev_macos_arm64_py314": entry(
+                    self.dev_lock, "locks/pylock.dev-macos-arm64-py314.toml"
+                ),
+                "server_macos_arm64_py314": entry(
+                    self.server_lock, "locks/pylock.server-macos-arm64-py314.toml"
+                ),
             },
             "release": {"product": "branespace", "version": CORE_VERSION},
             "source_pins": {"core": {"commit": CORE_SOURCE_COMMIT, "repository_id": "branespace"}},
         }
-        self.compatibility_lock.write_bytes(_json(value))
-        os.chmod(self.compatibility_lock, 0o600)
+        _write_private(self.compatibility_lock, _json(value))
 
     def _write_core_wheel(self, *, requirements=CORE_REQUIREMENTS, sbom=None) -> None:
-        self.core_wheel.write_bytes(
+        _write_private(
+            self.core_wheel,
             _wheel_bytes(
                 "branespace",
                 CORE_VERSION,
@@ -761,25 +662,16 @@ class _Fixture:
                 sbom=sbom,
                 license_expression=CORE_PROJECT_LICENSE,
                 project_legal=True,
-            )
+            ),
         )
-        os.chmod(self.core_wheel, 0o600)
 
-    def _write_core_sdist(
-        self,
-        *,
-        license_expression: str = CORE_PROJECT_LICENSE,
-        license_bytes: bytes = CORE_LICENSE,
-    ) -> None:
+    def _write_core_sdist(self) -> None:
         metadata = _metadata(
-            "branespace",
-            CORE_VERSION,
-            license_expression=license_expression,
-            project_legal=True,
+            "branespace", CORE_VERSION, license_expression=CORE_PROJECT_LICENSE, project_legal=True
         )
         payloads = {
             f"branespace-{CORE_VERSION}/PKG-INFO": metadata,
-            f"branespace-{CORE_VERSION}/LICENSE": license_bytes,
+            f"branespace-{CORE_VERSION}/LICENSE": CORE_LICENSE,
             f"branespace-{CORE_VERSION}/NOTICE": CORE_NOTICE,
             f"branespace-{CORE_VERSION}/COPYRIGHT": CORE_COPYRIGHT,
             f"branespace-{CORE_VERSION}/LICENSING.md": CORE_LICENSING,
@@ -792,8 +684,7 @@ class _Fixture:
                 info.mode = 0o644
                 info.mtime = 0
                 archive.addfile(info, io.BytesIO(contents))
-        self.core_sdist.write_bytes(buffer.getvalue())
-        os.chmod(self.core_sdist, 0o600)
+        _write_private(self.core_sdist, buffer.getvalue())
 
     def _cargo_sbom(self) -> bytes:
         excluded = {
@@ -843,6 +734,11 @@ class _Fixture:
         return _json(value)
 
 
+def _write_private(path: Path, contents: bytes) -> None:
+    path.write_bytes(contents)
+    path.chmod(0o600)
+
+
 def _wheel_filename(name: str, version: str) -> str:
     stem = name.replace("-", "_")
     if name == "pydantic-core":
@@ -850,6 +746,8 @@ def _wheel_filename(name: str, version: str) -> str:
     return f"{stem}-{version}-py3-none-any.whl"
 
 
+# Only deterministic fixture bytes are shared. Each test writes its own files and locks.
+@cache
 def _wheel_bytes(
     name: str,
     version: str,
