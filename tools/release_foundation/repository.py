@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import unicodedata
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -19,6 +20,7 @@ from tools.release_foundation.trusted_tools import (
 
 _COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 _MAX_FILES = 16_384
+MAX_PINNED_FILE_BYTES = 16 * 1024 * 1024
 _MAX_FILE_BYTES = 32 * 1024 * 1024
 # The current source tree is about 86 MiB. Keep a finite aggregate bound while
 # accommodating its tests and documentation, without relaxing per-file custody.
@@ -62,7 +64,21 @@ def verify_exact_pinned_worktree(
     label: str,
 ) -> Path:
     """Prove exact HEAD/index/worktree bytes, modes, ownership, and inventory."""
+    root, _ = verify_and_capture_worktree(repository, expected_commit, label)
+    return root
 
+
+type GitFiles = dict[PurePosixPath, tuple[bytes, bool]]
+
+
+def verify_and_capture_worktree(
+    repository: Path,
+    expected_commit: str,
+    label: str,
+    *,
+    include: Callable[[str], bool] | None = None,
+) -> tuple[Path, GitFiles]:
+    """Verify every file. Retain bytes and modes only for explicitly selected paths."""
     if type(expected_commit) is not str or _COMMIT_PATTERN.fullmatch(expected_commit) is None:
         raise ReleaseValidationError(f"{label} commit is invalid")
     root, named_before_git = _canonical_repository_root(repository, label=label)
@@ -70,7 +86,9 @@ def verify_exact_pinned_worktree(
         raise ReleaseValidationError(f"{label} checkout is not at its exact pin")
     if _git_text(root, "rev-parse", "--show-object-format") != "sha1":
         raise ReleaseValidationError(f"{label} Git object format is unsupported")
-    expected = _commit_tree(root, expected_commit=expected_commit, label=label)
+    expected, files = _commit_tree(
+        root, expected_commit=expected_commit, label=label, include=include
+    )
     index_before = _validate_index(root, expected=expected, label=label)
     root_descriptor = _open_directory(root, label=label)
     try:
@@ -121,7 +139,7 @@ def verify_exact_pinned_worktree(
         raise ReleaseValidationError(f"{label} HEAD changed during verification")
     if _stable_identity(root.lstat()) != _stable_identity(named_before_git):
         raise ReleaseValidationError(f"{label} repository root changed during Git verification")
-    return root
+    return root, files
 
 
 def _canonical_repository_root(
@@ -149,7 +167,9 @@ def _canonical_repository_root(
     return root, after
 
 
-def _commit_tree(root: Path, *, expected_commit: str, label: str) -> dict[str, _TreeFile]:
+def _commit_tree(
+    root: Path, *, expected_commit: str, label: str, include: Callable[[str], bool] | None
+) -> tuple[dict[str, _TreeFile], GitFiles]:
     records = tuple(
         record
         for record in _git_bytes(
@@ -159,12 +179,14 @@ def _commit_tree(root: Path, *, expected_commit: str, label: str) -> dict[str, _
             "-z",
             "--full-tree",
             expected_commit,
+            max_stdout=MAX_PINNED_FILE_BYTES if include is not None else _MAX_GIT_METADATA_BYTES,
         ).split(b"\0")
         if record
     )
     if not records or len(records) > _MAX_FILES:
         raise ReleaseValidationError(f"{label} pinned tree inventory is invalid")
     coordinates: dict[str, tuple[str, bool]] = {}
+    selected: dict[str, list[str]] = {}
     collision_keys: set[str] = set()
     for record in records:
         try:
@@ -186,17 +208,22 @@ def _commit_tree(root: Path, *, expected_commit: str, label: str) -> dict[str, _
             raise ReleaseValidationError(f"{label} pinned tree entry is unsupported")
         coordinates[safe] = (object_text, mode == b"100755")
         collision_keys.add(collision_key)
-    blobs = _load_blob_coordinates(root, frozenset(item[0] for item in coordinates.values()))
-    return {
+        if include is not None and include(safe):
+            selected.setdefault(object_text, []).append(safe)
+    blobs = {}
+    files = {}
+    for oid, data in _read_blobs(root, {oid for oid, _ in coordinates.values()}):
+        blobs[oid] = (len(data), hashlib.sha256(data).digest())
+        for name in selected.get(oid, ()):
+            files[PurePosixPath(name)] = data, coordinates[name][1]
+    expected = {
         relative: _TreeFile(object_id, executable, *blobs[object_id])
         for relative, (object_id, executable) in coordinates.items()
     }
+    return expected, files
 
 
-def _load_blob_coordinates(
-    root: Path,
-    object_ids: frozenset[str],
-) -> dict[str, tuple[int, bytes]]:
+def _read_blobs(root: Path, object_ids: set[str]) -> Iterator[tuple[str, bytes]]:
     ordered = tuple(sorted(object_ids))
     request = b"".join(object_id.encode("ascii") + b"\n" for object_id in ordered)
     checked = _git_bytes(
@@ -224,24 +251,22 @@ def _load_blob_coordinates(
         sizes[expected_id] = size
     # Keep each captured child output below the process layer's 64 MiB ceiling,
     # even when the repository's aggregate source inventory is larger.
-    result: dict[str, tuple[int, bytes]] = {}
     batch: list[str] = []
     batch_bytes = 0
     for object_id in ordered:
         if batch and batch_bytes + sizes[object_id] > _MAX_FILE_BYTES:
-            result.update(_read_blob_batch(root, tuple(batch), sizes))
+            yield from _read_blob_batch(root, tuple(batch), sizes)
             batch = []
             batch_bytes = 0
         batch.append(object_id)
         batch_bytes += sizes[object_id]
     if batch:
-        result.update(_read_blob_batch(root, tuple(batch), sizes))
-    return result
+        yield from _read_blob_batch(root, tuple(batch), sizes)
 
 
 def _read_blob_batch(
     root: Path, ordered: tuple[str, ...], sizes: dict[str, int]
-) -> dict[str, tuple[int, bytes]]:
+) -> Iterator[tuple[str, bytes]]:
     payload = _git_bytes(
         root,
         "cat-file",
@@ -249,7 +274,6 @@ def _read_blob_batch(
         input_bytes=b"".join(object_id.encode("ascii") + b"\n" for object_id in ordered),
         max_stdout=sum(sizes[object_id] for object_id in ordered) + len(ordered) * 96,
     )
-    result: dict[str, tuple[int, bytes]] = {}
     cursor = 0
     for expected_id in ordered:
         boundary = payload.find(b"\n", cursor, cursor + 128)
@@ -270,11 +294,10 @@ def _read_blob_batch(
             or payload[end : end + 1] != b"\n"
         ):
             raise ReleaseValidationError("trusted Git returned mismatched blob content")
-        result[expected_id] = (size, hashlib.sha256(payload[start:end]).digest())
+        yield expected_id, payload[start:end]
         cursor = end + 1
     if cursor != len(payload):
         raise ReleaseValidationError("trusted Git returned trailing blob content")
-    return result
 
 
 def _validate_index(

@@ -64,6 +64,11 @@ def load_plugin_manifest(
     # result is reused, keyed by exact contents and validation phase, never stat
     # metadata, a path, activation, permissions, or a runtime generation.
     raw_manifest = _read_bounded_regular_manifest(source_path_for_io(manifest_path))
+    return parse_plugin_manifest(raw_manifest, phase=phase)
+
+
+def parse_plugin_manifest(raw_manifest: bytes, *, phase: ManifestValidationPhase) -> PluginManifest:
+    """Validate an inert declaration from exact bytes, including the file reader's limits."""
     if len(raw_manifest) > MAX_PLUGIN_MANIFEST_BYTES:
         raise PluginManifestValidationError(
             f"plugin manifest must not exceed {MAX_PLUGIN_MANIFEST_BYTES} bytes."

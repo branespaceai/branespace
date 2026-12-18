@@ -11,6 +11,7 @@ from typing import Protocol
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_bytes
 from tools.release_foundation.repository import (
+    MAX_PINNED_FILE_BYTES,
     git_object_authority_snapshot,
     require_git_object_authority_current,
 )
@@ -19,7 +20,6 @@ from tools.release_foundation.trusted_tools import (
     trusted_git_executable,
 )
 
-MAX_PINNED_FILE_BYTES = 16 * 1024 * 1024
 MAX_RELEASE_INPUT_BYTES = 128 * 1024 * 1024
 
 
@@ -33,29 +33,38 @@ def read_pinned_file(repository: RepositoryCoordinate, relative: PurePosixPath) 
     """Read one bounded regular file directly from an exact Git object."""
 
     safe = safe_relative(relative.as_posix())
-    tree = git_bytes(repository.root.resolve(), "ls-tree", "-z", repository.commit, "--", safe)
+    contents, _ = read_git_blob(repository.root.resolve(), repository.commit, safe)
+    return contents
+
+
+def read_git_blob(
+    root: Path, commit: str, safe: str, *, maximum_bytes: int = MAX_PINNED_FILE_BYTES
+) -> tuple[bytes, bool]:
+    """Read a caller-validated literal path, retaining the pinned executable bit."""
+
+    tree = git_bytes(root, "ls-tree", "-l", "-z", commit, "--", safe, maximum_bytes=maximum_bytes)
     records = tuple(record for record in tree.split(b"\0") if record)
     if len(records) != 1:
-        raise ReleaseValidationError("a declared bundle source is absent from its exact pin")
+        raise ReleaseValidationError("a declared release source is absent from its exact pin")
     try:
         metadata, encoded_path = records[0].split(b"\t", 1)
-        mode, kind, object_id = metadata.split(b" ", 2)
+        mode, kind, object_id, encoded_size = metadata.split(b" ", 3)
         found_path = encoded_path.decode("utf-8")
         object_name = object_id.decode("ascii")
     except (UnicodeError, ValueError) as exc:
-        raise ReleaseValidationError("Git returned malformed bundle source metadata") from exc
+        raise ReleaseValidationError("Git returned malformed release source metadata") from exc
     if mode not in {b"100644", b"100755"} or kind != b"blob" or found_path != safe:
-        raise ReleaseValidationError("a declared bundle source is not a pinned regular file")
+        raise ReleaseValidationError("a declared release source is not a pinned regular file")
     try:
-        size = int(git_text(repository.root.resolve(), "cat-file", "-s", object_name))
+        size = int(encoded_size)
     except ValueError as exc:
         raise ReleaseValidationError("Git returned an invalid release blob size") from exc
     if size < 0 or size > MAX_PINNED_FILE_BYTES:
-        raise ReleaseValidationError("a declared bundle source exceeds the release size limit")
-    contents = git_bytes(repository.root.resolve(), "cat-file", "blob", object_name)
+        raise ReleaseValidationError("a declared release source exceeds the release size limit")
+    contents = git_bytes(root, "cat-file", "blob", object_name, maximum_bytes=maximum_bytes)
     if len(contents) != size:
         raise ReleaseValidationError("Git returned a truncated release blob")
-    return contents
+    return contents, mode == b"100755"
 
 
 def git_text(repository: Path, *arguments: str) -> str:
@@ -65,7 +74,9 @@ def git_text(repository: Path, *arguments: str) -> str:
         raise ReleaseValidationError("Git returned non-UTF-8 repository metadata") from exc
 
 
-def git_bytes(repository: Path, *arguments: str) -> bytes:
+def git_bytes(
+    repository: Path, *arguments: str, maximum_bytes: int = MAX_PINNED_FILE_BYTES
+) -> bytes:
     authority = git_object_authority_snapshot(repository)
     contents = run_captured_process_bytes(
         (
@@ -79,7 +90,7 @@ def git_bytes(repository: Path, *arguments: str) -> bytes:
         environment=trusted_git_environment(),
         timeout_seconds=30,
         label="exact release Git object inspection",
-        maximum_bytes=MAX_PINNED_FILE_BYTES,
+        maximum_bytes=maximum_bytes,
     )
     require_git_object_authority_current(repository, authority)
     return contents

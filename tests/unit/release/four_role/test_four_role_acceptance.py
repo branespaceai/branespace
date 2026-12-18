@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
@@ -288,87 +289,82 @@ class FourRoleAcceptanceTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            pins: list[RepositoryPin] = []
-            for name in (
-                "core",
-                "ollama",
-                "public-text-link-filter",
-                "agentic",
+            roles = (
+                "ollama_provider",
+                "public_text_link_filter",
+                "agentic_engine",
                 "memory",
                 "computer",
-            ):
-                repository, commit = _git_repository(root / name)
-                pins.append(RepositoryPin(name, repository, commit))
-            fsmonitor_marker = root / "ambient-fsmonitor-ran"
+            )
+            core = RepositoryPin("core", *_git_repository(root / "core"))
+            marker = root / "ambient-fsmonitor-ran"
             fsmonitor = root / "ambient-fsmonitor"
-            fsmonitor.write_text(
-                "#!/bin/sh\n/usr/bin/touch " + shlex.quote(str(fsmonitor_marker)) + "\n",
-                encoding="utf-8",
-            )
+            fsmonitor.write_text(f"#!/bin/sh\n/usr/bin/touch {shlex.quote(str(marker))}\n")
             fsmonitor.chmod(0o700)
-            _git(pins[0].repository, "config", "core.fsmonitor", str(fsmonitor))
-            idea = pins[4].repository / ".idea/workspace.xml"
-            idea.parent.mkdir()
-            idea.write_text("local IDE state", encoding="utf-8")
-            workspace = root / "acceptance"
-            workspace.mkdir()
-            config = AcceptanceConfig(
-                core=pins[0],
-                ollama_provider=pins[1],
-                public_text_link_filter=pins[2],
-                agentic_engine=pins[3],
-                memory=pins[4],
-                computer=pins[5],
-                python=Path(sys.executable),
-                dependency_wheelhouse=root,
-                ollama_base_url="http://127.0.0.1:11434",
-                source_embedding_model_id="qwen3-embedding:4b",
-                source_embedding_model_digest="d" * 64,
-                workspace=workspace,
-                memory_scope_id="memory.scope.default",
-            )
+            _git(core.repository, "config", "core.fsmonitor", str(fsmonitor))
+            distinct = {role: RepositoryPin(role, *_git_repository(root / role)) for role in roles}
+            files = {f"{role}/tracked.txt": role.encode() for role in roles}
+            plugins, commit = _git_repository(root / "plugins", files)
+            shared = {role: RepositoryPin(role, plugins, commit, role) for role in roles}
+            for layout, pins in (("standalone", distinct), ("monorepo", shared)):
+                with self.subTest(layout=layout):
+                    workspace = root / layout
+                    workspace.mkdir(mode=0o700)
+                    config = replace(
+                        _minimal_config(core=root, workspace=workspace), core=core, **pins
+                    )
+                    self._check_checkouts(config, {"core": core, **pins})
+            self.assertFalse(marker.exists())
 
-            with self.assertRaisesRegex(FourRoleAcceptanceError, "not exactly clean"):
-                verify_repository_pin(config.memory)
-            with self.assertRaisesRegex(FourRoleAcceptanceError, "not exactly clean"):
-                materialize_clean_checkouts(config)
-            idea.unlink()
-            idea.parent.rmdir()
-            previous_umask = os.umask(0o077)
-            try:
+    def _check_checkouts(self, config, pins):
+        idea = config.memory.repository / ".idea/workspace.xml"
+        idea.parent.mkdir()
+        idea.write_text("local IDE state")
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "not exactly clean"):
+            verify_repository_pin(config.memory)
+        with self.assertRaisesRegex(FourRoleAcceptanceError, "not exactly clean"):
+            materialize_clean_checkouts(config)
+        idea.unlink()
+        idea.parent.rmdir()
+        expected = len({pin.repository for pin in pins.values()})
+        previous_umask = os.umask(0o077)
+        try:
+            with patch.object(
+                live_catalog, "verify_repository_pin", wraps=verify_repository_pin
+            ) as verify:
                 qualified = materialize_clean_checkouts(config)
-                self.assertEqual(os.umask(0o077), 0o077)
-            finally:
-                os.umask(previous_umask)
+                self.assertEqual(verify.call_count, 2 * expected)
+            self.assertEqual(os.umask(0o077), 0o077)
+        finally:
+            os.umask(previous_umask)
 
-            verify_all_repository_pins(qualified)
-            self.assertFalse(fsmonitor_marker.exists())
-            self.assertFalse(idea.exists())
-            self.assertNotEqual(qualified.memory.repository, config.memory.repository)
-            for pin in (
-                qualified.core,
-                qualified.ollama_provider,
-                qualified.public_text_link_filter,
-                qualified.agentic_engine,
-                qualified.memory,
-                qualified.computer,
-            ):
-                self.assertTrue(pin.repository.is_relative_to(workspace / "checkouts"))
-                self.assertEqual(
-                    stat.S_IMODE((pin.repository / "tracked.txt").stat().st_mode),
-                    0o644,
-                )
-                self.assertEqual(_git(pin.repository, "status", "--porcelain=v1"), "")
-                self.assertEqual(_git(pin.repository, "branch", "--show-current"), "")
+        verify_all_repository_pins(qualified)
+        self.assertFalse(idea.exists())
+        checkouts = config.workspace / "checkouts"
+        self.assertEqual(len(list(checkouts.iterdir())), expected)
+        for name, original in pins.items():
+            pin = getattr(qualified, name)
+            self.assertEqual(replace(pin, repository=original.repository), original)
+            self.assertNotEqual(pin.repository, original.repository)
+            self.assertTrue(pin.repository.is_relative_to(checkouts))
+            tracked = pin.repository / pin.source_subpath / "tracked.txt"
+            self.assertEqual(stat.S_IMODE(tracked.stat().st_mode), 0o644)
+            if pin.source_subpath != ".":
+                self.assertEqual(tracked.read_text(), name)
+            self.assertEqual(_git(pin.repository, "status", "--porcelain=v1"), "")
+            self.assertEqual(_git(pin.repository, "branch", "--show-current"), "")
+
+        if config.memory.source_subpath != ".":
+            bad = replace(config.memory, expected_commit="0" * 40)
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "conflicting"):
+                materialize_clean_checkouts(replace(config, memory=bad))
+            (qualified.memory.repository / "new-sibling").touch()
+            with self.assertRaisesRegex(FourRoleAcceptanceError, "not exactly clean"):
+                verify_all_repository_pins(qualified)
 
     def test_manifest_staging_reads_only_regular_files_from_the_exact_git_object(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            repository = root / "plugin"
-            repository.mkdir()
-            _git(repository, "init", "--quiet")
-            _git(repository, "config", "user.email", "acceptance@example.invalid")
-            _git(repository, "config", "user.name", "Acceptance Test")
             manifest = canonical_json_bytes(
                 {
                     "id": "example.plugin",
@@ -377,11 +373,9 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                     "migrations": [],
                 }
             )
-            (repository / "plugin.json").write_bytes(manifest)
-            (repository / "runtime.py").write_text("PINNED = True\n", encoding="utf-8")
-            _git(repository, "add", "plugin.json", "runtime.py")
-            _git(repository, "commit", "--quiet", "-m", "fixture")
-            commit = _git(repository, "rev-parse", "HEAD")
+            repository, commit = _git_repository(
+                root / "plugin", {"plugin.json": manifest, "runtime.py": b"PINNED = True\n"}
+            )
             (repository / "runtime.py").write_text("PINNED = False\n", encoding="utf-8")
             (repository / ".idea").mkdir()
             (repository / ".idea/workspace.xml").write_text("ignored", encoding="utf-8")
@@ -898,13 +892,16 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         self.assertTrue(site_packages.is_relative_to(Path(sys.prefix).resolve()))
 
 
-def _git_repository(path: Path) -> tuple[Path, str]:
+def _git_repository(path: Path, files: dict[str, bytes] | None = None) -> tuple[Path, str]:
     path.mkdir()
     _git(path, "init", "--quiet")
     _git(path, "config", "user.email", "acceptance@example.invalid")
     _git(path, "config", "user.name", "Acceptance Test")
-    (path / "tracked.txt").write_text("tracked\n", encoding="utf-8")
-    _git(path, "add", "tracked.txt")
+    for name, contents in (files or {"tracked.txt": b"tracked\n"}).items():
+        target = path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(contents)
+    _git(path, "add", ".")
     _git(path, "commit", "--quiet", "-m", "fixture")
     return path.resolve(), _git(path, "rev-parse", "HEAD")
 

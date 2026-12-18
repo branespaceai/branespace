@@ -14,11 +14,15 @@ from pathlib import Path, PurePosixPath
 
 from branespace.app.runtime.computer.platforms import LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS
 from branespace.app.runtime.desktop.catalog import CATALOG_DIRECTORY, starter_plugin_ids
-from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
+from branespace.app.runtime.plugins.manifest_io import parse_plugin_manifest
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
-from tools.release_foundation.bundle_io import git_bytes, read_pinned_file, safe_relative
+from tools.release_foundation.bundle_io import safe_relative
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_foundation.repository import (
+    MAX_PINNED_FILE_BYTES,
+    GitFiles,
+    verify_and_capture_worktree,
+)
 
 _MAX_CATALOG_BYTES = 64 * 1024 * 1024
 _LEGAL_NAMES = frozenset({"LICENSE", "LICENCE", "COPYING", "NOTICE", "THIRD_PARTY_NOTICES"})
@@ -32,20 +36,33 @@ class PluginSource:
     role: str = "starter plugin source"
 
 
-def _inventory(source: PluginSource) -> dict[PurePosixPath, bool]:
-    result = {}
-    for record in git_bytes(source.root, "ls-tree", "-r", "-z", source.commit).split(b"\0"):
-        if not record:
-            continue
-        metadata, name = record.split(b"\t", 1)
-        mode, kind, _object_id = metadata.split(b" ")
-        if mode not in {b"100644", b"100755"} or kind != b"blob":
-            raise ReleaseValidationError("starter source contains an unsupported Git entry")
-        result[PurePosixPath(safe_relative(name.decode("utf-8")))] = mode == b"100755"
-    return result
+def _inventory(project: list[PluginSource]) -> GitFiles:
+    first = project[0]
+    catalogs = [PurePosixPath(s.catalog) for s in project]
+    roots = tuple(c.parent if c.name == "plugin.json" else c for c in catalogs)
+
+    def selected(name: str) -> bool:
+        path = PurePosixPath(safe_relative(name))
+        return (
+            path.name in {"plugin.json", "pyproject.toml"}
+            or path.stem.upper() in _LEGAL_NAMES
+            or any(path.is_relative_to(root) for root in roots)
+        )
+
+    _, files = verify_and_capture_worktree(first.root, first.commit, first.role, include=selected)
+    return files
 
 
-def _manifests(source: PluginSource, files: set[PurePosixPath]) -> list[PurePosixPath]:
+def _blob(files: GitFiles, path: PurePosixPath) -> bytes:
+    if path not in files:
+        raise ReleaseValidationError("starter source is absent from its exact pin")
+    data, _ = files[path]
+    if len(data) > MAX_PINNED_FILE_BYTES:
+        raise ReleaseValidationError("starter source exceeds the release size limit")
+    return data
+
+
+def _manifests(source: PluginSource, files: GitFiles) -> list[PurePosixPath]:
     catalog = PurePosixPath("." if source.catalog == "." else safe_relative(source.catalog))
     if catalog.name == "plugin.json":
         if catalog not in files:
@@ -70,7 +87,7 @@ def _manifests(source: PluginSource, files: set[PurePosixPath]) -> list[PurePosi
     return result
 
 
-def _legal_files(manifest: PurePosixPath, files: set[PurePosixPath]) -> list[PurePosixPath]:
+def _legal_files(manifest: PurePosixPath, files: GitFiles) -> list[PurePosixPath]:
     ancestors = set(manifest.parents)
     legal = sorted(
         path for path in files if path.parent in ancestors and path.stem.upper() in _LEGAL_NAMES
@@ -80,15 +97,13 @@ def _legal_files(manifest: PurePosixPath, files: set[PurePosixPath]) -> list[Pur
     return legal
 
 
-def _python_project(
-    source: PluginSource, manifest: PurePosixPath, files: set[PurePosixPath]
-) -> dict[str, object] | None:
+def _python_project(manifest: PurePosixPath, files: GitFiles) -> dict[str, object] | None:
     """Read static runtime requirements without importing a build backend."""
     for parent in manifest.parents:
         path = parent / "pyproject.toml"
         if path not in files:
             continue
-        contents = read_pinned_file(source, path)
+        contents = _blob(files, path)
         try:
             project = tomllib.loads(contents.decode("utf-8")).get("project", {})
             dependencies = project.get("dependencies", [])
@@ -128,58 +143,34 @@ def capture_starter_plugins(
         required = (required - LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS) | {computer_plugin_id}
     if not sources or len(sources) > 32:
         raise ReleaseValidationError("starter plugin sources are required and bounded")
-    pins: dict[Path, str] = {}
-    inventories: dict[Path, dict[PurePosixPath, bool]] = {}
+    projects: dict[Path, list[PluginSource]] = {}
     for source in sources:
-        if source.root in pins and pins[source.root] != source.commit:
+        project = projects.setdefault(source.root, [])
+        if project and project[0].commit != source.commit:
             raise ReleaseValidationError("a starter repository has conflicting pins")
-        if source.root not in pins:
-            verify_exact_pinned_worktree(source.root, source.commit, source.role)
-            pins[source.root] = source.commit
-            inventories[source.root] = _inventory(source)
+        project.append(source)
 
     root = resources / CATALOG_DIRECTORY
-    root.mkdir(mode=0o700)
-    for group in ("stewards", "runtimes"):
-        (root / group).mkdir(mode=0o700)
     records: dict[str, dict[str, object]] = {}
-    captured: dict[str, dict[str, object]] = {}
+    pending: dict[Path, tuple[bytes, bool]] = {}
     total = 0
 
-    def copy(source: PluginSource, relative: PurePosixPath, destination: Path) -> bytes:
+    def select(files: GitFiles, relative: PurePosixPath, destination: Path) -> None:
         nonlocal total
-        contents = read_pinned_file(source, relative)
-        key = destination.relative_to(resources).as_posix()
-        if key in captured:
-            return contents
-        total += len(contents)
-        if total > _MAX_CATALOG_BYTES:
-            raise ReleaseValidationError("starter catalog exceeds its size bound")
-        destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # Both bytes and executable mode come from the immutable Git tree.
-        mode = 0o700 if inventories[source.root][relative] else 0o600
-        with destination.open("xb") as stream:
-            stream.write(contents)
-        destination.chmod(mode)
-        captured[key] = {
-            "sha256": "sha256:" + hashlib.sha256(contents).hexdigest(),
-            "size": len(contents),
-            "executable": bool(mode & 0o111),
-        }
-        return contents
+        if destination not in pending:
+            total += len(_blob(files, relative))
+            if total > _MAX_CATALOG_BYTES:
+                raise ReleaseValidationError("starter catalog exceeds its size bound")
+            pending[destination] = files[relative]
 
-    # Parse the captured manifest through the same bounded inert reader as Core.
-    # This scratch file is never inside a discoverable catalog.
-    probe = resources / ".starter-manifest.json"
-    try:
-        for source in sources:
-            files = set(inventories[source.root])
-            source_index = list(pins).index(source.root)
+    for source_index, project in enumerate(projects.values()):
+        # Hold one bounded Git inventory even when several catalogs share a checkout.
+        files = _inventory(project)
+        for source in project:
             for manifest_path in _manifests(source, files):
-                contents = read_pinned_file(source, manifest_path)
-                probe.write_bytes(contents)
-                probe.chmod(0o600)
-                manifest = load_plugin_manifest(probe, phase=ManifestValidationPhase.SOURCE)
+                manifest = parse_plugin_manifest(
+                    _blob(files, manifest_path), phase=ManifestValidationPhase.SOURCE
+                )
                 if manifest.id not in required:
                     if PurePosixPath(source.catalog).name == "plugin.json":
                         raise ReleaseValidationError(
@@ -194,11 +185,11 @@ def capture_starter_plugins(
                 declared = {"plugin.json", *manifest.runtime_artifacts, *manifest.migrations}
                 for relative in sorted(declared):
                     relative = safe_relative(relative)
-                    copy(source, manifest_path.parent / relative, destination / relative)
+                    select(files, manifest_path.parent / relative, destination / relative)
                 licenses = []
                 for legal in _legal_files(manifest_path, files):
                     target = resources / "plugin-licenses" / str(source_index) / legal
-                    copy(source, legal, target)
+                    select(files, legal, target)
                     licenses.append(target.relative_to(resources).as_posix())
                 records[manifest.id] = {
                     "version": manifest.version,
@@ -207,12 +198,26 @@ def capture_starter_plugins(
                     "manifest": manifest_path.as_posix(),
                     "catalog_path": destination.relative_to(root).as_posix(),
                     "licenses": licenses,
-                    "python_project": _python_project(source, manifest_path, files),
+                    "python_project": _python_project(manifest_path, files),
                 }
-    finally:
-        probe.unlink(missing_ok=True)
+        del files
     if set(records) != required:
         raise ReleaseValidationError("starter plugin sources do not cover onboarding")
+    # No output until all repositories, pins and declarations have passed.
+    root.mkdir(mode=0o700)
+    for group in ("stewards", "runtimes"):
+        (root / group).mkdir(mode=0o700)
+    captured = {}
+    for destination, (contents, executable) in pending.items():
+        destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with destination.open("xb") as stream:
+            stream.write(contents)
+        destination.chmod(0o700 if executable else 0o600)
+        captured[destination.relative_to(resources).as_posix()] = {
+            "sha256": "sha256:" + hashlib.sha256(contents).hexdigest(),
+            "size": len(contents),
+            "executable": executable,
+        }
     audit = {
         "schema": "branespace.desktop_starter_inventory.v1",
         "release_qualified": False,

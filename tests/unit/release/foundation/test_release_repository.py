@@ -5,7 +5,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -352,6 +352,8 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
     def test_source_larger_than_one_capture_is_read_in_bounded_batches(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = _repository(Path(temporary).resolve() / "source")
+            (root / "same.txt").write_bytes(b"pinned\n")
+            (root / "same.txt").chmod(0o755)
             (root / "second.txt").write_bytes(b"second")
             (root / "third.txt").write_bytes(b"third!")
             commit = _commit(root)
@@ -361,8 +363,14 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                     repository_support, "_git_bytes", wraps=repository_support._git_bytes
                 ) as reads,
             ):
-                self.assertEqual(verify_exact_pinned_worktree(root, commit, "batched"), root)
+                verified, files = repository_support.verify_and_capture_worktree(
+                    root, commit, "batched", include=lambda path: path == "same.txt"
+                )
+            self.assertEqual(verified, root)
+            self.assertEqual(files, {PurePosixPath("same.txt"): (b"pinned\n", True)})
             blobs = [call for call in reads.call_args_list if "--batch" in call.args]
+            (listing,) = (call for call in reads.call_args_list if "ls-tree" in call.args)
+            self.assertEqual(listing.kwargs["max_stdout"], 16 * 1024 * 1024)
             self.assertEqual(len(blobs), 3)
             self.assertTrue(all(call.kwargs["max_stdout"] <= 8 + 96 for call in blobs))
 
@@ -374,7 +382,9 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             (root / "tracked.txt").write_text("drift\n", encoding="utf-8")
 
             with self.assertRaisesRegex(ReleaseValidationError, "index flags"):
-                verify_exact_pinned_worktree(root, commit, "probe")
+                repository_support.verify_and_capture_worktree(
+                    root, commit, "probe", include=lambda _: False
+                )
 
     def test_rejects_skip_worktree_index_flags(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -511,7 +521,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             alternates = root / ".git/objects/info/alternates"
             alternates.write_text("/private/tmp/foreign-objects\n", encoding="utf-8")
             with (
-                patch.object(lock_creation_git, "run_captured_process_bytes") as run,
+                patch.object(lock_creation_git.bundle_io, "run_captured_process_bytes") as run,
                 self.assertRaisesRegex(ReleaseValidationError, "alternate-object"),
             ):
                 lock_creation_git.git_bytes(root, "rev-parse", "HEAD")
@@ -542,7 +552,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
 
                 with (
                     patch.object(
-                        lock_creation_git,
+                        lock_creation_git.bundle_io,
                         "run_captured_process_bytes",
                         side_effect=inject_redirect,
                     ) as run,

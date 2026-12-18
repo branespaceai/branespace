@@ -137,7 +137,6 @@ class CompatibilityLockCreationTests(unittest.TestCase):
                     character * 40,
                 )
                 for role, character in (
-                    ("core", "a"),
                     ("ollama_provider", "e"),
                     ("openai_provider", "8"),
                     ("public_text_link_filter", "f"),
@@ -155,10 +154,10 @@ class CompatibilityLockCreationTests(unittest.TestCase):
                 ),
                 patch.object(
                     lock_creation,
-                    "_capture_repositories",
+                    "exact_clean_repositories",
                     return_value=repositories,
-                ),
-                patch.object(lock_creation, "validate_release_inputs"),
+                ) as plugins,
+                patch.object(lock_creation, "validate_release_inputs") as validate,
                 patch.object(
                     lock_creation,
                     "_canonical_artifact_directory",
@@ -171,7 +170,16 @@ class CompatibilityLockCreationTests(unittest.TestCase):
                 ) as capture,
                 self.assertRaisesRegex(ReleaseValidationError, "stop after catalog"),
             ):
-                self._capture_snapshot(root)
+                self._create(root / "lock.json", build_profile=BuildProfile.HOTFIX_5)
+            self.assertEqual(
+                {role: pin for role, (_, pin) in plugins.call_args.args[0].items()},
+                {role: source.commit for role, source in repositories.items()},
+            )
+            validate.assert_called_once_with(
+                runtime_pin="a" * 40, build_profile=BuildProfile.HOTFIX_5
+            )
+            core = capture.call_args.args[0]["core"]
+            self.assertEqual((core.root, core.commit), (lock_creation.REPOSITORY_ROOT, "a" * 40))
             self.assertEqual(capture.call_args.kwargs["workspace"], canonical)
 
             with (
@@ -534,31 +542,6 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             spatial_local_lexical_repository=Path("/unused/spatial-local-lexical"),
             spatial_local_lexical_pin="7" * 40,
             artifact_directory=Path("/unused/artifacts"),
-            ollama_base_url="http://127.0.0.1:11434",
-            inference_model_id=INFERENCE_MODEL_ID,
-            embedding_source_model_id=SOURCE_EMBEDDING_MODEL_ID,
-            embedding_target_model_id=TARGET_EMBEDDING_MODEL_ID,
-        )
-
-    @staticmethod
-    def _capture_snapshot(root: Path) -> lock_creation.LockSnapshot:
-        return lock_creation._capture_lock_snapshot(
-            runtime_pin="a" * 40,
-            ollama_provider_repository=root / "ollama",
-            ollama_provider_pin="e" * 40,
-            openai_provider_repository=root / "openai",
-            openai_provider_pin="8" * 40,
-            public_text_link_filter_repository=root / "public-text-link-filter",
-            public_text_link_filter_pin="f" * 40,
-            agentic_engine_repository=root / "agentic",
-            agentic_engine_pin="b" * 40,
-            memory_repository=root / "memory",
-            memory_pin="c" * 40,
-            macos_computer_repository=root / "computer",
-            macos_computer_pin="d" * 40,
-            spatial_local_lexical_repository=root / "spatial-local-lexical",
-            spatial_local_lexical_pin="7" * 40,
-            artifact_directory=root / "artifacts",
             ollama_base_url="http://127.0.0.1:11434",
             inference_model_id=INFERENCE_MODEL_ID,
             embedding_source_model_id=SOURCE_EMBEDDING_MODEL_ID,

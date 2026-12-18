@@ -10,6 +10,7 @@ import stat
 import sys
 import tempfile
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from tools.compatibility.compatibility_lock import (
@@ -99,30 +100,33 @@ def create_compatibility_lock(
 ) -> Path:
     """Derive every coordinate twice and publish one canonical absent lock file."""
 
-    capture_arguments = {
-        "build_profile": build_profile,
-        "runtime_pin": runtime_pin,
-        "ollama_provider_repository": ollama_provider_repository,
-        "ollama_provider_pin": ollama_provider_pin,
-        "openai_provider_repository": openai_provider_repository,
-        "openai_provider_pin": openai_provider_pin,
-        "public_text_link_filter_repository": public_text_link_filter_repository,
-        "public_text_link_filter_pin": public_text_link_filter_pin,
-        "agentic_engine_repository": agentic_engine_repository,
-        "agentic_engine_pin": agentic_engine_pin,
-        "memory_repository": memory_repository,
-        "memory_pin": memory_pin,
-        "macos_computer_repository": macos_computer_repository,
-        "macos_computer_pin": macos_computer_pin,
-        "spatial_local_lexical_repository": spatial_local_lexical_repository,
-        "spatial_local_lexical_pin": spatial_local_lexical_pin,
-        "artifact_directory": artifact_directory,
-        "ollama_base_url": ollama_base_url,
-        "inference_model_id": inference_model_id,
-        "embedding_source_model_id": embedding_source_model_id,
-        "embedding_target_model_id": embedding_target_model_id,
-    }
-    first = _capture_lock_snapshot(**capture_arguments)
+    capture = partial(
+        _capture_lock_snapshot,
+        build_profile=build_profile,
+        runtime_pin=runtime_pin,
+        plugins={
+            "ollama_provider": (ollama_provider_repository, ollama_provider_pin),
+            "openai_provider": (openai_provider_repository, openai_provider_pin),
+            "public_text_link_filter": (
+                public_text_link_filter_repository,
+                public_text_link_filter_pin,
+            ),
+            "agentic_engine": (agentic_engine_repository, agentic_engine_pin),
+            "memory": (memory_repository, memory_pin),
+            "macos_computer_resource": (macos_computer_repository, macos_computer_pin),
+            "spatial_local_lexical": (
+                spatial_local_lexical_repository,
+                spatial_local_lexical_pin,
+            ),
+        },
+        artifact_directory=artifact_directory,
+        ollama_base_url=ollama_base_url,
+        inference_model_id=inference_model_id,
+        embedding_source_model_id=embedding_source_model_id,
+        embedding_target_model_id=embedding_target_model_id,
+    )
+
+    first = capture()
     destination = _canonical_lock_output(
         output,
         forbidden_roots=first.source_roots + (first.artifact_root,),
@@ -132,7 +136,7 @@ def create_compatibility_lock(
         _validate_exact_lock_file(
             publication.validation_path, expected_bytes=lock_bytes, build_profile=build_profile
         )
-        second = _capture_lock_snapshot(**capture_arguments)
+        second = capture()
         if (
             canonical_json_bytes(second.lock) != lock_bytes
             or second.currentness_sha256 != first.currentness_sha256
@@ -159,20 +163,7 @@ def create_compatibility_lock(
 def _capture_lock_snapshot(
     *,
     runtime_pin: str,
-    ollama_provider_repository: Path,
-    ollama_provider_pin: str,
-    openai_provider_repository: Path,
-    openai_provider_pin: str,
-    public_text_link_filter_repository: Path,
-    public_text_link_filter_pin: str,
-    agentic_engine_repository: Path,
-    agentic_engine_pin: str,
-    memory_repository: Path,
-    memory_pin: str,
-    macos_computer_repository: Path,
-    macos_computer_pin: str,
-    spatial_local_lexical_repository: Path,
-    spatial_local_lexical_pin: str,
+    plugins: dict[str, tuple[Path, str]],
     artifact_directory: Path,
     ollama_base_url: str,
     inference_model_id: str,
@@ -180,25 +171,14 @@ def _capture_lock_snapshot(
     embedding_target_model_id: str,
     build_profile: BuildProfile = BuildProfile.ORIGINAL,
 ) -> LockSnapshot:
-    repositories = _capture_repositories(
-        runtime_pin=runtime_pin,
-        ollama_provider_repository=ollama_provider_repository,
-        ollama_provider_pin=ollama_provider_pin,
-        openai_provider_repository=openai_provider_repository,
-        openai_provider_pin=openai_provider_pin,
-        public_text_link_filter_repository=public_text_link_filter_repository,
-        public_text_link_filter_pin=public_text_link_filter_pin,
-        agentic_engine_repository=agentic_engine_repository,
-        agentic_engine_pin=agentic_engine_pin,
-        memory_repository=memory_repository,
-        memory_pin=memory_pin,
-        macos_computer_repository=macos_computer_repository,
-        macos_computer_pin=macos_computer_pin,
-        spatial_local_lexical_repository=spatial_local_lexical_repository,
-        spatial_local_lexical_pin=spatial_local_lexical_pin,
-    )
-    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
+    core = ExactRepository.locate("core", REPOSITORY_ROOT, runtime_pin)
+    repositories = {"core": core, **exact_clean_repositories(plugins)}
+    projects = tuple(repository.project_root for repository in repositories.values())
     source_roots = tuple(dict.fromkeys(repository.root for repository in repositories.values()))
+    if _paths_overlap(projects) or _paths_overlap(source_roots):
+        raise ReleaseValidationError("release source projects must be distinct and disjoint")
+    # This verifies the complete Core checkout at its exact pin on each capture.
+    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     artifacts_root = _canonical_artifact_directory(
         artifact_directory,
         forbidden_roots=source_roots,
@@ -212,7 +192,6 @@ def _capture_lock_snapshot(
         artifacts_root,
         runtime_pin=runtime_pin,
     )
-    core = repositories["core"]
     dependency_locks = _capture_dependency_locks(core)
     source_pins = {
         role: repository.source_pin.as_dict() for role, repository in repositories.items()
@@ -270,46 +249,6 @@ def _capture_lock_snapshot(
         source_roots=source_roots,
         artifact_root=artifacts_root,
     )
-
-
-def _capture_repositories(
-    *,
-    runtime_pin: str,
-    ollama_provider_repository: Path,
-    ollama_provider_pin: str,
-    openai_provider_repository: Path,
-    openai_provider_pin: str,
-    public_text_link_filter_repository: Path,
-    public_text_link_filter_pin: str,
-    agentic_engine_repository: Path,
-    agentic_engine_pin: str,
-    memory_repository: Path,
-    memory_pin: str,
-    macos_computer_repository: Path,
-    macos_computer_pin: str,
-    spatial_local_lexical_repository: Path,
-    spatial_local_lexical_pin: str,
-) -> dict[str, ExactRepository]:
-    repositories = exact_clean_repositories(
-        {
-            "core": (REPOSITORY_ROOT, runtime_pin),
-            "ollama_provider": (ollama_provider_repository, ollama_provider_pin),
-            "openai_provider": (openai_provider_repository, openai_provider_pin),
-            "public_text_link_filter": (
-                public_text_link_filter_repository,
-                public_text_link_filter_pin,
-            ),
-            "agentic_engine": (agentic_engine_repository, agentic_engine_pin),
-            "memory": (memory_repository, memory_pin),
-            "macos_computer_resource": (macos_computer_repository, macos_computer_pin),
-            "spatial_local_lexical": (spatial_local_lexical_repository, spatial_local_lexical_pin),
-        }
-    )
-    projects = tuple(repository.project_root for repository in repositories.values())
-    roots = tuple(dict.fromkeys(repository.root for repository in repositories.values()))
-    if len(set(projects)) != len(projects) or _paths_overlap(projects) or _paths_overlap(roots):
-        raise ReleaseValidationError("release source projects must be distinct and disjoint")
-    return repositories
 
 
 def _verify_provider_snapshot_coordinates(

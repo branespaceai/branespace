@@ -14,6 +14,7 @@ from tests.unit.release.compatibility.test_provider_snapshot_provenance import (
 from tests.unit.release.plugin_source.test_monorepo_source_release import monorepo_fixture
 from tools.compatibility import provider_snapshot_provenance as provenance
 from tools.plugin_source_release.model import ROLE_CONTRACTS
+from tools.release_foundation import bundle_io
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_lock_creation import git_capture
@@ -46,6 +47,25 @@ class MonorepoCaptureTests(unittest.TestCase):
                     git_capture.read_pinned_file(source, PurePosixPath("README.md")).contents,
                     (source.project_root / "README.md").read_bytes(),
                 )
+
+    def test_literal_subtree_blob_keeps_mode_and_distinct_bundle_path_policy(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = _repository(Path(raw).resolve() / "repo")
+            project = root / "memory"
+            project.mkdir()
+            path = project / "λ[1].sh"
+            path.write_bytes(b"test")
+            path.chmod(0o700)
+            source = git_capture.ExactRepository("memory", "repo", root, _commit(root), "memory")
+            path.unlink()
+            self.assertEqual(
+                git_capture.read_pinned_file(source, PurePosixPath(path.name)),
+                git_capture.PinnedFile(b"test", True),
+            )
+            with self.assertRaisesRegex(ReleaseValidationError, "ASCII"):
+                bundle_io.read_pinned_file(source, PurePosixPath("memory", path.name))
+            with self.assertRaisesRegex(ReleaseValidationError, "unsafe"):
+                git_capture.read_pinned_file(source, PurePosixPath("../memory", path.name))
 
     def test_shared_checkout_with_conflicting_pins_or_dirty_siblings_is_rejected(self):
         with tempfile.TemporaryDirectory() as raw:

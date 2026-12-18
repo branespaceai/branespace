@@ -92,25 +92,31 @@ def _remove_new_workspace(workspace: Path) -> None:
         raise FourRoleAcceptanceError("Isolated workspace cleanup failed.") from exc
 
 
+def _repository_pins(config: AcceptanceConfig) -> dict[str, RepositoryPin]:
+    return {
+        "core": config.core,
+        "ollama_provider": config.ollama_provider,
+        "public_text_link_filter": config.public_text_link_filter,
+        "agentic_engine": config.agentic_engine,
+        "memory": config.memory,
+        "computer": config.computer,
+    }
+
+
 def verify_all_repository_pins(config: AcceptanceConfig) -> None:
-    for pin in (
-        config.core,
-        config.ollama_provider,
-        config.public_text_link_filter,
-        config.agentic_engine,
-        config.memory,
-        config.computer,
-    ):
-        verify_repository_pin(pin)
+    # Each scan covers the whole checkout, including siblings outside a role's subpath.
+    checked: dict[Path, str] = {}
+    for pin in _repository_pins(config).values():
+        if pin.repository not in checked:
+            verify_repository_pin(pin)
+            checked[pin.repository] = pin.expected_commit
+        elif checked[pin.repository] != pin.expected_commit:
+            raise FourRoleAcceptanceError("One checkout has conflicting source pins.")
 
 
 def verify_repository_pin(pin: RepositoryPin) -> None:
     try:
-        verify_exact_pinned_worktree(
-            pin.repository,
-            pin.expected_commit,
-            pin.role,
-        )
+        verify_exact_pinned_worktree(pin.repository, pin.expected_commit, pin.role)
     except ReleaseValidationError as exc:
         raise FourRoleAcceptanceError(
             f"{pin.role} qualified checkout is not exactly clean."
@@ -125,28 +131,17 @@ def materialize_clean_checkouts(config: AcceptanceConfig) -> AcceptanceConfig:
         raise FourRoleAcceptanceError("Trusted system Git is unavailable.") from exc
     checkout_root = config.workspace / "checkouts"
     checkout_root.mkdir(mode=0o700)
+    clone = [git, "-c", "fetch.fsckObjects=true", "clone", "--quiet", "--no-local", "--no-checkout"]
     replacements: dict[str, RepositoryPin] = {}
-    for field_name, pin in (
-        ("core", config.core),
-        ("ollama_provider", config.ollama_provider),
-        ("public_text_link_filter", config.public_text_link_filter),
-        ("agentic_engine", config.agentic_engine),
-        ("memory", config.memory),
-        ("computer", config.computer),
-    ):
+    projects: dict[Path, Path] = {}
+    for field_name, pin in _repository_pins(config).items():
+        # Share the pinned source checkout. Each role stages its own catalog.
+        if pin.source_subpath != "." and pin.repository in projects:
+            replacements[field_name] = replace(pin, repository=projects[pin.repository])
+            continue
         destination = checkout_root / field_name
         run_process(
-            [
-                git,
-                "-c",
-                "fetch.fsckObjects=true",
-                "clone",
-                "--quiet",
-                "--no-local",
-                "--no-checkout",
-                str(pin.repository),
-                str(destination),
-            ],
+            [*clone, str(pin.repository), str(destination)],
             cwd=config.workspace,
             label=f"{pin.role} clean checkout materialization",
             child_umask=_MATERIALIZATION_CHILD_UMASK,
@@ -157,16 +152,10 @@ def materialize_clean_checkouts(config: AcceptanceConfig) -> AcceptanceConfig:
             label=f"{pin.role} exact checkout materialization",
             child_umask=_MATERIALIZATION_CHILD_UMASK,
         )
+        if pin.source_subpath != ".":
+            projects[pin.repository] = destination
         replacements[field_name] = replace(pin, repository=destination)
-    qualified = replace(
-        config,
-        core=replacements["core"],
-        ollama_provider=replacements["ollama_provider"],
-        public_text_link_filter=replacements["public_text_link_filter"],
-        agentic_engine=replacements["agentic_engine"],
-        memory=replacements["memory"],
-        computer=replacements["computer"],
-    )
+    qualified = replace(config, **replacements)
     verify_all_repository_pins(qualified)
     return qualified
 

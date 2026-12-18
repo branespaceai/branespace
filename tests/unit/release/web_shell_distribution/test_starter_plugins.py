@@ -129,6 +129,20 @@ class StarterPluginPackagingTests(unittest.TestCase):
             self.capture()
         self.assertFalse((self.output / "starter-plugins.json").exists())
 
+    def test_late_invalid_pin_or_oversized_input_leaves_no_partial_catalog(self):
+        other = starter_plugins.PluginSource(self.root / "absent", self.source.commit, ".")
+        conflict = starter_plugins.PluginSource(self.repo, "f" * 40, ".")
+        for invalid in (other, conflict):
+            with self.assertRaises(ReleaseValidationError):
+                self.capture((self.source, invalid))
+            self.assertEqual(list(self.output.iterdir()), [])
+        with (
+            patch.object(starter_plugins, "MAX_PINNED_FILE_BYTES", 1),
+            self.assertRaisesRegex(ReleaseValidationError, "size limit"),
+        ):
+            self.capture()
+        self.assertEqual(list(self.output.iterdir()), [])
+
     def test_static_requirements_come_from_nearest_pinned_project_without_building(self):
         (self.repo / "pyproject.toml").write_text('[project]\ndependencies=["wrong==1"]\n')
         (self.plugin / "pyproject.toml").write_text(

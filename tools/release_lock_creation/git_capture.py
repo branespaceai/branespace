@@ -27,12 +27,8 @@ from tools.compatibility.compatibility_lock import (
     CompatibilityLockError,
     catalog_tree_sha256,
 )
-from tools.release_foundation.process import run_captured_process_bytes
-from tools.release_foundation.repository import (
-    git_object_authority_snapshot,
-    require_git_object_authority_current,
-    verify_exact_pinned_worktree,
-)
+from tools.release_foundation import bundle_io
+from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_foundation.source_coordinates import (
     COMPACTION_PLUGIN_ID,
     COMPACTION_PROJECT,
@@ -41,14 +37,9 @@ from tools.release_foundation.source_coordinates import (
     compaction_source_subpath,
     locate_project_source,
 )
-from tools.release_foundation.trusted_tools import (
-    trusted_git_environment,
-    trusted_git_executable,
-)
 from tools.release_support.identity import ReleaseValidationError
 
 MAX_GIT_CAPTURE_BYTES = 64 * 1024 * 1024
-MAX_PINNED_FILE_BYTES = 16 * 1024 * 1024
 
 CORE_PLUGIN_LAYOUT = CORE_STEWARD_LAYOUT
 LOCKED_PLUGIN_IDS = {
@@ -80,6 +71,12 @@ class ExactRepository:
     root: Path
     commit: str
     source_subpath: str = "."
+
+    @classmethod
+    def locate(cls, role: str, project: Path, commit: str) -> ExactRepository:
+        """Resolve the project coordinate. The caller must still verify the checkout."""
+        pin, root = locate_project_source(role, project, commit)
+        return cls(role, pin.repository_id, root, commit, pin.source_subpath)
 
     @property
     def project_root(self) -> Path:
@@ -197,17 +194,10 @@ def exact_clean_repositories(
     repositories = {}
     roots = {}
     for role, (project, commit) in projects.items():
-        pin, root = locate_project_source(role, project, commit)
-        if root in roots and roots[root] != commit:
+        repository = ExactRepository.locate(role, project, commit)
+        if roots.setdefault(repository.root, commit) != commit:
             raise ReleaseValidationError("one source checkout has conflicting release pins")
-        roots[root] = commit
-        repositories[role] = ExactRepository(
-            role,
-            pin.repository_id,
-            root,
-            commit,
-            pin.source_subpath,
-        )
+        repositories[role] = repository
     for root, commit in roots.items():
         verify_exact_pinned_worktree(root, commit, "release source")
     return repositories
@@ -329,64 +319,14 @@ def read_pinned_file(repository: ExactRepository, relative: PurePosixPath) -> Pi
     """Read one regular Git blob and retain its executable bit."""
 
     safe = _safe_relative(PurePosixPath(repository.source_subpath) / _safe_relative(relative))
-    listing = git_bytes(
-        repository.root,
-        "ls-tree",
-        "-z",
-        repository.commit,
-        "--",
-        safe.as_posix(),
+    contents, executable = bundle_io.read_git_blob(
+        repository.root, repository.commit, safe.as_posix(), maximum_bytes=MAX_GIT_CAPTURE_BYTES
     )
-    records = tuple(record for record in listing.split(b"\0") if record)
-    if len(records) != 1:
-        raise ReleaseValidationError("a manifest-declared release source is absent")
-    try:
-        metadata, encoded_path = records[0].split(b"\t", 1)
-        mode, kind, object_id = metadata.split(b" ", 2)
-        found_path = encoded_path.decode("utf-8")
-        object_name = object_id.decode("ascii")
-    except (UnicodeError, ValueError) as exc:
-        raise ReleaseValidationError("Git returned malformed release source metadata") from exc
-    if mode not in {b"100644", b"100755"} or kind != b"blob" or found_path != safe.as_posix():
-        raise ReleaseValidationError("a manifest-declared source is not a regular Git blob")
-    try:
-        size = int(git_text(repository.root, "cat-file", "-s", object_name))
-    except ValueError as exc:
-        raise ReleaseValidationError("Git returned an invalid release blob size") from exc
-    if not 0 <= size <= MAX_PINNED_FILE_BYTES:
-        raise ReleaseValidationError("a manifest-declared release source is too large")
-    contents = git_bytes(repository.root, "cat-file", "blob", object_name)
-    if len(contents) != size:
-        raise ReleaseValidationError("Git returned a truncated release blob")
-    return PinnedFile(contents, mode == b"100755")
-
-
-def git_text(repository: Path, *arguments: str) -> str:
-    try:
-        decoded = git_bytes(repository, *arguments).decode("utf-8")
-    except UnicodeError as exc:
-        raise ReleaseValidationError("Git returned non-UTF-8 release metadata") from exc
-    return decoded.strip()
+    return PinnedFile(contents, executable)
 
 
 def git_bytes(repository: Path, *arguments: str) -> bytes:
-    authority = git_object_authority_snapshot(repository)
-    contents = run_captured_process_bytes(
-        (
-            trusted_git_executable(),
-            "-C",
-            str(repository),
-            "--literal-pathspecs",
-            *arguments,
-        ),
-        cwd=repository,
-        environment=trusted_git_environment(),
-        timeout_seconds=30,
-        label="exact release Git inspection",
-        maximum_bytes=MAX_GIT_CAPTURE_BYTES,
-    )
-    require_git_object_authority_current(repository, authority)
-    return contents
+    return bundle_io.git_bytes(repository, *arguments, maximum_bytes=MAX_GIT_CAPTURE_BYTES)
 
 
 def _capture_plugin(
