@@ -90,101 +90,75 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             "OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b",
         )
 
-        first_assignment = manifest.modules[0]
-        without_first = replace(manifest, modules=manifest.modules[1:])
-        with_stale = replace(
-            manifest,
-            modules=manifest.modules
-            + (("tests.unit.synthetic.test_stale_manifest_entry", "unit"),),
-        )
-        with_duplicate = replace(
-            manifest,
-            modules=(
-                manifest.modules[0],
-                manifest.modules[0],
-                *manifest.modules[1:],
-            ),
-        )
-        with_unknown_category = replace(
-            manifest,
-            modules=((first_assignment[0], "unknown"), *manifest.modules[1:]),
-        )
-        with_unsorted_assignments = replace(
-            manifest,
-            modules=(manifest.modules[1], manifest.modules[0], *manifest.modules[2:]),
-        )
+        modules = manifest.modules
+        first, second = modules[:2]
         live_module = next(
-            module_name
-            for module_name, _category in manifest.modules
-            if manifest.live_test_id.startswith(f"{module_name}.")
+            name for name, _ in modules if manifest.live_test_id.startswith(f"{name}.")
         )
-        with_nonintegration_live_base = replace(
-            manifest,
-            modules=tuple(
-                (module_name, "unit" if module_name == live_module else category)
-                for module_name, category in manifest.modules
+        wrong_live_category = tuple(
+            (name, "unit" if name == live_module else category) for name, category in modules
+        )
+        for cause, changes in (
+            ("missing", {"modules": modules[1:], "parallel_modules": eligible - {first[0]}}),
+            (
+                "stale",
+                {
+                    "modules": modules
+                    + (("tests.unit.synthetic.test_stale_manifest_entry", "unit"),)
+                },
             ),
-        )
-        with_missing_support = replace(
-            manifest,
-            fast_support=(("tests.support.missing_test_tier_support", "contract"),),
-        )
-        with_retired_hash_lock = replace(manifest, test_count=1)
-        for invalid_manifest in (
-            without_first,
-            with_stale,
-            with_duplicate,
-            with_unknown_category,
-            with_unsorted_assignments,
-            with_nonintegration_live_base,
-            with_missing_support,
-            with_retired_hash_lock,
+            ("duplicate", {"modules": (first, *modules)}),
+            ("unknown category", {"modules": ((first[0], "unknown"), *modules[1:])}),
+            ("unsorted", {"modules": (second, first, *modules[2:])}),
+            ("category mismatch", {"modules": wrong_live_category}),
+            ("live outside integration", {"live_test_id": f"{first[0]}.Case.test_live"}),
+            (
+                "missing support",
+                {"fast_support": (("tests.support.missing_test_tier_support", "contract"),)},
+            ),
+            ("retired hash lock", {"test_count": 1}),
         ):
-            with self.assertRaises(TestTierManifestError):
-                validate_manifest_structure(PROJECT_ROOT, invalid_manifest)
+            with self.subTest(cause=cause), self.assertRaises(TestTierManifestError):
+                validate_manifest_structure(PROJECT_ROOT, replace(manifest, **changes))
 
-        with self.assertRaisesRegex(TestTierManifestError, "live_test_id"):
-            validate_static_test_inventory(
-                replace(manifest, live_test_id=f"{live_module}.MissingClass.test_missing"),
-                structure,
-            )
+        # The complete inventory passed above. Exercise each AST mutation on just its inputs.
+        live_paths = {live_module: structure.module_paths[live_module]}
+        live_only = replace(structure, module_paths=live_paths)
         live_remainder = manifest.live_test_id.removeprefix(f"{live_module}.")
-        with self.assertRaisesRegex(TestTierManifestError, "live_test_id"):
-            validate_static_test_inventory(
-                replace(manifest, live_test_id=f"{live_module}.NonexistentOuter.{live_remainder}"),
-                structure,
-            )
-        with TemporaryDirectory() as tmp:
-            tmp_root = Path(tmp)
-            empty_path = tmp_root / "empty_test.py"
-            empty_path.write_text("from __future__ import annotations\n", encoding="utf-8")
-            empty_structure = replace(
-                structure,
-                module_paths={**structure.module_paths, first_assignment[0]: empty_path},
-            )
-            with self.assertRaisesRegex(TestTierManifestError, "defines no test cases"):
-                validate_static_test_inventory(manifest, empty_structure)
-
-            spoofed_live_path = tmp_root / "spoofed_live.py"
-            spoofed_live_path.write_text(
-                "\n".join(
-                    (
-                        "import unittest",
-                        "class OllamaEmbeddingLiveSmokeTests(unittest.TestCase):",
-                        "    def test_qwen3_embedding_0_6b_renamed(self) -> None:",
-                        "        def test_qwen3_embedding_0_6b() -> None:",
-                        "            pass",
-                    )
+        for suffix in ("MissingClass.test_missing", f"NonexistentOuter.{live_remainder}"):
+            with (
+                self.subTest(suffix=suffix),
+                self.assertRaisesRegex(TestTierManifestError, "live_test_id"),
+            ):
+                validate_static_test_inventory(
+                    replace(manifest, live_test_id=f"{live_module}.{suffix}"), live_only
                 )
-                + "\n",
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixture.py"
+            pair = replace(structure, module_paths={**live_paths, first[0]: path})
+            path.write_text("from __future__ import annotations\n", encoding="utf-8")
+            with self.assertRaisesRegex(TestTierManifestError, "defines no test cases"):
+                validate_static_test_inventory(manifest, pair)
+            for source in (
+                "def load_tests(*args): pass",
+                "class Derived(Base): pass",
+                "def outer():\n    async def test_nested(): pass",
+            ):
+                with self.subTest(source=source):
+                    path.write_text(source, encoding="utf-8")
+                    validate_static_test_inventory(manifest, pair)
+            path.write_text(
+                "import unittest\n"
+                "class OllamaEmbeddingLiveSmokeTests(unittest.TestCase):\n"
+                "    def test_qwen3_embedding_0_6b_renamed(self) -> None:\n"
+                "        def test_qwen3_embedding_0_6b() -> None:\n"
+                "            pass\n",
                 encoding="utf-8",
             )
-            spoofed_structure = replace(
-                structure,
-                module_paths={**structure.module_paths, live_module: spoofed_live_path},
-            )
             with self.assertRaisesRegex(TestTierManifestError, "live_test_id"):
-                validate_static_test_inventory(manifest, spoofed_structure)
+                validate_static_test_inventory(
+                    manifest, replace(structure, module_paths={live_module: path})
+                )
 
         from tests.support.architecture.http_routes import nonstandard_route_receiver_lines
         from tests.support.architecture.paths import cached_ast_walk, cached_python_ast
@@ -211,22 +185,17 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 )
 
     def test_test_tier_partition_rejects_inventory_drift(self) -> None:
-        synthetic_ids = (
-            "tests.architecture.synthetic.test_architecture.Case.test_architecture",
-            "tests.contract.synthetic.test_contract.Case.test_contract",
-            "tests.integration.synthetic.test_integration.Case.test_integration",
-            "tests.integration.synthetic.test_live.Case.test_live",
-            "tests.system.synthetic.test_system.Case.test_system",
-            "tests.unit.synthetic.test_unit.Case.test_unit",
-        )
-        synthetic_assignments = {
-            "tests.architecture.synthetic.test_architecture": "architecture",
-            "tests.contract.synthetic.test_contract": "contract",
-            "tests.integration.synthetic.test_integration": "integration",
-            "tests.integration.synthetic.test_live": "integration",
-            "tests.system.synthetic.test_system": "system",
-            "tests.unit.synthetic.test_unit": "unit",
+        architecture = "tests.architecture.synthetic.test_architecture.Case.test_architecture"
+        contract = "tests.contract.synthetic.test_contract.Case.test_contract"
+        integration = "tests.integration.synthetic.test_integration.Case.test_integration"
+        live = "tests.integration.synthetic.test_live.Case.test_live"
+        system = "tests.system.synthetic.test_system.Case.test_system"
+        unit = "tests.unit.synthetic.test_unit.Case.test_unit"
+        ids = (architecture, contract, integration, live, system, unit)
+        assignments = {
+            identifier.split(".Case.")[0]: identifier.split(".")[1] for identifier in ids
         }
+        structure = TestTierStructure(assignments=assignments, module_paths={}, fast_support={})
 
         # A class suffix can itself contain dots. A valid inventory still needs
         # exactly one module owner, including when two prefixes are registered.
@@ -246,87 +215,48 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
 
         def expectation(*test_ids: str) -> LaneExpectation:
             return LaneExpectation(
-                test_count=len(test_ids),
-                test_id_sha256=test_id_digest(test_ids),
+                test_count=len(test_ids), test_id_sha256=test_id_digest(test_ids)
             )
 
-        synthetic_manifest = TestTierManifest(
+        manifest = TestTierManifest(
             schema_version=3,
-            test_count=len(synthetic_ids),
-            test_id_sha256=test_id_digest(synthetic_ids),
-            live_test_id="tests.integration.synthetic.test_live.Case.test_live",
+            test_count=len(ids),
+            test_id_sha256=test_id_digest(ids),
+            live_test_id=live,
             lanes=(
-                ("unit", expectation("tests.unit.synthetic.test_unit.Case.test_unit")),
-                (
-                    "contract",
-                    expectation("tests.contract.synthetic.test_contract.Case.test_contract"),
-                ),
-                (
-                    "architecture",
-                    expectation(
-                        "tests.architecture.synthetic.test_architecture.Case.test_architecture"
-                    ),
-                ),
-                (
-                    "fast",
-                    expectation(
-                        "tests.architecture.synthetic.test_architecture.Case.test_architecture",
-                        "tests.contract.synthetic.test_contract.Case.test_contract",
-                        "tests.unit.synthetic.test_unit.Case.test_unit",
-                    ),
-                ),
-                (
-                    "integration",
-                    expectation(
-                        "tests.integration.synthetic.test_integration.Case.test_integration"
-                    ),
-                ),
-                ("system", expectation("tests.system.synthetic.test_system.Case.test_system")),
-                (
-                    "extended",
-                    expectation(
-                        "tests.integration.synthetic.test_integration.Case.test_integration",
-                        "tests.system.synthetic.test_system.Case.test_system",
-                    ),
-                ),
-                ("live", expectation("tests.integration.synthetic.test_live.Case.test_live")),
+                ("unit", expectation(unit)),
+                ("contract", expectation(contract)),
+                ("architecture", expectation(architecture)),
+                ("fast", expectation(architecture, contract, unit)),
+                ("integration", expectation(integration)),
+                ("system", expectation(system)),
+                ("extended", expectation(integration, system)),
+                ("live", expectation(live)),
             ),
             fast_support=(),
-            modules=tuple(sorted(synthetic_assignments.items())),
+            modules=tuple(sorted(assignments.items())),
         )
-        synthetic_structure = TestTierStructure(
-            assignments=synthetic_assignments,
-            module_paths={},
-            fast_support={},
-        )
-        synthetic_lanes = validate_test_id_inventory(
-            synthetic_manifest,
-            synthetic_structure,
-            synthetic_ids,
-        )
-        operational_lane_sets = [
-            set(synthetic_lanes[lane]) for lane in ("fast", "extended", "live")
-        ]
-        self.assertFalse(operational_lane_sets[0] & operational_lane_sets[1])
-        self.assertFalse(operational_lane_sets[0] & operational_lane_sets[2])
-        self.assertFalse(operational_lane_sets[1] & operational_lane_sets[2])
-        self.assertEqual(set().union(*operational_lane_sets), set(synthetic_ids))
+        lanes = validate_test_id_inventory(manifest, structure, ids)
+        fast, extended, live_ids = (set(lanes[name]) for name in ("fast", "extended", "live"))
+        self.assertFalse(fast & extended)
+        self.assertFalse(fast & live_ids)
+        self.assertFalse(extended & live_ids)
+        self.assertEqual(fast | extended | live_ids, set(ids))
 
         selected_module = "tests.integration.synthetic.test_integration"
-        focus_id, system_id = synthetic_ids[2], synthetic_ids[4]
         split_manifest = replace(
-            synthetic_manifest,
+            manifest,
             schema_version=4,
             first_stable_modules=(selected_module,),
-            lanes=synthetic_manifest.lanes
+            lanes=manifest.lanes
             + (
-                ("first-stable-focused", expectation(focus_id)),
-                ("first-stable-remaining", expectation(system_id)),
+                ("first-stable-focused", expectation(integration)),
+                ("first-stable-remaining", expectation(system)),
             ),
         )
-        split = validate_test_id_inventory(split_manifest, synthetic_structure, synthetic_ids)
-        self.assertEqual(split["first-stable-focused"], (focus_id,))
-        self.assertEqual(split["first-stable-remaining"], (system_id,))
+        split = validate_test_id_inventory(split_manifest, structure, ids)
+        self.assertEqual(split["first-stable-focused"], (integration,))
+        self.assertEqual(split["first-stable-remaining"], (system,))
         for modules in (
             (),
             (selected_module, selected_module),
@@ -337,72 +267,47 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
         ):
             with self.subTest(modules=modules), self.assertRaises(TestTierManifestError):
                 validate_test_id_inventory(
-                    replace(split_manifest, first_stable_modules=modules),
-                    synthetic_structure,
-                    synthetic_ids,
+                    replace(split_manifest, first_stable_modules=modules), structure, ids
                 )
+
         for name in ("first-stable-focused", "first-stable-remaining"):
             crossed = tuple(
-                (key, expectation(synthetic_ids[0]) if key == name else value)
+                (key, expectation(architecture) if key == name else value)
                 for key, value in split_manifest.lanes
             )
             with self.subTest(name=name), self.assertRaisesRegex(TestTierManifestError, name):
-                validate_test_id_inventory(
-                    replace(split_manifest, lanes=crossed), synthetic_structure, synthetic_ids
-                )
+                validate_test_id_inventory(replace(split_manifest, lanes=crossed), structure, ids)
 
-        with self.assertRaises(TestTierManifestError):
-            validate_test_id_inventory(
-                replace(synthetic_manifest, test_count=7),
-                synthetic_structure,
-                synthetic_ids,
-            )
-        with self.assertRaises(TestTierManifestError):
-            validate_test_id_inventory(
-                replace(synthetic_manifest, test_id_sha256="0" * 64),
-                synthetic_structure,
-                synthetic_ids,
-            )
-        with self.assertRaises(TestTierManifestError):
-            validate_test_id_inventory(
-                replace(
-                    synthetic_manifest,
-                    live_test_id="test_live.Case.test_stale",
-                ),
-                synthetic_structure,
-                synthetic_ids,
-            )
-        unit_lane_index = LANES.index("unit")
-        stale_lane_declarations = list(synthetic_manifest.lanes)
-        stale_lane_declarations[unit_lane_index] = (
-            "unit",
-            LaneExpectation(
-                test_count=2,
-                test_id_sha256=synthetic_manifest.lanes[unit_lane_index][1].test_id_sha256,
-            ),
-        )
-        with self.assertRaises(TestTierManifestError):
-            validate_test_id_inventory(
-                replace(
-                    synthetic_manifest,
-                    lanes=tuple(stale_lane_declarations),
-                ),
-                synthetic_structure,
-                synthetic_ids,
-            )
+        for changes in (
+            {"test_count": 7},
+            {"test_id_sha256": "0" * 64},
+            {"live_test_id": "test_live.Case.test_stale"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(TestTierManifestError):
+                validate_test_id_inventory(replace(manifest, **changes), structure, ids)
 
-        stale_lane_declarations[unit_lane_index] = (
-            "unit",
-            LaneExpectation(test_count=1, test_id_sha256="0" * 64),
+        unit_index = LANES.index("unit")
+        for change in ({"test_count": 2}, {"test_id_sha256": "0" * 64}):
+            stale = list(manifest.lanes)
+            stale[unit_index] = ("unit", replace(stale[unit_index][1], **change))
+            with (
+                self.subTest(change=change),
+                self.assertRaisesRegex(TestTierManifestError, "lane unit"),
+            ):
+                validate_test_id_inventory(replace(manifest, lanes=tuple(stale)), structure, ids)
+
+        unlocked = replace(
+            manifest, schema_version=5, lanes=(), test_count=None, test_id_sha256=None
         )
-        with self.assertRaises(TestTierManifestError):
+        self.assertEqual(validate_test_id_inventory(unlocked, structure, ids[::-1]), lanes)
+        with self.assertRaisesRegex(TestTierManifestError, "unknown test category"):
+            invalid = {**assignments, "tests.unit.synthetic.test_unit": "extended"}
+            validate_test_id_inventory(unlocked, replace(structure, assignments=invalid), ids)
+        with self.assertRaisesRegex(TestTierManifestError, "not unique"):
+            validate_test_id_inventory(unlocked, structure, (*ids, unit))
+        with self.assertRaisesRegex(TestTierManifestError, "exactly one"):
             validate_test_id_inventory(
-                replace(
-                    synthetic_manifest,
-                    lanes=tuple(stale_lane_declarations),
-                ),
-                synthetic_structure,
-                synthetic_ids,
+                unlocked, structure, (*ids, "tests.unit.test_unknown.Case.test_x")
             )
 
     def test_plugin_runtime_import_boundary_rejects_private_core_imports(self) -> None:
