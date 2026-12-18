@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from tests.support.release import compatibility_lock_fixtures as fixtures
 from tests.unit.release.plugin_source.test_plugin_source_release import _git
+from tools.compatibility import compatibility_lock as validation
 from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_AUDIT_SCHEMA_PATH,
     SCHEMA_PATH,
@@ -127,6 +131,39 @@ class ReleaseSchemaDocumentTests(unittest.TestCase):
             path.write_bytes(SCHEMA_PATH.read_bytes())
             with self.assertRaises((CompatibilityLockError, OSError)):
                 load_release_schema(path)
+
+    def test_complete_evidence_rechecks_inputs_after_the_last_gate(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            lock = fixtures._materialize_bundle(root)
+            audit = json.loads((root / fixtures.ACCEPTANCE_AUDIT_BUNDLE_PATH).read_bytes())
+            procedures = json.loads(fixtures.ACCEPTANCE_PROCEDURES_PATH.read_bytes())
+            records = {p.stem: p.read_bytes() for p in (root / "evidence").iterdir()}
+            schema = root / ACCEPTANCE_AUDIT_SCHEMA_PATH.name
+            for source in ACCEPTANCE_AUDIT_SCHEMA_PATH.parent.glob("*.schema.json"):
+                shutil.copyfile(source, root / source.name)
+            sibling = root / "source-pins-v1.schema.json"
+            original = validation._validate_evidence_details
+            last = acceptance_gate_names()[-1]
+            for changed in ("lock", "schema"):
+
+                def check(*args, changed=changed, **kwargs):
+                    original(*args, **kwargs)
+                    if kwargs["gate_id"] == last:
+                        if changed == "lock":
+                            kwargs["lock"]["schema_version"] += 1
+                        else:
+                            sibling.write_bytes(sibling.read_bytes() + b" ")
+
+                with (
+                    self.subTest(changed=changed),
+                    patch.object(validation, "ACCEPTANCE_AUDIT_SCHEMA_PATH", schema),
+                    patch.object(validation, "_validate_evidence_details", check),
+                    self.assertRaisesRegex(CompatibilityLockError, f"{changed} changed"),
+                ):
+                    validation.validate_final_evidence(
+                        records, lock=lock.copy(), audit=audit, procedures=procedures
+                    )
 
     def test_project_path_uses_locked_location_and_does_not_search_parents(self):
         pin = SourcePin.parse(

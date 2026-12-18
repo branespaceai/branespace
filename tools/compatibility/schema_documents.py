@@ -37,7 +37,9 @@ _REFERENCED_DOCUMENTS = frozenset(
 )
 
 
-def load_release_schema(path: Path) -> dict[str, object]:
+def load_release_schema(
+    path: Path, *, sources: dict[Path, bytes] | None = None
+) -> dict[str, object]:
     """Normalize sibling document references into local definitions for the validator.
 
     The on-disk documents remain standard JSON Schema. Their closed sibling names
@@ -87,10 +89,11 @@ def load_release_schema(path: Path) -> dict[str, object]:
 
     while pending:
         name = pending.pop(0)
-        raw = parse_json_object(
-            read_regular_file(path.parent / name, label="release schema"),
-            label="release schema",
-        )
+        source = path.parent / name
+        contents = read_regular_file(source, label="release schema")
+        if sources is not None:
+            sources[source] = contents
+        raw = parse_json_object(contents, label="release schema")
         documents[name] = raw
         local_definitions = raw.get("$defs", {})
         if type(local_definitions) is not dict:
@@ -111,3 +114,9 @@ def load_release_schema(path: Path) -> dict[str, object]:
     result = definitions.pop(name_for(path.name, ""))
     result["$defs"] = definitions
     return result
+
+
+def verify_schema_sources(sources: dict[Path, bytes]) -> None:
+    for source, contents in sources.items():
+        if read_regular_file(source, label="release schema") != contents:
+            raise CompatibilityLockError("release schema changed during evidence verification")

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-from datetime import datetime
 from functools import partial
 from pathlib import Path
 
@@ -18,11 +17,12 @@ from tools.compatibility.compatibility_lock import (
     canonical_json_bytes,
     load_compatibility_lock,
     validate_acceptance_audit_bytes,
-    validate_acceptance_evidence_bytes,
     validate_acceptance_procedures_bytes,
+    validate_final_evidence,
 )
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
+from tools.release_foundation.bundle_io import file_identity
 from tools.release_foundation.durable_record import publish_durable_record
 from tools.release_support.clean_pins import verify_clean_source_pins
 from tools.release_support.identity import REPOSITORY_ROOT, ReleaseValidationError
@@ -138,19 +138,9 @@ def _create_from_evidence(
     audit_bytes = canonical_json_bytes(audit)
     try:
         validated = validate_acceptance_audit_bytes(audit_bytes, lock=lock)
-        validated_evidence = {
-            gate_id: validate_acceptance_evidence_bytes(
-                evidence_bytes[gate_id],
-                lock=lock,
-                audit=validated,
-                procedures=procedures,
-                gate_id=gate_id,
-            )
-            for gate_id in gates
-        }
+        validate_final_evidence(evidence_bytes, lock=lock, audit=validated, procedures=procedures)
     except CompatibilityLockError as exc:
         raise ReleaseValidationError(f"acceptance evidence is invalid: {exc}") from exc
-    _validate_final_gate_order(validated_evidence)
     destination = _canonical_absent_output(
         output,
         evidence_root=evidence_root,
@@ -203,25 +193,6 @@ def _evidence_bytes(
     if snapshot.directory_paths() or set(found) != expected_names:
         raise ReleaseValidationError("acceptance evidence directory has an invalid gate inventory")
     return {gate_id: found[f"{gate_id}.json"] for gate_id in gates}
-
-
-def _validate_final_gate_order(evidence: dict[str, dict[str, object]]) -> None:
-    final_gate = "pre_closeout_clean_source_worktrees"
-    final_started = _timestamp(str(evidence[final_gate]["started_at_utc"]))
-    latest_other = max(
-        _timestamp(str(record["completed_at_utc"]))
-        for gate_id, record in evidence.items()
-        if gate_id != final_gate
-    )
-    if final_started < latest_other:
-        raise ReleaseValidationError("pre-closeout clean-pin evidence is not the final gate")
-
-
-def _timestamp(value: str) -> datetime:
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ReleaseValidationError("acceptance evidence timestamp is invalid") from exc
 
 
 def _load_exact_lock(path: Path) -> dict[str, object]:
@@ -299,7 +270,7 @@ def _read_stable_regular_file(
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
             contents = stream.read(MAX_EVIDENCE_BYTES + 1)
         after = os.fstat(descriptor)
-        if len(contents) > MAX_EVIDENCE_BYTES or _file_identity(before) != _file_identity(after):
+        if len(contents) > MAX_EVIDENCE_BYTES or file_identity(before) != file_identity(after):
             raise ReleaseValidationError(f"{label} changed while it was read")
         return contents
     except OSError as exc:
@@ -307,20 +278,6 @@ def _read_stable_regular_file(
     finally:
         if descriptor >= 0:
             os.close(descriptor)
-
-
-def _file_identity(status: os.stat_result) -> tuple[int, ...]:
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_mode,
-        status.st_uid,
-        status.st_gid,
-        status.st_nlink,
-        status.st_size,
-        status.st_mtime_ns,
-        status.st_ctime_ns,
-    )
 
 
 def _digest(contents: bytes) -> str:

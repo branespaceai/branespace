@@ -36,33 +36,23 @@ from tools.compatibility.compatibility_bundle_inventory import (  # noqa: E402
 from tools.compatibility.compatibility_primitives import (  # noqa: E402
     CompatibilityLockError,
     canonical_json_bytes,
-)
-from tools.compatibility.compatibility_primitives import (  # noqa: E402
-    mapping as _mapping,
-)
-from tools.compatibility.compatibility_primitives import (  # noqa: E402
-    parse_json_object as _parse_json_object,
-)
-from tools.compatibility.compatibility_primitives import (  # noqa: E402
-    read_regular_file as _read_regular_file,
-)
-from tools.compatibility.compatibility_primitives import (  # noqa: E402
-    safe_relative_path as _safe_relative_path,
-)
-from tools.compatibility.compatibility_primitives import (  # noqa: E402
-    sha256_bytes as _sha256_bytes,
-)
-from tools.compatibility.compatibility_primitives import (  # noqa: E402
-    strip_sha256 as _strip_sha256,
-)
-from tools.compatibility.compatibility_primitives import (  # noqa: E402
-    validate_schema_value as _validate_schema_value,
+    mapping,
+    parse_json_object,
+    read_regular_file,
+    safe_relative_path,
+    sha256_bytes,
+    strip_sha256,
+    validate_schema_value,
 )
 from tools.compatibility.operator_documents import (  # noqa: E402
     HOTFIX5_DOCUMENTS,
     validate_official_inventory,
 )
-from tools.compatibility.schema_documents import HOTFIX5_SCHEMA, load_release_schema  # noqa: E402
+from tools.compatibility.schema_documents import (  # noqa: E402
+    HOTFIX5_SCHEMA,
+    load_release_schema,
+    verify_schema_sources,
+)
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.source_coordinates import (  # noqa: E402
     COMPACTION_PROJECT,
@@ -128,27 +118,22 @@ EXPECTED_CATALOG_PLUGIN_DIRECTORIES = {
     "macos_computer_resource": ("provider.computer.local_macos",),
     "spatial_local_lexical": ("spatial.local_lexical",),
 }
-EXPECTED_SIDECAR_CAPABILITIES = {
-    "agent_run": "agent.run",
-    "leaf_model_infer": "model.infer",
-    "model_embed": "model.embed",
-    "sequential_response_transform": "agent.run.sequential.response.transform",
-    "memory_recall": "memory.recall",
-    "memory_observe": "memory.observe",
-    "memory_revectorize": "memory.revectorize",
-    "computer_execute": "computer.execute",
-    "spatial_semantic_neighborhood_rank": "spatial.semantic_neighborhood.rank",
-}
-EXPECTED_SIDECAR_PLUGIN_ROLES = {
-    "agent_run": "agentic_engine",
-    "leaf_model_infer": "ollama",
-    "model_embed": "ollama",
-    "sequential_response_transform": "public_text_link_filter",
-    "memory_recall": "memory",
-    "memory_observe": "memory",
-    "memory_revectorize": "memory",
-    "computer_execute": "macos_computer_resource",
-    "spatial_semantic_neighborhood_rank": "spatial_local_lexical",
+EXPECTED_SIDECARS = {
+    "agent_run": ("agentic_engine", "agent.run"),
+    "leaf_model_infer": ("ollama", "model.infer"),
+    "model_embed": ("ollama", "model.embed"),
+    "sequential_response_transform": (
+        "public_text_link_filter",
+        "agent.run.sequential.response.transform",
+    ),
+    "memory_recall": ("memory", "memory.recall"),
+    "memory_observe": ("memory", "memory.observe"),
+    "memory_revectorize": ("memory", "memory.revectorize"),
+    "computer_execute": ("macos_computer_resource", "computer.execute"),
+    "spatial_semantic_neighborhood_rank": (
+        "spatial_local_lexical",
+        "spatial.semantic_neighborhood.rank",
+    ),
 }
 EXPECTED_FIXED_SIDECAR_CONTRACTS = {
     "sequential_response_transform": (
@@ -221,28 +206,28 @@ _REPOSITORY_VERIFIER_ERROR = "repository verifier acceptance procedure inventory
 def load_compatibility_lock(path: Path) -> dict[str, object]:
     """Read, schema-check, correlate, and require exact canonical file bytes."""
 
-    raw = _read_regular_file(path, label="compatibility lock")
+    raw = read_regular_file(path, label="compatibility lock")
     return validate_compatibility_lock_bytes(raw)
 
 
 def validate_compatibility_lock_bytes(raw: bytes) -> dict[str, object]:
     """Validate lock bytes already captured from one descriptor-bound tree."""
 
-    lock = _parse_json_object(raw, label="compatibility lock")
+    lock = parse_json_object(raw, label="compatibility lock")
     if raw != canonical_json_bytes(lock):
         raise CompatibilityLockError("compatibility lock bytes are not canonical JSON")
     path = _profile_schema(SCHEMA_PATH, lock)
     schema = load_release_schema(path)
-    _validate_schema_value(lock, schema=schema, root=schema, path="$", depth=0)
+    validate_schema_value(lock, schema=schema, root=schema, path="$", depth=0)
     _validate_release_correlations(lock)
     if path.name == HOTFIX5_SCHEMA:
-        documents = _mapping(lock["operator_documents"], path="operator_documents")
+        documents = mapping(lock["operator_documents"], path="operator_documents")
         for source, (role, destination) in HOTFIX5_DOCUMENTS.items():
             if role in {"hotfix_lock_schema", "compatibility_lock_schema", "source_pins_schema"}:
-                raw_schema = _read_regular_file(REPOSITORY_ROOT / source, label=role)
+                raw_schema = read_regular_file(REPOSITORY_ROOT / source, label=role)
                 if documents[role] != {
                     "bundle_path": destination,
-                    "sha256": "sha256:" + _sha256_bytes(raw_schema),
+                    "sha256": "sha256:" + sha256_bytes(raw_schema),
                 }:
                     raise CompatibilityLockError("hotfix lock schema coordinate differs")
     return lock
@@ -255,7 +240,7 @@ def load_acceptance_audit(
 ) -> dict[str, object]:
     """Read one canonical audit and bind it to an already-final lock."""
 
-    raw = _read_regular_file(path, label="acceptance audit")
+    raw = read_regular_file(path, label="acceptance audit")
     return validate_acceptance_audit_bytes(raw, lock=lock)
 
 
@@ -266,12 +251,12 @@ def validate_acceptance_audit_bytes(
 ) -> dict[str, object]:
     """Validate canonical audit bytes already captured from a trusted source."""
 
-    audit = _parse_json_object(raw, label="acceptance audit")
+    audit = parse_json_object(raw, label="acceptance audit")
     if raw != canonical_json_bytes(audit):
         raise CompatibilityLockError("acceptance audit bytes are not canonical JSON")
     schema = _acceptance_audit_schema(lock)
-    _validate_schema_value(audit, schema=schema, root=schema, path="$", depth=0)
-    lock_digest = f"sha256:{_sha256_bytes(canonical_json_bytes(lock))}"
+    validate_schema_value(audit, schema=schema, root=schema, path="$", depth=0)
+    lock_digest = _digest(lock)
     if (
         audit["compatibility_lock_sha256"] != lock_digest
         or audit["release"] != lock["release"]
@@ -285,9 +270,18 @@ def validate_acceptance_audit_bytes(
 def acceptance_gate_names() -> tuple[str, ...]:
     """Return the frozen, ordered acceptance gate inventory from its schema."""
 
-    schema = _acceptance_audit_schema()
-    definitions = _mapping(schema["$defs"], path="$defs")
-    gates = _mapping(definitions["gates"], path="$defs.gates")
+    return _gate_names(_acceptance_audit_schema())
+
+
+def _validate_definition(value: object, schema: Mapping[str, object], name: str) -> None:
+    definitions = mapping(schema["$defs"], path="$defs")
+    definition = mapping(definitions[name], path=f"$defs.{name}")
+    validate_schema_value(value, schema=definition, root=schema, path="$", depth=0)
+
+
+def _gate_names(schema: Mapping[str, object]) -> tuple[str, ...]:
+    definitions = mapping(schema["$defs"], path="$defs")
+    gates = mapping(definitions["gates"], path="$defs.gates")
     required = gates["required"]
     if type(required) is not list or any(type(name) is not str for name in required):
         raise CompatibilityLockError("acceptance audit schema gate inventory is invalid")
@@ -299,30 +293,19 @@ def acceptance_gate_names() -> tuple[str, ...]:
 def load_acceptance_procedures(path: Path) -> dict[str, object]:
     """Load the closed, R-pinned gate procedure registry."""
 
-    raw = _read_regular_file(path, label="acceptance procedure registry")
+    raw = read_regular_file(path, label="acceptance procedure registry")
     return validate_acceptance_procedures_bytes(raw)
 
 
 def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
     """Validate procedure bytes captured from one descriptor-bound tree."""
 
-    registry = _parse_json_object(raw, label="acceptance procedure registry")
+    registry = parse_json_object(raw, label="acceptance procedure registry")
     if raw != canonical_json_bytes(registry):
         raise CompatibilityLockError("acceptance procedure registry is not canonical JSON")
     schema = _acceptance_audit_schema(registry)
-    definitions = _mapping(schema["$defs"], path="$defs")
-    registry_schema = _mapping(
-        definitions["acceptance_procedure_registry"],
-        path="$defs.acceptance_procedure_registry",
-    )
-    _validate_schema_value(
-        registry,
-        schema=registry_schema,
-        root=schema,
-        path="$",
-        depth=0,
-    )
-    procedures = _mapping(registry["procedures"], path="acceptance procedures")
+    _validate_definition(registry, schema, "acceptance_procedure_registry")
+    procedures = mapping(registry["procedures"], path="acceptance procedures")
     procedure_ids: set[str] = set()
     four_role_gates: set[str] = set()
     web_shell_gates: set[str] = set()
@@ -331,7 +314,7 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
     installed_core_direct_gates: set[str] = set()
     repository_verifier_gates: set[str] = set()
     for gate_id in acceptance_gate_names():
-        procedure = _mapping(procedures[gate_id], path=f"acceptance procedures.{gate_id}")
+        procedure = mapping(procedures[gate_id], path=f"acceptance procedures.{gate_id}")
         first_stable_non_live = (
             gate_id == "core_non_live_test_suite" and registry["release_version"] == "0.1.0"
         )
@@ -398,29 +381,28 @@ def validate_release_tag_receipt_bytes(
 ) -> dict[str, object]:
     """Validate canonical annotated-tag message bytes against K and bundle material."""
 
-    receipt = _parse_json_object(raw, label="release tag receipt")
+    receipt = parse_json_object(raw, label="release tag receipt")
     if raw != canonical_json_bytes(receipt):
         raise CompatibilityLockError("release tag receipt is not canonical JSON")
-    schema = _parse_json_object(
-        _read_regular_file(
+    schema = parse_json_object(
+        read_regular_file(
             _profile_schema(RELEASE_TAG_RECEIPT_SCHEMA_PATH, lock),
             label="release tag receipt schema",
         ),
         label="release tag receipt schema",
     )
-    _validate_schema_value(receipt, schema=schema, root=schema, path="$", depth=0)
+    validate_schema_value(receipt, schema=schema, root=schema, path="$", depth=0)
     try:
         verified_at = datetime.fromisoformat(str(receipt["verified_at_utc"]).replace("Z", "+00:00"))
     except ValueError as exc:
         raise CompatibilityLockError("release tag receipt timestamp is invalid") from exc
     if (
         receipt["release"] != lock["release"]
-        or receipt["tag_name"] != f"v{_mapping(lock['release'], path='release')['version']}"
+        or receipt["tag_name"] != f"v{mapping(lock['release'], path='release')['version']}"
         or receipt["closeout_commit"] != closeout_pin
-        or receipt["compatibility_lock_sha256"]
-        != f"sha256:{_sha256_bytes(canonical_json_bytes(lock))}"
-        or receipt["acceptance_audit_sha256"] != f"sha256:{_sha256_bytes(audit_bytes)}"
-        or receipt["bundle_checksums_sha256"] != f"sha256:{_sha256_bytes(checksums_bytes)}"
+        or receipt["compatibility_lock_sha256"] != _digest(lock)
+        or receipt["acceptance_audit_sha256"] != f"sha256:{sha256_bytes(audit_bytes)}"
+        or receipt["bundle_checksums_sha256"] != f"sha256:{sha256_bytes(checksums_bytes)}"
         or receipt["qualified_host"] != lock["qualified_host"]
         or verified_at.tzinfo != UTC
     ):
@@ -438,7 +420,7 @@ def validate_acceptance_evidence(
 ) -> dict[str, object]:
     """Validate one canonical evidence record and its exact audit coordinate."""
 
-    raw = _read_regular_file(path, label="acceptance evidence")
+    raw = read_regular_file(path, label="acceptance evidence")
     return validate_acceptance_evidence_bytes(
         raw,
         lock=lock,
@@ -458,49 +440,90 @@ def validate_acceptance_evidence_bytes(
 ) -> dict[str, object]:
     """Validate canonical evidence bytes and their exact audit coordinate."""
 
-    evidence = _parse_json_object(raw, label="acceptance evidence")
-    if raw != canonical_json_bytes(evidence):
-        raise CompatibilityLockError("acceptance evidence bytes are not canonical JSON")
-    schema = _acceptance_audit_schema(lock)
-    definitions = _mapping(schema["$defs"], path="$defs")
-    evidence_schema = _mapping(
-        definitions["acceptance_evidence"],
-        path="$defs.acceptance_evidence",
+    return _validate_evidence(
+        raw, gate_id, lock, audit, procedures, _acceptance_audit_schema(lock), _digest(lock)
     )
-    _validate_schema_value(
-        evidence,
-        schema=evidence_schema,
-        root=schema,
-        path="$",
-        depth=0,
+
+
+def _digest(value: object) -> str:
+    return f"sha256:{sha256_bytes(canonical_json_bytes(value))}"
+
+
+def validate_final_evidence(
+    records: Mapping[str, bytes],
+    *,
+    lock: Mapping[str, object],
+    audit: Mapping[str, object],
+    procedures: Mapping[str, object],
+) -> dict[str, dict[str, object]]:
+    """Check one complete set against one lock and the same schema bytes throughout."""
+
+    sources: dict[Path, bytes] = {}
+    schema = load_release_schema(
+        _profile_schema(ACCEPTANCE_AUDIT_SCHEMA_PATH, lock), sources=sources
     )
-    gates = _mapping(audit["gates"], path="acceptance audit gates")
-    gate = _mapping(gates[gate_id], path=f"acceptance audit gates.{gate_id}")
-    coordinate = _mapping(gate["evidence"], path=f"acceptance audit gates.{gate_id}.evidence")
-    procedure_map = _mapping(procedures["procedures"], path="acceptance procedures")
-    procedure = _mapping(procedure_map[gate_id], path=f"acceptance procedures.{gate_id}")
-    procedure_id = procedure["procedure_id"]
-    procedure_digest = f"sha256:{_sha256_bytes(canonical_json_bytes(procedure))}"
-    source_evidence_sha256 = {
-        "cli": _mapping(
-            _mapping(gates["four_role_cli_live"], path="four_role_cli_live")["evidence"],
-            path="four_role_cli_live.evidence",
-        )["sha256"],
-        "http": _mapping(
-            _mapping(gates["four_role_http_live"], path="four_role_http_live")["evidence"],
-            path="four_role_http_live.evidence",
-        )["sha256"],
-    }
-    expected_path = f"evidence/{gate_id}.json"
-    expected_lock_digest = f"sha256:{_sha256_bytes(canonical_json_bytes(lock))}"
+    gates = _gate_names(schema)
+    if set(records) != set(gates):
+        raise CompatibilityLockError("acceptance evidence has an invalid gate inventory")
+    digest = _digest(lock)
+    evidence = {}
+    for gate_id in gates:
+        evidence[gate_id] = _validate_evidence(
+            records[gate_id], gate_id, lock, audit, procedures, schema, digest
+        )
+        verify_schema_sources(sources)
+    if digest != _digest(lock):
+        raise CompatibilityLockError("compatibility lock changed during evidence verification")
+    final_gate = "pre_closeout_clean_source_worktrees"
+    started = _evidence_time(evidence[final_gate]["started_at_utc"])
+    if any(
+        _evidence_time(record["completed_at_utc"]) > started
+        for gate_id, record in evidence.items()
+        if gate_id != final_gate
+    ):
+        raise CompatibilityLockError("pre-closeout clean-pin evidence is not the final gate")
+    return evidence
+
+
+def _evidence_time(value: object) -> datetime:
     try:
-        started = datetime.fromisoformat(str(evidence["started_at_utc"]).replace("Z", "+00:00"))
-        completed = datetime.fromisoformat(str(evidence["completed_at_utc"]).replace("Z", "+00:00"))
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError as exc:
         raise CompatibilityLockError("acceptance evidence timestamps are invalid") from exc
+
+
+def _validate_evidence(
+    raw: bytes,
+    gate_id: str,
+    lock: Mapping[str, object],
+    audit: Mapping[str, object],
+    procedures: Mapping[str, object],
+    schema: Mapping[str, object],
+    expected_lock_digest: str,
+) -> dict[str, object]:
+    evidence = parse_json_object(raw, label="acceptance evidence")
+    if raw != canonical_json_bytes(evidence):
+        raise CompatibilityLockError("acceptance evidence bytes are not canonical JSON")
+    _validate_definition(evidence, schema, "acceptance_evidence")
+    gates = mapping(audit["gates"], path="acceptance audit gates")
+    gate = mapping(gates[gate_id], path=f"acceptance audit gates.{gate_id}")
+    coordinate = mapping(gate["evidence"], path=f"acceptance audit gates.{gate_id}.evidence")
+    procedure_map = mapping(procedures["procedures"], path="acceptance procedures")
+    procedure = mapping(procedure_map[gate_id], path=f"acceptance procedures.{gate_id}")
+    procedure_id = procedure["procedure_id"]
+    procedure_digest = _digest(procedure)
+    source_evidence_sha256 = {
+        surface: mapping(mapping(gates[name], path=name)["evidence"], path=f"{name}.evidence")[
+            "sha256"
+        ]
+        for surface, name in (("cli", "four_role_cli_live"), ("http", "four_role_http_live"))
+    }
+    expected_path = f"evidence/{gate_id}.json"
+    started = _evidence_time(evidence["started_at_utc"])
+    completed = _evidence_time(evidence["completed_at_utc"])
     if (
         coordinate["bundle_path"] != expected_path
-        or coordinate["sha256"] != f"sha256:{_sha256_bytes(raw)}"
+        or coordinate["sha256"] != f"sha256:{sha256_bytes(raw)}"
         or evidence["gate_id"] != gate_id
         or evidence["procedure_id"] != procedure_id
         or evidence["procedure_sha256"] != procedure_digest
@@ -537,17 +560,17 @@ def verify_bundle(root: Path) -> dict[str, object]:
         bundle_files = initial.file_bytes()
         lock_raw = _required_bundle_bytes(bundle_files, LOCK_FILENAME)
         lock = validate_compatibility_lock_bytes(lock_raw)
-        if checksums[LOCK_FILENAME] != _sha256_bytes(canonical_json_bytes(lock)):
+        if checksums[LOCK_FILENAME] != sha256_bytes(canonical_json_bytes(lock)):
             raise CompatibilityLockError("compatibility lock changed during bundle verification")
-        release_version = _mapping(lock["release"], path="release")["version"]
+        release_version = mapping(lock["release"], path="release")["version"]
         audit_path = f"docs/release/{release_version}-acceptance-audit.json"
         procedures_path = f"docs/release/{release_version}-acceptance-procedures.json"
         audit = validate_acceptance_audit_bytes(
             _required_bundle_bytes(bundle_files, audit_path),
             lock=lock,
         )
-        procedure_record = _mapping(
-            _mapping(lock["operator_documents"], path="operator_documents")[
+        procedure_record = mapping(
+            mapping(lock["operator_documents"], path="operator_documents")[
                 "acceptance_procedure_registry"
             ],
             path="operator_documents.acceptance_procedure_registry",
@@ -561,69 +584,65 @@ def verify_bundle(root: Path) -> dict[str, object]:
         allowed_paths = {LOCK_FILENAME, audit_path}
         if audit_path not in checksums:
             raise CompatibilityLockError("release bundle is missing its acceptance audit")
-        gates = _mapping(audit["gates"], path="acceptance audit gates")
+        gates = mapping(audit["gates"], path="acceptance audit gates")
         if tuple(gates) != tuple(sorted(gates)):
             raise CompatibilityLockError("acceptance audit gates are not canonical")
-        validated_evidence: dict[str, dict[str, object]] = {}
+        records = {}
         for gate_id in acceptance_gate_names():
-            gate = _mapping(gates[gate_id], path=f"acceptance audit gates.{gate_id}")
-            coordinate = _mapping(
+            gate = mapping(gates[gate_id], path=f"acceptance audit gates.{gate_id}")
+            coordinate = mapping(
                 gate["evidence"],
                 path=f"acceptance audit gates.{gate_id}.evidence",
             )
-            relative = _safe_relative_path(coordinate["bundle_path"])
+            relative = safe_relative_path(coordinate["bundle_path"])
             if relative in allowed_paths:
                 raise CompatibilityLockError("acceptance evidence bundle paths are not unique")
-            if checksums.get(relative) != _strip_sha256(coordinate["sha256"]):
+            if checksums.get(relative) != strip_sha256(coordinate["sha256"]):
                 raise CompatibilityLockError(
                     "acceptance evidence coordinates do not match the bundle"
                 )
-            validated_evidence[gate_id] = validate_acceptance_evidence_bytes(
-                _required_bundle_bytes(bundle_files, relative),
-                lock=lock,
-                audit=audit,
-                procedures=procedures,
-                gate_id=gate_id,
-            )
+            records[gate_id] = _required_bundle_bytes(bundle_files, relative)
             allowed_paths.add(relative)
-        cli_details = _mapping(
+        validated_evidence = validate_final_evidence(
+            records, lock=lock, audit=audit, procedures=procedures
+        )
+        cli_details = mapping(
             validated_evidence["four_role_cli_live"]["four_role_details"],
             path="four_role_cli_live.four_role_details",
         )
-        http_details = _mapping(
+        http_details = mapping(
             validated_evidence["four_role_http_live"]["four_role_details"],
             path="four_role_http_live.four_role_details",
         )
         if cli_details["combined_catalog_sha256"] != http_details["combined_catalog_sha256"]:
             raise CompatibilityLockError("four-role surfaces disagree on the combined catalog")
-        _validate_final_gate_order(validated_evidence)
         for section_name in ("dependency_locks", "artifacts", "operator_documents"):
-            section = _mapping(lock[section_name], path=section_name)
+            section = mapping(lock[section_name], path=section_name)
             for value in section.values():
-                record = _mapping(value, path=section_name)
-                relative = _safe_relative_path(record["bundle_path"])
-                if checksums.get(relative) != _strip_sha256(record["sha256"]):
+                record = mapping(value, path=section_name)
+                relative = safe_relative_path(record["bundle_path"])
+                if checksums.get(relative) != strip_sha256(record["sha256"]):
                     raise CompatibilityLockError(
                         f"{section_name} coordinates do not match the bundle"
                     )
                 allowed_paths.add(relative)
 
         if release_version == "0.1.0":
-            documents = _mapping(lock["operator_documents"], path="operator_documents")
-            inventory = _mapping(
+            documents = mapping(lock["operator_documents"], path="operator_documents")
+            inventory = mapping(
                 documents["official_plugin_inventory"], path="official archive inventory"
             )
             validate_official_inventory(
-                _required_bundle_bytes(bundle_files, _safe_relative_path(inventory["bundle_path"])),
-                _mapping(lock["source_pins"], path="source_pins"),
+                _required_bundle_bytes(bundle_files, safe_relative_path(inventory["bundle_path"])),
+                mapping(lock["source_pins"], path="source_pins"),
             )
-        catalogs = _mapping(lock["catalogs"], path="catalogs")
+        catalogs = mapping(lock["catalogs"], path="catalogs")
         if catalogs["digest_protocol"] != CATALOG_DIGEST_PROTOCOL:
             raise CompatibilityLockError("catalog digest protocol is unavailable")
         catalog_files: dict[str, dict[str, bytes]] = {}
         for role in EXPECTED_REPOSITORIES:
-            record = _mapping(catalogs[role], path=f"catalogs.{role}")
-            catalog_relative = _safe_relative_path(record["bundle_path"])
+            record = mapping(catalogs[role], path=f"catalogs.{role}")
+            catalog_relative = safe_relative_path(record["bundle_path"])
             files = initial.subtree_files(catalog_relative)
             directories = EXPECTED_CATALOG_PLUGIN_DIRECTORIES[role]
             if release_version == "0.1.0":
@@ -653,23 +672,6 @@ def verify_bundle(root: Path) -> dict[str, object]:
         return lock
 
 
-def _validate_final_gate_order(evidence: Mapping[str, Mapping[str, object]]) -> None:
-    final_gate = "pre_closeout_clean_source_worktrees"
-    try:
-        final_started = datetime.fromisoformat(
-            str(evidence[final_gate]["started_at_utc"]).replace("Z", "+00:00")
-        )
-        latest_other = max(
-            datetime.fromisoformat(str(record["completed_at_utc"]).replace("Z", "+00:00"))
-            for gate_id, record in evidence.items()
-            if gate_id != final_gate
-        )
-    except ValueError as exc:
-        raise CompatibilityLockError("acceptance evidence timestamps are invalid") from exc
-    if final_started < latest_other:
-        raise CompatibilityLockError("pre-closeout clean-pin evidence is not the final gate")
-
-
 def _verified_checksum_snapshot(
     snapshot: ExactTreeSnapshot,
 ) -> tuple[tuple[str, ...], dict[str, str]]:
@@ -684,7 +686,7 @@ def _verified_checksum_snapshot(
         raise CompatibilityLockError("SHA256SUMS does not enumerate the exact bundle")
     for relative in expected_paths:
         contents = inventory[relative]
-        if checksums[relative] != _sha256_bytes(contents):
+        if checksums[relative] != sha256_bytes(contents):
             raise CompatibilityLockError("a bundle file does not match SHA256SUMS")
     return expected_paths, checksums
 
@@ -737,27 +739,24 @@ def _acceptance_audit_schema(record: Mapping[str, object] | None = None) -> dict
 
 
 def _validate_release_correlations(lock: Mapping[str, object]) -> None:
-    source_pins = _mapping(lock["source_pins"], path="source_pins")
+    source_pins = mapping(lock["source_pins"], path="source_pins")
     for role in EXPECTED_REPOSITORIES:
-        pin = _mapping(source_pins[role], path=f"source_pins.{role}")
+        pin = mapping(source_pins[role], path=f"source_pins.{role}")
         try:
             SourcePin.parse(role, pin)
         except ReleaseValidationError as exc:
             raise CompatibilityLockError("a source pin names the wrong project") from exc
 
-    plugins = _mapping(lock["plugins"], path="plugins")
+    plugins = mapping(lock["plugins"], path="plugins")
     for role, plugin_id in EXPECTED_PLUGIN_IDS.items():
-        plugin = _mapping(plugins[role], path=f"plugins.{role}")
+        plugin = mapping(plugins[role], path=f"plugins.{role}")
         if plugin["plugin_id"] != plugin_id:
             raise CompatibilityLockError("a plugin coordinate names the wrong plugin")
 
-    sidecars = _mapping(lock["provider_sidecars"], path="provider_sidecars")
-    for role, capability in EXPECTED_SIDECAR_CAPABILITIES.items():
-        sidecar = _mapping(sidecars[role], path=f"provider_sidecars.{role}")
-        plugin = _mapping(
-            plugins[EXPECTED_SIDECAR_PLUGIN_ROLES[role]],
-            path=f"plugins.{EXPECTED_SIDECAR_PLUGIN_ROLES[role]}",
-        )
+    sidecars = mapping(lock["provider_sidecars"], path="provider_sidecars")
+    for role, (plugin_role, capability) in EXPECTED_SIDECARS.items():
+        sidecar = mapping(sidecars[role], path=f"provider_sidecars.{role}")
+        plugin = mapping(plugins[plugin_role], path=f"plugins.{plugin_role}")
         if (
             sidecar["capability_name"] != capability
             or sidecar["provider_plugin_id"] != plugin["plugin_id"]
@@ -766,7 +765,7 @@ def _validate_release_correlations(lock: Mapping[str, object]) -> None:
         ):
             raise CompatibilityLockError("a provider sidecar is not pinned to its plugin")
     for role, expected_contract in EXPECTED_FIXED_SIDECAR_CONTRACTS.items():
-        sidecar = _mapping(sidecars[role], path=f"provider_sidecars.{role}")
+        sidecar = mapping(sidecars[role], path=f"provider_sidecars.{role}")
         if (
             sidecar["steward_plugin_id"],
             sidecar["contract_id"],
@@ -774,10 +773,10 @@ def _validate_release_correlations(lock: Mapping[str, object]) -> None:
         ) != expected_contract:
             raise CompatibilityLockError("a fixed provider sidecar contract is invalid")
 
-    candidate = _mapping(lock["memory_candidate_probe"], path="memory_candidate_probe")
-    memory_plugin = _mapping(plugins["memory"], path="plugins.memory")
-    recall = _mapping(sidecars["memory_recall"], path="provider_sidecars.memory_recall")
-    observe = _mapping(sidecars["memory_observe"], path="provider_sidecars.memory_observe")
+    candidate = mapping(lock["memory_candidate_probe"], path="memory_candidate_probe")
+    memory_plugin = mapping(plugins["memory"], path="plugins.memory")
+    recall = mapping(sidecars["memory_recall"], path="provider_sidecars.memory_recall")
+    observe = mapping(sidecars["memory_observe"], path="provider_sidecars.memory_observe")
     if (
         candidate["memory_plugin_id"] != memory_plugin["plugin_id"]
         or candidate["memory_recall_provider_id"] != recall["provider_id"]
@@ -785,10 +784,10 @@ def _validate_release_correlations(lock: Mapping[str, object]) -> None:
     ):
         raise CompatibilityLockError("Memory candidate probe does not match its sidecars")
 
-    models = _mapping(lock["models"], path="models")
-    inference = _mapping(models["inference"], path="models.inference")
-    source = _mapping(models["embedding_source"], path="models.embedding_source")
-    target = _mapping(models["embedding_target"], path="models.embedding_target")
+    models = mapping(lock["models"], path="models")
+    inference = mapping(models["inference"], path="models.inference")
+    source = mapping(models["embedding_source"], path="models.embedding_source")
+    target = mapping(models["embedding_target"], path="models.embedding_target")
     if (
         inference["provider_id"] != sidecars["leaf_model_infer"]["provider_id"]
         or source["provider_id"] != sidecars["model_embed"]["provider_id"]
@@ -799,18 +798,18 @@ def _validate_release_correlations(lock: Mapping[str, object]) -> None:
         raise CompatibilityLockError("model coordinates do not match their sidecars")
 
     paths: list[str] = [
-        f"docs/release/{_mapping(lock['release'], path='release')['version']}-acceptance-audit.json",
+        f"docs/release/{mapping(lock['release'], path='release')['version']}-acceptance-audit.json",
         *(f"evidence/{gate_id}.json" for gate_id in acceptance_gate_names()),
     ]
-    catalogs = _mapping(lock["catalogs"], path="catalogs")
+    catalogs = mapping(lock["catalogs"], path="catalogs")
     paths.extend(
-        _safe_relative_path(_mapping(catalogs[role], path="catalogs")["bundle_path"])
+        safe_relative_path(mapping(catalogs[role], path="catalogs")["bundle_path"])
         for role in EXPECTED_REPOSITORIES
     )
     for section_name in ("dependency_locks", "artifacts", "operator_documents"):
-        section = _mapping(lock[section_name], path=section_name)
+        section = mapping(lock[section_name], path=section_name)
         paths.extend(
-            _safe_relative_path(_mapping(item, path=section_name)["bundle_path"])
+            safe_relative_path(mapping(item, path=section_name)["bundle_path"])
             for item in section.values()
         )
     if len(paths) != len(set(paths)):
@@ -832,7 +831,7 @@ def _verify_plugin_manifests(
     catalog_files: Mapping[str, Mapping[str, bytes]],
     lock: Mapping[str, object],
 ) -> None:
-    plugins = _mapping(lock["plugins"], path="plugins")
+    plugins = mapping(lock["plugins"], path="plugins")
     catalog_role = {
         "ollama": "ollama_provider",
         "openai": "openai_provider",
@@ -845,12 +844,12 @@ def _verify_plugin_manifests(
     if "context_compaction" in plugins:
         catalog_role["context_compaction"] = "agentic_engine"
     for plugin_role, role in catalog_role.items():
-        plugin = _mapping(plugins[plugin_role], path=f"plugins.{plugin_role}")
+        plugin = mapping(plugins[plugin_role], path=f"plugins.{plugin_role}")
         matches: list[bytes] = []
         for relative, raw in catalog_files[role].items():
             if PurePosixPath(relative).name != "plugin.json":
                 continue
-            manifest = _parse_json_object(
+            manifest = parse_json_object(
                 raw,
                 label="plugin manifest",
             )
@@ -858,7 +857,7 @@ def _verify_plugin_manifests(
                 matches.append(raw)
         if len(matches) != 1:
             raise CompatibilityLockError("a pinned plugin manifest is not unique")
-        digest = f"sha256:{_sha256_bytes(matches[0])}"
+        digest = f"sha256:{sha256_bytes(matches[0])}"
         if digest != plugin["source_manifest_sha256"]:
             raise CompatibilityLockError("a source plugin manifest digest does not match")
 
@@ -881,7 +880,7 @@ def _validate_manifest_whitelist_catalog(
     expected: set[str] = set(manifest_paths)
     plugin_ids: set[str] = set()
     for manifest_relative in manifest_paths:
-        manifest = _parse_json_object(
+        manifest = parse_json_object(
             files[manifest_relative],
             label="plugin manifest",
         )
@@ -897,7 +896,7 @@ def _validate_manifest_whitelist_catalog(
             if len(declared) != len(set(declared)):
                 raise CompatibilityLockError("plugin manifest repeats an artifact declaration")
             for relative in declared:
-                safe = _safe_relative_path(relative)
+                safe = safe_relative_path(relative)
                 joined = (parent / PurePosixPath(safe)).as_posix()
                 expected.add(joined)
     if set(files) != expected:
@@ -917,7 +916,7 @@ def _load_checksums_bytes(raw: bytes) -> dict[str, str]:
         if match is None:
             raise CompatibilityLockError("SHA256SUMS contains an invalid record")
         digest, relative = match.groups()
-        relative = _safe_relative_path(relative)
+        relative = safe_relative_path(relative)
         if relative == CHECKSUM_FILENAME or relative in checksums:
             raise CompatibilityLockError("SHA256SUMS contains a forbidden record")
         checksums[relative] = digest

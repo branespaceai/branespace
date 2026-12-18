@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import stat
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
-MAX_RELEASE_FILE_BYTES = 128 * 1024 * 1024
+from tools.release_foundation import bundle_io
+from tools.release_foundation.errors import ReleaseValidationError
+
+MAX_RELEASE_FILE_BYTES = bundle_io.MAX_RELEASE_INPUT_BYTES
 SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -143,66 +144,19 @@ def parse_json_object(raw: bytes, *, label: str) -> dict[str, object]:
 
 
 def safe_relative_path(value: object) -> str:
-    if type(value) is not str:
-        raise CompatibilityLockError("release bundle path must be text")
     try:
-        value.encode("ascii")
-    except UnicodeError as exc:
-        raise CompatibilityLockError("release bundle path must be canonical ASCII") from exc
-    path = PurePosixPath(value)
-    if (
-        not value
-        or value != value.strip()
-        or "\0" in value
-        or "\\" in value
-        or path.is_absolute()
-        or value != path.as_posix()
-        or any(part in {"", ".", ".."} for part in path.parts)
-    ):
-        raise CompatibilityLockError("release bundle path is unsafe")
-    return value
+        return bundle_io.safe_relative(value)
+    except ReleaseValidationError as exc:
+        raise CompatibilityLockError(str(exc)) from exc.__cause__
 
 
 def read_regular_file(path: Path, *, label: str) -> bytes:
-    descriptor = -1
     try:
-        flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(path, flags)
-        before = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(before.st_mode)
-            or before.st_nlink != 1
-            or before.st_size < 0
-            or before.st_size > MAX_RELEASE_FILE_BYTES
-        ):
-            raise CompatibilityLockError(f"{label} is not a private regular file")
-        with os.fdopen(descriptor, "rb", closefd=False) as stream:
-            contents = stream.read(MAX_RELEASE_FILE_BYTES + 1)
-        after = os.fstat(descriptor)
-        identity_before = (
-            before.st_dev,
-            before.st_ino,
-            before.st_mode,
-            before.st_nlink,
-            before.st_size,
-            before.st_mtime_ns,
+        return bundle_io.read_regular_input(
+            path, label=label, change_message="changed during verification"
         )
-        identity_after = (
-            after.st_dev,
-            after.st_ino,
-            after.st_mode,
-            after.st_nlink,
-            after.st_size,
-            after.st_mtime_ns,
-        )
-        if len(contents) > MAX_RELEASE_FILE_BYTES or identity_before != identity_after:
-            raise CompatibilityLockError(f"{label} changed during verification")
-        return contents
-    except OSError as exc:
-        raise CompatibilityLockError(f"{label} is unavailable") from exc
-    finally:
-        if descriptor >= 0:
-            os.close(descriptor)
+    except ReleaseValidationError as exc:
+        raise CompatibilityLockError(str(exc)) from exc.__cause__
 
 
 def mapping(value: object, *, path: str) -> Mapping[str, object]:
