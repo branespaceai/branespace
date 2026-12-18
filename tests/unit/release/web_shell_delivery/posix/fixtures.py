@@ -1,17 +1,24 @@
 """Inert coordinates and OS-command fixtures; never used by a real installer."""
 
 import atexit
+import base64
 import hashlib
 import json
 import os
+import platform
 import re
 import select
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+from contextlib import closing
+from dataclasses import replace
+from functools import cache
 from pathlib import Path
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.runtime.desktop import bundles
@@ -93,25 +100,14 @@ def await_fixture_startup_line(
     assert process.stdout is not None
     t_wait = time.monotonic()
     ready, _, _ = select.select([process.stdout], [], [], timeout_seconds)
-    if not ready:
-        error = settle_fixture_process(process, term_timeout=term_timeout)
-        testcase.fail(
-            format_fixture_startup_failure(
-                error,
-                label=timeout_label,
-                phase="startup_timeout",
-                elapsed_seconds=time.monotonic() - t_wait,
-                returncode=process.returncode,
-            )
-        )
-    raw = process.stdout.readline()
+    raw = process.stdout.readline() if ready else b""
     if not raw:
         error = settle_fixture_process(process, term_timeout=term_timeout)
         testcase.fail(
             format_fixture_startup_failure(
                 error,
-                label=early_exit_label,
-                phase="early_exit",
+                label=early_exit_label if ready else timeout_label,
+                phase="early_exit" if ready else "startup_timeout",
                 elapsed_seconds=time.monotonic() - t_wait,
                 returncode=process.returncode,
             )
@@ -216,6 +212,93 @@ else: raise AssertionError(name)
 """
 
 
+@cache
+def _restart_archive():
+    """Share only immutable Shell files. Each test owns its state, processes and mocks."""
+    from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
+
+    with closing(WebShellArtifactFixture()) as fixture:
+        artifact = fixture.build_artifact(
+            replace(
+                fixture.spec("restart-fixture.tar.gz"),
+                server_runtime={
+                    "architecture": platform.machine(),
+                    "implementation": "cpython",
+                    "platform": sys.platform,
+                    "version": platform.python_version(),
+                },
+                operating_systems=(
+                    {
+                        "architecture": platform.machine(),
+                        "name": "linux" if sys.platform == "linux" else "macos",
+                        "version": platform.release()
+                        if sys.platform == "linux"
+                        else platform.mac_ver()[0],
+                    },
+                ),
+            )
+        )
+        with tarfile.open(artifact.path, "r:gz") as archive:
+            payloads = tuple(
+                (member.name, archive.extractfile(member).read())
+                for member in archive.getmembers()
+                if member.isfile()
+            )
+        return artifact.manifest_bytes, payloads
+
+
+def prepare_restart_release(test):
+    from branespace.app.runtime.web_shell import processes, supervisor
+    from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
+
+    manifest, payloads = _restart_archive()
+    release = VerifiedWebShellRelease(
+        Mock(),
+        Mock(),
+        Mock(),
+        Mock(),
+        Mock(),
+        dict(payloads),
+        json.loads(manifest),
+        "0.1.0rc1",
+    )
+    test.enterContext(patch.object(supervisor, "verify_web_shell_release", return_value=release))
+    spawn = processes._popen
+    source = Path(__file__).resolve().parents[5]
+
+    def from_source(command, **kwargs):
+        # Exercise the actual changed source, not the development venv's
+        # separately installed package. Child isolation/custody stay intact.
+        if "--core-child" in command:
+            command = [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                f"import sys;sys.path.insert(0,{str(source)!r});"
+                "from branespace.app.runtime.web_shell.core_child import _core_child_main;"
+                "sys.exit(_core_child_main(sys.argv[1:]))",
+                *command[command.index("--core-child") + 1 :],
+            ]
+        return spawn(command, **kwargs)
+
+    test.enterContext(patch.object(processes, "_popen", side_effect=from_source))
+    return release
+
+
+def write_restart_release(test, path, *, interpreter=None):
+    release = prepare_restart_release(test)
+    settings = {
+        "manifest": release.manifest,
+        "payloads": {
+            name: base64.b64encode(data).decode() for name, data in release.archive_payloads.items()
+        },
+    }
+    if interpreter is not None:
+        settings["interpreter"] = str(interpreter)
+    path.write_text(json.dumps(settings))
+
+
 def native_core_fixture(arguments):
     """Preserve a disposable Core startup cause before its ready pipe closes."""
     import traceback
@@ -257,9 +340,6 @@ def native_resume_fixture(root_path, real_python):
             )
             os.execv(real_python, [real_python, "-I", "-B", "-c", driver, *args[4:]])
         os.execv(real_python, [real_python, *args])  # The packaged Shell bootstrap.
-
-    import base64
-    from unittest.mock import Mock, patch
 
     from branespace.app.runtime.custody import native_resume
     from branespace.app.runtime.desktop import runner, systemd
@@ -373,108 +453,85 @@ def native_resume_fixture(root_path, real_python):
         raise SystemExit(native_resume.main())
 
 
-_CACHED_GUARD_BUILD_DIR: tempfile.TemporaryDirectory[str] | None = None
-_CACHED_GUARD_BINARY: Path | None = None
-_CACHED_GUARD_C_OBJECTS: tuple[Path, ...] = ()
-_CACHED_GUARD_ALL_OBJECTS: tuple[Path, ...] = ()
+@cache
+def _guard_build(platform):
+    """Compile once per process. Tests only receive independent copies."""
+    build = tempfile.TemporaryDirectory(prefix="brane-guard-cache-")
+    root = Path(build.name)
+    try:
+        if platform == "linux":
+            from tools.web_shell.linux.launcher import install_launcher
+
+            install_launcher(root, workspace=root)
+            binary, objects = root / "bin/branespace", ()
+        else:
+            binary, objects = _build_macos_guard(root)
+    except BaseException:
+        build.cleanup()
+        raise
+    atexit.register(build.cleanup)
+    return binary, objects
 
 
-def _cleanup_cached_guard_build() -> None:
-    global _CACHED_GUARD_BUILD_DIR
-    if _CACHED_GUARD_BUILD_DIR is not None:
-        _CACHED_GUARD_BUILD_DIR.cleanup()
-        _CACHED_GUARD_BUILD_DIR = None
-
-
-def _ensure_cached_macos_guard_build() -> tuple[Path, tuple[Path, ...], tuple[Path, ...]]:
+def _build_macos_guard(cache_root):
     from tools.web_shell.distribution import desktop_app
 
-    global _CACHED_GUARD_ALL_OBJECTS
-    global _CACHED_GUARD_BINARY
-    global _CACHED_GUARD_BUILD_DIR
-    global _CACHED_GUARD_C_OBJECTS
-    if _CACHED_GUARD_BINARY is not None and _CACHED_GUARD_BINARY.is_file():
-        return (_CACHED_GUARD_BINARY, _CACHED_GUARD_C_OBJECTS, _CACHED_GUARD_ALL_OBJECTS)
-    build_dir = tempfile.TemporaryDirectory(prefix="brane-guard-cache-")
-    try:
-        cache_root = Path(build_dir.name)
-        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
-        objects: list[Path] = []
-        c_objects: list[Path] = []
-        for implementation in (
-            native / "application_lease.c",
-            native / "update_custody.c",
-            native / "application_guard.c",
-            native.parent / "package_linux/consumer_registry.c",
-            native.parent / "package_linux/consumer_command.c",
-            native.parent / "package_linux/owner_inspection.c",
-            native.parent / "package_linux/owner_update.c",
-            native.parent / "package_linux/transaction.c",
-            native.parent / "package_retirement/owners.c",
-            native.parent / "package_retirement/guard.c",
-            native.parent / "package_retirement/recovery_files.c",
-            native.parent / "package_retirement/macos.c",
-            native.parent / "linux/fingerprint.c",
-            native.parent / "package_linux/manager_session.cpp",
-            native.parent / "homebrew/native/files.cpp",
-            native.parent / "homebrew/native/authentication.cpp",
-            native.parent / "homebrew/native/replacement.cpp",
-            native.parent / "homebrew/native/handoff_store.cpp",
-            native.parent / "homebrew/native/handoff_ticket.cpp",
-            native.parent / "homebrew/native/handoff.cpp",
-        ):
-            output = cache_root / (implementation.stem + ".o")
-            subprocess.run(
-                [
-                    "/usr/bin/xcrun",
-                    "clang++" if implementation.suffix == ".cpp" else "clang",
-                    *(["-std=c++20"] if implementation.suffix == ".cpp" else []),
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    "-O2",
-                    "-c",
-                    str(implementation),
-                    "-o",
-                    str(output),
-                ],
-                capture_output=True,
-                check=True,
-                timeout=30,
-            )
-            objects.append(output)
-            if implementation.suffix == ".c":
-                c_objects.append(output)
-        binary = cache_root / "native-cli"
+    native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+    objects = []
+    for implementation in (
+        native / "application_lease.c",
+        native / "update_custody.c",
+        native / "application_guard.c",
+        native.parent / "package_linux/consumer_registry.c",
+        native.parent / "package_linux/consumer_command.c",
+        native.parent / "package_linux/owner_inspection.c",
+        native.parent / "package_linux/owner_update.c",
+        native.parent / "package_linux/transaction.c",
+        native.parent / "package_retirement/owners.c",
+        native.parent / "package_retirement/guard.c",
+        native.parent / "package_retirement/recovery_files.c",
+        native.parent / "package_retirement/macos.c",
+        native.parent / "linux/fingerprint.c",
+        native.parent / "package_linux/manager_session.cpp",
+        native.parent / "homebrew/native/files.cpp",
+        native.parent / "homebrew/native/authentication.cpp",
+        native.parent / "homebrew/native/replacement.cpp",
+        native.parent / "homebrew/native/handoff_store.cpp",
+        native.parent / "homebrew/native/handoff_ticket.cpp",
+        native.parent / "homebrew/native/handoff.cpp",
+    ):
+        output = cache_root / (implementation.stem + ".o")
+        compiler = ["clang++", "-std=c++20"] if implementation.suffix == ".cpp" else ["clang"]
+        flags = ["-Wall", "-Wextra", "-Werror", "-O2"]
         subprocess.run(
-            [
-                "/usr/bin/xcrun",
-                "swiftc",
-                "-swift-version",
-                "5",
-                "-lc++",
-                "-module-cache-path",
-                str(cache_root / "module-cache"),
-                "-import-objc-header",
-                str(native / "application_lease.h"),
-                *(str(obj) for obj in objects),
-                str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
-                "-o",
-                str(binary),
-            ],
+            ["/usr/bin/xcrun", *compiler, *flags, "-c", implementation, "-o", output],
             capture_output=True,
             check=True,
-            timeout=60,
+            timeout=30,
         )
-    except BaseException:
-        build_dir.cleanup()
-        raise
-    _CACHED_GUARD_BUILD_DIR = build_dir
-    _CACHED_GUARD_BINARY = binary
-    _CACHED_GUARD_C_OBJECTS = tuple(c_objects)
-    _CACHED_GUARD_ALL_OBJECTS = tuple(objects)
-    atexit.register(_cleanup_cached_guard_build)
-    return (_CACHED_GUARD_BINARY, _CACHED_GUARD_C_OBJECTS, _CACHED_GUARD_ALL_OBJECTS)
+        objects.append((output, implementation.suffix == ".c"))
+    binary = cache_root / "native-cli"
+    subprocess.run(
+        [
+            "/usr/bin/xcrun",
+            "swiftc",
+            "-swift-version",
+            "5",
+            "-lc++",
+            "-module-cache-path",
+            str(cache_root / "module-cache"),
+            "-import-objc-header",
+            str(native / "application_lease.h"),
+            *(obj for obj, _ in objects),
+            str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
+            "-o",
+            str(binary),
+        ],
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    return binary, tuple(objects)
 
 
 class NativeApplicationGuardFixture:
@@ -485,28 +542,31 @@ class NativeApplicationGuardFixture:
         cls.build = tempfile.TemporaryDirectory(prefix="brane-guard-build-")
         cls.addClassCleanup(cls.build.cleanup)
         root = Path(cls.build.name)
+        binary, objects = _guard_build(sys.platform)
         if sys.platform == "linux":
-            from tools.web_shell.linux.launcher import install_launcher
-
-            install_launcher(root, workspace=root)
+            shutil.copytree(binary.parent.parent, root, dirs_exist_ok=True)
             cls.binary = root / "bin/branespace"
             return
-        cached_binary, cached_c_objects, cached_all_objects = _ensure_cached_macos_guard_build()
-        c_names = {obj.name for obj in cached_c_objects}
+        cls.binary = root / binary.name
+        shutil.copy2(binary, cls.binary)
         cls.c_objects = []
-        for src_obj in cached_all_objects:
-            dst_obj = root / src_obj.name
-            shutil.copyfile(src_obj, dst_obj)
-            if src_obj.name in c_names:
-                cls.c_objects.append(str(dst_obj))
-        cls.binary = root / "native-cli"
-        shutil.copy2(cached_binary, cls.binary)
+        for obj, is_c in objects:
+            destination = root / obj.name
+            shutil.copyfile(obj, destination)
+            if is_c:
+                cls.c_objects.append(str(destination))
 
     def setUp(self):
         self.root = Path(
             self.enterContext(tempfile.TemporaryDirectory(prefix="brane-guard-"))
         ).resolve()
-        self.app = self.root / "Branespace with spaces.app"
+        runtime = self._application_files("Branespace with spaces.app")
+        runtime.write_text('#!/bin/sh\nprintf "RUNTIME_READY\\n"\nexec /bin/cat\n')
+        runtime.chmod(0o700)
+        self._guard_candidate(str(uuid4()), "candidate-version.txt", "next-version")
+
+    def _application_files(self, name):
+        self.app = self.root / name
         self.binaries = self.app / ("bin" if sys.platform == "linux" else "Contents/MacOS")
         self.binaries.mkdir(parents=True)
         names = (
@@ -521,23 +581,23 @@ class NativeApplicationGuardFixture:
         self.resources = self.app if sys.platform == "linux" else self.app / "Contents/Resources"
         runtime = self.resources / "runtime/bin/python3.14"
         runtime.parent.mkdir(parents=True)
-        runtime.write_text('#!/bin/sh\nprintf "RUNTIME_READY\\n"\nexec /bin/cat\n')
-        runtime.chmod(0o700)
         self.guard = self.root / "BranespacePackageGuard"
         shutil.copyfile(self.binary, self.guard)
         self.guard.chmod(0o500)
         self.marker = self.root / f".{self.app.name}.branespace-update-pending"
+        return runtime
+
+    def _guard_candidate(self, update_id, filename, version):
         self.candidate = self.root / "Candidate.app"
         shutil.copytree(self.app, self.candidate)
-        (
-            self.candidate / self.resources.relative_to(self.app) / "candidate-version.txt"
-        ).write_text("next-version")
+        self.version_path = self.resources.relative_to(self.app) / filename
+        (self.candidate / self.version_path).write_text(version)
         self.request = {
             "schema": "branespace.application_guard_request.v1",
             "mode": "begin",
             "application": str(self.app),
             "owner": "direct",
-            "update_id": str(uuid4()),
+            "update_id": update_id,
             "previous_sha256": bundles.fingerprint(self.app),
             "candidate_sha256": bundles.fingerprint(self.candidate),
             "registrations_sha256": "c" * 64,
@@ -580,26 +640,32 @@ class NativeApplicationGuardFixture:
         self.assertIsNone(process.poll())
         return process
 
-    def reject_guard(self, **changes):
+    def guard_result(self, **changes):
         payload = self.request_bytes(**changes)
-        result = subprocess.run(
+        return subprocess.run(
             [str(self.guard), "--branespace-application-guard", str(len(payload))],
             input=payload,
             capture_output=True,
             timeout=10,
         )
+
+    def reject_guard(self, **changes):
+        result = self.guard_result(**changes)
         self.assertEqual(result.returncode, 126, result.stderr.decode(errors="replace"))
         self.assertEqual(result.stdout, b"")
         return result
 
-    def inspect_candidate(self, process, operation="verify_candidate"):
+    def guard_command(self, action, **changes):
         request = {
             "schema": "branespace.application_guard_command.v1",
-            "operation": operation,
+            "operation": action,
             "update_id": self.request["update_id"],
-        }
+        } | changes
         payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
-        process.stdin.write(len(payload).to_bytes(4, "big") + payload)
+        return len(payload).to_bytes(4, "big") + payload
+
+    def inspect_candidate(self, process, operation="verify_candidate"):
+        process.stdin.write(self.guard_command(operation))
         process.stdin.flush()
         ready, _, _ = select.select([process.stdout], [], [], 10)
         self.assertTrue(ready, "native candidate inspection must return a bounded result")
@@ -613,18 +679,12 @@ class NativeApplicationGuardFixture:
             f".{self.app.name}.branespace-update-completed-{self.request['update_id']}"
         )
 
-    def replace_candidate(self):
+    def replace_candidate(self, *, symlinks=True):
         self.app.rename(self.root / "Retained.app")
-        shutil.copytree(self.candidate, self.app, symlinks=True)
+        shutil.copytree(self.candidate, self.app, symlinks=symlinks)
 
     def assert_completed_readback(self):
-        payload = self.request_bytes(mode="resume")
-        result = subprocess.run(
-            [str(self.guard), "--branespace-application-guard", str(len(payload))],
-            input=payload,
-            capture_output=True,
-            timeout=10,
-        )
+        result = self.guard_result(mode="resume")
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
         self.assertEqual(
             json.loads(result.stdout),

@@ -29,7 +29,10 @@ from branespace.bootstrap.home.installed_runtime import (
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage.binding import CoreStorageBinding
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
-from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
+from tests.unit.release.web_shell_delivery.posix.fixtures import (
+    NativeApplicationGuardFixture,
+    write_restart_release,
+)
 
 
 def compile_inert_windows_task(script, output):
@@ -291,14 +294,10 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         )
 
     def prepare_real_service(self, *, capture_logs=False):
-        import base64
         import shlex
         import socket
 
         from branespace.bootstrap.home.installed_runtime import replace_installed_runtime_metadata
-        from tests.unit.release.web_shell_delivery.posix.test_native_custody_restart import (
-            NativeCustodyRestartTests,
-        )
 
         # A real available origin is selected once, before the first service.
         original_metadata = self.metadata
@@ -327,18 +326,8 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
                 )
                 + "\n"
             )
-        release = NativeCustodyRestartTests.prepare_release(self)
-        (self.root / "fixture-release.json").write_text(
-            json.dumps(
-                {
-                    "manifest": release.manifest,
-                    "payloads": {
-                        key: base64.b64encode(value).decode()
-                        for key, value in release.archive_payloads.items()
-                    },
-                    "interpreter": str(self.selected.interpreter),
-                }
-            )
+        write_restart_release(
+            self, self.root / "fixture-release.json", interpreter=self.selected.interpreter
         )
         self.service_log = (self.root / "service.log").open("w+b")
         self.addCleanup(self.service_log.close)

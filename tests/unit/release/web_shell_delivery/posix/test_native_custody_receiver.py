@@ -33,15 +33,11 @@ from branespace.bootstrap.storage.runtime import (
     personal_storage_runtime,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from tests.unit.release.web_shell_delivery.posix import (
-    test_native_application_guard as guard_fixture,
-)
+from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
 
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native POSIX custody transport")
-class NativeHolderFixture:
-    setUpClass = classmethod(guard_fixture.NativeApplicationGuardTests.setUpClass.__func__)
-
+class NativeHolderFixture(NativeApplicationGuardFixture):
     def setUp(self):
         self.root = Path(
             self.enterContext(
@@ -113,7 +109,9 @@ class NativeHolderFixture:
     def update_observation(self):
         return InstanceUpdateObservation(self.home, str(uuid4()), str(uuid4()), "d" * 64, "stopped")
 
-    def settle(self):
+    def settle(self, process=None):
+        if process is not None:
+            return super().settle(process)
         if self.holder.poll() is None:
             self.holder.terminate()
         self.holder.communicate(timeout=5)
@@ -431,7 +429,7 @@ class NativeCustodyReceiverTests(NativeHolderFixture, unittest.TestCase):
 
 @unittest.skipUnless(os.name == "posix", "Unix ancillary handle validation")
 class CustodyFrameTests(unittest.TestCase):
-    def test_invalid_frames_close_all_received_descriptors(self):
+    def frames(self):
         request = {
             "schema": "branespace.native_custody_request.v1",
             "version": 1,
@@ -447,6 +445,19 @@ class CustodyFrameTests(unittest.TestCase):
             "descriptor_count": 7,
             "receiver_token": str(uuid4()),
         }
+        return request, valid
+
+    def send_frame(self, channel, response, descriptors, *, truncated=False):
+        body = json.dumps(response, sort_keys=True, separators=(",", ":")).encode()
+        raw = len(body).to_bytes(4, "big") + body
+        if truncated:
+            raw = raw[:-10]
+        channel.sendmsg(
+            [raw], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", descriptors))]
+        )
+
+    def test_invalid_frames_close_all_received_descriptors(self):
+        request, valid = self.frames()
         for change, handle_count, transfer, truncated in (
             ({"version": True}, 7, True, False),
             ({"descriptor_count": True}, 7, True, False),
@@ -473,13 +484,7 @@ class CustodyFrameTests(unittest.TestCase):
                     stack.enter_context(tempfile.TemporaryFile()).fileno()
                     for _ in range(handle_count)
                 ]
-                body = json.dumps(valid | change, sort_keys=True, separators=(",", ":")).encode()
-                raw = len(body).to_bytes(4, "big") + body
-                if truncated:
-                    raw = raw[:-10]
-                left.sendmsg(
-                    [raw], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", descriptors))]
-                )
+                self.send_frame(left, valid | change, descriptors, truncated=truncated)
                 left.shutdown(socket.SHUT_WR)
                 observed = []
 
@@ -530,21 +535,7 @@ class CustodyFrameTests(unittest.TestCase):
                 os.fstat(descriptor)
 
     def test_completion_pipe_cannot_be_written_by_receiver(self):
-        request = {
-            "schema": "branespace.native_custody_request.v1",
-            "version": 1,
-            "request_id": str(uuid4()),
-            "operation": "receive_custody",
-            "generation_id": str(uuid4()),
-            "update_id": str(uuid4()),
-            "selection_digest": "a" * 64,
-        }
-        response = request | {
-            "schema": "branespace.native_custody_result.v1",
-            "state": "dispatched",
-            "descriptor_count": 7,
-            "receiver_token": str(uuid4()),
-        }
+        request, response = self.frames()
         with ExitStack() as stack:
             left, right = socket.socketpair()
             stack.enter_context(left)
@@ -553,17 +544,7 @@ class CustodyFrameTests(unittest.TestCase):
             read_end, write_end = os.pipe()
             stack.callback(os.close, read_end)
             stack.callback(os.close, write_end)
-            body = json.dumps(response, sort_keys=True, separators=(",", ":")).encode()
-            left.sendmsg(
-                [len(body).to_bytes(4, "big") + body],
-                [
-                    (
-                        socket.SOL_SOCKET,
-                        socket.SCM_RIGHTS,
-                        array.array("i", descriptors + [write_end]),
-                    )
-                ],
-            )
+            self.send_frame(left, response, descriptors + [write_end])
             with (
                 patch.object(receiver.os, "close", wraps=os.close) as close,
                 self.assertRaises(WebShellControlError),

@@ -15,7 +15,6 @@ The ordinary branespace package identity, prerelease version ordering, package
 signature, native hooks, selected SQLite store and systemd are real.
 """
 
-import base64
 import faulthandler
 import hashlib
 import http.client
@@ -44,9 +43,7 @@ if (
 from tests.system.package_lifecycle.fixtures import NativePackageFixture
 from tests.system.package_managers.test_apt_installed import AptInstalledTransactionTests
 from tests.system.package_managers.test_dnf_installed import DnfInstalledTransactionTests
-from tests.unit.release.web_shell_delivery.posix.test_native_custody_restart import (
-    NativeCustodyRestartTests,
-)
+from tests.unit.release.web_shell_delivery.posix.fixtures import write_restart_release
 from tools.web_shell.delivery.linux_coordinates import PackageCoordinates
 
 
@@ -86,18 +83,7 @@ class ServiceScenario:
         (self.candidate / "version").write_text("2")
         if self.desktop_update:
             (self.candidate / "release/shell-compatibility.json").write_text('{"fixture":"new"}\n')
-        release = NativeCustodyRestartTests.prepare_release(self)
-        Path("/fixture/release.json").write_text(
-            json.dumps(
-                {
-                    "manifest": release.manifest,
-                    "payloads": {
-                        key: base64.b64encode(value).decode()
-                        for key, value in release.archive_payloads.items()
-                    },
-                }
-            )
-        )
+        write_restart_release(self, Path("/fixture/release.json"))
 
     def owner(self, operation, uid=10001):
         assert uid in self.uids

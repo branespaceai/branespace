@@ -38,18 +38,17 @@ class NativeApplicationGuardClientTests(NativeApplicationGuardFixture, unittest.
 
         return NativeApplicationGuard(self.guard, self.intent, timeout=10, **kwargs)
 
+    def _run_entry(self, executable, *arguments, check=True):
+        return subprocess.run(
+            [str(executable), *arguments], input=b"", capture_output=True, timeout=5, check=check
+        )
+
     def test_consumer_inventory_refuses_user_owned_namespace_before_loading_python(self):
         command = self.binaries / "BranespaceCLI"
         registration = "ai.branespace.desktop." + "a" * 24
         for arguments in (("initialize",), ("observe", registration), ("unknown",)):
             with self.subTest(arguments=arguments):
-                result = subprocess.run(
-                    [str(command), "--branespace-package-consumers", *arguments],
-                    input=b"",
-                    capture_output=True,
-                    timeout=5,
-                    check=True,
-                )
+                result = self._run_entry(command, "--branespace-package-consumers", *arguments)
                 self.assertEqual((result.stdout, result.stderr), (b"-1\n", b""))
         self.assertFalse((self.root / f".{self.app.name}.branespace-consumers").exists())
 
@@ -59,13 +58,7 @@ class NativeApplicationGuardClientTests(NativeApplicationGuardFixture, unittest.
         command = self.binaries / "BranespaceCLI"
         for operation in ("inspect", "preflight"):
             option = "--branespace-package-owner-" + operation
-            result = subprocess.run(
-                [str(command), option],
-                input=b"",
-                capture_output=True,
-                timeout=5,
-                check=True,
-            )
+            result = self._run_entry(command, option)
             self.assertEqual(result.stderr, b"")
             self.assertEqual(
                 result.stdout.decode().splitlines(),
@@ -82,12 +75,7 @@ class NativeApplicationGuardClientTests(NativeApplicationGuardFixture, unittest.
                 (command, ["another-home"]),
                 (command.with_name("Branespace"), []),
             ):
-                denied = subprocess.run(
-                    [str(executable), option, *extra],
-                    input=b"",
-                    capture_output=True,
-                    timeout=5,
-                )
+                denied = self._run_entry(executable, option, *extra, check=False)
                 self.assertEqual((denied.returncode, denied.stdout), (126, b""))
 
     def test_native_posix_fingerprint_matches_the_macos_bundle(self):
@@ -100,20 +88,9 @@ class NativeApplicationGuardClientTests(NativeApplicationGuardFixture, unittest.
             "puts(hash); return 0; }\n"
         )
         probe = self.root / "fingerprint"
+        compiler = ["/usr/bin/cc", "-Wall", "-Wextra", "-Werror", "-O2"]
         subprocess.run(
-            [
-                "/usr/bin/cc",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-O2",
-                "-I",
-                str(source),
-                str(source / "fingerprint.c"),
-                str(harness),
-                "-o",
-                str(probe),
-            ],
+            [*compiler, "-I", source, source / "fingerprint.c", harness, "-o", probe],
             check=True,
             capture_output=True,
             timeout=30,
@@ -295,6 +272,22 @@ class NativeApplicationGuardClientTests(NativeApplicationGuardFixture, unittest.
 
 @unittest.skipUnless(sys.platform == "darwin", "Native macOS package custody")
 class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCase):
+    def _native_probe(self, name, source, *, inject_fsync=False):
+        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
+        harness = self.root / (name + ".c")
+        harness.write_text(source)
+        executable = self.root / name
+        command = ["/usr/bin/xcrun", "clang", "-Wall", "-Wextra", "-Werror"]
+        if inject_fsync:
+            command.append("-Dfsync=fixture_fsync")
+        command.extend(["-I", native])
+        if inject_fsync:
+            command.append(native / "application_guard.c")
+        subprocess.run(
+            [*command, harness, "-o", executable], capture_output=True, check=True, timeout=30
+        )
+        return executable
+
     def test_live_native_consumers_postpone_before_creating_an_intent(self):
         for name in ("Branespace", "BranespaceCLI"):
             with self.subTest(image=name):
@@ -345,8 +338,7 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
         self.request["candidate_sha256"] = bundles.fingerprint(self.candidate)
         guard = self.start_guard()
         self.assertEqual(self.inspect_candidate(guard), "candidate_mismatch")
-        self.app.rename(self.root / "Retained.app")
-        shutil.copytree(self.candidate, self.app, symlinks=True)
+        self.replace_candidate()
         self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
         self.assert_entry_held()
         self.assertTrue(self.marker.is_file())
@@ -358,8 +350,7 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
 
     def test_native_candidate_rejects_escaping_links_and_writable_files(self):
         guard = self.start_guard()
-        self.app.rename(self.root / "Retained.app")
-        shutil.copytree(self.candidate, self.app)
+        self.replace_candidate(symlinks=False)
         self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
         path = self.app / "Contents/Resources/candidate-version.txt"
         content = path.read_bytes()
@@ -390,8 +381,7 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
 
     def test_candidate_inspection_refuses_a_replaced_guard_inode(self):
         guard = self.start_guard()
-        self.app.rename(self.root / "Retained.app")
-        shutil.copytree(self.candidate, self.app)
+        self.replace_candidate(symlinks=False)
         self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
         original = self.root / "original-intent"
         self.marker.rename(original)
@@ -413,14 +403,8 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
         ):
             with self.subTest(change=change):
                 guard = self.start_guard(**({"mode": "resume"} if index else {}))
-                command = {
-                    "schema": "branespace.application_guard_command.v1",
-                    "operation": "verify_candidate",
-                    "update_id": self.request["update_id"],
-                } | change
-                payload = json.dumps(command, sort_keys=True, separators=(",", ":")).encode()
                 before = self.marker.read_bytes()
-                guard.stdin.write(len(payload).to_bytes(4, "big") + payload)
+                guard.stdin.write(self.guard_command("verify_candidate", **change))
                 guard.stdin.flush()
                 self.close_guard(guard)
                 self.assertEqual(self.marker.read_bytes(), before)
@@ -470,14 +454,8 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
     def test_lost_completion_acknowledgement_is_read_back_without_replacement(self):
         guard = self.start_guard()
         self.replace_candidate()
-        command = {
-            "schema": "branespace.application_guard_command.v1",
-            "operation": "complete_update",
-            "update_id": self.request["update_id"],
-        }
-        payload = json.dumps(command, sort_keys=True, separators=(",", ":")).encode()
         # Discard the acknowledgement, as when the installer loses its result.
-        guard.communicate(len(payload).to_bytes(4, "big") + payload, timeout=10)
+        guard.communicate(self.guard_command("complete_update"), timeout=10)
         self.assertEqual(guard.returncode, 0)
         self.assertFalse(self.marker.exists())
         before = self.app.stat()
@@ -569,9 +547,8 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
         self.assert_entry_held()
 
     def test_failed_completion_flush_distinguishes_retained_hold_from_unacknowledged_release(self):
-        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
-        harness = self.root / "completion-flush.c"
-        harness.write_text(
+        executable = self._native_probe(
+            "completion-flush",
             '#include "application_guard.h"\n#include <errno.h>\n#include <string.h>\n'
             "#include <stdlib.h>\n#include <unistd.h>\n#undef fsync\n"
             "extern int fsync(int);\nstatic int calls, fail_at;\n"
@@ -582,27 +559,8 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
             "if(branespace_application_update_guard(argv[1],argv[3],size,1,held)!=1) return 3; "
             "if(branespace_application_update_complete(argv[1],argv[2],argv[3],size,held)!=0) return 4; "
             "int observed=branespace_application_update_completed(argv[1],argv[2],argv[3],size); "
-            "return observed == (fail_at == 5) ? 0 : 5; }\n"
-        )
-        executable = self.root / "completion-flush"
-        subprocess.run(
-            [
-                "/usr/bin/xcrun",
-                "clang",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-Dfsync=fixture_fsync",
-                "-I",
-                str(native),
-                str(native / "application_guard.c"),
-                str(harness),
-                "-o",
-                str(executable),
-            ],
-            capture_output=True,
-            check=True,
-            timeout=30,
+            "return observed == (fail_at == 5) ? 0 : 5; }\n",
+            inject_fsync=True,
         )
         guard = self.start_guard()
         intent = self.marker.read_text()
@@ -611,13 +569,7 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
         for fail_at in (3, 4, 5):
             with self.subTest(fsync_call=fail_at):
                 result = subprocess.run(
-                    [
-                        str(executable),
-                        str(self.app),
-                        self.request["update_id"],
-                        intent,
-                        str(fail_at),
-                    ],
+                    [executable, self.app, self.request["update_id"], intent, str(fail_at)],
                     capture_output=True,
                     timeout=10,
                 )
@@ -631,9 +583,7 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
     def test_replacement_and_guard_loss_do_not_clear_the_hold(self):
         guard = self.start_guard()
         before = self.marker.read_bytes()
-        old = self.root / "Retained.app"
-        self.app.rename(old)
-        shutil.copytree(self.candidate, self.app)
+        self.replace_candidate(symlinks=False)
         self.assert_entry_held()
         self.close_guard(guard)
         self.assertEqual(self.marker.read_bytes(), before)
@@ -799,9 +749,7 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.02)
         guard = self.start_guard()
-        old = self.root / "Retained.app"
-        self.app.rename(old)
-        shutil.copytree(self.candidate, self.app)
+        self.replace_candidate(symlinks=False)
         self.assert_entry_held()
         self.assertEqual(self.inspect_candidate(guard), "candidate_bytes_verified")
         self.close_guard(guard)
@@ -857,32 +805,13 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
                 self.fail("native takeover released the receiver's storage custody")
 
     def test_native_parent_policy_reads_standard_applications_without_mutating_it(self):
-        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
-        harness = self.root / "parent-policy.c"
-        harness.write_text(
+        executable = self._native_probe(
+            "parent-policy",
             '#include "application_guard.c"\n'
             "int main(int argc,char **argv) { if(argc!=2) return 2; "
             "int fd=open(argv[1],O_RDONLY|O_DIRECTORY|O_NOFOLLOW); "
             "if(fd<0) return 2; int accepted=safe_parent(fd); close(fd); "
-            "return accepted ? 0 : 1; }\n"
-        )
-        executable = self.root / "parent-policy"
-        subprocess.run(
-            [
-                "/usr/bin/xcrun",
-                "clang",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-I",
-                str(native),
-                str(harness),
-                "-o",
-                str(executable),
-            ],
-            capture_output=True,
-            check=True,
-            timeout=30,
+            "return accepted ? 0 : 1; }\n",
         )
         for parent in (Path("/Applications"), self.root):
             with self.subTest(parent=parent):
@@ -902,9 +831,8 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
             self.root.chmod(0o700)
 
     def test_native_holder_requires_preexisting_exclusive_storage_without_upgrading(self):
-        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
-        harness = self.root / "exclusive-custody.c"
-        harness.write_text(
+        executable = self._native_probe(
+            "exclusive-custody",
             '#include "update_custody.c"\n'
             "int main(int argc,char **argv) { if(argc!=2) return 2; "
             "int directory=open(argv[1],O_RDONLY|O_DIRECTORY|O_NOFOLLOW); "
@@ -915,59 +843,21 @@ class NativeApplicationGuardTests(NativeApplicationGuardFixture, unittest.TestCa
             'int probe=openat(directory,"core-runtime.lock",O_RDONLY|O_NOFOLLOW); '
             "if(probe<0 || flock(probe,LOCK_SH|LOCK_NB)) return 6; close(probe); "
             "if(flock(fd,LOCK_EX|LOCK_NB)) return 7; "
-            'return exclusive_gate(directory,fd,"core-runtime.lock") ? 0 : 8; }\n'
-        )
-        executable = self.root / "exclusive-custody"
-        subprocess.run(
-            [
-                "/usr/bin/xcrun",
-                "clang",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-I",
-                str(native),
-                str(harness),
-                "-o",
-                str(executable),
-            ],
-            capture_output=True,
-            check=True,
-            timeout=30,
+            'return exclusive_gate(directory,fd,"core-runtime.lock") ? 0 : 8; }\n',
         )
         result = subprocess.run([str(executable), str(self.root)], capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_failed_durable_flush_leaves_an_attention_hold(self):
-        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
-        harness = self.root / "flush-failure.c"
-        harness.write_text(
+        executable = self._native_probe(
+            "flush-failure",
             '#include "application_guard.h"\n#include <errno.h>\n#include <string.h>\n'
             "int fixture_fsync(int fd) { (void)fd; errno=EIO; return -1; }\n"
             "int main(int argc,char **argv) { if(argc!=2) return 2; int held[4]; "
             'const char *body="owned-disposable-intent"; '
             "int result=branespace_application_update_guard(argv[1],body,strlen(body),0,held); "
-            "return result == -1 ? 0 : 3; }\n"
-        )
-        executable = self.root / "flush-failure"
-        subprocess.run(
-            [
-                "/usr/bin/xcrun",
-                "clang",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-Dfsync=fixture_fsync",
-                "-I",
-                str(native),
-                str(native / "application_guard.c"),
-                str(harness),
-                "-o",
-                str(executable),
-            ],
-            capture_output=True,
-            check=True,
-            timeout=30,
+            "return result == -1 ? 0 : 3; }\n",
+            inject_fsync=True,
         )
         result = subprocess.run([str(executable), str(self.app)], capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)

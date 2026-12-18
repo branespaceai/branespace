@@ -4,18 +4,14 @@ Release authentication is substituted with a synthetic fixture here; this tests
 runtime adoption, not an authenticated candidate or an OS service-manager update.
 """
 
-import base64
 import hashlib
 import http.client
 import json
 import os
-import platform
 import shlex
-import shutil
 import socket
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import unittest
@@ -34,7 +30,6 @@ from branespace.app.runtime.web_shell.control import (
     request_installed_runtime_control,
 )
 from branespace.app.runtime.web_shell.release_custody import (
-    VerifiedWebShellRelease,
     WebShellReleaseError,
 )
 from branespace.bootstrap.home.installed_runtime import (
@@ -45,14 +40,56 @@ from branespace.bootstrap.home.installed_runtime import (
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.app.runtime.web_shell_supervisor_fixtures import _spec
-from tests.unit.release.web_shell_delivery.posix import (
-    test_native_application_guard as guard_fixture,
+from tests.unit.release.web_shell_delivery.posix.fixtures import (
+    NativeApplicationGuardFixture,
+    prepare_restart_release,
+    write_restart_release,
 )
-from tests.unit.release.web_shell_delivery.posix.fixtures import NativeApplicationGuardFixture
 from tests.unit.release.web_shell_delivery.posix.test_native_custody_receiver import (
     NativeHolderFixture,
 )
-from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
+
+
+def _paired(home, shell_port):
+    return persist_installed_runtime_metadata(
+        home, InstalledRuntimeMetadata.create(shell_port=shell_port).mark_initial_pairing_issued()
+    )
+
+
+def _release_paths(root, suffix=""):
+    return {
+        name: root / (name + suffix)
+        for name in (
+            "compatibility_record_path",
+            "compatibility_lock_path",
+            "shell_archive_path",
+            "core_wheel_path",
+            "integration_contract_path",
+        )
+    }
+
+
+def _assert_running(case, before, owner):
+    case.assertEqual(load_installed_runtime_metadata(case.home), case.metadata)
+    after = (case.home / "config/installed-runtime.sock").stat()
+    case.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
+    response = request_installed_runtime_control(
+        case.home, WebShellControlRequest(str(uuid4()), "status")
+    )
+    case.assertEqual((response.state, response.shell_origin), ("ok", case.metadata.shell_origin))
+    connection = http.client.HTTPConnection(*case.addresses[1], timeout=5)
+    try:
+        connection.request("GET", "/api/v1/status")
+        response = connection.getresponse()
+        response.read()
+        case.assertEqual(response.status, 200)
+    finally:
+        connection.close()
+    with case.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(case.home):
+        case.fail(f"maintenance overlapped the {owner}")
+    for address in case.addresses:
+        with socket.socket() as probe, case.assertRaises(OSError):
+            probe.bind(address)
 
 
 @unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native POSIX registration completion")
@@ -71,23 +108,8 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         user.mkdir(mode=0o700)
         self.paths = ServicePaths(self.home, user, sys.platform)
         self.paths.prepare()
-        metadata = persist_installed_runtime_metadata(
-            self.home,
-            InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
-        )
-        spec = replace(
-            _spec(self.root),
-            **{
-                field: self.resources / "release" / field
-                for field in (
-                    "compatibility_record_path",
-                    "compatibility_lock_path",
-                    "shell_archive_path",
-                    "core_wheel_path",
-                    "integration_contract_path",
-                )
-            },
-        )
+        metadata = _paired(self.home, 49152)
+        spec = replace(_spec(self.root), **_release_paths(self.resources / "release"))
         selected = DesktopSelection(
             spec,
             metadata.installation_id,
@@ -279,37 +301,10 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
     application_name = "Branespace č.app"
     command_path = "bin/branespace" if sys.platform == "linux" else "Contents/MacOS/BranespaceCLI"
 
-    request_bytes = guard_fixture.NativeApplicationGuardTests.request_bytes
-    start_guard = guard_fixture.NativeApplicationGuardTests.start_guard
-    inspect_candidate = guard_fixture.NativeApplicationGuardTests.inspect_candidate
-    finish_guard = guard_fixture.NativeApplicationGuardTests.finish_guard
-    replace_candidate = guard_fixture.NativeApplicationGuardTests.replace_candidate
-
-    def settle(self, process=None):
-        if process is None:
-            super().settle()
-        else:
-            guard_fixture.NativeApplicationGuardTests.settle(self, process)
-
     def update_observation(self):
-        from branespace.app.runtime.desktop import bundles
-
         observation = super().update_observation()
-        self.app = self.root / self.application_name
-        binaries = self.app / ("bin" if sys.platform == "linux" else "Contents/MacOS")
-        binaries.mkdir(parents=True)
-        names = (
-            ("branespace-desktop", "branespace")
-            if sys.platform == "linux"
-            else ("Branespace", "BranespaceCLI")
-        )
-        for name in names:
-            shutil.copyfile(self.binary, binaries / name)
-            (binaries / name).chmod(0o700)
-        resources = self.app if sys.platform == "linux" else self.app / "Contents/Resources"
-        self.interpreter = resources / "runtime/bin/python3.14"
-        self.interpreter.parent.mkdir(parents=True)
-        self.release_root = resources / "release"
+        self.interpreter = self._application_files(self.application_name)
+        self.release_root = self.resources / "release"
         self.release_root.mkdir()
         source = Path(__file__).resolve().parents[5]
         driver = (
@@ -321,25 +316,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
             "#!/bin/sh\nexec " + shlex.join([sys.executable, "-I", "-B", "-c", driver]) + ' "$@"\n'
         )
         self.interpreter.chmod(0o700)
-        self.candidate = self.root / "Candidate.app"
-        shutil.copytree(self.app, self.candidate)
-        self.version_path = Path(
-            "version.txt" if sys.platform == "linux" else "Contents/Resources/version.txt"
-        )
-        (self.candidate / self.version_path).write_text("next")
-        self.guard = self.root / "BranespacePackageGuard"
-        shutil.copyfile(self.binary, self.guard)
-        self.guard.chmod(0o500)
-        self.request = {
-            "schema": "branespace.application_guard_request.v1",
-            "mode": "begin",
-            "application": str(self.app),
-            "owner": "direct",
-            "update_id": observation.update_id,
-            "previous_sha256": bundles.fingerprint(self.app),
-            "candidate_sha256": bundles.fingerprint(self.candidate),
-            "registrations_sha256": "c" * 64,
-        }
+        self._guard_candidate(observation.update_id, "version.txt", "next")
         self.intent = {key: value for key, value in self.request.items() if key != "mode"}
         self.intent["schema"] = "branespace.application_update_intent.v1"
         raw = json.dumps(
@@ -354,24 +331,10 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         from branespace.bootstrap.storage.maintenance import capture_settled_binding
 
         super().setUp()
-        self.metadata = persist_installed_runtime_metadata(
-            self.home,
-            InstalledRuntimeMetadata.create(
-                shell_port=self.addresses[1][1]
-            ).mark_initial_pairing_issued(),
-        )
+        self.metadata = _paired(self.home, self.addresses[1][1])
         self.spec = replace(
             _spec(self.root),
-            **{
-                name: self.release_root / (name + ".fixture")
-                for name in (
-                    "compatibility_record_path",
-                    "compatibility_lock_path",
-                    "shell_archive_path",
-                    "core_wheel_path",
-                    "integration_contract_path",
-                )
-            },
+            **_release_paths(self.release_root, ".fixture"),
             plugin_source_roots=(Path(__file__).resolve().parents[5] / "plugins",),
         )
         (self.root / "user").mkdir(mode=0o700)
@@ -399,18 +362,8 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
             "phase": "selected",
         }
         write_bytes(self.paths.directory / "registration-update.json", json_bytes(evidence))
-        release = NativeCustodyRestartTests.prepare_release(self)
-        (self.root / "fixture-release.json").write_text(
-            json.dumps(
-                {
-                    "manifest": release.manifest,
-                    "payloads": {
-                        key: base64.b64encode(value).decode()
-                        for key, value in release.archive_payloads.items()
-                    },
-                    "interpreter": str(self.interpreter),
-                }
-            )
+        write_restart_release(
+            self, self.root / "fixture-release.json", interpreter=self.interpreter
         )
 
     def complete_application(self):
@@ -483,28 +436,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
             self.assertIsNone(self.holder.poll())
             self.assertFalse(registration_update.registration_update_pending(self.paths))
             self.assertEqual(registration_update._read(self.paths)["phase"], "completed")
-            self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
-            after = (self.home / "config/installed-runtime.sock").stat()
-            self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
-            response = request_installed_runtime_control(
-                self.home, WebShellControlRequest(str(uuid4()), "status")
-            )
-            self.assertEqual(
-                (response.state, response.shell_origin), ("ok", self.metadata.shell_origin)
-            )
-            connection = http.client.HTTPConnection(*self.addresses[1], timeout=5)
-            try:
-                connection.request("GET", "/api/v1/status")
-                response = connection.getresponse()
-                response.read()
-                self.assertEqual(response.status, 200)
-            finally:
-                connection.close()
-            with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(self.home):
-                self.fail("maintenance overlapped the OS-owned resumed runtime")
-            for address in self.addresses:
-                with socket.socket() as probe, self.assertRaises(OSError):
-                    probe.bind(address)
+            _assert_running(self, before, "OS-owned resumed runtime")
             for operation in (
                 lambda: custody._detach_for_runtime(self.home),
                 lambda: custody.resume_service(self.observation, self.intent),
@@ -573,16 +505,19 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
             self.assert_excluded()
         self.assertFalse((self.root / "resume-process.json").exists())
 
-    def test_changed_registration_fails_closed_without_completion_or_pairing(self):
+    def complete_with_changed_journal(self, **changes):
         from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 
         self.complete_application()
         evidence = registration_update._read(self.paths)
         write_bytes(
             self.paths.directory / "registration-update.json",
-            json_bytes({**evidence, "after_sha256": "b" * 64}),
+            json_bytes(evidence | changes),
             replace=True,
         )
+
+    def test_changed_registration_fails_closed_without_completion_or_pairing(self):
+        self.complete_with_changed_journal(after_sha256="b" * 64)
         with receive_native_update_custody(self.observation) as custody:
             custody.resume_service(self.observation, self.intent)
             self.assertEqual(self.completion(custody), "unconfirmed")
@@ -597,15 +532,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         self.refuse_changed_journal(storage_after_sha256="f" * 64)
 
     def refuse_changed_journal(self, **changes):
-        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
-
-        self.complete_application()
-        evidence = registration_update._read(self.paths)
-        write_bytes(
-            self.paths.directory / "registration-update.json",
-            json_bytes(evidence | changes),
-            replace=True,
-        )
+        self.complete_with_changed_journal(**changes)
         with receive_native_update_custody(self.observation) as custody:
             custody.resume_service(self.observation, self.intent)
             self.assertEqual(self.completion(custody), "unconfirmed")
@@ -635,81 +562,12 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
 class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        self.metadata = persist_installed_runtime_metadata(
-            self.home,
-            InstalledRuntimeMetadata.create(
-                shell_port=self.addresses[1][1]
-            ).mark_initial_pairing_issued(),
-        )
+        self.metadata = _paired(self.home, self.addresses[1][1])
         self.spec = replace(
             _spec(self.root),
             plugin_source_roots=(Path(__file__).resolve().parents[5] / "plugins",),
         )
         self.launches = []
-
-    def prepare_release(self):
-        fixture = WebShellArtifactFixture()
-        self.addCleanup(fixture.close)
-        artifact = fixture.build_artifact(
-            replace(
-                fixture.spec("restart-fixture.tar.gz"),
-                server_runtime={
-                    "architecture": platform.machine(),
-                    "implementation": "cpython",
-                    "platform": sys.platform,
-                    "version": platform.python_version(),
-                },
-                operating_systems=(
-                    {
-                        "architecture": platform.machine(),
-                        "name": "linux" if sys.platform == "linux" else "macos",
-                        "version": platform.release()
-                        if sys.platform == "linux"
-                        else platform.mac_ver()[0],
-                    },
-                ),
-            )
-        )
-        with tarfile.open(artifact.path, "r:gz") as archive:
-            payloads = {
-                member.name: archive.extractfile(member).read()
-                for member in archive.getmembers()
-                if member.isfile()
-            }
-        release = VerifiedWebShellRelease(
-            Mock(),
-            Mock(),
-            Mock(),
-            Mock(),
-            Mock(),
-            payloads,
-            json.loads(artifact.manifest_bytes),
-            "0.1.0rc1",
-        )
-        self.enterContext(
-            patch.object(supervisor, "verify_web_shell_release", return_value=release)
-        )
-        spawn = processes._popen
-        source = Path(__file__).resolve().parents[5]
-
-        def from_source(command, **kwargs):
-            # Exercise the actual changed source, not the development venv's
-            # separately installed package. Child isolation/custody stay intact.
-            if "--core-child" in command:
-                command = [
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    "-c",
-                    f"import sys;sys.path.insert(0,{str(source)!r});"
-                    "from branespace.app.runtime.web_shell.core_child import _core_child_main;"
-                    "sys.exit(_core_child_main(sys.argv[1:]))",
-                    *command[command.index("--core-child") + 1 :],
-                ]
-            return spawn(command, **kwargs)
-
-        self.enterContext(patch.object(processes, "_popen", side_effect=from_source))
-        return release
 
     def start(self, custody, **changes):
         return supervisor.start_web_shell(
@@ -719,7 +577,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
         )
 
     def test_takeover_restarts_real_core_and_shell_at_unchanged_origins_without_pairing(self):
-        self.prepare_release()
+        prepare_restart_release(self)
         path = self.home / "config" / "installed-runtime.sock"
         before = path.stat()
         with receive_native_update_custody(self.observation) as custody:
@@ -733,32 +591,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
                 self.assertEqual(session._shell_listener.getsockname(), self.addresses[1])
                 self.assertTrue(all(child.process.poll() is None for child in session._children))
                 self.assertEqual(self.launches, [])
-                self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
-                after = path.stat()
-                self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
-                result = request_installed_runtime_control(
-                    self.home,
-                    WebShellControlRequest(str(uuid4()), "status"),
-                )
-                self.assertEqual(
-                    (result.state, result.shell_origin), ("ok", self.metadata.shell_origin)
-                )
-                connection = http.client.HTTPConnection(*self.addresses[1], timeout=5)
-                try:
-                    connection.request("GET", "/api/v1/status")
-                    response = connection.getresponse()
-                    response.read()
-                    self.assertEqual(response.status, 200)
-                finally:
-                    connection.close()
-                with (
-                    self.assertRaises(CoreStorageUnavailable),
-                    personal_storage_maintenance(self.home),
-                ):
-                    self.fail("maintenance overlapped the restarted Core")
-                for address in self.addresses:
-                    with socket.socket() as probe, self.assertRaises(OSError):
-                        probe.bind(address)
+                _assert_running(self, before, "restarted Core")
                 with self.assertRaises(supervisor.WebShellLaunchError):
                     self.start(custody)
         with personal_storage_maintenance(self.home, require_existing=True):
@@ -799,7 +632,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
             self.assert_excluded()
 
     def test_failed_start_closes_adopted_handles_without_rewriting_identity(self):
-        self.prepare_release()
+        prepare_restart_release(self)
         with receive_native_update_custody(self.observation) as custody:
             custody.take_over(self.observation)
             self.assertEqual(self.holder.wait(timeout=5), 0)
