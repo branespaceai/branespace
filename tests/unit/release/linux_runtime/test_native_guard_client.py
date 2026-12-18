@@ -19,7 +19,10 @@ from branespace.app.runtime.custody.application_guard import (
 )
 from branespace.app.runtime.desktop import bundles
 from branespace.app.runtime.desktop.files import DesktopServiceError
-from tools.web_shell.linux.launcher import install_launcher
+from tests.unit.release.linux_runtime.launcher_fixture import (
+    build_launcher,
+    write_guard_application,
+)
 
 
 def canonical(value):
@@ -30,13 +33,7 @@ def canonical(value):
 class LinuxNativeGuardClientTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        build = tempfile.TemporaryDirectory(prefix="brane-linux-client-")
-        cls.addClassCleanup(build.cleanup)
-        root = Path(build.name).resolve()
-        app = root / "build"
-        app.mkdir(mode=0o700)
-        install_launcher(app, workspace=root)
-        cls.binary = app / "bin/branespace"
+        root, cls.binary = build_launcher(cls, "brane-linux-client-", "build")
         linux = Path(__file__).resolve().parents[4] / "tools/web_shell/linux"
         source = root / "fingerprint_probe.c"
         source.write_text(
@@ -73,18 +70,9 @@ class LinuxNativeGuardClientTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.app = self.root / 'Branespace user’s "应用" 🛰 \\ app'
-        (self.app / "bin").mkdir(parents=True)
-        for name in ("branespace", "branespace-desktop"):
-            path = self.app / "bin" / name
-            shutil.copyfile(self.binary, path)
-            path.chmod(0o700)
-        python = self.app / "runtime/bin/python3.14"
-        python.parent.mkdir(parents=True)
-        python.write_text('#!/bin/sh\nprintf "RUNTIME\\n"\nexec /bin/cat\n')
-        python.chmod(0o700)
-        desktop = self.app / "desktop/desktop_ui.py"
-        desktop.parent.mkdir()
-        desktop.write_text("# Native entry fixture; no real Python runtime is loaded.\n")
+        write_guard_application(
+            self.app, self.binary, "# Native entry fixture; no real Python runtime is loaded.\n"
+        )
         (self.app / "version").write_text("old")
         for length in (0, 1, 55, 56, 63, 64, 65, 127, 128, 129, 65537):
             (self.app / f"bytes-{length}").write_bytes((bytes(range(256)) * 257)[:length])
@@ -206,6 +194,16 @@ class LinuxNativeGuardClientTests(unittest.TestCase):
             }
         )
 
+    def assert_guard_refuses(self, target, request):
+        result = subprocess.run(
+            [str(target), "--branespace-application-guard", str(len(request))],
+            input=request,
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual((result.returncode, result.stdout), (75, b""))
+        self.assertFalse(self.marker.exists())
+
     def test_raw_entry_rejects_malformed_requests_and_mutable_helper(self):
         valid = self.request_bytes()
         requests = [
@@ -221,23 +219,9 @@ class LinuxNativeGuardClientTests(unittest.TestCase):
         ]
         for raw in requests:
             with self.subTest(raw_length=len(raw)):
-                result = subprocess.run(
-                    [str(self.helper), "--branespace-application-guard", str(len(raw))],
-                    input=raw,
-                    capture_output=True,
-                    timeout=5,
-                )
-                self.assertEqual((result.returncode, result.stdout), (75, b""))
-                self.assertFalse(self.marker.exists())
+                self.assert_guard_refuses(self.helper, raw)
         self.helper.chmod(0o700)
-        result = subprocess.run(
-            [str(self.helper), "--branespace-application-guard", str(len(valid))],
-            input=valid,
-            capture_output=True,
-            timeout=5,
-        )
-        self.assertEqual((result.returncode, result.stdout), (75, b""))
-        self.assertFalse(self.marker.exists())
+        self.assert_guard_refuses(self.helper, valid)
 
     def test_identical_digest_intents_are_only_valid_for_native_package_owners(self):
         with self.assertRaisesRegex(DesktopServiceError, "invalid_application_update"):
@@ -306,14 +290,7 @@ class LinuxNativeGuardClientTests(unittest.TestCase):
                 else:
                     shutil.copyfile(self.helper, target)
                     target.chmod(0o500)
-                result = subprocess.run(
-                    [str(target), "--branespace-application-guard", str(len(raw))],
-                    input=raw,
-                    capture_output=True,
-                    timeout=5,
-                )
-                self.assertEqual((result.returncode, result.stdout), (75, b""))
-                self.assertFalse(self.marker.exists())
+                self.assert_guard_refuses(target, raw)
 
     def test_sha256_known_answers_and_stream_boundaries(self):
         vectors = [

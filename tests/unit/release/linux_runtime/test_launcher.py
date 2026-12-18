@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.unit.release.linux_runtime.launcher_fixture import build_launcher, running_entry
 from tools.web_shell.linux.launcher import install_launcher
 from tools.web_shell.native.commands import run_step
 
@@ -21,13 +22,7 @@ from tools.web_shell.native.commands import run_step
 class LinuxLauncherTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build = tempfile.TemporaryDirectory(prefix="brane-linux-entry-")
-        cls.addClassCleanup(cls.build.cleanup)
-        workspace = Path(cls.build.name).resolve()
-        payload = workspace / "application"
-        payload.mkdir(mode=0o700)
-        install_launcher(payload, workspace=workspace)
-        cls.binary = payload / "bin/branespace"
+        _, cls.binary = build_launcher(cls, "brane-linux-entry-", "application")
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -191,24 +186,13 @@ class LinuxLauncherTests(unittest.TestCase):
 
     def test_terminal_signal_reaches_the_same_process(self):
         self.python.write_text('#!/bin/sh\nprintf "%s\\n" "$$"\nexec /bin/sleep 30\n')
-        process = subprocess.Popen(
-            [str(self.launcher)],
-            cwd=self.working,
-            env=self.environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        try:
+        with running_entry(self.launcher, env=self.environment, cwd=self.working) as process:
             readable, _, _ = select.select([process.stdout], [], [], 5)
             self.assertTrue(readable, "launcher did not reach the interpreter")
             self.assertEqual(int(process.stdout.readline()), process.pid)
             process.send_signal(signal.SIGTERM)
             process.communicate(timeout=5)
             self.assertEqual(process.returncode, -signal.SIGTERM)
-        finally:
-            if process.poll() is None:
-                process.kill()
-            process.communicate(timeout=5)
 
     def test_pending_update_of_any_file_type_blocks_before_runtime(self):
         marker = self.root / f".{self.application.name}.branespace-update-pending"
@@ -239,35 +223,25 @@ class LinuxLauncherTests(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout), (126, b""))
             self.assertIn(b"in use by an installer", result.stderr)
 
-    def test_native_lease_survives_exec_until_runtime_exit(self):
+    def assert_runtime_lease(self):
         import fcntl
 
-        self.python.write_text('#!/bin/sh\nprintf "READY\\n"\nexec /bin/cat\n')
-        process = subprocess.Popen(
-            [str(self.launcher)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=self.environment,
-        )
-        try:
+        with running_entry(self.launcher, env=self.environment, stdin=subprocess.PIPE) as process:
             readable, _, _ = select.select([process.stdout], [], [], 5)
             self.assertTrue(readable)
             self.assertEqual(process.stdout.readline(), b"READY\n")
             with self.launcher.open("rb") as executable:
                 with self.assertRaises(BlockingIOError):
                     fcntl.flock(executable, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                process.communicate(timeout=5)
-                self.assertEqual(process.returncode, 0)
+                _, error = process.communicate(timeout=5)
+                self.assertEqual(process.returncode, 0, error)
                 fcntl.flock(executable, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        finally:
-            if process.poll() is None:
-                process.kill()
-            process.communicate(timeout=5)
+
+    def test_native_lease_survives_exec_until_runtime_exit(self):
+        self.python.write_text('#!/bin/sh\nprintf "READY\\n"\nexec /bin/cat\n')
+        self.assert_runtime_lease()
 
     def test_runtime_child_keeps_lease_after_parent_closes_its_descriptor(self):
-        import fcntl
-
         core = Path(__file__).resolve().parents[4]
         child = (
             "import os,sys; "
@@ -294,27 +268,7 @@ class LinuxLauncherTests(unittest.TestCase):
             "    if child.poll() is None: child.kill()\n"
             "    child.communicate(timeout=5)\n"
         )
-        process = subprocess.Popen(
-            [str(self.launcher)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=self.environment,
-        )
-        try:
-            readable, _, _ = select.select([process.stdout], [], [], 5)
-            self.assertTrue(readable)
-            self.assertEqual(process.stdout.readline(), b"READY\n")
-            with self.launcher.open("rb") as executable:
-                with self.assertRaises(BlockingIOError):
-                    fcntl.flock(executable, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                _, error = process.communicate(timeout=5)
-                self.assertEqual(process.returncode, 0, error)
-                fcntl.flock(executable, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        finally:
-            if process.poll() is None:
-                process.kill()
-            process.communicate(timeout=5)
+        self.assert_runtime_lease()
 
     def test_hard_linked_or_publicly_writable_command_is_not_admitted(self):
         link = self.root / "other-link"
@@ -361,14 +315,9 @@ class LinuxLauncherTests(unittest.TestCase):
         self.build_test_launcher(
             lambda command: [str(wrapper) if arg == str(source) else arg for arg in command]
         )
-        process = subprocess.Popen(
-            [str(self.launcher)],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=self.environment,
-        )
-        try:
+        with running_entry(
+            self.launcher, env=self.environment, stdin=subprocess.DEVNULL
+        ) as process:
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
                 pid, status = os.waitpid(process.pid, os.WNOHANG | os.WUNTRACED)
@@ -388,10 +337,6 @@ class LinuxLauncherTests(unittest.TestCase):
             output, _error = process.communicate(timeout=5)
             self.assertEqual((process.returncode, output), (126, b""))
             self.assertEqual(self.run_launcher().returncode, 0)
-        finally:
-            if process.poll() is None:
-                process.kill()
-            process.communicate(timeout=5)
 
 
 if __name__ == "__main__":

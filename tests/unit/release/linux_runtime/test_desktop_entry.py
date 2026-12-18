@@ -10,9 +10,9 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.unit.release.linux_runtime.launcher_fixture import build_launcher
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.linux import desktop_entry as entry
-from tools.web_shell.linux.launcher import install_launcher
 
 
 class DesktopEntryTests(unittest.TestCase):
@@ -99,13 +99,7 @@ class DesktopEntryTests(unittest.TestCase):
 class NativeDesktopEntryTests(DesktopEntryTests):
     @classmethod
     def setUpClass(cls):
-        cls.build = tempfile.TemporaryDirectory(prefix="brane-linux-desktop-entry-")
-        cls.addClassCleanup(cls.build.cleanup)
-        workspace = Path(cls.build.name).resolve()
-        payload = workspace / "application"
-        payload.mkdir(mode=0o700)
-        install_launcher(payload, workspace=workspace)
-        cls.binary = payload / "bin/branespace"
+        _, cls.binary = build_launcher(cls, "brane-linux-desktop-entry-", "application")
 
     def setUp(self):
         super().setUp()

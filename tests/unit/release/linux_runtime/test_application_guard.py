@@ -10,7 +10,12 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 
-from tools.web_shell.linux.launcher import install_launcher
+from tests.unit.release.linux_runtime.launcher_fixture import (
+    build_launcher,
+    close_process,
+    running_entry,
+    write_guard_application,
+)
 
 _HARNESS = r"""
 #include "application_guard.h"
@@ -59,13 +64,7 @@ int main(int argc, char **argv) {
 class LinuxApplicationGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        build = tempfile.TemporaryDirectory(prefix="brane-linux-guard-")
-        cls.addClassCleanup(build.cleanup)
-        root = Path(build.name).resolve()
-        application = root / "build"
-        application.mkdir(mode=0o700)
-        install_launcher(application, workspace=root)
-        cls.binary = application / "bin/branespace"
+        root, cls.binary = build_launcher(cls, "brane-linux-guard-", "build")
         harness = root / "harness.c"
         harness.write_text(_HARNESS)
         cls.guard = root / "guard"
@@ -94,29 +93,14 @@ class LinuxApplicationGuardTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.app = self.root / "Branespace user's application"
-        self.binaries = self.app / "bin"
-        self.binaries.mkdir(parents=True)
-        for name in ("branespace", "branespace-desktop"):
-            target = self.binaries / name
-            shutil.copyfile(self.binary, target)
-            target.chmod(0o700)
-        self.python = self.app / "runtime/bin/python3.14"
-        self.python.parent.mkdir(parents=True)
-        self.python.write_text('#!/bin/sh\nprintf "RUNTIME\\n"\nexec /bin/cat\n')
-        self.python.chmod(0o700)
-        desktop = self.app / "desktop/desktop_ui.py"
-        desktop.parent.mkdir()
-        desktop.write_text("# Disposable interpreter fixture does not read this file.\n")
+        self.binaries = write_guard_application(
+            self.app, self.binary, "# Disposable interpreter fixture does not read this file.\n"
+        )
         self.marker = self.root / f".{self.app.name}.branespace-update-pending"
         self.update = str(uuid4())
         self.intent = '{"disposable_exact_intent":"' + self.update + '"}\n'
         self.receipt = self.root / f".{self.app.name}.branespace-update-completed-{self.update}"
         self.environment = {"PATH": "/usr/bin:/bin"}
-
-    def close_process(self, process):
-        if process.poll() is None:
-            process.kill()
-        process.communicate(timeout=5)
 
     def read_line(self, process):
         self.assertTrue(select.select([process.stdout], [], [], 5)[0], "native reply timed out")
@@ -141,7 +125,7 @@ class LinuxApplicationGuardTests(unittest.TestCase):
             stderr=subprocess.PIPE,
             env=environment,
         )
-        self.addCleanup(self.close_process, process)
+        self.addCleanup(close_process, process)
         self.assertEqual(self.read_line(process), str(expected))
         if expected != 1:
             self.assertEqual(process.wait(timeout=5), 0)
@@ -176,20 +160,15 @@ class LinuxApplicationGuardTests(unittest.TestCase):
 
     def test_each_running_entry_prevents_guard_and_pending_publication(self):
         for name in ("branespace", "branespace-desktop"):
-            with self.subTest(entry=name):
-                process = subprocess.Popen(
-                    [str(self.binaries / name)],
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    env=self.environment,
-                )
-                try:
-                    self.assertEqual(self.read_line(process), "RUNTIME")
-                    self.start_guard(expected=-2)
-                    self.assertFalse(self.marker.exists())
-                finally:
-                    self.close_process(process)
+            with (
+                self.subTest(entry=name),
+                running_entry(
+                    self.binaries / name, env=self.environment, stdin=subprocess.PIPE
+                ) as process,
+            ):
+                self.assertEqual(self.read_line(process), "RUNTIME")
+                self.start_guard(expected=-2)
+                self.assertFalse(self.marker.exists())
         guard = self.start_guard()
         self.assertEqual(self.command(guard, "i"), "1")
         self.assert_entry_held()
@@ -200,7 +179,7 @@ class LinuxApplicationGuardTests(unittest.TestCase):
         self.assertEqual(self.marker.stat().st_mode & 0o7777, 0o600)
         self.assert_entry_held()
         self.start_guard(mode="resume", expected=-2)
-        self.close_process(guard)
+        close_process(guard)
         self.assert_entry_held()
         self.start_guard(expected=-3)
         self.start_guard(mode="resume", intent=self.intent + " ", expected=-3)
@@ -210,7 +189,7 @@ class LinuxApplicationGuardTests(unittest.TestCase):
         self.assertEqual(self.receipt.read_text(), self.intent)
         self.assertEqual(self.completed(), b"1")
         self.assertEqual(self.completed(intent=self.intent + " "), b"0")
-        self.close_process(resumed)
+        close_process(resumed)
         for name in ("branespace", "branespace-desktop"):
             result = subprocess.run(
                 [str(self.binaries / name)], input=b"", capture_output=True, timeout=5
@@ -218,13 +197,13 @@ class LinuxApplicationGuardTests(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout), (0, b"RUNTIME\n"))
         later = self.start_guard()
         self.assertEqual(self.completed(), b"0")
-        self.close_process(later)
+        close_process(later)
 
     def test_pending_survives_application_replacement_and_incomplete_unpack(self):
         guard = self.start_guard()
         retained = self.root / "old application"
         self.app.rename(retained)
-        self.close_process(guard)
+        close_process(guard)
         # Repair custody needs the retained intent, not Python/launchers that
         # an interrupted package replacement may have removed.
         resumed = self.start_guard(mode="resume")
@@ -248,7 +227,7 @@ class LinuxApplicationGuardTests(unittest.TestCase):
                 self.assertEqual(self.command(guard, "c"), "0")
                 self.assertFalse(self.receipt.exists())
                 self.assert_entry_held()
-                self.close_process(guard)
+                close_process(guard)
                 self.marker.unlink()
 
     def test_partial_or_unsafe_pending_records_are_never_rewritten(self):
@@ -299,7 +278,7 @@ class LinuxApplicationGuardTests(unittest.TestCase):
                 self.assertEqual(self.completed(), b"0" if fail_sync < 5 else b"1")
                 if fail_sync < 5:
                     self.assert_entry_held()
-                self.close_process(guard)
+                close_process(guard)
 
     def test_unsafe_program_inputs_and_parent_cannot_begin(self):
         for target in (self.root, self.app, self.binaries, self.binaries / "branespace"):
