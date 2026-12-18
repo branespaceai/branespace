@@ -165,55 +165,16 @@ def build_legal_bundle(
     policy = _resolve_project_policy(_project_legal_policy)
     output = _validate_spec(spec)
     source = capture_clean_git_legal_source(spec.source_root)
-    _validate_project_legal(
-        source.project_license,
-        source.project_copyright,
-        source.project_licensing,
-        source.project_notice,
-        policy,
-    )
-    lock = load_lock(source.package_lock, source.package_json)
-    ofl_bytes = capture_regular_file(
-        OFL_LICENSE_PATH,
-        role="release-owned OFL-1.1 license",
-        maximum=MAX_INPUT_FILE_BYTES,
-    )
-    if digest(ofl_bytes) != OFL_LICENSE_SHA256:
-        raise LegalInputError("release-owned OFL-1.1 license digest differs from policy")
-    dist = capture_dist(spec.dist_root)
-    if not dist.files or "index.html" not in {record.path for record in dist.files}:
-        raise LegalInputError("Web Shell dist must contain a regular index.html")
-    materialization = classify_materialization(
-        lock, spec.node_modules, build_target=spec.build_target
-    )
-    validate_excluded_dist(materialization, dist)
-    captured = capture_packages(
-        spec.npm_cache,
-        spec.node_modules,
-        lock,
-        authenticated_paths=materialization.authenticated_paths,
-        dist=dist,
-        ofl_bytes=ofl_bytes,
-    )
-    if (
-        classify_materialization(lock, spec.node_modules, build_target=spec.build_target)
-        != materialization
-    ):
-        raise LegalInputError("Web Shell node_modules materialization changed during capture")
-    validate_katex_dist(dist, captured.font_records, captured.packages)
-    payloads, manifest_bytes = construct_bundle(
+    payloads, manifest_bytes = _capture_bundle(
         source,
-        lock,
-        captured,
-        materialization=materialization,
-        dist=dist,
+        npm_cache=spec.npm_cache,
+        node_modules=spec.node_modules,
+        dist_root=spec.dist_root,
+        build_target=spec.build_target,
         source_date_epoch=spec.source_date_epoch,
         document_namespace=spec.document_namespace,
-        project_license_sha256=policy.license_sha256,
-        project_copyright_sha256=policy.copyright_sha256,
-        project_licensing_sha256=policy.licensing_sha256,
-        project_notice_sha256=policy.notice_sha256,
-        created=_created(spec.source_date_epoch),
+        policy=policy,
+        for_publication=True,
     )
     if capture_clean_git_legal_source(spec.source_root) != source:
         raise LegalInputError("Web Shell legal source changed before publication")
@@ -340,13 +301,16 @@ def validate_legal_bundle(
         mapping(inputs["dist"], role="manifest dist")["tree_sha256"],
         role="dist tree",
     )
-    exact_inputs = (
+    source_bytes = (
         expected_package_json,
         expected_package_lock,
         expected_project_license,
         expected_project_copyright,
         expected_project_licensing,
         expected_project_notice,
+    )
+    exact_inputs = (
+        *source_bytes,
         expected_source_commit,
         expected_npm_cache,
         expected_node_modules,
@@ -361,12 +325,7 @@ def validate_legal_bundle(
         _validate_exact_sources(
             manifest,
             captured.retained,
-            package_json=expected_package_json,
-            package_lock=expected_package_lock,
-            project_license=expected_project_license,
-            project_copyright=expected_project_copyright,
-            project_licensing=expected_project_licensing,
-            project_notice=expected_project_notice,
+            source_bytes=source_bytes,
             source_commit=expected_source_commit,
             npm_cache=expected_npm_cache,
             node_modules=expected_node_modules,
@@ -414,27 +373,14 @@ def _validate_exact_sources(
     manifest: Mapping[str, object],
     payloads: Mapping[str, bytes],
     *,
-    package_json: object,
-    package_lock: object,
-    project_license: object,
-    project_copyright: object,
-    project_licensing: object,
-    project_notice: object,
+    source_bytes: tuple[object, ...],
     source_commit: object,
     npm_cache: object,
     node_modules: object,
     dist_root: object,
     project_policy: _ProjectLegalPolicy,
 ) -> None:
-    exact_bytes = (
-        package_json,
-        package_lock,
-        project_license,
-        project_copyright,
-        project_licensing,
-        project_notice,
-    )
-    if any(type(value) is not bytes or not value for value in exact_bytes):
+    if any(type(value) is not bytes or not value for value in source_bytes):
         raise LegalInputError("expected Web Shell source bytes are invalid")
     if type(source_commit) is not str or _COMMIT_PATTERN.fullmatch(source_commit) is None:
         raise LegalInputError("expected Web Shell source commit is invalid")
@@ -447,14 +393,40 @@ def _validate_exact_sources(
     npm_cache = canonical_existing_path(npm_cache, role="expected Web Shell npm cache")
     node_modules = canonical_existing_path(node_modules, role="expected Web Shell node_modules")
     dist_root = canonical_existing_path(dist_root, role="expected Web Shell dist")
-    _validate_project_legal(
-        project_license,
-        project_copyright,
-        project_licensing,
-        project_notice,
-        project_policy,
+    source = GitLegalSource(Path("."), source_commit, *source_bytes)
+    expected_payloads, expected_manifest = _capture_bundle(
+        source,
+        npm_cache=npm_cache,
+        node_modules=node_modules,
+        dist_root=dist_root,
+        build_target=manifest["inputs"]["build_target"],
+        source_date_epoch=manifest["source_date_epoch"],
+        document_namespace=manifest["document_namespace"],
+        policy=project_policy,
+        for_publication=False,
     )
-    lock = load_lock(package_lock, package_json)
+    if strict_json(expected_manifest, role="reconstructed legal manifest") != manifest:
+        raise LegalInputError("Web Shell legal bundle does not bind its exact source inputs")
+    if dict(payloads) != expected_payloads:
+        raise LegalInputError(
+            "Web Shell legal bundle payloads differ from exact authenticated inputs"
+        )
+
+
+def _capture_bundle(
+    source: GitLegalSource,
+    *,
+    npm_cache: Path,
+    node_modules: Path,
+    dist_root: Path,
+    build_target: dict[str, object] | None,
+    source_date_epoch: int,
+    document_namespace: str,
+    policy: _ProjectLegalPolicy,
+    for_publication: bool,
+) -> tuple[dict[str, bytes], bytes]:
+    _validate_project_legal(source, policy)
+    lock = load_lock(source.package_lock, source.package_json)
     ofl_bytes = capture_regular_file(
         OFL_LICENSE_PATH,
         role="release-owned OFL-1.1 license",
@@ -463,8 +435,9 @@ def _validate_exact_sources(
     if digest(ofl_bytes) != OFL_LICENSE_SHA256:
         raise LegalInputError("release-owned OFL-1.1 license digest differs from policy")
     dist = capture_dist(dist_root)
-    target = manifest["inputs"]["build_target"]
-    materialization = classify_materialization(lock, node_modules, build_target=target)
+    if for_publication and not any(record.path == "index.html" for record in dist.files):
+        raise LegalInputError("Web Shell dist must contain a regular index.html")
+    materialization = classify_materialization(lock, node_modules, build_target=build_target)
     validate_excluded_dist(materialization, dist)
     captured = capture_packages(
         npm_cache,
@@ -474,39 +447,25 @@ def _validate_exact_sources(
         dist=dist,
         ofl_bytes=ofl_bytes,
     )
-    if classify_materialization(lock, node_modules, build_target=target) != materialization:
+    if classify_materialization(lock, node_modules, build_target=build_target) != materialization:
+        if for_publication:
+            raise LegalInputError("Web Shell node_modules materialization changed during capture")
         raise LegalInputError("expected Web Shell node_modules changed during capture")
     validate_katex_dist(dist, captured.font_records, captured.packages)
-    source = GitLegalSource(
-        Path("."),
-        source_commit,
-        package_json,
-        package_lock,
-        project_license,
-        project_copyright,
-        project_licensing,
-        project_notice,
-    )
-    expected_payloads, expected_manifest = construct_bundle(
+    return construct_bundle(
         source,
         lock,
         captured,
         materialization=materialization,
         dist=dist,
-        source_date_epoch=manifest["source_date_epoch"],
-        document_namespace=manifest["document_namespace"],
-        project_license_sha256=project_policy.license_sha256,
-        project_copyright_sha256=project_policy.copyright_sha256,
-        project_licensing_sha256=project_policy.licensing_sha256,
-        project_notice_sha256=project_policy.notice_sha256,
-        created=_created(manifest["source_date_epoch"]),
+        source_date_epoch=source_date_epoch,
+        document_namespace=document_namespace,
+        project_license_sha256=policy.license_sha256,
+        project_copyright_sha256=policy.copyright_sha256,
+        project_licensing_sha256=policy.licensing_sha256,
+        project_notice_sha256=policy.notice_sha256,
+        created=_created(source_date_epoch),
     )
-    if strict_json(expected_manifest, role="reconstructed legal manifest") != manifest:
-        raise LegalInputError("Web Shell legal bundle does not bind its exact source inputs")
-    if dict(payloads) != expected_payloads:
-        raise LegalInputError(
-            "Web Shell legal bundle payloads differ from exact authenticated inputs"
-        )
 
 
 def _validate_manifest(
@@ -703,22 +662,16 @@ def _resolve_project_policy(value: _ProjectLegalPolicy | None) -> _ProjectLegalP
     return policy
 
 
-def _validate_project_legal(
-    license_bytes: object,
-    copyright_bytes: object,
-    licensing_bytes: object,
-    notice_bytes: object,
-    policy: _ProjectLegalPolicy,
-) -> None:
-    inputs = {
-        "LICENSE": (license_bytes, policy.license_sha256),
-        "COPYRIGHT": (copyright_bytes, policy.copyright_sha256),
-        "LICENSING.md": (licensing_bytes, policy.licensing_sha256),
-        "NOTICE": (notice_bytes, policy.notice_sha256),
-    }
+def _validate_project_legal(source: GitLegalSource, policy: _ProjectLegalPolicy) -> None:
+    inputs = (
+        (source.project_license, policy.license_sha256),
+        (source.project_copyright, policy.copyright_sha256),
+        (source.project_licensing, policy.licensing_sha256),
+        (source.project_notice, policy.notice_sha256),
+    )
     if any(
         type(contents) is not bytes or not contents or digest(contents) != expected
-        for contents, expected in inputs.values()
+        for contents, expected in inputs
     ):
         raise LegalInputError("project legal bytes differ from the canonical policy")
 

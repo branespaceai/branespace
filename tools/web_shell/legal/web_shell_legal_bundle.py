@@ -18,7 +18,7 @@ from tools.web_shell.legal.web_shell_legal_inventory import (
     OFL_LICENSE_SHA256,
     LockModel,
     PackageCapture,
-    text_path,
+    text_path_from_digest,
 )
 from tools.web_shell.legal.web_shell_legal_redistribution import DIST_CONTENT_MODEL_ID, scan_record
 from tools.web_shell.legal.web_shell_legal_scope import (
@@ -56,10 +56,14 @@ def construct_bundle(
     cache_records = tuple(captured.cache_records)
     install_records = tuple(captured.install_records)
     coordinates = tuple(materialization.coordinates)
-    license_records = tuple(
-        FileRecord(text_path(contents), len(contents), digest(contents))
-        for contents in sorted(captured.legal_texts.values(), key=digest)
-    )
+    license_payloads: dict[str, bytes] = {}
+    license_records: list[FileRecord] = []
+    for contents in captured.legal_texts.values():
+        sha256 = digest(contents)
+        path = text_path_from_digest(sha256)
+        license_records.append(FileRecord(path, len(contents), sha256))
+        license_payloads[path] = contents
+    license_records.sort(key=lambda record: record.path)
     sbom = build_spdx(
         packages,
         created=created,
@@ -90,7 +94,7 @@ def construct_bundle(
             dist, packages, cache_records, install_records, materialization.build_target
         ),
         "lock_inventory": _lock_inventory(lock, packages, coordinates, materialization),
-        "outputs": _output_records(source, license_records, sbom, notices),
+        "outputs": _output_records(source, tuple(license_records), sbom, notices),
         "policy": {
             "allowed_licenses": sorted(ALLOWED_LICENSES),
             # Owner-approved on 2026-08-25; validation remains coupled to exact
@@ -131,7 +135,7 @@ def construct_bundle(
         "project/COPYRIGHT.txt": source.project_copyright,
         "project/LICENSING.md": source.project_licensing,
         "project/NOTICE.txt": source.project_notice,
-        **{text_path(contents): contents for contents in captured.legal_texts.values()},
+        **license_payloads,
     }
     return payloads, manifest_bytes
 

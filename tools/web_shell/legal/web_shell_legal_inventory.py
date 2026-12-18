@@ -361,7 +361,11 @@ def validate_katex_dist(
 
 
 def text_path(contents: bytes) -> str:
-    return f"licenses/{digest(contents)[7:]}.txt"
+    return text_path_from_digest(digest(contents))
+
+
+def text_path_from_digest(sha256: str) -> str:
+    return f"licenses/{sha256[7:]}.txt"
 
 
 def _package_evidence(
@@ -518,34 +522,33 @@ def _select_license_text(
     concluded: str,
     tarball: AuthenticatedTarball,
 ) -> bytes | None:
+    if name == "dompurify" and version == "3.4.14":
+        contents = tarball.retained.get("LICENSE", b"")
+        if digest(contents) != DOMPURIFY_APACHE_SHA256 or not _license_matches(
+            "Apache-2.0", contents
+        ):
+            raise LegalInputError("DOMPurify Apache-2.0 license choice is not exact")
+        return contents
+    if name == "khroma" and version == "2.1.0":
+        contents = tarball.retained.get("license", b"")
+        if digest(contents) != KHROMA_LICENSE_SHA256 or not _license_matches("MIT", contents):
+            raise LegalInputError("khroma MIT license is not verified from exact tarball bytes")
+        return contents
     named = [
         contents
         for path, contents in tarball.retained.items()
         if len(PurePosixPath(path).parts) == 1 and _is_license_filename(PurePosixPath(path).name)
     ]
-    candidates = [contents for contents in named if _license_matches(concluded, contents)]
-    if name == "dompurify" and version == "3.4.14":
-        candidates = [tarball.retained.get("LICENSE", b"")]
-        if digest(candidates[0]) != DOMPURIFY_APACHE_SHA256 or not _license_matches(
-            "Apache-2.0", candidates[0]
-        ):
-            raise LegalInputError("DOMPurify Apache-2.0 license choice is not exact")
-    if name == "khroma" and version == "2.1.0":
-        candidates = [tarball.retained.get("license", b"")]
-        if digest(candidates[0]) != KHROMA_LICENSE_SHA256 or not _license_matches(
-            "MIT", candidates[0]
-        ):
-            raise LegalInputError("khroma MIT license is not verified from exact tarball bytes")
+    candidates = {contents for contents in named if _license_matches(concluded, contents)}
     if not candidates and concluded == "MIT":
-        candidates = [
+        candidates = {
             contents
             for contents in _readme_license_sections(tarball)
             if _license_matches("MIT", contents)
-        ]
-    distinct = {contents for contents in candidates if _valid_legal_text(contents)}
-    if len(distinct) > 1 or (named and len(distinct) != 1):
+        }
+    if len(candidates) > 1 or (named and not candidates):
         raise LegalInputError(f"npm package license text is missing or ambiguous: {name}@{version}")
-    return distinct.pop() if distinct else None
+    return candidates.pop() if candidates else None
 
 
 def _notice_texts(
