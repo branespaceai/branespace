@@ -6,6 +6,7 @@ import hashlib
 import os
 import stat
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from tools.compatibility.compatibility_bundle_inventory import BoundPrivateTree, ExactTreeSnapshot
@@ -80,13 +81,15 @@ def create_acceptance_audit(
                 output,
                 compatibility_lock=compatibility_lock,
                 runtime_pin=runtime_pin,
-                ollama_provider_repository=ollama_provider_repository,
-                openai_provider_repository=openai_provider_repository,
-                public_text_link_filter_repository=public_text_link_filter_repository,
-                agentic_engine_repository=agentic_engine_repository,
-                memory_repository=memory_repository,
-                macos_computer_repository=macos_computer_repository,
-                spatial_local_lexical_repository=spatial_local_lexical_repository,
+                repositories=dict(
+                    ollama_provider_repository=ollama_provider_repository,
+                    openai_provider_repository=openai_provider_repository,
+                    public_text_link_filter_repository=public_text_link_filter_repository,
+                    agentic_engine_repository=agentic_engine_repository,
+                    memory_repository=memory_repository,
+                    macos_computer_repository=macos_computer_repository,
+                    spatial_local_lexical_repository=spatial_local_lexical_repository,
+                ),
                 lock=lock,
                 lock_bytes=lock_bytes,
                 procedures=procedures,
@@ -104,13 +107,7 @@ def _create_from_evidence(
     *,
     compatibility_lock: Path,
     runtime_pin: str,
-    ollama_provider_repository: Path,
-    openai_provider_repository: Path,
-    public_text_link_filter_repository: Path,
-    agentic_engine_repository: Path,
-    memory_repository: Path,
-    macos_computer_repository: Path,
-    spatial_local_lexical_repository: Path,
+    repositories: dict[str, Path],
     lock: dict[str, object],
     lock_bytes: bytes,
     procedures: dict[str, object],
@@ -157,30 +154,17 @@ def _create_from_evidence(
     destination = _canonical_absent_output(
         output,
         evidence_root=evidence_root,
-        source_roots=(
-            REPOSITORY_ROOT,
-            ollama_provider_repository,
-            openai_provider_repository,
-            public_text_link_filter_repository,
-            agentic_engine_repository,
-            memory_repository,
-            macos_computer_repository,
-            spatial_local_lexical_repository,
-        ),
+        source_roots=(REPOSITORY_ROOT, *repositories.values()),
     )
     if _read_private_file(compatibility_lock, label="compatibility lock") != lock_bytes:
         raise ReleaseValidationError("compatibility lock changed during audit construction")
-    verify_clean_source_pins(
+    verify_pins = partial(
+        verify_clean_source_pins,
         runtime_pin=runtime_pin,
         compatibility_lock=compatibility_lock,
-        ollama_provider_repository=ollama_provider_repository,
-        openai_provider_repository=openai_provider_repository,
-        public_text_link_filter_repository=public_text_link_filter_repository,
-        agentic_engine_repository=agentic_engine_repository,
-        memory_repository=memory_repository,
-        macos_computer_repository=macos_computer_repository,
-        spatial_local_lexical_repository=spatial_local_lexical_repository,
+        **repositories,
     )
+    verify_pins()
     evidence_tree.assert_current(evidence_snapshot)
 
     def validate_output(raw: bytes) -> None:
@@ -200,17 +184,7 @@ def _create_from_evidence(
         if _read_private_file(compatibility_lock, label="compatibility lock") != lock_bytes:
             raise ReleaseValidationError("compatibility lock changed after audit publication")
         evidence_tree.assert_current(evidence_snapshot)
-        verify_clean_source_pins(
-            runtime_pin=runtime_pin,
-            compatibility_lock=compatibility_lock,
-            ollama_provider_repository=ollama_provider_repository,
-            openai_provider_repository=openai_provider_repository,
-            public_text_link_filter_repository=public_text_link_filter_repository,
-            agentic_engine_repository=agentic_engine_repository,
-            memory_repository=memory_repository,
-            macos_computer_repository=macos_computer_repository,
-            spatial_local_lexical_repository=spatial_local_lexical_repository,
-        )
+        verify_pins()
     except (CompatibilityLockError, ReleaseValidationError) as exc:
         raise ReleaseValidationError(
             "acceptance audit was published, but final currentness failed; "

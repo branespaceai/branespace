@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from tools.compatibility.compatibility_lock import (
@@ -63,10 +64,7 @@ def create_tag_receipt(
 
     if tag_name != RELEASE_TAG_NAME:
         raise ReleaseValidationError(f"release tag name must be {RELEASE_TAG_NAME}")
-    _verify_qualified(
-        bundle_root,
-        runtime_pin=runtime_pin,
-        closeout=closeout,
+    repositories = dict(
         ollama_provider_repository=ollama_provider_repository,
         openai_provider_repository=openai_provider_repository,
         public_text_link_filter_repository=public_text_link_filter_repository,
@@ -75,35 +73,19 @@ def create_tag_receipt(
         macos_computer_repository=macos_computer_repository,
         spatial_local_lexical_repository=spatial_local_lexical_repository,
     )
+    verify_bundle = partial(
+        verify_release_bundle, runtime_pin=runtime_pin, closeout=closeout, **repositories
+    )
+    verify_bundle(bundle_root)
     root, lock, lock_bytes, audit_bytes, checksums_bytes = _bundle_receipt_inputs(bundle_root)
-    _verify_qualified(
-        root,
-        runtime_pin=runtime_pin,
-        closeout=closeout,
-        ollama_provider_repository=ollama_provider_repository,
-        openai_provider_repository=openai_provider_repository,
-        public_text_link_filter_repository=public_text_link_filter_repository,
-        agentic_engine_repository=agentic_engine_repository,
-        memory_repository=memory_repository,
-        macos_computer_repository=macos_computer_repository,
-        spatial_local_lexical_repository=spatial_local_lexical_repository,
-    )
+    verify_bundle(root)
     final_inputs = _bundle_receipt_inputs(root)
     if final_inputs[2:] != (lock_bytes, audit_bytes, checksums_bytes):
         raise ReleaseValidationError("release bundle changed during tag-receipt generation")
     destination = _canonical_absent_receipt_output(
         output,
         closeout=closeout,
-        forbidden_roots=(
-            root,
-            ollama_provider_repository,
-            openai_provider_repository,
-            public_text_link_filter_repository,
-            agentic_engine_repository,
-            memory_repository,
-            macos_computer_repository,
-            spatial_local_lexical_repository,
-        ),
+        forbidden_roots=(root, *repositories.values()),
     )
 
     def create_receipt_bytes() -> bytes:
@@ -143,18 +125,7 @@ def create_tag_receipt(
         validate_bytes=validate_receipt,
     )
     try:
-        _verify_qualified(
-            root,
-            runtime_pin=runtime_pin,
-            closeout=closeout,
-            ollama_provider_repository=ollama_provider_repository,
-            openai_provider_repository=openai_provider_repository,
-            public_text_link_filter_repository=public_text_link_filter_repository,
-            agentic_engine_repository=agentic_engine_repository,
-            memory_repository=memory_repository,
-            macos_computer_repository=macos_computer_repository,
-            spatial_local_lexical_repository=spatial_local_lexical_repository,
-        )
+        verify_bundle(root)
         post_publication = _bundle_receipt_inputs(root)
         if post_publication[2:] != (lock_bytes, audit_bytes, checksums_bytes):
             raise ReleaseValidationError("release bundle changed after receipt publication")
@@ -184,8 +155,8 @@ def verify_tag_receipt(
 
     if tag_name != RELEASE_TAG_NAME:
         raise ReleaseValidationError(f"release tag name must be {RELEASE_TAG_NAME}")
-    _verify_qualified(
-        bundle_root,
+    verify_bundle = partial(
+        verify_release_bundle,
         runtime_pin=runtime_pin,
         closeout=closeout,
         ollama_provider_repository=ollama_provider_repository,
@@ -196,6 +167,7 @@ def verify_tag_receipt(
         macos_computer_repository=macos_computer_repository,
         spatial_local_lexical_repository=spatial_local_lexical_repository,
     )
+    verify_bundle(bundle_root)
     root, lock, lock_bytes, audit_bytes, checksums_bytes = _bundle_receipt_inputs(bundle_root)
     initial_tag = _read_annotated_tag_snapshot(closeout, tag_name=tag_name)
     try:
@@ -208,51 +180,13 @@ def verify_tag_receipt(
         )
     except CompatibilityLockError as exc:
         raise ReleaseValidationError(f"annotated release tag receipt is invalid: {exc}") from exc
-    _verify_qualified(
-        root,
-        runtime_pin=runtime_pin,
-        closeout=closeout,
-        ollama_provider_repository=ollama_provider_repository,
-        openai_provider_repository=openai_provider_repository,
-        public_text_link_filter_repository=public_text_link_filter_repository,
-        agentic_engine_repository=agentic_engine_repository,
-        memory_repository=memory_repository,
-        macos_computer_repository=macos_computer_repository,
-        spatial_local_lexical_repository=spatial_local_lexical_repository,
-    )
+    verify_bundle(root)
     post_verification = _bundle_receipt_inputs(root)
     if post_verification[2:] != (lock_bytes, audit_bytes, checksums_bytes):
         raise ReleaseValidationError("release bundle changed during tag verification")
     if _read_annotated_tag_snapshot(closeout, tag_name=tag_name) != initial_tag:
         raise ReleaseValidationError("annotated release tag changed during verification")
     return receipt
-
-
-def _verify_qualified(
-    root: Path,
-    *,
-    runtime_pin: str,
-    closeout: BundleRepository,
-    ollama_provider_repository: Path,
-    openai_provider_repository: Path,
-    public_text_link_filter_repository: Path,
-    agentic_engine_repository: Path,
-    memory_repository: Path,
-    macos_computer_repository: Path,
-    spatial_local_lexical_repository: Path,
-) -> None:
-    verify_release_bundle(
-        root,
-        runtime_pin=runtime_pin,
-        closeout=closeout,
-        ollama_provider_repository=ollama_provider_repository,
-        openai_provider_repository=openai_provider_repository,
-        public_text_link_filter_repository=public_text_link_filter_repository,
-        agentic_engine_repository=agentic_engine_repository,
-        memory_repository=memory_repository,
-        macos_computer_repository=macos_computer_repository,
-        spatial_local_lexical_repository=spatial_local_lexical_repository,
-    )
 
 
 def _bundle_receipt_inputs(
