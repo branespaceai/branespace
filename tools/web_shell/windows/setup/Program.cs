@@ -137,7 +137,7 @@ internal static partial class Setup {
         return new UpgradeException("Setup could not verify the upgrade. Keep Branespace installed.\r\n" + details);
     }
 
-    static FileStream Download(BootstrapStagingV2 stage, string origin, string name, int size, string digest) {
+    static FileStream Download(BootstrapStagingV3 stage, string origin, string name, int size, string digest) {
         var request = (HttpWebRequest)WebRequest.Create(origin + "/" + name);
         request.AllowAutoRedirect = false;
         request.UseDefaultCredentials = false;
@@ -162,7 +162,7 @@ internal static partial class Setup {
         } catch {held.Dispose(); throw;}
     }
 
-    static void CheckPackageSignature(BootstrapStagingV2 stage) {
+    static void CheckPackageSignature(BootstrapStagingV3 stage) {
         const string verifier = "nuget.exe";
         const string config = "NuGet.Config";
         using (var original = File.OpenRead(Path.Combine(App, "desktop", verifier)))
@@ -191,7 +191,7 @@ internal static partial class Setup {
         }
     }
 
-    static void ManagedInstall(BootstrapStagingV2 stage, string previousVersion, Recovery recovery, bool nativeCompleted) {
+    static void ManagedInstall(BootstrapStagingV3 stage, string previousVersion, Recovery recovery, bool nativeCompleted) {
         string managerRoot = Environment.GetEnvironmentVariable("ChocolateyInstall", EnvironmentVariableTarget.Machine);
         if (String.IsNullOrEmpty(managerRoot))
             managerRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "chocolatey");
@@ -249,7 +249,7 @@ internal static partial class Setup {
         Run(start, "Windows could not verify the Branespace publisher and timestamp.");
     }
 
-    static void DirectInstall(BootstrapStagingV2 stage, string[] previous) {
+    static void DirectInstall(BootstrapStagingV3 stage, string[] previous) {
         if (previous == null && !File.Exists(Path.Combine(SystemDir, "msvcp140.dll")))
             throw new IOException("Install the Microsoft Visual C++ v14 Redistributable (x64), then open Branespace Setup again.");
         using (var manifest = Download(stage, Origin, "payload.json", @MANIFEST_BYTES@, "@MANIFEST_SHA@"))
@@ -273,7 +273,7 @@ internal static partial class Setup {
     }
 
     static void Install(Action<string> progress, Func<bool> finishUpdate) {
-        if (!BootstrapStagingV2.SupportedHost("x86_64")) throw new IOException("This installer is for Intel and AMD Windows PCs.");
+        if (!BootstrapStagingV3.SupportedHost("x86_64")) throw new IOException("This installer is for Intel and AMD Windows PCs.");
         string[] installed = null;
         Recovery recovery = null;
         string previous = null;
@@ -296,7 +296,7 @@ internal static partial class Setup {
         string scratch = null;
         bool completed = false;
         try {
-            using (var stage = new BootstrapStagingV2()) {
+            using (var stage = new BootstrapStagingV3()) {
                 scratch = stage.Root;
                 progress(recovery != null ? "Finishing your Branespace update…" : managed ? "Updating Branespace through Chocolatey…" : "Installing Branespace…");
                 if (managed) ManagedInstall(stage, previous, recovery, nativeCompleted); else DirectInstall(stage, installed);

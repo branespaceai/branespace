@@ -34,12 +34,12 @@ try {
         throw 'Run this installation from an administrator PowerShell window. Branespace instances run under their ordinary accounts.'
     }
 } finally {$identity.Dispose()}
-if (-not ('Branespace.BootstrapStagingV2' -as [type])) {
+if (-not ('Branespace.BootstrapStagingV3' -as [type])) {
     Add-Type -TypeDefinition @'
 # EMBEDDED_STAGING
 '@
 }
-if (-not [Branespace.BootstrapStagingV2]::SupportedHost($ExpectedArchitecture)) {
+if (-not [Branespace.BootstrapStagingV3]::SupportedHost($ExpectedArchitecture)) {
     throw ('This download requires 64-bit PowerShell on Windows '+$ExpectedArchitecture+'.')
 }
 if ($Action -eq 'Install' -and -not [IO.Directory]::Exists($ApplicationDirectory)) {
@@ -90,7 +90,7 @@ function Copy-BranespaceInput([string]$name,[long]$maximum,[long]$exact=0) {
     }
 }
 try {
-    $staging=[Branespace.BootstrapStagingV2]::new();$workspace=$staging.Root
+    $staging=[Branespace.BootstrapStagingV3]::new();$workspace=$staging.Root
     if (-not $PayloadDirectory) {
         Add-Type -AssemblyName System.Net.Http
         $handler=[Net.Http.HttpClientHandler]::new()

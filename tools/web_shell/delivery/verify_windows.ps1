@@ -42,7 +42,8 @@ foreach ($pin in $AllowedSignerSha256) {
 # Acquire and rehash the manifest after the native catalog reader returns.
 # Native object checks reject reparse points,
 # hard links and named streams. This is not isolation from host administrators.
-if (-not ('Branespace.WindowsDownloadInputs' -as [type])) {
+# Earlier installers can leave a class without IsExecutableFor in this session.
+if (-not ('Branespace.WindowsDownloadInputsV2' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -51,7 +52,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 namespace Branespace {
-public sealed class WindowsDownloadInputs : IDisposable {
+public sealed class WindowsDownloadInputsV2 : IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct Info {
         public uint Attributes;
         public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
@@ -75,7 +76,7 @@ public sealed class WindowsDownloadInputs : IDisposable {
     [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr handle);
     readonly List<IDisposable> owned = new List<IDisposable>();
     public string Root { get; private set; }
-    public WindowsDownloadInputs(string directory) {
+    public WindowsDownloadInputsV2(string directory) {
         Root = Path.GetFullPath(directory).TrimEnd('\\');
         if (Root.Length < 3 || !Char.IsLetter(Root[0]) || Root[1] != ':' || Root[2] != '\\' ||
             Root.Substring(2).IndexOf(':') >= 0 || Root.IndexOfAny(new char[]{'*','?'}) >= 0)
@@ -170,7 +171,7 @@ function Assert-Signer($Signature) {
     return $pin
 }
 
-$inputs = New-Object Branespace.WindowsDownloadInputs($Directory)
+$inputs = New-Object Branespace.WindowsDownloadInputsV2($Directory)
 $retained = $false
 try {
     $catalogStream = $inputs.Open('payload.cat', 16777216)
@@ -219,7 +220,7 @@ try {
         (-not $InstallerOnly -and ($archiveStream.Length -ne $ExpectedArchiveBytes -or
             (Get-StreamDigest $archiveStream) -cne $ExpectedArchiveSha256)) -or
         [long]$fields['installerBytes'].Value -ne $installerStream.Length -or
-        -not [Branespace.WindowsDownloadInputs]::IsExecutableFor($installerStream,$ExpectedArchitecture) -or
+        -not [Branespace.WindowsDownloadInputsV2]::IsExecutableFor($installerStream,$ExpectedArchitecture) -or
         (Get-StreamDigest $installerStream) -cne $fields['installer'].Value) {
         throw 'The payload differs from the selected release.'
     }

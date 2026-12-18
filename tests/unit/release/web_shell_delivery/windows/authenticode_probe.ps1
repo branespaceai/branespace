@@ -173,7 +173,7 @@ try {
     $null = New-Item -ItemType Junction -Path $junction -Value $inputs
     $changed = $selected.Clone(); $changed.Directory = $junction
     Reject 'reparse-ancestor-rejected' { & $verify @changed } 'Unsupported acquisition object'
-    $locked = New-Object Branespace.WindowsDownloadInputs($inputs)
+    $locked = New-Object Branespace.WindowsDownloadInputsV2($inputs)
     try {
         $null = $locked.Open('application.zip', $selected.ExpectedArchiveBytes)
         Reject 'verification-custody-prevents-write' { [IO.File]::WriteAllBytes($archive, [byte[]](1)) } 'being used by another process'

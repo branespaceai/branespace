@@ -4,9 +4,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 namespace Branespace {
-// Add-Type definitions live for the PowerShell session. Use a new type for
-// the extra staging file when an earlier installer has run in this window.
-public sealed class BootstrapStagingV2 : IDisposable {
+// PowerShell retains earlier helpers. V2 took no architecture argument.
+public sealed class BootstrapStagingV3 : IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct Info {
         public uint Attributes;
         public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
@@ -58,7 +57,7 @@ public sealed class BootstrapStagingV2 : IDisposable {
         if (!GetFileInformationByHandle(handle,out info) || (info.Attributes & 0x410) != 0x10)
             throw new IOException("Unexpected installation directory object.");
     }
-    public BootstrapStagingV2() {
+    public BootstrapStagingV3() {
         string parent=Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)).TrimEnd('\\');
         if (parent.Length < 4 || parent[1] != ':' || parent[2] != '\\' ||
             new DriveInfo(parent.Substring(0,3)).DriveFormat != "NTFS")

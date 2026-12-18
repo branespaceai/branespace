@@ -118,7 +118,7 @@ class GraphicalSetupTests(unittest.TestCase):
         )
         self.assertEqual((output / "install.ps1").read_bytes(), self.script)
         self.assertIn(
-            'BootstrapStagingV2.SupportedHost("x86_64")', (output / "Program.cs").read_text()
+            'BootstrapStagingV3.SupportedHost("x86_64")', (output / "Program.cs").read_text()
         )
         self.assertIn(hashlib.sha256(self.recipe).hexdigest(), (output / "Program.cs").read_text())
         recovery = (output / "Recovery.cs").read_text()

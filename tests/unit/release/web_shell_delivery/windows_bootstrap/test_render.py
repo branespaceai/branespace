@@ -98,8 +98,8 @@ function Get-BranespaceVerifiedPayload {
         script = render_installer(**self.selection)
         self.assertIn("[long]$ExpectedArchiveBytes=3221225472", script)
         self.assertIn("$AllowedSignerSha256=@('" + "c" * 64 + "','" + "d" * 64 + "')", script)
-        self.assertIn("public sealed class BootstrapStaging", script)
-        self.assertIn("public sealed class WindowsDownloadInputs", script)
+        self.assertIn("public sealed class BootstrapStagingV3 :", script)
+        self.assertIn("public sealed class WindowsDownloadInputsV2 :", script)
         self.assertNotIn("# EMBEDDED_", script)
         self.assertNotIn("# RELEASE_PINS", script)
         self.assertNotIn("$PSScriptRoot", script)
@@ -339,7 +339,7 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
         check = script[start:end]
         system_directory = "[Environment]::SystemDirectory"
         self.assertIn(f"[IO.Path]::Combine({system_directory},'msvcp140.dll')", check)
-        self.assertLess(end, script.index("$staging=[Branespace.BootstrapStagingV2]::new()"))
+        self.assertLess(end, script.index("$staging=[Branespace.BootstrapStagingV3]::new()"))
         self.assertNotIn("$env:", check)
 
         powershell = (
