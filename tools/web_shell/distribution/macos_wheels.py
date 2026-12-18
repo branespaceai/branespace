@@ -126,11 +126,25 @@ def _bundle_odbc(
         .decode()
         .strip()
     )
-    sdk = (
-        run_step(["/usr/bin/xcrun", "--show-sdk-version"], workspace=build, label="sdk")
+    # The implicit compiler SDK can differ from Xcode's named macosx SDK.
+    sdk_path = (
+        run_step(["/usr/bin/xcrun", "--show-sdk-path"], workspace=build, label="sdk-path")
         .decode()
         .strip()
     )
+    if not Path(sdk_path).is_absolute():
+        raise ReleaseValidationError("macOS SDK path is invalid")
+    sdk = (
+        run_step(
+            ["/usr/bin/plutil", "-extract", "Version", "raw", sdk_path + "/SDKSettings.plist"],
+            workspace=build,
+            label="sdk",
+        )
+        .decode()
+        .strip()
+    )
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", sdk):
+        raise ReleaseValidationError("macOS SDK version is invalid")
     run_step([str(source / "configure"), *options], workspace=build, label="configure", timeout=120)
     run_step(["/usr/bin/make", "-j4"], workspace=build, label="make", timeout=240)
     library = wheel_tree / _ODBC_LIBRARY

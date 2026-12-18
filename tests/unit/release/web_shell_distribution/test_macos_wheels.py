@@ -276,6 +276,10 @@ class MacOSODBCPreparationTests(unittest.TestCase):
         if command[0] == "/usr/bin/clang":
             return b"Apple clang fixture\n"
         if command[0] == "/usr/bin/xcrun":
+            self.assertEqual(command[1:], ["--show-sdk-path"])
+            return b"/SDKs/Default.sdk\n"
+        if command[0] == "/usr/bin/plutil":
+            self.assertEqual(command[-1], "/SDKs/Default.sdk/SDKSettings.plist")
             return b"27.0\n"
         if command[0].endswith("/configure"):
             self.assertIn("--with-included-ltdl", command)
