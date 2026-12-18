@@ -144,24 +144,27 @@ def create_plugin_registry_source(
         command_origin,
         actor_id,
     )
-    (
-        kind,
-        base_url,
-        display_name,
-        enabled,
-        priority,
-        allow_insecure_http,
-        expected_registry_id,
-        expected_identity_digest,
-    ) = _validate_create_input(
+    try:
+        kind = validate_plugin_registry_source_kind(kind).value
+        base_url = canonicalize_registry_base_url(
+            base_url,
+            allow_insecure_http=allow_insecure_http,
+        )
+        display_name = validate_plugin_registry_display_name(display_name)
+        enabled = validate_plugin_registry_enabled(enabled)
+        priority = validate_plugin_registry_priority(priority)
+        expected_registry_id = validate_plugin_registry_id(expected_registry_id)
+        expected_identity_digest = validate_sha256_digest(
+            "expected_identity_digest",
+            expected_identity_digest,
+        )
+    except (PluginRegistrySourceValidationError, RegistryClientError) as exc:
+        raise PluginRegistrySourceCommandError(str(exc)) from None
+    _require_curated_kind(
         kind=kind,
         base_url=base_url,
-        display_name=display_name,
-        enabled=enabled,
-        priority=priority,
+        registry_id=expected_registry_id,
         allow_insecure_http=allow_insecure_http,
-        expected_registry_id=expected_registry_id,
-        expected_identity_digest=expected_identity_digest,
     )
 
     def operation(provider):
@@ -182,10 +185,6 @@ def create_plugin_registry_source(
         if not discovery.anonymous_access:
             raise PluginRegistrySourceCommandError(
                 "plugin registry does not allow the required anonymous read access."
-            )
-        if allow_insecure_http != discovery.base_url.startswith("http://"):
-            raise PluginRegistrySourceCommandError(
-                "allow_insecure_http must exactly acknowledge an HTTP registry source."
             )
         _require_curated_kind(
             kind=kind,
@@ -382,63 +381,6 @@ def _document_from_discovery(
         raise PluginRegistrySourceCommandError(str(exc)) from exc
 
 
-def _validate_create_input(
-    *,
-    kind: str,
-    base_url: str,
-    display_name: str,
-    enabled: bool,
-    priority: int,
-    allow_insecure_http: bool,
-    expected_registry_id: str,
-    expected_identity_digest: str,
-) -> tuple[str, str, str, bool, int, bool, str, str]:
-    try:
-        validated_kind = validate_plugin_registry_source_kind(kind).value
-        validated_base_url = canonicalize_registry_base_url(
-            base_url,
-            allow_insecure_http=allow_insecure_http,
-        )
-        validated_display_name = validate_plugin_registry_display_name(display_name)
-        validated_enabled = validate_plugin_registry_enabled(enabled)
-        validated_priority = validate_plugin_registry_priority(priority)
-        validated_registry_id = validate_plugin_registry_id(expected_registry_id)
-        validated_identity_digest = validate_sha256_digest(
-            "expected_identity_digest",
-            expected_identity_digest,
-        )
-    except (PluginRegistrySourceValidationError, RegistryClientError) as exc:
-        raise PluginRegistrySourceCommandError(str(exc)) from None
-    if allow_insecure_http != validated_base_url.startswith("http://"):
-        raise PluginRegistrySourceCommandError(
-            "allow_insecure_http must exactly acknowledge an HTTP registry source."
-        )
-    if validated_kind == "official" and (
-        validated_base_url != OFFICIAL_PLUGIN_REGISTRY_BASE_URL
-        or validated_registry_id != OFFICIAL_PLUGIN_REGISTRY_ID
-    ):
-        raise PluginRegistrySourceCommandError(
-            "official kind is reserved for the exact host-curated registry coordinate."
-        )
-    if validated_kind == "custom" and (
-        validated_base_url == OFFICIAL_PLUGIN_REGISTRY_BASE_URL
-        or validated_registry_id == OFFICIAL_PLUGIN_REGISTRY_ID
-    ):
-        raise PluginRegistrySourceCommandError(
-            "the host-curated official registry coordinate cannot be labeled custom."
-        )
-    return (
-        validated_kind,
-        validated_base_url,
-        validated_display_name,
-        validated_enabled,
-        validated_priority,
-        allow_insecure_http,
-        validated_registry_id,
-        validated_identity_digest,
-    )
-
-
 def _require_curated_kind(
     *,
     kind: str,
@@ -446,10 +388,12 @@ def _require_curated_kind(
     registry_id: str,
     allow_insecure_http: bool,
 ) -> None:
+    if allow_insecure_http != base_url.startswith("http://"):
+        raise PluginRegistrySourceCommandError(
+            "allow_insecure_http must exactly acknowledge an HTTP registry source."
+        )
     official_coordinate = (
-        base_url == OFFICIAL_PLUGIN_REGISTRY_BASE_URL
-        and registry_id == OFFICIAL_PLUGIN_REGISTRY_ID
-        and not allow_insecure_http
+        base_url == OFFICIAL_PLUGIN_REGISTRY_BASE_URL and registry_id == OFFICIAL_PLUGIN_REGISTRY_ID
     )
     if kind == "official" and not official_coordinate:
         raise PluginRegistrySourceCommandError(

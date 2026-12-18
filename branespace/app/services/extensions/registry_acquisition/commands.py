@@ -14,6 +14,7 @@ from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.runtime.registry_acquisition.custody import PackageCustody
 from branespace.app.runtime.registry_acquisition.profile import (
     METADATA_LIMITS,
+    PROFILE,
     AcquisitionRejected,
     RegistryInstallSourceConflict,
     digest,
@@ -41,7 +42,11 @@ from branespace.kernel.services.extensions.registry_acquisition.facts import (
     require_source,
 )
 from branespace.kernel.services.extensions.registry_acquisition.service import commit_fact
-from branespace.release_identity import REGISTRY_CORE_COMPATIBILITY, __version__
+from branespace.release_identity import (
+    REGISTRY_CORE_BASELINE,
+    REGISTRY_CORE_COMPATIBILITY,
+    __version__,
+)
 
 from .sources import has_installed_registry_receipt, receipt_release
 
@@ -215,16 +220,16 @@ def trust_acquisition(
 
 def _compatible(release, source):
     value = release["compatibility"]
-    core_version = value["coreVersion"]
     document = source.document
-    compatible_core = core_version == __version__ or (
-        core_version == REGISTRY_CORE_COMPATIBILITY
-        and is_official_plugin_registry(document.kind, document.registry_id, document.api_base_url)
-    )
+    supported = (__version__,)
+    if release["profile"] == PROFILE and is_official_plugin_registry(
+        document.kind, document.registry_id, document.api_base_url
+    ):
+        supported = (REGISTRY_CORE_BASELINE, REGISTRY_CORE_COMPATIBILITY)
     machine = platform.machine()
     architecture = {"aarch64": "arm64", "ARM64": "arm64", "AMD64": "x86_64"}.get(machine, machine)
     if (
-        not compatible_core
+        value["coreVersion"] not in supported
         or value["python"] != f"{sys.version_info.major}.{sys.version_info.minor}"
         or sys.platform not in value["platforms"]
         or architecture not in value["architectures"]

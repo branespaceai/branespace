@@ -1,4 +1,4 @@
-# ADR-006: Plugin Supply Chain, Registry Compatibility and Acquisition, Staging, and Activation Lifecycle
+# ADR-006: Plugin Supply Chain, Registry Compatibility Profiles, Acquisition and Activation
 
 Date: 2026-12-09
 
@@ -80,12 +80,14 @@ Registry authority under `ADR-017`/`ADR-018`). Canonical `kernel.plugin_registry
 (`trust`, `observation`, `receipt`) events commit atomically with `source.revision` advancement,
 preserving monotonic TUF high-water marks even when target downloads fail.
 
-Hosts sharing a distribution version can differ in package compatibility. Only an authorized
-catalog list on the confirmed official Registry may send Core's exact compatibility marker
-to select an alternate published release. The default listing remains available to older
-clients. Signed `coreVersion` must match the distribution version or, for that official source
-only, the host's explicit marker. Core checks this independently before package download and
-local installation, including receipt reconciliation. Catalog hints confer no authority.
+For first-party v1 packages on the confirmed official Registry, signed `coreVersion` must
+equal the host's supported baseline or its explicit compatibility marker. Carry these
+identities forward only after verifying the contract. A distribution bump neither adds
+a label nor implies a version range. All other sources and community packages require
+the exact distribution version. Core checks before download and again at installation,
+including receipt reconciliation. Only authorized official list requests may send the
+marker to select an alternate. Older clients keep the default listing. Browse hints
+grant no authority.
 
 Each immutable signed release (`branespace.registry.package.v1` or SPDX `.v2`) binds registry ID,
 plugin ID/version, `manifestSha256`, `.bspkg` digest/size, immutable `(repository, commit,

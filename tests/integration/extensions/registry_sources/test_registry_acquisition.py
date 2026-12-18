@@ -6,11 +6,14 @@ import shutil
 import tempfile
 import unittest
 from functools import partial
+from itertools import count
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest, source_path_for_io
 from branespace.app.runtime.registry_acquisition.profile import (
+    COMMUNITY_PROFILE,
+    PROFILE,
     AcquisitionRejected,
     RegistryInstallSourceConflict,
     digest,
@@ -22,6 +25,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
+from branespace.app.services.extensions.registry_acquisition import commands
 from branespace.app.services.extensions.registry_acquisition.commands import (
     acquire_plugin,
     probe_acquisition,
@@ -334,7 +338,7 @@ class RegistryAcquisitionTests(unittest.TestCase):
             self.acquire()
         self.assertEqual(self.repository.requests, [])
 
-    def test_owned_trust_preserves_acknowledged_result_when_cleanup_fails(self):
+    def fail_storage_close(self):
         selected = select_core_storage(self.home)
         close = type(selected).close
 
@@ -342,14 +346,18 @@ class RegistryAcquisitionTests(unittest.TestCase):
             close(owner)
             raise CoreStorageUnavailable("synthetic cleanup failure")
 
-        with (
+        self.enterContext(
             patch(
                 "branespace.app.runtime.storage.selection.select_core_storage",
                 return_value=selected,
-            ),
-            patch.object(type(selected), "close", failed_close),
-            self.assertLogs("branespace.app.runtime.storage.selection", level="WARNING") as logs,
-        ):
+            )
+        )
+        self.enterContext(patch.object(type(selected), "close", failed_close))
+        return selected.plugin_configuration_storage().connection_owner
+
+    def test_owned_trust_preserves_acknowledged_result_when_cleanup_fails(self):
+        owner = self.fail_storage_close()
+        with self.assertLogs("branespace.app.runtime.storage.selection", level="WARNING") as logs:
             result = trust_acquisition(
                 **(self.arguments() | {"storage_provider": None}),
                 expected_root_sha256=digest(self.repository.bootstrap),
@@ -358,27 +366,14 @@ class RegistryAcquisitionTests(unittest.TestCase):
         self.assertTrue(result["changed"])
         self.assertEqual(len(logs.output), 1)
         self.assertNotIn("synthetic", logs.output[0])
-        self.assertTrue(selected.plugin_configuration_storage().connection_owner.state().closed)
+        self.assertTrue(owner.state().closed)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             state = read_state(session, session.registry_sources.get(self.source_id))
         self.assertIsNotNone(state.binding_id)
 
     def test_owned_trust_keeps_original_body_failure_when_cleanup_also_fails(self):
-        selected = select_core_storage(self.home)
-        close = type(selected).close
-
-        def failed_close(owner):
-            close(owner)
-            raise CoreStorageUnavailable("synthetic cleanup failure")
-
-        with (
-            patch(
-                "branespace.app.runtime.storage.selection.select_core_storage",
-                return_value=selected,
-            ),
-            patch.object(type(selected), "close", failed_close),
-            self.assertRaises(AcquisitionRejected) as rejected,
-        ):
+        owner = self.fail_storage_close()
+        with self.assertRaises(AcquisitionRejected) as rejected:
             trust_acquisition(
                 **(self.arguments() | {"storage_provider": None}),
                 expected_root_sha256="0" * 64,
@@ -387,7 +382,7 @@ class RegistryAcquisitionTests(unittest.TestCase):
         self.assertIn(
             "Selected storage cleanup could not be confirmed.", rejected.exception.__notes__
         )
-        self.assertTrue(selected.plugin_configuration_storage().connection_owner.state().closed)
+        self.assertTrue(owner.state().closed)
 
     def test_untrusted_origin_denied_before_storage_or_network(self):
         with patch(
@@ -532,14 +527,7 @@ class RegistryAcquisitionTests(unittest.TestCase):
         with self.assertRaises(AcquisitionAuthorityError):
             state.require_history(str(uuid4()))
 
-    def test_signed_core_marker_is_exact_and_scoped_to_the_official_registry(self):
-        self.trust()
-        release = self.repository.release
-        release["compatibility"]["coreVersion"] = "0.1.0-hf5"
-        self.repository.publish(version=2)
-        with self.assertRaisesRegex(AcquisitionRejected, "compatibility"):
-            self.acquire()
-
+    def trust_official(self):
         official = _discovery()
         self.select_source(official, kind="official")
 
@@ -548,63 +536,91 @@ class RegistryAcquisitionTests(unittest.TestCase):
             return test_fetcher(self.origin)
 
         self.trust(loopback)
-        release["registryId"] = official["id"]
-        release["compatibility"]["coreVersion"] = "0.1.0-hf6"
-        self.repository.publish(version=3)
-        with self.assertRaisesRegex(AcquisitionRejected, "compatibility"):
-            self.acquire(loopback)
-        self.assertFalse(any("/packages/" in path for path in self.repository.requests))
+        self.repository.release["registryId"] = official["id"]
+        return loopback
 
-        release["compatibility"]["coreVersion"] = "0.1.0-hf5"
-        self.repository.publish(version=4)
-        self.assertEqual(self.acquire(loopback)["state"], "installed")
-        requested = list(self.repository.requests)
+    @patch.object(commands, "__version__", "0.1.1")
+    def test_only_official_first_party_packages_use_the_supported_profiles(self):
+        revisions = count(2)
+
+        def publish(profile, label):
+            self.repository.release["profile"] = profile
+            self.repository.release["compatibility"]["coreVersion"] = label
+            self.repository.publish(version=next(revisions))
+
+        self.trust()
+        for label in ("0.1.0", "0.1.0-hf5"):
+            publish(PROFILE, label)
+            with (
+                self.subTest(custom=label),
+                self.assertRaisesRegex(AcquisitionRejected, "compatibility"),
+            ):
+                self.acquire()
+
+        fetch = self.trust_official()
+        for profile, label in (
+            (COMMUNITY_PROFILE, "0.1.0"),
+            (COMMUNITY_PROFILE, "0.1.0-hf5"),
+            (PROFILE, "0.1.0-hf6"),
+            (PROFILE, "0.1.1"),
+        ):
+            publish(profile, label)
+            with (
+                self.subTest(profile=profile, label=label),
+                self.assertRaisesRegex(AcquisitionRejected, "compatibility"),
+            ):
+                self.acquire(fetch)
+        self.assertFalse(any("/packages/" in path for path in self.repository.requests))
+        publish(COMMUNITY_PROFILE, "0.1.1")
+        self.assertEqual(self.acquire(fetch)["state"], "installed")
+
+    def check_official_profile(self, label, field):
+        fetch = self.trust_official()
+        self.repository.release["compatibility"]["coreVersion"] = label
+        self.repository.publish(version=2)
+        self.assertEqual(self.acquire(fetch)["state"], "installed")
+        requests = self.repository.requests.copy()
         with (
-            patch(
-                "branespace.app.services.extensions.registry_acquisition.commands."
-                "REGISTRY_CORE_COMPATIBILITY",
-                "0.1.0-hf6",
-            ),
+            patch.object(commands, field, "other"),
             self.assertRaisesRegex(AcquisitionRejected, "compatibility"),
         ):
             reconcile_install(**self.arguments(), plugin_id=PLUGIN, version=VERSION)
-        self.assertEqual(self.repository.requests, requested)
+        self.assertEqual(self.repository.requests, requests)
 
-    def test_linux_only_release_is_rejected_on_macos_before_materialization(self):
-        self.trust()
-        self.repository.release["compatibility"]["platforms"] = ["linux"]
-        # The fixture publication updates its release descriptor and signed targets.
-        self.repository.publish(version=2)
-        with patch("sys.platform", "darwin"), self.assertRaises(AcquisitionRejected):
-            self.acquire()
-        with self.provider.session(readonly=True) as session:
-            self.assertIsNone(session.lifecycle.get(PLUGIN))
+    @patch.object(commands, "__version__", "0.1.1")
+    def test_official_package_survives_a_distribution_patch(self):
+        self.check_official_profile("0.1.0", "REGISTRY_CORE_BASELINE")
 
-    def test_signed_package_requires_the_declared_host_architecture(self):
+    def test_official_marker_must_still_match_at_reconciliation(self):
+        self.check_official_profile("0.1.0-hf5", "REGISTRY_CORE_COMPATIBILITY")
+
+    def test_signed_package_requires_the_declared_platform_and_architecture(self):
         self.trust()
         compatibility = self.repository.release["compatibility"]
-        compatibility["architectures"] = ["x86_64"]
-        self.repository.publish(version=2)
-        with (
-            patch("platform.machine", return_value="ARM64"),
-            self.assertRaises(AcquisitionRejected),
+        compatibility["platforms"] = ["linux"]
+        for revision, (system, arch, machines) in enumerate(
+            (
+                ("darwin", "arm64", ("ARM64",)),
+                ("linux", "x86_64", ("ARM64",)),
+                ("linux", "arm64", ("AMD64", "x86_64", "unknown")),
+            ),
+            2,
         ):
-            self.acquire()
-
-        compatibility["architectures"] = ["arm64"]
-        self.repository.publish(version=3)
-        for machine in ("AMD64", "x86_64", "unknown"):
-            with (
-                self.subTest(machine=machine),
-                patch("platform.machine", return_value=machine),
-                self.assertRaises(AcquisitionRejected),
-            ):
-                self.acquire()
+            compatibility["architectures"] = [arch]
+            self.repository.publish(version=revision)
+            for machine in machines:
+                with (
+                    self.subTest(system=system, machine=machine),
+                    patch("sys.platform", system),
+                    patch("platform.machine", return_value=machine),
+                    self.assertRaises(AcquisitionRejected),
+                ):
+                    self.acquire()
         self.assertFalse(any("/packages/" in path for path in self.repository.requests))
         with self.provider.session(readonly=True) as session:
             self.assertIsNone(session.lifecycle.get(PLUGIN))
 
-        with patch("platform.machine", return_value="ARM64"):
+        with patch("sys.platform", "linux"), patch("platform.machine", return_value="ARM64"):
             installed = self.acquire()
         self.assertEqual(installed["state"], "installed")
         self.assertFalse(installed["activation_changed"])
