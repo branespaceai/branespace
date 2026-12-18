@@ -1,42 +1,24 @@
 from __future__ import annotations
 
+import atexit
 import gzip
 import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
-from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from functools import cache
+from pathlib import Path
 from unittest.mock import patch
 
-from tests.unit.release.four_role.four_role_lock_fixture import (
-    lock_fixture,
-)
-from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import (
-    archive_files as _archive_files,
-)
-from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import (
-    archive_sha256 as _archive_sha256,
-)
-from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import (
-    archive_with_link as _archive_with_link,
-)
-from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import (
-    archive_with_regular_member as _archive_with_regular_member,
-)
-from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import (
-    rewrite_archive_file as _rewrite_archive_file,
-)
-from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import (
-    rewrite_manifest as _rewrite_manifest,
-)
-from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import (
-    runtime_dependency_manifest_mutations as _runtime_dependency_manifest_mutations,
-)
+from tests.unit.release.four_role.four_role_lock_fixture import lock_fixture
+from tests.unit.release.plugin_source import plugin_source_release_archive_fixtures as archives
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.plugin_source_release import (
     ROLE_NAMES,
@@ -67,10 +49,15 @@ AGPL_3_ONLY_LICENSE = REPOSITORY_ROOT / "LICENSE"
 NOTICE_BYTES = b"Copyright 2026 Branespace contributors\n"
 
 
+@contextmanager
+def _workspace():
+    with tempfile.TemporaryDirectory() as raw:
+        yield _fixture(Path(raw))
+
+
 class PluginSourceReleaseTests(unittest.TestCase):
     def test_reproducible_closed_archive_and_public_projection(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             first = build_plugin_source_artifact(fixture.spec)
             clones = _clone_repositories(fixture)
             second_spec = replace(
@@ -92,7 +79,7 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 ),
             )
 
-            files = _archive_files(fixture.spec.output)
+            files = archives.archive_files(fixture.spec.output)
             manifest = json.loads(files["manifest.json"])
             projection = json.loads(files["compatibility-projection.json"])
             full_lock = json.loads(fixture.lock_path.read_bytes())
@@ -127,27 +114,16 @@ class PluginSourceReleaseTests(unittest.TestCase):
             self.assertTrue(all("public_url" not in record for record in by_role.values()))
             for record in by_role.values():
                 runtime = record["runtime_dependencies"]
-                self.assertEqual(
-                    runtime["declaration"]["declared_external_python_distributions"],
-                    [],
-                )
-                self.assertEqual(
-                    runtime["declaration"]["declared_external_python_import_roots"],
-                    [],
-                )
-                self.assertEqual(
-                    runtime["declaration"]["host_provided_python_import_roots"],
-                    ["branespace"],
-                )
+                declaration = runtime["declaration"]
+                self.assertEqual(declaration["declared_external_python_distributions"], [])
+                self.assertEqual(declaration["declared_external_python_import_roots"], [])
+                self.assertEqual(declaration["host_provided_python_import_roots"], ["branespace"])
                 self.assertEqual(
                     runtime["static_corroboration"]["result"],
                     "no_undeclared_external_import_syntax_observed",
                 )
-                self.assertEqual(
-                    runtime["qualification_binding"]["status"],
-                    "required_external_evidence",
-                )
                 binding = runtime["qualification_binding"]
+                self.assertEqual(binding["status"], "required_external_evidence")
                 self.assertEqual(
                     binding["qualification_authority"],
                     "held_full_compatibility_lock_release_procedure",
@@ -168,21 +144,14 @@ class PluginSourceReleaseTests(unittest.TestCase):
                     binding["host_provided_core_wheel"],
                     full_lock["artifacts"]["core_wheel"],
                 )
-            self.assertEqual(
-                {item["id"] for item in by_role["ollama_provider"]["external_prerequisites"]},
-                {"ollama_service_and_models"},
-            )
-            self.assertEqual(
-                {item["id"] for item in by_role["openai_provider"]["external_prerequisites"]},
-                {"openai_api"},
-            )
-            self.assertEqual(
-                {
-                    item["id"]
-                    for item in by_role["macos_computer_resource"]["external_prerequisites"]
-                },
-                {"macos_host"},
-            )
+            for role, prerequisite in (
+                ("ollama_provider", "ollama_service_and_models"),
+                ("openai_provider", "openai_api"),
+                ("macos_computer_resource", "macos_host"),
+            ):
+                with self.subTest(role=role):
+                    prerequisites = by_role[role]["external_prerequisites"]
+                    self.assertEqual({item["id"] for item in prerequisites}, {prerequisite})
             self.assertIn(b'"spdxVersion":"SPDX-2.3"', files["legal/sbom.spdx.json"])
             spdx = json.loads(files["legal/sbom.spdx.json"])
             self.assertTrue(
@@ -213,18 +182,16 @@ class PluginSourceReleaseTests(unittest.TestCase):
             self.assertIn(b"not included in this archive", files["legal/THIRD_PARTY_NOTICES.txt"])
 
     def test_strict_default_policy_and_unapproved_owner_inputs_fail_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
-            unset = replace(fixture.spec, output=fixture.root / "unset.tar.gz")
-            unset = replace(unset, policy=UNSET_STRICT_PUBLIC_POLICY)
+        with _workspace() as fixture:
             with self.assertRaisesRegex(PluginSourceReleaseError, "LICENSE policy is unset"):
-                build_plugin_source_artifact(unset)
-
-            wrong_notice = PluginSourceReleasePolicy(
-                approved_notice_sha256="sha256:" + "0" * 64,
-                approved_license_sha256=AGPL_3_ONLY_LICENSE_SHA256,
-                approved_license_expression="AGPL-3.0-only",
-            )
+                build_plugin_source_artifact(
+                    replace(
+                        fixture.spec,
+                        output=fixture.root / "unset.tar.gz",
+                        policy=UNSET_STRICT_PUBLIC_POLICY,
+                    )
+                )
+            wrong_notice = replace(fixture.policy, approved_notice_sha256="sha256:" + "0" * 64)
             with self.assertRaisesRegex(PluginSourceReleaseError, "NOTICE differs"):
                 build_plugin_source_artifact(
                     replace(
@@ -235,8 +202,7 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 )
 
     def test_external_python_runtime_dependency_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             contract = ROLE_BY_NAME["memory"]
             files = list(_source_files(fixture.repositories["memory"].root))
             runtime_index = next(
@@ -251,11 +217,11 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 derive_catalog_from_source(contract, tuple(files))
 
     def test_relative_closure_is_corroborated_and_dynamic_imports_are_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             contract = ROLE_BY_NAME["memory"]
+            source = _source_files(fixture.repositories["memory"].root)
             files = _runtime_variant(
-                _source_files(fixture.repositories["memory"].root),
+                source,
                 {
                     "runtime_pkg/__init__.py": b"",
                     "runtime_pkg/helper.py": b"VALUE = 1\n",
@@ -276,7 +242,7 @@ class PluginSourceReleaseTests(unittest.TestCase):
             for unresolved_source in unresolved_sources:
                 with self.subTest(unresolved_source=unresolved_source):
                     unresolved = _runtime_variant(
-                        _source_files(fixture.repositories["memory"].root),
+                        source,
                         {
                             "runtime_pkg/__init__.py": b"",
                             "runtime_pkg/runtime.py": unresolved_source,
@@ -296,7 +262,6 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 b'import importlib\nname = "requests"\nimportlib.import_module(name)\n',
                 b'exec("import requests")\n',
             )
-            source = _source_files(fixture.repositories["memory"].root)
             for dynamic_source in dynamic_sources:
                 with self.subTest(dynamic_source=dynamic_source):
                     variant = _replace_source_file(source, "runtime.py", dynamic_source)
@@ -307,31 +272,27 @@ class PluginSourceReleaseTests(unittest.TestCase):
                         derive_catalog_from_source(contract, variant)
 
     def test_stale_lock_dirty_tree_and_index_flags_are_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             stale = json.loads(fixture.lock_path.read_bytes())
             stale["source_pins"]["memory"]["commit"] = "a" * 40
             fixture.lock_path.write_bytes(canonical_json_bytes(stale))
             with self.assertRaisesRegex(PluginSourceReleaseError, "coordinate differs"):
                 build_plugin_source_artifact(fixture.spec)
 
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             memory = fixture.repositories["memory"].root
             (memory / ".cache").mkdir()
             (memory / ".cache/ignored.txt").write_text("ignored\n", encoding="utf-8")
             with self.assertRaisesRegex(PluginSourceReleaseError, "exact source verification"):
                 build_plugin_source_artifact(fixture.spec)
 
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             memory = fixture.repositories["memory"].root
             _git(memory, "update-index", "--assume-unchanged", "runtime.py")
             with self.assertRaisesRegex(PluginSourceReleaseError, "exact source verification"):
                 build_plugin_source_artifact(fixture.spec)
 
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             original = fixture.repositories["memory"]
             _git(
                 original.root,
@@ -367,11 +328,20 @@ class PluginSourceReleaseTests(unittest.TestCase):
                     )
                 )
 
-    def test_archive_trailing_stream_links_and_substitution_are_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
-            identity = build_plugin_source_artifact(fixture.spec)
+    def _reject_archive(self, fixture, name, contents, error):
+        path = fixture.root / f"{name}.tar.gz"
+        path.write_bytes(contents)
+        with self.subTest(archive=name), self.assertRaisesRegex(PluginSourceReleaseError, error):
+            validate_plugin_source_artifact(
+                path,
+                expected_archive_sha256=archives.archive_sha256(path),
+                compatibility_lock=fixture.lock_path,
+                policy=fixture.policy,
+            )
 
+    def test_archive_trailing_stream_links_and_substitution_are_rejected(self) -> None:
+        with _workspace() as fixture:
+            identity = build_plugin_source_artifact(fixture.spec)
             with self.assertRaisesRegex(PluginSourceReleaseError, "authenticated outer digest"):
                 validate_plugin_source_artifact(
                     fixture.spec.output,
@@ -379,65 +349,31 @@ class PluginSourceReleaseTests(unittest.TestCase):
                     compatibility_lock=fixture.root / "missing-lock.json",
                     policy=fixture.policy,
                 )
-
-            trailing = fixture.root / "trailing.tar.gz"
-            trailing.write_bytes(fixture.spec.output.read_bytes() + b"trailing")
-            with self.assertRaisesRegex(PluginSourceReleaseError, "trailing"):
-                validate_plugin_source_artifact(
-                    trailing,
-                    expected_archive_sha256=_archive_sha256(trailing),
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
-                )
-
-            linked = fixture.root / "linked.tar.gz"
-            linked.write_bytes(_archive_with_link(fixture.spec.output.read_bytes()))
-            with self.assertRaisesRegex(PluginSourceReleaseError, "unsupported|link or special"):
-                validate_plugin_source_artifact(
-                    linked,
-                    expected_archive_sha256=_archive_sha256(linked),
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
-                )
-
-            extra = fixture.root / "extra.tar.gz"
-            extra.write_bytes(
-                _archive_with_regular_member(
-                    fixture.spec.output.read_bytes(),
-                    "branespace-first-party-plugin-sources/undeclared.txt",
-                )
+            original = fixture.spec.output.read_bytes()
+            self._reject_archive(fixture, "trailing", original + b"trailing", "trailing")
+            self._reject_archive(
+                fixture,
+                "linked",
+                archives.archive_with_link(original),
+                "unsupported|link or special",
             )
-            with self.assertRaisesRegex(PluginSourceReleaseError, "undeclared material"):
-                validate_plugin_source_artifact(
-                    extra,
-                    expected_archive_sha256=_archive_sha256(extra),
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
-                )
-
-            traversal = fixture.root / "traversal.tar.gz"
-            traversal.write_bytes(
-                _archive_with_regular_member(
-                    fixture.spec.output.read_bytes(),
-                    "branespace-first-party-plugin-sources/../escape.txt",
-                )
-            )
-            with self.assertRaisesRegex(PluginSourceReleaseError, "unsafe"):
-                validate_plugin_source_artifact(
-                    traversal,
-                    expected_archive_sha256=_archive_sha256(traversal),
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
+            for name, member, error in (
+                ("extra", "undeclared.txt", "undeclared material"),
+                ("traversal", "../escape.txt", "unsafe"),
+            ):
+                path = "branespace-first-party-plugin-sources/" + member
+                self._reject_archive(
+                    fixture, name, archives.archive_with_regular_member(original, path), error
                 )
 
             substituted = fixture.root / "substituted.tar.gz"
-            raw_bytes = bytearray(fixture.spec.output.read_bytes())
+            raw_bytes = bytearray(original)
             raw_bytes[len(raw_bytes) // 2] ^= 1
             substituted.write_bytes(raw_bytes)
             with self.assertRaises(PluginSourceReleaseError):
                 validate_plugin_source_artifact(
                     substituted,
-                    expected_archive_sha256=_archive_sha256(substituted),
+                    expected_archive_sha256=archives.archive_sha256(substituted),
                     compatibility_lock=fixture.lock_path,
                     policy=fixture.policy,
                 )
@@ -455,84 +391,48 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 )
 
     def test_noncatalog_source_epoch_and_namespace_mutations_are_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             build_plugin_source_artifact(fixture.spec)
             original = fixture.spec.output.read_bytes()
 
-            source_mutation = fixture.root / "source-mutation.tar.gz"
-            source_mutation.write_bytes(
-                _rewrite_archive_file(
+            self._reject_archive(
+                fixture,
+                "source-mutation",
+                archives.rewrite_archive_file(
                     original,
                     "sources/memory/README.md",
                     b"# altered noncatalog source under unchanged commit\n",
-                )
-            )
-            with self.assertRaisesRegex(
-                PluginSourceReleaseError,
+                ),
                 "source files record|source tree inventory",
+            )
+            for name, path, value, error in (
+                ("epoch", ("source_date_epoch",), SOURCE_DATE_EPOCH - 1, "release epoch"),
+                (
+                    "namespace",
+                    ("legal", "spdx_document_namespace"),
+                    "https://branespace.ai/spdx/attacker-selected",
+                    "release-derived",
+                ),
             ):
-                validate_plugin_source_artifact(
-                    source_mutation,
-                    expected_archive_sha256=_archive_sha256(source_mutation),
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
+                self._reject_archive(
+                    fixture,
+                    f"{name}-mutation",
+                    archives.rewrite_manifest_path(original, path, value),
+                    error,
                 )
-
-            epoch_mutation = fixture.root / "epoch-mutation.tar.gz"
-            epoch_mutation.write_bytes(
-                _rewrite_manifest(
-                    original,
-                    lambda manifest: manifest.__setitem__(
-                        "source_date_epoch",
-                        SOURCE_DATE_EPOCH - 1,
-                    ),
-                )
-            )
-            with self.assertRaisesRegex(PluginSourceReleaseError, "release epoch"):
-                validate_plugin_source_artifact(
-                    epoch_mutation,
-                    expected_archive_sha256=_archive_sha256(epoch_mutation),
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
-                )
-
-            namespace_mutation = fixture.root / "namespace-mutation.tar.gz"
-            namespace_mutation.write_bytes(
-                _rewrite_manifest(
-                    original,
-                    lambda manifest: manifest["legal"].__setitem__(
-                        "spdx_document_namespace",
-                        "https://branespace.ai/spdx/attacker-selected",
-                    ),
-                )
-            )
-            with self.assertRaisesRegex(PluginSourceReleaseError, "release-derived"):
-                validate_plugin_source_artifact(
-                    namespace_mutation,
-                    expected_archive_sha256=_archive_sha256(namespace_mutation),
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
-                )
-
-            for label, mutated_bytes in _runtime_dependency_manifest_mutations(original).items():
+            for label, mutated_bytes in archives.runtime_dependency_manifest_mutations(
+                original
+            ).items():
                 with self.subTest(label=label):
-                    mutation = fixture.root / f"{label}-mutation.tar.gz"
-                    mutation.write_bytes(mutated_bytes)
-                    with self.assertRaisesRegex(
-                        PluginSourceReleaseError,
+                    self._reject_archive(
+                        fixture,
+                        f"{label}-mutation",
+                        mutated_bytes,
                         "dependency declaration or qualification binding",
-                    ):
-                        validate_plugin_source_artifact(
-                            mutation,
-                            expected_archive_sha256=_archive_sha256(mutation),
-                            compatibility_lock=fixture.lock_path,
-                            policy=fixture.policy,
-                        )
+                    )
 
     def test_source_link_and_publication_race_fail_without_output(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             memory = fixture.repositories["memory"].root
             (memory / "runtime.py").unlink()
             (memory / "runtime.py").symlink_to("README.md")
@@ -540,8 +440,7 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 build_plugin_source_artifact(fixture.spec)
             self.assertFalse(fixture.spec.output.exists())
 
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             with (
                 patch(
                     "tools.plugin_source_release.artifact.validate_plugin_source_artifact",
@@ -552,8 +451,7 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 build_plugin_source_artifact(fixture.spec)
             self.assertFalse(fixture.spec.output.exists())
 
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             calls = 0
 
             def fail_post_publication_currentness(*args: object, **kwargs: object) -> Path:
@@ -573,8 +471,7 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 build_plugin_source_artifact(fixture.spec)
             self.assertFalse(fixture.spec.output.exists())
 
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             replacement = fixture.root / "replacement.bin"
             replacement.write_bytes(b"user replacement\n")
 
@@ -592,15 +489,13 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 build_plugin_source_artifact(fixture.spec)
             self.assertEqual(fixture.spec.output.read_bytes(), b"user replacement\n")
 
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             fixture.spec.output.write_bytes(b"user-owned-output\n")
             with self.assertRaisesRegex(PluginSourceReleaseError, "output already exists"):
                 build_plugin_source_artifact(fixture.spec)
             self.assertEqual(fixture.spec.output.read_bytes(), b"user-owned-output\n")
 
-        with tempfile.TemporaryDirectory() as raw:
-            fixture = _fixture(Path(raw))
+        with _workspace() as fixture:
             with (
                 patch(
                     "tools.plugin_source_release.artifact.verify_exact_pinned_worktree",
@@ -612,38 +507,26 @@ class PluginSourceReleaseTests(unittest.TestCase):
             self.assertFalse(fixture.spec.output.exists())
 
 
+@dataclass(slots=True)
 class _Fixture:
-    def __init__(
-        self,
-        *,
-        root: Path,
-        spec: PluginSourceReleaseSpec,
-        repositories: dict[str, PluginSourceRepository],
-        lock_path: Path,
-        policy: PluginSourceReleasePolicy,
-    ) -> None:
-        self.root = root
-        self.spec = spec
-        self.repositories = repositories
-        self.lock_path = lock_path
-        self.policy = policy
+    root: Path
+    spec: PluginSourceReleaseSpec
+    repositories: dict[str, PluginSourceRepository]
+    lock_path: Path
+    policy: PluginSourceReleasePolicy
 
 
-def _fixture(root: Path) -> _Fixture:
-    root = root.resolve(strict=True)
-    license_path = root / "LICENSE"
-    license_path.write_bytes(AGPL_3_ONLY_LICENSE.read_bytes())
-    notice_path = root / "NOTICE"
-    notice_path.write_bytes(NOTICE_BYTES)
+@cache
+def _source_template():
+    """Only copy from this private tree. Every case gets its own files and Git objects."""
+    directory = tempfile.TemporaryDirectory()
+    atexit.register(directory.cleanup)
+    root = Path(directory.name).resolve(strict=True)
     repositories: dict[str, PluginSourceRepository] = {}
     for role in ROLE_NAMES:
         contract = ROLE_BY_NAME[role]
-        repository_root = root / "repositories" / role
-        plugin_root = (
-            repository_root
-            if contract.source_root == PurePosixPath(".")
-            else repository_root.joinpath(*contract.source_root.parts)
-        )
+        repository_root = root / role
+        plugin_root = repository_root / contract.source_root
         plugin_root.mkdir(parents=True)
         manifest = {
             "id": contract.plugin_id,
@@ -712,8 +595,21 @@ def _fixture(root: Path) -> _Fixture:
         plugin = plugin_by_id[sidecar["provider_plugin_id"]]
         sidecar["activated_manifest_digest"] = plugin["activated_manifest_digest"]
         sidecar["runtime_artifact_revision"] = plugin["runtime_artifact_revision"]
+    return root, tuple(repositories.values()), canonical_json_bytes(lock)
+
+
+def _fixture(root: Path) -> _Fixture:
+    root = root.resolve(strict=True)
+    template, sources, lock_bytes = _source_template()
+    checkout = root / "repositories"
+    shutil.copytree(template, checkout, symlinks=True)
+    repositories = {r.role: replace(r, root=checkout / r.role) for r in sources}
+    license_path = root / "LICENSE"
+    license_path.write_bytes(AGPL_3_ONLY_LICENSE.read_bytes())
+    notice_path = root / "NOTICE"
+    notice_path.write_bytes(NOTICE_BYTES)
     lock_path = root / "compatibility-lock.json"
-    lock_path.write_bytes(canonical_json_bytes(lock))
+    lock_path.write_bytes(lock_bytes)
     policy = PluginSourceReleasePolicy(
         approved_notice_sha256="sha256:" + hashlib.sha256(NOTICE_BYTES).hexdigest(),
         approved_license_sha256=AGPL_3_ONLY_LICENSE_SHA256,
@@ -751,17 +647,10 @@ def _replace_source_file(
     relative: str,
     contents: bytes,
 ) -> tuple[CapturedFile, ...]:
-    replaced = False
-    result: list[CapturedFile] = []
-    for file in files:
-        if file.relative == relative:
-            result.append(CapturedFile(relative=relative, mode=file.mode, contents=contents))
-            replaced = True
-        else:
-            result.append(file)
-    if not replaced:
-        result.append(CapturedFile(relative=relative, mode=0o644, contents=contents))
-    return tuple(sorted(result, key=lambda file: file.relative))
+    by_path = {file.relative: file for file in files}
+    mode = by_path[relative].mode if relative in by_path else 0o644
+    by_path[relative] = CapturedFile(relative=relative, mode=mode, contents=contents)
+    return tuple(by_path[path] for path in sorted(by_path))
 
 
 def _runtime_variant(

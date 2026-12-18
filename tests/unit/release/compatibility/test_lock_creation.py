@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -34,41 +35,34 @@ from tools.release_support.identity import BuildProfile, ReleaseValidationError
 
 
 @contextmanager
-def _publication_workspace():
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
+def _mock_snapshots(first, second=None):
+    snapshots = (first, first if second is None else second)
+    with (
+        patch.object(lock_creation, "_capture_lock_snapshot", side_effect=snapshots) as capture,
+        patch.object(lock_creation, "_validate_exact_lock_file") as validate,
+    ):
+        yield capture, validate
+
+
+class CompatibilityLockCreationTests(unittest.TestCase):
+    def _publication_workspace(self, lock, name="lock.json"):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         source = root / "source"
         artifacts = root / "artifacts"
         source.mkdir()
         artifacts.mkdir()
+        return root / name, lock_creation.LockSnapshot(
+            lock, "sha256:" + "1" * 64, (source,), artifacts
+        )
 
-        def make_snapshot(lock, *, currentness_sha256="sha256:" + "1" * 64):
-            return lock_creation.LockSnapshot(lock, currentness_sha256, (source,), artifacts)
-
-        yield root, make_snapshot
-
-
-class CompatibilityLockCreationTests(unittest.TestCase):
     def test_provider_snapshot_coordinates_match_both_release_catalog_plugins(self) -> None:
         repositories = {
-            "core": lock_creation_git.ExactRepository(
-                "core",
-                "branespace",
-                Path("/core"),
-                "a" * 40,
-            ),
-            "ollama_provider": lock_creation_git.ExactRepository(
-                "ollama_provider",
-                "provider.ollama",
-                Path("/ollama"),
-                "b" * 40,
-            ),
-            "openai_provider": lock_creation_git.ExactRepository(
-                "openai_provider",
-                "provider.openai",
-                Path("/openai"),
-                "c" * 40,
-            ),
+            role: lock_creation_git.ExactRepository(role, repository, Path(path), digit * 40)
+            for role, repository, path, digit in (
+                ("core", "branespace", "/core", "a"),
+                ("ollama_provider", "provider.ollama", "/ollama", "b"),
+                ("openai_provider", "provider.openai", "/openai", "c"),
+            )
         }
         coordinates = {
             "source_manifest_sha256": "sha256:" + "1" * 64,
@@ -91,10 +85,7 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             "verify_provider_snapshot_provenance",
             return_value=result,
         ) as verify:
-            lock_creation._verify_provider_snapshot_coordinates(
-                repositories,
-                catalogs=catalogs,
-            )
+            lock_creation._verify_provider_snapshot_coordinates(repositories, catalogs=catalogs)
 
         self.assertEqual(
             [call.kwargs["snapshot"] for call in verify.call_args_list],
@@ -117,10 +108,7 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(ReleaseValidationError, "snapshot provenance differs"),
         ):
-            lock_creation._verify_provider_snapshot_coordinates(
-                repositories,
-                catalogs=catalogs,
-            )
+            lock_creation._verify_provider_snapshot_coordinates(repositories, catalogs=catalogs)
 
     def test_catalog_workspaces_resolve_a_noncanonical_temporary_alias(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -206,22 +194,15 @@ class CompatibilityLockCreationTests(unittest.TestCase):
             self.assertEqual(stage.call_args.args[0], canonical)
 
     def test_create_lock_runs_both_real_loaders_on_stage_and_final(self) -> None:
-        with _publication_workspace() as (root, make_snapshot):
-            output = root / "compatibility-lock.json"
-            snapshot = make_snapshot(lock_fixture())
-            with patch.object(
-                lock_creation,
-                "_capture_lock_snapshot",
-                side_effect=(snapshot, snapshot),
-            ) as capture:
-                found = self._create(output)
-            self.assertEqual(found, output.parent.resolve() / output.name)
-            self.assertEqual(capture.call_count, 2)
-            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-            lock_creation._validate_exact_lock_file(
-                output,
-                expected_bytes=output.read_bytes(),
-            )
+        output, snapshot = self._publication_workspace(lock_fixture(), "compatibility-lock.json")
+        with patch.object(
+            lock_creation, "_capture_lock_snapshot", side_effect=(snapshot, snapshot)
+        ) as capture:
+            found = self._create(output)
+        self.assertEqual(found, output.parent.resolve() / output.name)
+        self.assertEqual(capture.call_count, 2)
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+        lock_creation._validate_exact_lock_file(output, expected_bytes=output.read_bytes())
 
     def test_hotfix_lock_binds_its_build_profile_and_historical_schema_dependencies(self) -> None:
         profile = BuildProfile.HOTFIX_5
@@ -237,155 +218,110 @@ class CompatibilityLockCreationTests(unittest.TestCase):
                 "bundle_path": destination,
                 "sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
             }
-        with _publication_workspace() as (root, make_snapshot):
-            output = root / "hotfix.json"
-            with patch.object(
-                lock_creation, "_capture_lock_snapshot", return_value=make_snapshot(lock)
-            ) as capture:
-                self._create(output, build_profile=profile)
-            self.assertEqual(
-                [c.kwargs["build_profile"] for c in capture.call_args_list], [profile, profile]
-            )
-            expected = output.read_bytes()
-            with self.assertRaisesRegex(ReleaseValidationError, "first-stable support envelope"):
-                load_input_snapshot(output)
-            with self.assertRaisesRegex(ReleaseValidationError, "constructed compatibility lock"):
-                lock_creation._validate_exact_lock_file(output, expected_bytes=expected)
-            for record, key, wrong in (
-                (lock["qualified_host"], "operating_system_build", "26A434"),
-                (lock["release"], "support_envelope", BuildProfile.ORIGINAL.envelope),
-                (documents["hotfix_lock_schema"], "sha256", "sha256:" + "1" * 64),
-                (documents["compatibility_lock_schema"], "sha256", "sha256:" + "2" * 64),
-                (documents["source_pins_schema"], "bundle_path", "docs/other.json"),
-                (lock["artifacts"]["core_wheel"], "sha256", "invalid"),
-            ):
-                with self.subTest(key=key, wrong=wrong), patch.dict(record, {key: wrong}):
-                    raw = lock_creation.canonical_json_bytes(lock)
-                    output.write_bytes(raw)
-                    with self.assertRaisesRegex(
-                        ReleaseValidationError, "constructed compatibility lock"
-                    ):
-                        lock_creation._validate_exact_lock_file(
-                            output, expected_bytes=raw, build_profile=profile
-                        )
+        output, snapshot = self._publication_workspace(lock, "hotfix.json")
+        with patch.object(
+            lock_creation, "_capture_lock_snapshot", return_value=snapshot
+        ) as capture:
+            self._create(output, build_profile=profile)
+        self.assertEqual(
+            [c.kwargs["build_profile"] for c in capture.call_args_list], [profile, profile]
+        )
+        expected = output.read_bytes()
+        with self.assertRaisesRegex(ReleaseValidationError, "first-stable support envelope"):
+            load_input_snapshot(output)
+        with self.assertRaisesRegex(ReleaseValidationError, "constructed compatibility lock"):
+            lock_creation._validate_exact_lock_file(output, expected_bytes=expected)
+        for record, key, wrong in (
+            (lock["qualified_host"], "operating_system_build", "26A434"),
+            (lock["release"], "support_envelope", BuildProfile.ORIGINAL.envelope),
+            (documents["hotfix_lock_schema"], "sha256", "sha256:" + "1" * 64),
+            (documents["compatibility_lock_schema"], "sha256", "sha256:" + "2" * 64),
+            (documents["source_pins_schema"], "bundle_path", "docs/other.json"),
+            (lock["artifacts"]["core_wheel"], "sha256", "invalid"),
+        ):
+            with self.subTest(key=key, wrong=wrong), patch.dict(record, {key: wrong}):
+                raw = lock_creation.canonical_json_bytes(lock)
+                output.write_bytes(raw)
+                with self.assertRaisesRegex(
+                    ReleaseValidationError, "constructed compatibility lock"
+                ):
+                    lock_creation._validate_exact_lock_file(
+                        output, expected_bytes=raw, build_profile=profile
+                    )
 
     def test_create_lock_publishes_canonical_absent_file_from_two_equal_snapshots(self) -> None:
-        with _publication_workspace() as (root, make_snapshot):
-            output = root / "compatibility-lock.json"
-            snapshot = make_snapshot({"schema_id": "test", "schema_version": 1})
-            with (
-                patch.object(
-                    lock_creation,
-                    "_capture_lock_snapshot",
-                    side_effect=(snapshot, snapshot),
-                ) as capture,
-                patch.object(lock_creation, "_validate_exact_lock_file") as validate,
-            ):
-                found = self._create(output)
-            self.assertEqual(found, output.parent.resolve() / output.name)
-            self.assertEqual(
-                output.read_bytes(),
-                b'{"schema_id":"test","schema_version":1}',
-            )
-            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(capture.call_count, 2)
-            self.assertEqual(validate.call_count, 3)
-            self.assertFalse((root / ".compatibility-lock.json.pending").exists())
+        output, snapshot = self._publication_workspace(
+            {"schema_id": "test", "schema_version": 1}, "compatibility-lock.json"
+        )
+        with _mock_snapshots(snapshot) as (capture, validate):
+            found = self._create(output)
+        self.assertEqual(found, output.parent.resolve() / output.name)
+        self.assertEqual(output.read_bytes(), b'{"schema_id":"test","schema_version":1}')
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(capture.call_count, 2)
+        self.assertEqual(validate.call_count, 3)
+        self.assertFalse(output.with_name(".compatibility-lock.json.pending").exists())
 
     def test_create_lock_rejects_second_snapshot_drift_and_removes_private_stage(self) -> None:
-        with _publication_workspace() as (root, make_snapshot):
-            first = make_snapshot({"value": 1})
-            second = make_snapshot({"value": 1}, currentness_sha256="sha256:" + "2" * 64)
-            output = root / "lock.json"
-            with (
-                patch.object(
-                    lock_creation,
-                    "_capture_lock_snapshot",
-                    side_effect=(first, second),
-                ),
-                patch.object(lock_creation, "_validate_exact_lock_file"),
-                self.assertRaisesRegex(ReleaseValidationError, "inputs changed"),
-            ):
-                self._create(output)
-            self.assertFalse(output.exists())
-            self.assertFalse((root / ".lock.json.pending").exists())
+        output, first = self._publication_workspace({"value": 1})
+        second = replace(first, lock={"value": 1}, currentness_sha256="sha256:" + "2" * 64)
+        with (
+            _mock_snapshots(first, second),
+            self.assertRaisesRegex(ReleaseValidationError, "inputs changed"),
+        ):
+            self._create(output)
+        self.assertFalse(output.exists())
+        self.assertFalse(output.with_name(".lock.json.pending").exists())
 
     def test_create_lock_never_replaces_an_existing_output(self) -> None:
-        with _publication_workspace() as (root, make_snapshot):
-            output = root / "lock.json"
-            output.write_bytes(b"owned\n")
-            os.chmod(output, 0o600)
-            snapshot = make_snapshot({"value": 1})
-            with (
-                patch.object(lock_creation, "_capture_lock_snapshot", return_value=snapshot),
-                self.assertRaisesRegex(ReleaseValidationError, "already exists"),
-            ):
-                self._create(output)
-            self.assertEqual(output.read_bytes(), b"owned\n")
+        output, snapshot = self._publication_workspace({"value": 1})
+        output.write_bytes(b"owned\n")
+        os.chmod(output, 0o600)
+        with (
+            patch.object(lock_creation, "_capture_lock_snapshot", return_value=snapshot),
+            self.assertRaisesRegex(ReleaseValidationError, "already exists"),
+        ):
+            self._create(output)
+        self.assertEqual(output.read_bytes(), b"owned\n")
 
     def test_create_lock_cleans_its_pending_when_atomic_publication_fails(self) -> None:
-        with _publication_workspace() as (root, make_snapshot):
-            output = root / "lock.json"
-            snapshot = make_snapshot({"value": 1})
-            with (
-                patch.object(
-                    lock_creation,
-                    "_capture_lock_snapshot",
-                    side_effect=(snapshot, snapshot),
-                ),
-                patch.object(lock_creation, "_validate_exact_lock_file"),
-                patch.object(
-                    lock_publication.LockPublication,
-                    "publish_or_recognize",
-                    side_effect=ReleaseValidationError("publication failed"),
-                ),
-                self.assertRaisesRegex(ReleaseValidationError, "publication failed"),
-            ):
-                self._create(output)
-            self.assertFalse(output.exists())
-            self.assertFalse((root / ".lock.json.pending").exists())
+        output, snapshot = self._publication_workspace({"value": 1})
+        with (
+            _mock_snapshots(snapshot),
+            patch.object(
+                lock_publication.LockPublication,
+                "publish_or_recognize",
+                side_effect=ReleaseValidationError("publication failed"),
+            ),
+            self.assertRaisesRegex(ReleaseValidationError, "publication failed"),
+        ):
+            self._create(output)
+        self.assertFalse(output.exists())
+        self.assertFalse(output.with_name(".lock.json.pending").exists())
 
     def test_create_lock_recognizes_an_exact_private_final_idempotently(self) -> None:
-        with _publication_workspace() as (root, make_snapshot):
-            output = root / "lock.json"
-            expected = b'{"value":1}'
-            output.write_bytes(expected)
-            os.chmod(output, 0o600)
-            identity = (output.stat().st_dev, output.stat().st_ino)
-            snapshot = make_snapshot({"value": 1})
-            with (
-                patch.object(
-                    lock_creation,
-                    "_capture_lock_snapshot",
-                    side_effect=(snapshot, snapshot),
-                ) as capture,
-                patch.object(lock_creation, "_validate_exact_lock_file") as validate,
-            ):
-                found = self._create(output)
-            self.assertEqual(found, output.parent.resolve() / output.name)
-            self.assertEqual(output.read_bytes(), expected)
-            self.assertEqual((output.stat().st_dev, output.stat().st_ino), identity)
-            self.assertEqual(capture.call_count, 2)
-            self.assertEqual(validate.call_count, 3)
+        output, snapshot = self._publication_workspace({"value": 1})
+        expected = b'{"value":1}'
+        output.write_bytes(expected)
+        os.chmod(output, 0o600)
+        identity = (output.stat().st_dev, output.stat().st_ino)
+        with _mock_snapshots(snapshot) as (capture, validate):
+            found = self._create(output)
+        self.assertEqual(found, output.parent.resolve() / output.name)
+        self.assertEqual(output.read_bytes(), expected)
+        self.assertEqual((output.stat().st_dev, output.stat().st_ino), identity)
+        self.assertEqual(capture.call_count, 2)
+        self.assertEqual(validate.call_count, 3)
 
     def test_create_lock_replaces_safe_partial_pending_then_publishes(self) -> None:
-        with _publication_workspace() as (root, make_snapshot):
-            output = root / "lock.json"
-            pending = root / ".lock.json.pending"
-            pending.write_bytes(b"partial")
-            os.chmod(pending, 0o600)
-            snapshot = make_snapshot({"value": 1})
-            with (
-                patch.object(
-                    lock_creation,
-                    "_capture_lock_snapshot",
-                    side_effect=(snapshot, snapshot),
-                ),
-                patch.object(lock_creation, "_validate_exact_lock_file"),
-            ):
-                self._create(output)
-            self.assertEqual(output.read_bytes(), b'{"value":1}')
-            self.assertFalse(pending.exists())
+        output, snapshot = self._publication_workspace({"value": 1})
+        pending = output.with_name(".lock.json.pending")
+        pending.write_bytes(b"partial")
+        os.chmod(pending, 0o600)
+        with _mock_snapshots(snapshot):
+            self._create(output)
+        self.assertEqual(output.read_bytes(), b'{"value":1}')
+        self.assertFalse(pending.exists())
 
     def test_publication_recovers_sigkill_pending_and_linked_cut_points(self) -> None:
         contents = b'{"value":1}'
@@ -591,58 +527,38 @@ class OllamaLockCaptureTests(unittest.TestCase):
             )
         request.assert_not_called()
 
-        executable = self._executable()
-        inventory = {
-            "models": [
-                {
-                    "name": INFERENCE_MODEL_ID,
-                    "model": INFERENCE_MODEL_ID,
-                    "digest": INFERENCE_MODEL_DIGEST,
-                },
-                {
-                    "name": "qualified-alias:latest",
-                    "model": INFERENCE_MODEL_ID,
-                    "digest": INFERENCE_MODEL_DIGEST,
-                },
-            ]
-        }
+        model = self._inventory(INFERENCE_MODEL_ID, INFERENCE_MODEL_DIGEST)
         with (
-            patch.object(
-                lock_creation_ollama,
-                "_capture_client_executable",
-                return_value=executable,
-            ),
-            patch.object(lock_creation_ollama, "_client_version", return_value="0.12.0"),
-            patch.object(
-                lock_creation_ollama,
-                "_request_json",
-                side_effect=(
-                    ({"version": "0.12.0"}, self._digest(b"version")),
-                    (inventory, self._digest(b"tags")),
-                ),
-            ),
+            self._client_responses([model, model | {"name": "qualified-alias:latest"}]),
             self.assertRaisesRegex(ReleaseValidationError, "absent or ambiguous"),
         ):
             self._capture()
 
-    def test_capture_derives_fixed_models_capabilities_dimensions_and_client_pin(self) -> None:
+    @contextmanager
+    def _client_responses(self, models, *details):
         executable = self._executable()
-        inventory = {
-            "models": [
-                self._inventory(INFERENCE_MODEL_ID, INFERENCE_MODEL_DIGEST),
-                self._inventory(
-                    SOURCE_EMBEDDING_MODEL_ID,
-                    SOURCE_EMBEDDING_MODEL_DIGEST,
-                ),
-                self._inventory(
-                    TARGET_EMBEDDING_MODEL_ID,
-                    TARGET_EMBEDDING_MODEL_DIGEST,
-                ),
-            ]
-        }
         responses = (
             ({"version": "0.12.0"}, self._digest(b"version")),
-            (inventory, self._digest(b"tags")),
+            ({"models": models}, self._digest(b"tags")),
+            *details,
+        )
+        with (
+            patch.object(
+                lock_creation_ollama, "_capture_client_executable", return_value=executable
+            ) as capture,
+            patch.object(lock_creation_ollama, "_client_version", return_value="0.12.0"),
+            patch.object(lock_creation_ollama, "_request_json", side_effect=responses),
+        ):
+            yield executable, capture
+
+    def test_capture_derives_fixed_models_capabilities_dimensions_and_client_pin(self) -> None:
+        models = [
+            self._inventory(INFERENCE_MODEL_ID, INFERENCE_MODEL_DIGEST),
+            self._inventory(SOURCE_EMBEDDING_MODEL_ID, SOURCE_EMBEDDING_MODEL_DIGEST),
+            self._inventory(TARGET_EMBEDDING_MODEL_ID, TARGET_EMBEDDING_MODEL_DIGEST),
+        ]
+        with self._client_responses(
+            models,
             ({"capabilities": ["completion"]}, self._digest(b"inference")),
             (
                 {
@@ -658,16 +574,7 @@ class OllamaLockCaptureTests(unittest.TestCase):
                 },
                 self._digest(b"target"),
             ),
-        )
-        with (
-            patch.object(
-                lock_creation_ollama,
-                "_capture_client_executable",
-                return_value=executable,
-            ) as capture_executable,
-            patch.object(lock_creation_ollama, "_client_version", return_value="0.12.0"),
-            patch.object(lock_creation_ollama, "_request_json", side_effect=responses),
-        ):
+        ) as (executable, capture_executable):
             found = self._capture()
         self.assertEqual(capture_executable.call_count, 2)
         self.assertEqual(
