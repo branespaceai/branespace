@@ -11,7 +11,7 @@ from pathlib import Path
 from tools.web_shell.linux.launcher import install_launcher
 
 
-def compile_manager_client(workspace: Path) -> Path:
+def compile_manager_client(workspace: Path, *, guard_objects: Path | None = None) -> Path:
     """Actual native installer-side API; the test driver owns file replacement."""
     sources = Path(__file__).resolve().parents[3] / "tools/web_shell"
     fixture = workspace / "manager-client.cpp"
@@ -45,39 +45,21 @@ int main(int argc, char **argv) {
     return 75;
 }
 """)
-    fingerprint = workspace / "manager-fingerprint.o"
-    executable = workspace / "manager-client"
-    for command in (
-        [
-            "/usr/bin/cc",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-O2",
-            "-c",
-            str(sources / "linux/fingerprint.c"),
-            "-o",
-            str(fingerprint),
-        ],
-        [
-            "/usr/bin/c++",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-O2",
-            "-std=c++20",
-            "-I",
-            str(sources),
-            str(fixture),
-            str(sources / "package_linux/manager_session.cpp"),
-            str(fingerprint),
-            "-o",
-            str(executable),
-        ],
-    ):
+
+    def build(*command):
         result = subprocess.run(command, capture_output=True, timeout=30)
         if result.returncode:
             raise AssertionError(result.stderr.decode())
+
+    flags = ("-Wall", "-Wextra", "-Werror", "-O2")
+    if guard_objects is None:
+        fingerprint = workspace / "manager-fingerprint.o"
+        build("/usr/bin/cc", *flags, "-c", sources / "linux/fingerprint.c", "-o", fingerprint)
+        inputs = (sources / "package_linux/manager_session.cpp", fingerprint)
+    else:
+        inputs = (guard_objects / "manager_session.o", guard_objects / "fingerprint.o")
+    executable = workspace / "manager-client"
+    build("/usr/bin/c++", *flags, "-std=c++20", "-I", sources, fixture, *inputs, "-o", executable)
     return executable
 
 

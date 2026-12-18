@@ -625,6 +625,11 @@ class PackageTransactionTests(PackageTransactionFixture):
 class MacPackageTransactionTests(PackageTransactionFixture):
     macos_inventory = True
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._manager_image = None
+
     def stage_vendor_candidate(self):
         update = str(uuid4())
         self.candidates = self.root / "candidates"
@@ -750,11 +755,22 @@ class MacPackageTransactionTests(PackageTransactionFixture):
             {path.name: path.read_bytes() for path in self.registry.iterdir()}, self.original
         )
 
-    def interrupted_vendor_update(self, *, exchanged):
+    def manager_client(self):
         from .fixtures import compile_manager_client
 
-        intent = self.stage_vendor_candidate()
-        executable = compile_manager_client(self.root)
+        # Keep only successful bytes for this class. Each case owns its executable.
+        cls = type(self)
+        if cls._manager_image is None:
+            executable = compile_manager_client(self.root, guard_objects=Path(self.build.name))
+            cls.addClassCleanup(setattr, cls, "_manager_image", None)
+            cls._manager_image = executable.read_bytes()
+        else:
+            executable = self.root / "manager-client"
+            executable.write_bytes(cls._manager_image)
+        executable.chmod(0o500)
+        return executable
+
+    def start_manager(self, executable, intent):
         process = subprocess.Popen(
             [
                 str(executable),
@@ -773,6 +789,11 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         )
         self.addCleanup(self.close, process)
         self.assertEqual(self.line(process, timeout=60), "held")
+        return process
+
+    def interrupted_vendor_update(self, *, exchanged):
+        intent = self.stage_vendor_candidate()
+        process = self.start_manager(self.manager_client(), intent)
         # Model interruption on either side of the OS file exchange; the
         # production fresh-update test above performs the actual exchange.
         if exchanged:
@@ -819,28 +840,9 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         self.assertEqual(self.pending.read_bytes(), pending)
 
     def test_native_installer_client_retains_connection_across_replacement(self):
-        from .fixtures import compile_manager_client
-
-        executable = compile_manager_client(self.root)
+        executable = self.manager_client()
         intent = self.intent_for()
-        process = subprocess.Popen(
-            [
-                str(executable),
-                "prepare",
-                str(self.application),
-                str(self.candidate),
-                "homebrew",
-                intent.update_id,
-                intent.candidate_sha256,
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env={"PATH": "/usr/bin:/bin"},
-            bufsize=0,
-        )
-        self.addCleanup(self.close, process)
-        self.assertEqual(self.line(process, timeout=60), "held")
+        process = self.start_manager(executable, intent)
         self.assertTrue(self.pending.exists())
         self.assertEqual((self.journal / "state").read_text(), "held\n")
         self.assertEqual(self.phase(process, "hold"), "held")
