@@ -402,6 +402,11 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ReleaseValidationError, "undeclared material"):
                 verify_exact_pinned_worktree(root, commit, "probe")
 
+            (root / "ignored.tmp").unlink()
+            (root / "extra" / "empty").mkdir(parents=True)
+            with self.assertRaisesRegex(ReleaseValidationError, "inventory differs"):
+                verify_exact_pinned_worktree(root, commit, "probe")
+
     def test_rejects_hardlinks_and_non_git_modes(self) -> None:
         with _committed_source() as (root, commit):
             os.link(root / "tracked.txt", root / "alias.txt")

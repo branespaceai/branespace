@@ -47,9 +47,9 @@ class GitObjectAuthoritySnapshot:
 @dataclass(slots=True)
 class _ScanState:
     files: set[str]
-    directories: set[str]
     root_device: int
     aggregate_bytes: int = 0
+    has_empty_directory: bool = False
 
 
 def verify_exact_pinned_worktree(
@@ -100,11 +100,7 @@ def verify_and_capture_worktree(
             root_device=initial_root.st_dev,
             label=label,
         )
-        state = _ScanState(
-            files=set(),
-            directories=set(),
-            root_device=initial_root.st_dev,
-        )
+        state = _ScanState(files=set(), root_device=initial_root.st_dev)
         _scan_directory(
             root_descriptor,
             relative=PurePosixPath("."),
@@ -120,13 +116,7 @@ def verify_and_capture_worktree(
             raise ReleaseValidationError(f"{label} repository root changed during verification")
     finally:
         os.close(root_descriptor)
-    expected_directories = {
-        parent.as_posix()
-        for relative in expected
-        for parent in PurePosixPath(relative).parents
-        if parent != PurePosixPath(".")
-    }
-    if state.files != set(expected) or state.directories != expected_directories:
+    if state.files != expected.keys() or state.has_empty_directory:
         raise ReleaseValidationError(f"{label} worktree inventory differs from its pin")
     _validate_index(root, expected=expected, label=label)
     if _git_text(root, "rev-parse", "--verify", "HEAD^{commit}") != expected_commit:
@@ -325,10 +315,13 @@ def _scan_directory(
     if len(relative.parts) > _MAX_DEPTH:
         raise ReleaseValidationError(f"{label} worktree exceeds the depth limit")
     names = _directory_names(descriptor, label=label)
+    # A directory outside the pinned file paths contains an undeclared file or an empty leaf.
+    if not names:
+        state.has_empty_directory = True
     for name in names:
-        if relative == PurePosixPath(".") and name == ".git":
+        if name == ".git" and not relative.parts:
             continue
-        child = PurePosixPath(name) if relative == PurePosixPath(".") else relative / name
+        child = relative / name
         child_text = _safe_relative(child.as_posix(), label=label)
         try:
             named = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
@@ -340,7 +333,6 @@ def _scan_directory(
                 root_device=state.root_device,
                 label=f"{label} worktree directory",
             )
-            state.directories.add(child_text)
             child_descriptor = _open_child_directory(descriptor, name, label=label)
             try:
                 opened = os.fstat(child_descriptor)
