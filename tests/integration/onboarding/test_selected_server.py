@@ -1,10 +1,9 @@
 """Assembled local Core with explicit native-store admission for R&D."""
 
-import asyncio
 import base64
 import os
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,7 +11,9 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.computer.platforms import resolve_local_computer_platform
-from branespace.app.server.application import main
+from branespace.app.runtime.storage import selection
+from branespace.app.server.application import local_storage
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.extensions.management.skills.catalog import (
     installed_skills,
     installed_skills_in_session,
@@ -22,55 +23,45 @@ from branespace.app.services.extensions.management.skills.provenance import (
     skill_provenance_recorder,
 )
 from branespace.app.services.extensions.management.skills.run_resources import RunSkillResources
-from branespace.app.services.onboarding.storage import OnboardingStorage
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.integration.extensions.lifecycle import test_http_plugin_lifecycle as lifecycle
 from tests.integration.onboarding import test_first_run_runtime_expansion as foundation
 from tests.integration.substrate.events.test_native_stats import observation
 from tests.integration.substrate.status import test_selected_notifications as native
+from tests.support.http.local_server import create_server_app_with_local_secret
 
-AUTH = {"Authorization": "Bearer disposable-server-proof"}
+
+def _server_storage(case):
+    if not hasattr(case, "destination"):
+        return nullcontext()  # SQLite uses ordinary production selection.
+    # The disposable PostgreSQL fixture owns its connections across server restarts.
+    binding = SimpleNamespace(
+        profile=selection.FULL_CORE_PROFILE, provider_id=selection.BUNDLED_POSTGRESQL_PROVIDER
+    )
+    services = SimpleNamespace(
+        conversations=case.provider,
+        configuration=case.provider,
+        statistics=case.statistics(),
+        native_vector_layouts=None,
+        memory_native_vector_layouts=None,
+        close=lambda: None,
+    )
+    owner = selection.SelectedCoreStorage(case.home, binding, None, services, "postgresql")
+    return patch.object(local_storage, "select_core_storage", return_value=owner)
 
 
 class SelectedServerContract:
     @contextmanager
     def client(self, *, roots=()):
-        # Exercise real server composition and lifecycle, without admitting this
-        # test profile in production selection or inventing another engine's ID.
         ensure_home(self.home)
-        selected = SimpleNamespace(native_statistics_repository=self.statistics)
-        mount = main.load_and_mount_plugin_runtime
-
-        def mounted(**kwargs):
-            result = mount(**kwargs)
-            self.addCleanup(lambda: asyncio.run(result.stop()))
-            return result
-
-        with (
-            patch.object(
-                main.local_storage,
-                "compose_local_core_storage",
-                return_value=(selected, self.provider, True),
-            ),
-            patch.object(
-                main,
-                "onboarding_storage_from_selection",
-                return_value=OnboardingStorage(self.provider, _full_apply_allowed=True),
-            ),
-            patch.object(main, "load_and_mount_plugin_runtime", side_effect=mounted),
-            patch.object(
-                main,
-                "_generate_http_command_authority_secret",
-                return_value="disposable-server-proof",
-            ),
-        ):
-            app = main.create_server_app(
+        with _server_storage(self):
+            app = create_server_app_with_local_secret(
                 app_home=self.home,
                 plugin_source_roots=roots,
                 reconcile_standard_agentic_foundation_on_start=True,
             )
-            with TestClient(app, headers=AUTH) as client:
+            with TestClient(app, headers=foundation.AUTHORIZATION) as client:
                 yield client
 
     def test_assembled_server_reads_the_selected_canonical_store(self):
@@ -265,7 +256,9 @@ class SelectedServerContract:
         self.statistics().record(observation())
         with (
             patch.object(
-                self, "statistics", side_effect=RuntimeError("private-statistics-sentinel")
+                selection.SelectedCoreStorage,
+                "native_statistics_repository",
+                side_effect=RuntimeError("private-statistics-sentinel"),
             ),
             self.client() as client,
         ):
@@ -293,12 +286,13 @@ class SelectedServerContract:
                     self.assertEqual([skill.id for skill in admitted], [skill_id])
                 with storage.read_snapshot():
                     history = storage.history.current()
+            with closing(RunStorage(self.provider, history)) as run_storage:
                 resources = RunSkillResources(
                     home=self.home,
                     skills=installed_skills(self.home, roots, storage_provider=self.provider),
                     goal=("$review",),
                     record=skill_provenance_recorder(
-                        storage=storage,
+                        storage=run_storage,
                         expected_history=history,
                         run_id=str(uuid4()),
                         actor_id="test.agent",
@@ -328,7 +322,7 @@ class SelectedServerContract:
                 )
                 source = self.home / "plugins" / identity["plugin_id"] / "plugin.json"
                 source_before = source.read_bytes()
-                with storage.read_snapshot():
+                with self.provider.session(readonly=True) as storage, storage.read_snapshot():
                     before_stale_edit = storage.events.list_events()
                 stale = client.post(
                     "/api/v1/skills",
@@ -340,7 +334,7 @@ class SelectedServerContract:
                 )
                 self.assertEqual(stale.status_code, 422, stale.text)
                 self.assertEqual(source.read_bytes(), source_before)
-                with storage.read_snapshot():
+                with self.provider.session(readonly=True) as storage, storage.read_snapshot():
                     self.assertEqual(storage.events.list_events(), before_stale_edit)
                 self.assertIn(
                     "PRIVATE_SKILL_V1",
@@ -361,7 +355,7 @@ class SelectedServerContract:
                     "PRIVATE_SKILL_V1",
                     resources.read({"skill_id": skill_id, "path": "SKILL.md"})["text"],
                 )
-                with storage.read_snapshot():
+                with self.provider.session(readonly=True) as storage, storage.read_snapshot():
                     evidence = [
                         e
                         for e in storage.events.list_events()
@@ -382,9 +376,8 @@ class SQLiteSelectedServerTests(SelectedServerContract, unittest.TestCase):
     reopen = native.SQLiteInboxTests.reopen
 
     def statistics(self):
-        from branespace.app.runtime.storage.selection import select_core_storage
-
-        return select_core_storage(self.home).native_statistics_repository()
+        selected = self.enterContext(selection.select_core_storage(self.home))
+        return selected.native_statistics_repository()
 
 
 @unittest.skipUnless(

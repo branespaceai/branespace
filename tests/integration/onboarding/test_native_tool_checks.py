@@ -61,6 +61,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.onboarding.test_http_onboarding import _app
+from tests.integration.substrate.status import test_selected_notifications as native
 from tests.support.extensions.native_tool_provider import (
     CATALOG,
     CONNECTION,
@@ -510,7 +511,7 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
     def test_receipt_participant_must_belong_to_the_exact_native_session(self):
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-        with self.provider.session() as first, self.provider.session() as second:
+        with self.provider.session() as first, self.provider.session(readonly=True) as second:
             first.native_tool_checks = second.native_tool_checks
             with self.assertRaises(TransactionScopeError), first.transaction():
                 self.fail("foreign participant was admitted")
@@ -942,25 +943,12 @@ class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestC
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLNativeToolCompatibilityHttpTests(NativeToolCompatibilityHttpTests):
+    initialize = native.SelectedInboxContract.initialize
+
     def initialize_storage(self):
-        from branespace.app.services.governance.identity.local import (
-            initialize_local_identity_in_session,
-        )
-        from tests.integration.substrate.persistence.test_conversation_storage import (
-            PostgreSQLConversationStorageTests,
-        )
-
         home = self.home
-        PostgreSQLConversationStorageTests.setUp(self)
+        native.PostgreSQLInboxTests.setUp(self)
         self.home = home
-        with self.provider.session() as session, session.transaction() as scope:
-            initialize_local_identity_in_session(session, scope=scope)
-
-    from tests.integration.substrate.persistence.test_conversation_storage import (
-        PostgreSQLConversationStorageTests as _native,
-    )
-
-    reopen = _native.reopen
 
     def onboarding_context(self):
         from branespace.app.services.onboarding.storage import OnboardingStorage
