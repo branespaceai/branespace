@@ -11,8 +11,9 @@ import threading
 import time
 import unittest
 from datetime import UTC, datetime, timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import ThreadingTCPServer
 from unittest.mock import patch
 
 from cryptography import x509
@@ -65,6 +66,22 @@ def release(version="1.1.0", revision=1):
         },
         "package_version": None,
     }
+
+
+def linux_release(owner, arch, path):
+    candidate = release()
+    candidate.update(installation_owner=owner, package_version="1.1.0-1")
+    candidate["delivery"]["path"] = path
+    profile = candidate["support_profile"]
+    profile["architecture"] = arch
+    profile["operating_system"] = {
+        "name": "linux",
+        "versions": {"minimum": "5.4", "maximum_exclusive": "7.0"},
+        "libc": {"family": "glibc", "minimum": "2.28"},
+    }
+    profile["service"] = {"manager": "systemd", "scope": "user-login", "minimum": 252}
+    profile["browser"]["name"] = "chrome"
+    return candidate
 
 
 def index(*releases, **fields):
@@ -279,17 +296,9 @@ class UpdateSelectionTests(unittest.TestCase):
         distribution = updates.replace(
             self.distribution, platform="linux", installation_owner="apt"
         )
-        candidate = release()
-        candidate.update(installation_owner="apt", package_version="1.1.0-1")
-        candidate["delivery"]["path"] = "/downloads/linux/staging/apt/arm64/pool/fixture.deb"
-        profile = candidate["support_profile"]
-        profile["operating_system"] = {
-            "name": "linux",
-            "versions": {"minimum": "5.4", "maximum_exclusive": "7.0"},
-            "libc": {"family": "glibc", "minimum": "2.28"},
-        }
-        profile["service"] = {"manager": "systemd", "scope": "user-login", "minimum": 252}
-        profile["browser"]["name"] = "chrome"
+        candidate = linux_release(
+            "apt", "arm64", "/downloads/linux/staging/apt/arm64/pool/fixture.deb"
+        )
         other = copy.deepcopy(candidate)
         other["installation_owner"] = "dnf"
         raw = index(other, candidate, platform="linux")
@@ -341,33 +350,15 @@ class UpdateSelectionTests(unittest.TestCase):
             host = RuntimeHost(
                 "linux", "6.1.0", arch, "CPython", "3.14.0", "glibc", "2.39", None, 255
             )
-            selected = updates.replace(
-                self.distribution,
-                channel="production",
-                platform="linux",
-                architecture=arch,
-                installation_owner=owner,
-                linux_distribution=scope,
-            )
-            candidate = release()
-            candidate.update(installation_owner=owner, package_version="1.1.0-1")
-            profile = candidate["support_profile"]
-            profile["architecture"] = arch
-            profile["operating_system"] = {
-                "name": "linux",
-                "versions": {"minimum": "5.4", "maximum_exclusive": "7.0"},
-                "libc": {"family": "glibc", "minimum": "2.28"},
-            }
-            profile["browser"]["name"] = "chrome"
-            profile["service"] = {"manager": "systemd", "scope": "user-login", "minimum": 252}
-            path = f"/downloads/linux/production/{owner}/{scope}/{arch}/{directory}/{'b' * 64}.{suffix}"
-            candidate["delivery"]["path"] = path
             fields = {
                 "channel": "production",
                 "platform": "linux",
                 "linux_distribution": scope,
                 "architecture": arch,
             }
+            selected = updates.replace(self.distribution, installation_owner=owner, **fields)
+            path = f"/downloads/linux/production/{owner}/{scope}/{arch}/{directory}/{'b' * 64}.{suffix}"
+            candidate = linux_release(owner, arch, path)
             with self.subTest(scope=scope):
                 self.assertEqual(
                     updates.select_candidate(index(candidate, **fields), selected, host), candidate
@@ -406,12 +397,8 @@ class UpdateSelectionTests(unittest.TestCase):
                     self.assertFalse(selected.matches_host(host))
 
     def test_windows_server_offer_does_not_match_client_or_another_architecture(self):
-        distribution = updates.replace(
-            self.distribution,
-            platform="windows",
-            architecture="x86_64",
-            installation_owner="chocolatey",
-        )
+        fields = {"platform": "windows", "architecture": "x86_64"}
+        distribution = updates.replace(self.distribution, installation_owner="chocolatey", **fields)
         candidate = release()
         candidate.update(installation_owner="chocolatey", package_version="1.1.0.1")
         candidate["delivery"]["path"] = "/downloads/1.1.0/windows/x86_64/1/Branespace.zip"
@@ -424,7 +411,7 @@ class UpdateSelectionTests(unittest.TestCase):
         }
         profile["service"] = {"manager": "task-scheduler", "scope": "user-login"}
         profile["browser"]["name"] = "chrome"
-        raw = index(candidate, platform="windows", architecture="x86_64")
+        raw = index(candidate, **fields)
         host = RuntimeHost(
             "windows", "10.0.26100", "AMD64", "CPython", "3.14.0", windows_kind="server"
         )
@@ -445,20 +432,13 @@ class UpdateSelectionTests(unittest.TestCase):
         ):
             candidate.update(version=version, revision=revision, package_version=package)
             with self.subTest(version=version, revision=revision):
-                offered = index(
-                    candidate, platform="windows", architecture="x86_64", track="preview"
-                )
+                offered = index(candidate, **fields, track="preview")
                 self.assertEqual(updates.select_candidate(offered, distribution, host), candidate)
                 for wrong in (version, package + "-other", "1.1.0.9999"):
                     candidate["package_version"] = wrong
                     with self.subTest(wrong=wrong), self.assertRaises(updates.UpdateCheckError):
                         updates.select_candidate(
-                            index(
-                                candidate,
-                                platform="windows",
-                                architecture="x86_64",
-                                track="preview",
-                            ),
+                            index(candidate, **fields, track="preview"),
                             distribution,
                             host,
                         )
@@ -674,11 +654,15 @@ raise SystemExit(main(['shell', 'desktop', 'check-updates', '--resources', str(r
                 self.assertEqual(updates.check(self.root)["status"], "failed")
 
 
+class _LoopbackServer(ThreadingTCPServer):
+    # Keep ThreadingHTTPServer's socket and worker settings without its reverse lookup.
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 class UpdateHttpsTests(unittest.TestCase):
     def setUp(self):
-        self.work = tempfile.TemporaryDirectory(prefix="brane-update-tls-")
-        self.addCleanup(self.work.cleanup)
-        root = Path(self.work.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="brane-update-tls-")))
         key = ec.generate_private_key(ec.SECP256R1())
         name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
         now = datetime.now(UTC)
@@ -727,23 +711,22 @@ class UpdateHttpsTests(unittest.TestCase):
             def log_message(self, *_args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server = self.enterContext(_LoopbackServer(("127.0.0.1", 0), Handler))
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.ca, private)
-        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
-        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         self.addCleanup(thread.join)
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.origin = f"https://localhost:{self.server.server_port}"
+        self.addCleanup(server.shutdown)
+        self.origin = f"https://localhost:{server.server_address[1]}"
         self.root, self.config, self.distribution = configured(self, self.origin)
-        self.trust = patch(
-            "branespace.app.runtime.managed.issuer_transport.client_ca_file",
-            return_value=str(self.ca),
+        self.enterContext(
+            patch(
+                "branespace.app.runtime.managed.issuer_transport.client_ca_file",
+                return_value=str(self.ca),
+            )
         )
-        self.trust.start()
-        self.addCleanup(self.trust.stop)
 
     def test_real_native_cli_check_uses_https_without_opening_an_instance(self):
         home = self.root / "must-not-be-created"
