@@ -1,4 +1,5 @@
 import { render } from "solid-js/web";
+import { waitForDialogCleanup } from "../../../../test-support/dialogCleanup";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { OnboardingOperations, OnboardingSnapshot, CompositionPreset } from "../../../contracts/onboarding/onboarding";
 import type { AgenticHostOperations, AgenticViewOperations } from "../../../contracts/agents/agentic";
@@ -12,7 +13,12 @@ import {
 
 const disposers: Array<() => void> = [];
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
-afterEach(() => { disposers.splice(0).forEach((dispose) => dispose()); document.body.replaceChildren(); vi.unstubAllGlobals(); });
+afterEach(async () => {
+  disposers.splice(0).forEach((dispose) => dispose());
+  await waitForDialogCleanup();
+  document.body.replaceChildren();
+  vi.unstubAllGlobals();
+});
 
 function state(options: Parameters<typeof onboardingSnapshot>[0] = {}): OnboardingSnapshot {
   const snapshot = onboardingSnapshot(options);
