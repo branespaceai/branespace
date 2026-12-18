@@ -36,6 +36,131 @@ PLUGIN_SOURCE = ROOT.parent / "branespace_plugins" / "core.connections"
 PLUGIN_ID = "ai.branespace.core.connections"
 
 
+_LAUNCH = "Trusted Web Shell launch URL:"
+_DRAIN_ERRORS = (
+    "timeout graceful shutdown exceeded",
+    "Exception in ASGI application",
+    "CancelledError",
+)
+
+
+def _frozen_cli(case):
+    frozen = Path(case.enterContext(tempfile.TemporaryDirectory())) / "source"
+    shutil.copytree(
+        ROOT / "branespace",
+        frozen / "branespace",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    # The real supervisor starts its child with -I from /. Freeze both
+    # processes through one disposable interpreter, not merely CLI cwd.
+    environment = frozen.parent / "environment"
+    venv.EnvBuilder(with_pip=False).create(environment)
+    paths = sysconfig.get_paths(scheme="venv", vars={"base": str(environment)})
+    site = Path(paths["purelib"])
+    (site / "branespace-proof.pth").write_text(
+        str(frozen) + "\n" + sysconfig.get_path("purelib") + "\n"
+    )
+    executable = "python.exe" if sys.platform == "win32" else "python"
+    return frozen, str(Path(paths["scripts"]) / executable)
+
+
+def _serve_command(home, executable, *additional_source_arguments):
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    command = [
+        executable,
+        "-m",
+        "branespace",
+        "serve",
+        "--home",
+        str(home),
+        "--plugin-source-root",
+        str(ROOT / "plugins"),
+        *additional_source_arguments,
+        "--port",
+        str(port),
+        "--shell-url",
+        f"{browser_fixture.ORIGIN}/",
+    ]
+    return port, command
+
+
+def _start_cli(case, command, cwd, errors, *, markers=_DRAIN_ERRORS):
+    process = subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    case.addCleanup(_stop, process)
+    launches = queue.Queue()
+
+    def drain_stdout():
+        for line in process.stdout:
+            if _LAUNCH in line:
+                launches.put(line)
+
+    def drain_stderr():
+        # Keep static failure labels only. Never include launch material in diagnostics.
+        for line in process.stderr:
+            for marker in markers:
+                if marker in line:
+                    errors.append(marker)
+                    break
+
+    threads = (
+        threading.Thread(target=drain_stdout, daemon=True),
+        threading.Thread(target=drain_stderr, daemon=True),
+    )
+    for thread in threads:
+        thread.start()
+    return process, launches, threads
+
+
+def _wait_for_launch(process, launches):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        try:
+            line = launches.get(timeout=0.2)
+        except queue.Empty:
+            if process.poll() is not None:
+                break
+            continue
+        if line.startswith(_LAUNCH + " "):
+            return parse_qs(urlsplit(line.removeprefix(_LAUNCH).strip()).fragment)
+    return None
+
+
+def _next_generation(proof, client, previous, *, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            renewed = proof.renew(client)
+        except httpx.HTTPError, AssertionError:
+            pass
+        else:
+            if renewed["generation_id"] != previous["generation_id"]:
+                return renewed
+        time.sleep(0.1)
+    return previous
+
+
+def _stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+    for stream in (process.stdout, process.stderr):
+        if stream is not None:
+            stream.close()
+
+
 class DevelopmentSupervisorProcessTests(unittest.TestCase):
     def test_reusable_development_address_still_refuses_a_live_listener(self):
         with _reserve_loopback_listener(reuse_address=True) as listener:
@@ -82,26 +207,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         operations=("install", "enable", "activate", "disable"),
     ):
         proof = browser_fixture.DevelopmentShellRecoveryTests()
-        frozen = Path(self.enterContext(tempfile.TemporaryDirectory())) / "source"
-        shutil.copytree(
-            ROOT / "branespace",
-            frozen / "branespace",
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-        )
-        # The real supervisor starts its child with -I from /. Freeze both
-        # processes through one disposable interpreter, not merely CLI cwd.
-        environment = frozen.parent / "environment"
-        venv.EnvBuilder(with_pip=False).create(environment)
-        site = (
-            environment
-            / "lib"
-            / f"python{sys.version_info.major}.{sys.version_info.minor}"
-            / "site-packages"
-        )
-        (site / "branespace-proof.pth").write_text(
-            str(frozen) + "\n" + sysconfig.get_path("purelib") + "\n"
-        )
-        executable = str(environment / "bin" / "python")
+        frozen, executable = _frozen_cli(self)
 
         def initialize(home):
             result = subprocess.run(
@@ -125,76 +231,11 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                 ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "node_modules"),
             )
             additional_source_arguments = ["--plugin-source-root", str(catalog)]
-        with socket.socket() as reservation:
-            reservation.bind(("127.0.0.1", 0))
-            port = reservation.getsockname()[1]
-        command = [
-            executable,
-            "-m",
-            "branespace",
-            "serve",
-            "--home",
-            str(proof.home),
-            "--plugin-source-root",
-            str(ROOT / "plugins"),
-            *additional_source_arguments,
-            "--port",
-            str(port),
-            "--shell-url",
-            f"{browser_fixture.ORIGIN}/",
-        ]
-        process = subprocess.Popen(
-            command,
-            cwd=frozen,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        self.addCleanup(self.stop, process)
-        lines = queue.Queue()
-        diagnostics = []
+        port, command = _serve_command(proof.home, executable, *additional_source_arguments)
         drain_failures = []
-
-        def drain(stream, *, ready=False):
-            for line in stream:
-                if ready:
-                    lines.put(line)
-                else:
-                    diagnostics.append(line)
-                    del diagnostics[:-30]
-                    if any(
-                        marker in line
-                        for marker in (
-                            "timeout graceful shutdown exceeded",
-                            "Exception in ASGI application",
-                            "CancelledError",
-                        )
-                    ):
-                        drain_failures.append(line.strip())
-
-        output_thread = threading.Thread(
-            target=drain, args=(process.stdout,), kwargs={"ready": True}, daemon=True
-        )
-        error_thread = threading.Thread(target=drain, args=(process.stderr,), daemon=True)
-        output_thread.start()
-        error_thread.start()
-        deadline = time.monotonic() + 45
-        launch = None
-        while time.monotonic() < deadline:
-            try:
-                line = lines.get(timeout=0.2)
-            except queue.Empty:
-                if process.poll() is not None:
-                    break
-                continue
-            if line.startswith("Trusted Web Shell launch URL: "):
-                launch = parse_qs(urlsplit(line.split(": ", 1)[1].strip()).fragment)
-                break
-        # Never expose launch material through test failure diagnostics.
-        self.assertIsNotNone(
-            launch, "real CLI did not publish a trusted launch; " + "".join(diagnostics)
-        )
+        process, launches, threads = _start_cli(self, command, frozen, drain_failures)
+        launch = _wait_for_launch(process, launches)
+        self.assertIsNotNone(launch, f"real CLI did not publish a trusted launch; {drain_failures}")
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=3) as client:
             proof.pair(client, launch)
             current = proof.renew(client)
@@ -205,11 +246,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                     **browser_fixture.CONTEXT,
                     "Authorization": f"Bearer {current['authority_token']}",
                 }
-                listing = client.get("/api/v1/plugins", headers=headers)
-                self.assertEqual(listing.status_code, 200)
-                entry = next(
-                    item for item in listing.json()["entries"] if item["plugin_id"] == plugin_id
-                )
+                entry = self._plugin(client, headers, plugin_id)
                 identity = {
                     f"expected_{key}": entry[key]
                     for key in (
@@ -246,20 +283,19 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                     202 if pending_preparation else 200,
                     f"{operation} rejected: {result.text}",
                 )
+                payload = result.json()
                 if pending_preparation:
-                    self.assertTrue(result.json()["preparation_accepted"])
-                    self.assertNotIn("activated", result.json())
+                    self.assertTrue(payload["preparation_accepted"])
+                    self.assertNotIn("activated", payload)
                     self.assertEqual(result.headers["cache-control"], "no-store")
-                    self.assertRegex(
-                        result.json()["runtime_artifact_revision"], r"^sha256:[0-9a-f]{64}$"
-                    )
+                    self.assertRegex(payload["runtime_artifact_revision"], r"^sha256:[0-9a-f]{64}$")
                 if operation == "install":
-                    self.assertEqual(result.json()["runtime_reconciliation"], "not_required")
+                    self.assertEqual(payload["runtime_reconciliation"], "not_required")
                     continue
                 self.assertEqual(
-                    result.json()["runtime_reconciliation"],
+                    payload["runtime_reconciliation"],
                     "managed_reconnect",
-                    f"{operation}: {result.json()}",
+                    f"{operation}: {payload}",
                 )
                 for pending in pending_reads:
                     drained = pending.getresponse()
@@ -267,34 +303,21 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                     drained.read()
                     pending.close()
                 old_generation = current["generation_id"]
-                deadline = time.monotonic() + 45
-                while time.monotonic() < deadline:
-                    try:
-                        renewed = proof.renew(client)
-                    except httpx.HTTPError, AssertionError:
-                        time.sleep(0.1)
-                        continue
-                    if renewed["generation_id"] != old_generation:
-                        current = renewed
-                        break
-                    time.sleep(0.1)
+                current = _next_generation(proof, client, current, timeout=45)
                 self.assertNotEqual(
                     current["generation_id"],
                     old_generation,
-                    f"{operation}: Core generation was not replaced; " + "".join(diagnostics),
+                    f"{operation}: Core generation was not replaced; {drain_failures}",
                 )
                 self.assertEqual(current["supervisor_lifetime_id"], first_lifetime)
                 self.assertEqual(current["presenter_session"]["binding_id"], proof.binding_id)
-                refreshed = client.get(
-                    "/api/v1/plugins",
-                    headers={
+                active = self._plugin(
+                    client,
+                    {
                         **browser_fixture.CONTEXT,
                         "Authorization": f"Bearer {current['authority_token']}",
                     },
-                )
-                self.assertEqual(refreshed.status_code, 200)
-                active = next(
-                    item for item in refreshed.json()["entries"] if item["plugin_id"] == plugin_id
+                    plugin_id,
                 )
                 self.assertEqual(active["source_version"], entry["source_version"])
                 self.assertEqual(active["source_manifest_digest"], entry["source_manifest_digest"])
@@ -319,9 +342,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
                 self.assertEqual(drain_failures, [], "request drain emitted an ASGI failure")
             self.assertNotEqual(current["generation_id"], first_generation)
             # No replacement minted a second trusted launch, and Vite was never owned.
-            self.assertFalse(
-                any("Trusted Web Shell launch URL:" in line for line in list(lines.queue))
-            )
+            self.assertFalse(launches.qsize())
         # Leave an HTTP keep-alive open during shutdown so Core closes first and
         # its fixed port enters TIME_WAIT. The immediately following launch must
         # reclaim that closed connection without waiting for the OS timeout.
@@ -336,8 +357,8 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         self.assertEqual(process.wait(timeout=15), 0)
         self.assertEqual(keepalive.sock.recv(1), b"")
         keepalive.close()
-        output_thread.join(timeout=2)
-        error_thread.join(timeout=2)
+        for thread in threads:
+            thread.join(timeout=2)
         self.assertEqual(drain_failures, [], "request drain emitted an ASGI failure")
         with self.assertRaises(OSError) as prior_behavior:
             _reserve_loopback_listener(port)
@@ -345,33 +366,9 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         with socket.socket() as connection:
             self.assertNotEqual(connection.connect_ex(("127.0.0.1", port)), 0)
 
-        process = subprocess.Popen(
-            command,
-            cwd=frozen,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        self.addCleanup(self.stop, process)
-        lines = queue.Queue()
-        output_thread = threading.Thread(
-            target=drain, args=(process.stdout,), kwargs={"ready": True}, daemon=True
-        )
-        error_thread = threading.Thread(target=drain, args=(process.stderr,), daemon=True)
-        output_thread.start()
-        error_thread.start()
-        restarted = False
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline and process.poll() is None:
-            try:
-                line = lines.get(timeout=0.2)
-            except queue.Empty:
-                continue
-            if line.startswith("Trusted Web Shell launch URL: "):
-                restarted = True
-                break
-        self.assertTrue(restarted, "rapid full restart failed; " + "".join(diagnostics))
+        process, launches, threads = _start_cli(self, command, frozen, drain_failures)
+        restarted = _wait_for_launch(process, launches) is not None and process.poll() is None
+        self.assertTrue(restarted, f"rapid full restart failed; {drain_failures}")
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=3) as client:
             # The old browser binding renews without consuming the new launch.
             resumed = proof.renew(client)
@@ -379,18 +376,10 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
             self.assertEqual(resumed["presenter_session"]["binding_id"], proof.binding_id)
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(timeout=15), 0)
-        output_thread.join(timeout=2)
-        error_thread.join(timeout=2)
+        for thread in threads:
+            thread.join(timeout=2)
 
-    @staticmethod
-    def stop(process):
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-        for stream in (process.stdout, process.stderr):
-            if stream is not None:
-                stream.close()
+    def _plugin(self, client, headers, plugin_id):
+        listing = client.get("/api/v1/plugins", headers=headers)
+        self.assertEqual(listing.status_code, 200)
+        return next(item for item in listing.json()["entries"] if item["plugin_id"] == plugin_id)
