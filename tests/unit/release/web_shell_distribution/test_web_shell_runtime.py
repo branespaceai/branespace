@@ -87,34 +87,36 @@ class _StreamingCoreHandler(BaseHTTPRequestHandler):
         pass
 
 
+def _shell_server(artifact_root: Path, core: ThreadingHTTPServer):
+    return _runtime_http().create_server(
+        artifact_root=artifact_root,
+        host="127.0.0.1",
+        port=_unused_loopback_port(),
+        core_origin=f"http://127.0.0.1:{core.server_address[1]}",
+    )
+
+
 class WebShellRuntimeTests(unittest.TestCase):
+    def _serve(self, server) -> threading.Thread:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, timeout=2)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return thread
+
     def setUp(self) -> None:
         self.fixture = WebShellArtifactFixture()
+        self.addCleanup(self.fixture.close)
         self.built = web_shell_artifact.build_artifact(self.fixture.spec("shell.tar.gz"))
         self.artifact_root = materialize_artifact(
             self.built.path,
             self.fixture.root / "materialized",
         )
         self.core = ThreadingHTTPServer(("127.0.0.1", 0), _CoreHandler)
-        self.core_thread = threading.Thread(target=self.core.serve_forever, daemon=True)
-        self.core_thread.start()
-        self.shell = _runtime_http().create_server(
-            artifact_root=self.artifact_root,
-            host="127.0.0.1",
-            port=_unused_loopback_port(),
-            core_origin=f"http://127.0.0.1:{self.core.server_address[1]}",
-        )
-        self.shell_thread = threading.Thread(target=self.shell.serve_forever, daemon=True)
-        self.shell_thread.start()
-
-    def tearDown(self) -> None:
-        self.shell.shutdown()
-        self.shell.server_close()
-        self.shell_thread.join(timeout=2)
-        self.core.shutdown()
-        self.core.server_close()
-        self.core_thread.join(timeout=2)
-        self.fixture.close()
+        self._serve(self.core)
+        self.shell = _shell_server(self.artifact_root, self.core)
+        self.shell_thread = self._serve(self.shell)
 
     def test_static_get_head_spa_cache_mime_security_and_host_bounds(self) -> None:
         original_index = (self.artifact_root / "dist/index.html").read_bytes()
@@ -187,19 +189,8 @@ class WebShellRuntimeTests(unittest.TestCase):
             core_origin=f"http://127.0.0.1:{self.core.server_address[1]}",
             allow_activated=True,
         )
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            connection = http.client.HTTPConnection(*server.server_address, timeout=2)
-            connection.request("GET", "/")
-            response = connection.getresponse()
-            self.assertEqual(response.status, 200)
-            self.assertIn(b"doctype html", response.read())
-            connection.close()
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2)
+        self._serve(server)
+        self.assertIn(b"doctype html", self._get_index(server.server_address))
 
     def test_plugin_view_host_is_exact_non_fallback_and_has_child_only_policy(self) -> None:
         expected = (self.artifact_root / "dist/plugin-view-host.html").read_bytes()
@@ -390,64 +381,38 @@ class WebShellRuntimeTests(unittest.TestCase):
         self.assertTrue(_CoreHandler.captures.empty())
 
     def test_rejections_close_before_unread_body_can_be_reparsed(self) -> None:
-        expected_host = f"127.0.0.1:{self.shell.server_address[1]}"
-        smuggled = (
-            b"POST /api/v1/fixture HTTP/1.1\r\n"
-            + f"Host: {expected_host}\r\n".encode("ascii")
-            + b"Content-Length: 0\r\n\r\n"
-        )
-        cases = (
-            (
-                "unsupported static method",
-                405,
-                f"POST / HTTP/1.1\r\nHost: {expected_host}\r\n".encode("ascii")
-                + f"Content-Length: {len(smuggled)}\r\n\r\n".encode("ascii")
-                + smuggled,
-            ),
-            (
-                "misdirected host",
-                421,
-                b"POST / HTTP/1.1\r\nHost: attacker.invalid\r\n"
-                + f"Content-Length: {len(smuggled)}\r\n\r\n".encode("ascii")
-                + smuggled,
-            ),
+        host = f"127.0.0.1:{self.shell.server_address[1]}"
+        for label, status, target, request_host, length in (
+            ("unsupported static method", 405, "/", host, None),
+            ("misdirected host", 421, "/", "attacker.invalid", None),
             (
                 "oversized proxy body",
                 413,
-                f"POST /api/v1/fixture HTTP/1.1\r\nHost: {expected_host}\r\n".encode("ascii")
-                + f"Content-Length: {_runtime_http().MAX_PROXY_REQUEST_BYTES + 1}\r\n\r\n".encode(
-                    "ascii"
-                )
-                + smuggled,
+                "/api/v1/fixture",
+                host,
+                _runtime_http().MAX_PROXY_REQUEST_BYTES + 1,
             ),
-        )
-        for label, status, request in cases:
+        ):
             with self.subTest(label=label):
-                _drain_core_captures()
-                response = self._raw_exchange(request)
-                self.assertTrue(response.startswith(f"HTTP/1.1 {status} ".encode("ascii")))
-                self.assertIn(b"Connection: close\r\n", response)
-                self.assertEqual(response.count(b"HTTP/1.1 "), 1)
-                with self.assertRaises(queue.Empty):
-                    _CoreHandler.captures.get(timeout=0.05)
+                self._assert_body_rejected(f"POST {target}", request_host, status, length)
 
     def test_static_get_with_a_body_is_rejected_and_cannot_desynchronize(self) -> None:
-        expected_host = f"127.0.0.1:{self.shell.server_address[1]}"
+        self._assert_body_rejected("GET /", f"127.0.0.1:{self.shell.server_address[1]}", 400)
+
+    def _assert_body_rejected(
+        self, request: str, host: str, status: int, length: int | None = None
+    ) -> None:
         smuggled = (
-            b"POST /api/v1/fixture HTTP/1.1\r\n"
-            + f"Host: {expected_host}\r\n".encode("ascii")
-            + b"Content-Length: 0\r\n\r\n"
-        )
-        request = (
-            f"GET / HTTP/1.1\r\nHost: {expected_host}\r\n".encode("ascii")
-            + f"Content-Length: {len(smuggled)}\r\n\r\n".encode("ascii")
-            + smuggled
-        )
+            "POST /api/v1/fixture HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{self.shell.server_address[1]}\r\n"
+            "Content-Length: 0\r\n\r\n"
+        ).encode("ascii")
+        if length is None:
+            length = len(smuggled)
+        headers = f"{request} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {length}\r\n\r\n"
         _drain_core_captures()
-
-        response = self._raw_exchange(request)
-
-        self.assertTrue(response.startswith(b"HTTP/1.1 400 "))
+        response = self._raw_exchange(headers.encode("ascii") + smuggled)
+        self.assertTrue(response.startswith(f"HTTP/1.1 {status} ".encode("ascii")))
         self.assertIn(b"Connection: close\r\n", response)
         self.assertEqual(response.count(b"HTTP/1.1 "), 1)
         with self.assertRaises(queue.Empty):
@@ -455,37 +420,22 @@ class WebShellRuntimeTests(unittest.TestCase):
 
     def test_proxy_streams_before_the_upstream_response_completes(self) -> None:
         streaming_core = ThreadingHTTPServer(("127.0.0.1", 0), _StreamingCoreHandler)
-        streaming_thread = threading.Thread(target=streaming_core.serve_forever, daemon=True)
-        streaming_thread.start()
-        shell = _runtime_http().create_server(
-            artifact_root=self.artifact_root,
-            host="127.0.0.1",
-            port=_unused_loopback_port(),
-            core_origin=f"http://127.0.0.1:{streaming_core.server_address[1]}",
-        )
-        shell_thread = threading.Thread(target=shell.serve_forever, daemon=True)
-        shell_thread.start()
-        try:
-            connection = http.client.HTTPConnection(*shell.server_address, timeout=2)
-            connection.request("GET", "/api/v1/events")
-            response = connection.getresponse()
-            first: queue.Queue[bytes] = queue.Queue()
-            reader = threading.Thread(target=lambda: first.put(response.read(5)), daemon=True)
-            reader.start()
-            self.assertTrue(_StreamingCoreHandler.first_sent.wait(timeout=1))
-            self.assertEqual(first.get(timeout=1), b"first")
-            _StreamingCoreHandler.release_second.set()
-            self.assertEqual(response.read(), b"second")
-            reader.join(timeout=1)
-            connection.close()
-        finally:
-            _StreamingCoreHandler.release_second.set()
-            shell.shutdown()
-            shell.server_close()
-            shell_thread.join(timeout=2)
-            streaming_core.shutdown()
-            streaming_core.server_close()
-            streaming_thread.join(timeout=2)
+        self._serve(streaming_core)
+        shell = _shell_server(self.artifact_root, streaming_core)
+        self._serve(shell)
+        self.addCleanup(_StreamingCoreHandler.release_second.set)
+        connection = http.client.HTTPConnection(*shell.server_address, timeout=2)
+        connection.request("GET", "/api/v1/events")
+        response = connection.getresponse()
+        first: queue.Queue[bytes] = queue.Queue()
+        reader = threading.Thread(target=lambda: first.put(response.read(5)), daemon=True)
+        reader.start()
+        self.assertTrue(_StreamingCoreHandler.first_sent.wait(timeout=1))
+        self.assertEqual(first.get(timeout=1), b"first")
+        _StreamingCoreHandler.release_second.set()
+        self.assertEqual(response.read(), b"second")
+        reader.join(timeout=1)
+        connection.close()
 
     def test_runtime_rejects_unsafe_origins_symlinks_and_post_start_asset_mutation(self) -> None:
         for origin in (
@@ -515,12 +465,7 @@ class WebShellRuntimeTests(unittest.TestCase):
         unsafe.unlink()
         unsafe.symlink_to(second_root / "manifest.json")
         with self.assertRaises(runtime_module().ArtifactError):
-            _runtime_http().create_server(
-                artifact_root=second_root,
-                host="127.0.0.1",
-                port=_unused_loopback_port(),
-                core_origin=f"http://127.0.0.1:{self.core.server_address[1]}",
-            )
+            _shell_server(second_root, self.core)
 
     def test_shutdown_closes_the_listener_and_runtime_owns_no_core_child(self) -> None:
         address = self.shell.server_address
@@ -554,12 +499,7 @@ class WebShellRuntimeTests(unittest.TestCase):
                         ready_bytes,
                         _canonical_ready_bytes(expected),
                     )
-                    response = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-                    response.request("GET", "/")
-                    served = response.getresponse()
-                    self.assertEqual(served.status, 200)
-                    served.read()
-                    response.close()
+                    self._get_index(("127.0.0.1", port))
 
                     if parent_signal:
                         os.write(parent_write, parent_signal)
@@ -584,72 +524,27 @@ class WebShellRuntimeTests(unittest.TestCase):
     def test_supervised_argument_errors_close_ready_without_disclosure(self) -> None:
         secret_origin = "http://user:do-not-echo@127.0.0.1:8765"
         ready_read, ready_write = os.pipe()
-        process = subprocess.Popen(
-            (
-                *_supervised_shell_prefix(self.artifact_root),
+        try:
+            process = self._supervised_cli(
                 "--ready-fd",
                 str(ready_write),
                 "--core-origin",
                 secret_origin,
-            ),
-            cwd="/",
-            env=_closed_subprocess_environment(self.artifact_root),
-            pass_fds=(ready_write,),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        os.close(ready_write)
-        try:
-            self.assertEqual(process.wait(timeout=2), 2)
-            self.assertEqual(_read_until_eof(ready_read), b"")
-            stdout, stderr = process.communicate(timeout=1)
-            self.assertEqual(stdout, b"")
-            self.assertEqual(stderr, b"Branespace Web Shell failed.\n")
-            self.assertNotIn(secret_origin.encode("utf-8"), stderr)
-        finally:
+                pass_fds=(ready_write,),
+            )
+        except BaseException:
             _close_test_fd(ready_read)
-            _stop_process(process)
+            raise
+        finally:
+            os.close(ready_write)
+        self._assert_start_rejected(process, ready_read, secret_origin=secret_origin)
 
     def test_supervised_invalid_core_origin_closes_ready_without_disclosure(self) -> None:
         secret_origin = "http://user:do-not-echo@127.0.0.1:8765"
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        listener.bind(("127.0.0.1", 0))
-        ready_read, ready_write = os.pipe()
-        parent_read, parent_write = os.pipe()
-        process = subprocess.Popen(
-            (
-                *_supervised_shell_prefix(self.artifact_root),
-                "--listen-fd",
-                str(listener.fileno()),
-                "--ready-fd",
-                str(ready_write),
-                "--parent-death-fd",
-                str(parent_read),
-                "--core-origin",
-                secret_origin,
-            ),
-            cwd="/",
-            env=_closed_subprocess_environment(self.artifact_root),
-            pass_fds=(listener.fileno(), ready_write, parent_read),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+        process, ready_read, parent_write, _ = self._spawn_supervised_shell(
+            core_origin=secret_origin
         )
-        listener.close()
-        os.close(ready_write)
-        os.close(parent_read)
-        try:
-            self.assertEqual(process.wait(timeout=2), 2)
-            self.assertEqual(_read_until_eof(ready_read), b"")
-            stdout, stderr = process.communicate(timeout=1)
-            self.assertEqual(stdout, b"")
-            self.assertEqual(stderr, b"Branespace Web Shell failed.\n")
-            self.assertNotIn(secret_origin.encode("utf-8"), stderr)
-        finally:
-            _close_test_fd(ready_read)
-            _close_test_fd(parent_write)
-            _stop_process(process)
+        self._assert_start_rejected(process, ready_read, parent_write, secret_origin=secret_origin)
 
     def test_supervised_rejects_invalid_modes_roles_and_listeners(self) -> None:
         for label, include_ordinary_cli, prelisten, host, socket_type, role_overlap in (
@@ -665,61 +560,37 @@ class WebShellRuntimeTests(unittest.TestCase):
                 listener.bind((host, 0))
                 if prelisten:
                     listener.listen(1)
-                ready_read, ready_write = os.pipe()
-                parent_read, parent_write = os.pipe()
-                aliased_parent_role = os.dup(ready_write) if role_overlap == "dup" else -1
-                if role_overlap == "same":
-                    parent_role = ready_write
-                elif role_overlap == "dup":
-                    parent_role = aliased_parent_role
-                else:
-                    parent_role = parent_read
-                argv = [
-                    *_supervised_shell_prefix(self.artifact_root),
-                    "--listen-fd",
-                    str(listener.fileno()),
-                    "--ready-fd",
-                    str(ready_write),
-                    "--parent-death-fd",
-                    str(parent_role),
-                    "--core-origin",
-                    f"http://127.0.0.1:{self.core.server_address[1]}",
-                ]
-                if include_ordinary_cli:
-                    argv.extend(("--host", "127.0.0.1", "--port", "8765"))
-                process = subprocess.Popen(
-                    argv,
-                    cwd="/",
-                    env=_closed_subprocess_environment(self.artifact_root),
-                    pass_fds=tuple(sorted({listener.fileno(), ready_write, parent_role})),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
+                extra = ("--host", "127.0.0.1", "--port", "8765") if include_ordinary_cli else ()
+                process, ready_read, parent_write, _ = self._spawn_supervised_shell(
+                    listener=listener, role_overlap=role_overlap, extra=extra
                 )
-                listener.close()
-                os.close(ready_write)
-                os.close(parent_read)
-                _close_test_fd(aliased_parent_role)
-                try:
-                    self.assertEqual(process.wait(timeout=2), 2)
-                    self.assertEqual(_read_until_eof(ready_read), b"")
-                    stdout, stderr = process.communicate(timeout=1)
-                    self.assertEqual(stdout, b"")
-                    self.assertEqual(stderr, b"Branespace Web Shell failed.\n")
-                finally:
-                    _close_test_fd(ready_read)
-                    _close_test_fd(parent_write)
-                    _stop_process(process)
+                self._assert_start_rejected(process, ready_read, parent_write)
+
+    def _assert_start_rejected(
+        self,
+        process: subprocess.Popen[bytes],
+        ready_read: int,
+        parent_write: int = -1,
+        *,
+        secret_origin: str | None = None,
+    ) -> None:
+        try:
+            self.assertEqual(process.wait(timeout=2), 2)
+            self.assertEqual(_read_until_eof(ready_read), b"")
+            stdout, stderr = process.communicate(timeout=1)
+            self.assertEqual(stdout, b"")
+            self.assertEqual(stderr, b"Branespace Web Shell failed.\n")
+            if secret_origin is not None:
+                self.assertNotIn(secret_origin.encode("utf-8"), stderr)
+        finally:
+            _close_test_fd(ready_read)
+            _close_test_fd(parent_write)
+            _stop_process(process)
 
     def test_bind_keeps_the_literal_loopback_address(self) -> None:
         with (
             patch("socket.getfqdn", side_effect=AssertionError("unexpected reverse lookup")),
-            _runtime_http().create_server(
-                artifact_root=self.artifact_root,
-                host="127.0.0.1",
-                port=_unused_loopback_port(),
-                core_origin=f"http://127.0.0.1:{self.core.server_address[1]}",
-            ) as server,
+            _shell_server(self.artifact_root, self.core) as server,
         ):
             self.assertEqual((server.server_name, server.server_port), server.server_address)
 
@@ -756,12 +627,7 @@ class WebShellRuntimeTests(unittest.TestCase):
                     f"Core proxy: http://127.0.0.1:{self.core.server_address[1]}\n".encode("ascii"),
                 ),
             )
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-            connection.request("GET", "/")
-            response = connection.getresponse()
-            self.assertEqual(response.status, 200)
-            response.read()
-            connection.close()
+            self._get_index(("127.0.0.1", port))
             process.terminate()
             stdout, stderr = process.communicate(timeout=2)
             self.assertEqual(process.returncode, 0)
@@ -769,6 +635,13 @@ class WebShellRuntimeTests(unittest.TestCase):
             self.assertEqual(stderr, b"")
         finally:
             _stop_process(process)
+
+    def _get_index(self, address: tuple[str, int]) -> bytes:
+        with contextlib.closing(http.client.HTTPConnection(*address, timeout=2)) as connection:
+            connection.request("GET", "/")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            return response.read()
 
     def _request(
         self,
@@ -797,35 +670,64 @@ class WebShellRuntimeTests(unittest.TestCase):
                     return b"".join(chunks)
                 chunks.append(chunk)
 
+    def _supervised_cli(self, *args: str, pass_fds: tuple[int, ...]) -> subprocess.Popen[bytes]:
+        return subprocess.Popen(
+            (
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                "-c",
+                _SUPERVISED_SHELL_BOOTSTRAP,
+                str(self.artifact_root),
+                "--artifact-root",
+                str(self.artifact_root),
+                *args,
+            ),
+            cwd="/",
+            env=_closed_subprocess_environment(self.artifact_root),
+            pass_fds=pass_fds,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
     def _spawn_supervised_shell(
         self,
+        *,
+        listener: socket.socket | None = None,
+        core_origin: str | None = None,
+        role_overlap: str | None = None,
+        extra: tuple[str, ...] = (),
     ) -> tuple[subprocess.Popen[bytes], int, int, int]:
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        listener.bind(("127.0.0.1", 0))
+        if listener is None:
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
         ready_read, ready_write = os.pipe()
         parent_read, parent_write = os.pipe()
+        alias = -1
         try:
-            process = subprocess.Popen(
-                (
-                    *_supervised_shell_prefix(self.artifact_root),
-                    "--listen-fd",
-                    str(listener.fileno()),
-                    "--ready-fd",
-                    str(ready_write),
-                    "--parent-death-fd",
-                    str(parent_read),
-                    "--core-origin",
-                    f"http://127.0.0.1:{self.core.server_address[1]}",
-                ),
-                cwd="/",
-                env=_closed_subprocess_environment(self.artifact_root),
-                pass_fds=(listener.fileno(), ready_write, parent_read),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+            parent_role = parent_read
+            if role_overlap == "same":
+                parent_role = ready_write
+            elif role_overlap == "dup":
+                alias = parent_role = os.dup(ready_write)
+            if core_origin is None:
+                core_origin = f"http://127.0.0.1:{self.core.server_address[1]}"
+            process = self._supervised_cli(
+                "--listen-fd",
+                str(listener.fileno()),
+                "--ready-fd",
+                str(ready_write),
+                "--parent-death-fd",
+                str(parent_role),
+                "--core-origin",
+                core_origin,
+                *extra,
+                pass_fds=tuple(sorted({listener.fileno(), ready_write, parent_role})),
             )
-        except Exception:
+        except BaseException:
             _close_test_fd(ready_read)
             _close_test_fd(parent_write)
             raise
@@ -833,6 +735,7 @@ class WebShellRuntimeTests(unittest.TestCase):
             listener.close()
             _close_test_fd(ready_write)
             _close_test_fd(parent_read)
+            _close_test_fd(alias)
         return process, ready_read, parent_write, port
 
 
@@ -918,20 +821,6 @@ def _canonical_ready_bytes(value: dict[str, str]) -> bytes:
         separators=(",", ":"),
         sort_keys=True,
     ).encode("utf-8")
-
-
-def _supervised_shell_prefix(artifact_root: Path) -> tuple[str, ...]:
-    return (
-        sys.executable,
-        "-I",
-        "-S",
-        "-B",
-        "-c",
-        _SUPERVISED_SHELL_BOOTSTRAP,
-        str(artifact_root),
-        "--artifact-root",
-        str(artifact_root),
-    )
 
 
 def _closed_subprocess_environment(private_root: Path) -> dict[str, str]:

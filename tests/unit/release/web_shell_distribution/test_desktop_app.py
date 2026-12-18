@@ -35,7 +35,7 @@ class DesktopAppPackagingTests(unittest.TestCase):
             with self.assertRaises((desktop_app.AppBuildError, FileNotFoundError)):
                 desktop_app.check_runtime_tree(runtime)
 
-    def test_prepared_runtime_cannot_be_combined_with_different_starter_requirements(self):
+    def prepared_runtime(self, *, with_library=False):
         root = self.root()
         runtime = root / "runtime"
         runtime.mkdir(mode=0o700)
@@ -43,6 +43,17 @@ class DesktopAppPackagingTests(unittest.TestCase):
         resources.mkdir(mode=0o700)
         starter = resources / "starter-plugins.json"
         starter.write_bytes(b"starter inventory")
+        starter.chmod(0o600)
+        files = {}
+        if with_library:
+            library = runtime / "library.dylib"
+            library.write_bytes(b"prepared signed bytes")
+            library.chmod(0o600)
+            files[library.name] = {
+                "sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
+                "size": library.stat().st_size,
+                "mode": 0o600,
+            }
         marker = runtime / "desktop-runtime.json"
         marker.write_text(
             json.dumps(
@@ -50,48 +61,24 @@ class DesktopAppPackagingTests(unittest.TestCase):
                     "schema": "branespace.desktop_runtime_preparation.v1",
                     "release_qualified": False,
                     "starter_inventory_sha256": hashlib.sha256(starter.read_bytes()).hexdigest(),
-                    "files": {},
+                    "files": files,
                 }
             )
         )
         marker.chmod(0o600)
-        starter.chmod(0o600)
         desktop_app.check_prepared_starter_inventory(runtime, resources)
+        return runtime, resources
+
+    def test_prepared_runtime_cannot_be_combined_with_different_starter_requirements(self):
+        runtime, resources = self.prepared_runtime()
+        starter = resources / "starter-plugins.json"
         starter.write_bytes(b"different requirements")
         with self.assertRaisesRegex(desktop_app.AppBuildError, "inputs differ"):
             desktop_app.check_prepared_starter_inventory(runtime, resources)
 
     def test_prepared_runtime_rejects_changed_bytes_without_normalizing_permissions(self):
-        root = self.root()
-        runtime = root / "runtime"
-        runtime.mkdir(mode=0o700)
-        resources = root / "resources"
-        resources.mkdir(mode=0o700)
-        starter = resources / "starter-plugins.json"
-        starter.write_bytes(b"starter inventory")
-        starter.chmod(0o600)
+        runtime, resources = self.prepared_runtime(with_library=True)
         library = runtime / "library.dylib"
-        library.write_bytes(b"prepared signed bytes")
-        library.chmod(0o600)
-        marker = runtime / "desktop-runtime.json"
-        marker.write_text(
-            json.dumps(
-                {
-                    "schema": "branespace.desktop_runtime_preparation.v1",
-                    "release_qualified": False,
-                    "starter_inventory_sha256": hashlib.sha256(starter.read_bytes()).hexdigest(),
-                    "files": {
-                        "library.dylib": {
-                            "sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
-                            "size": library.stat().st_size,
-                            "mode": 0o600,
-                        }
-                    },
-                }
-            )
-        )
-        marker.chmod(0o600)
-        desktop_app.check_prepared_starter_inventory(runtime, resources)
         library.chmod(0o644)
         with self.assertRaisesRegex(desktop_app.AppBuildError, "inventory"):
             desktop_app.check_prepared_starter_inventory(runtime, resources)
@@ -371,15 +358,18 @@ class DesktopCommandLauncherTests(unittest.TestCase):
             self.invoke(moved / "Contents/MacOS/BranespaceCLI", "status"), "status"
         )
 
-    def test_python_replaces_launcher_and_receives_termination(self):
-        self.runtime.write_text('#!/bin/sh\nprintf "%s\\n" "$$"\nexec /bin/sleep 30\n')
-        process = subprocess.Popen(
+    def start_command(self, **options):
+        return subprocess.Popen(
             [str(self.command)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            cwd=self.cwd,
+            **options,
         )
+
+    def test_python_replaces_launcher_and_receives_termination(self):
+        self.runtime.write_text('#!/bin/sh\nprintf "%s\\n" "$$"\nexec /bin/sleep 30\n')
+        process = self.start_command(cwd=self.cwd)
         try:
             ready, _, _ = select.select([process.stdout], [], [], 5)
             self.assertTrue(ready, "bundled runtime did not report its PID")
@@ -388,27 +378,25 @@ class DesktopCommandLauncherTests(unittest.TestCase):
             process.communicate(timeout=5)
             self.assertEqual(process.returncode, -15)
         finally:
-            if process.poll() is None:
-                process.kill()
-            process.communicate(timeout=5)
+            self.settle_process(process)
+
+    def assert_rejected(self, command, reason):
+        result = self.invoke(command)
+        self.assertEqual(result.returncode, 126)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(reason, result.stderr)
 
     def test_missing_runtime_fails_without_searching_path(self):
         self.runtime.unlink()
         fallback = self.bin / "python3.14"
         fallback.write_text("#!/bin/sh\nprintf ambient-python-ran\n")
         fallback.chmod(0o700)
-        result = self.invoke(self.command)
-        self.assertEqual(result.returncode, 126)
-        self.assertEqual(result.stdout, b"")
-        self.assertIn(b"bundled Python runtime could not start", result.stderr)
+        self.assert_rejected(self.command, b"bundled Python runtime could not start")
 
     def test_copied_launcher_without_bundle_is_rejected(self):
         stray = self.bin / "branespace"
         shutil.copy2(self.command, stray)
-        result = self.invoke(stray)
-        self.assertEqual(result.returncode, 126)
-        self.assertEqual(result.stdout, b"")
-        self.assertIn(b"link to it instead of copying it", result.stderr)
+        self.assert_rejected(stray, b"link to it instead of copying it")
 
     def marker(self):
         return self.app.parent / f".{self.app.name}.branespace-update-pending"
@@ -425,10 +413,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
                     marker.symlink_to(self.root / "missing-intent")
                 else:
                     os.mkfifo(marker, 0o600)
-                result = self.invoke(self.command)
-                self.assertEqual(result.returncode, 126)
-                self.assertEqual(result.stdout, b"")
-                self.assertIn(b"update is unfinished", result.stderr)
+                self.assert_rejected(self.command, b"update is unfinished")
                 self.assertTrue(os.path.lexists(marker))
                 marker.rmdir() if kind == "directory" else marker.unlink()
 
@@ -437,20 +422,12 @@ class DesktopCommandLauncherTests(unittest.TestCase):
 
         with self.command.open("rb") as image:
             fcntl.flock(image, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            result = self.invoke(self.command)
-            self.assertEqual(result.returncode, 126)
-            self.assertEqual(result.stdout, b"")
-            self.assertIn(b"in use by an installer", result.stderr)
+            self.assert_rejected(self.command, b"in use by an installer")
         self.assert_forwarded(self.invoke(self.command, "status"), "status")
 
     def hold_runtime(self):
         self.runtime.write_text('#!/bin/sh\nprintf "ready\\n"\nexec /bin/sleep 30\n')
-        process = subprocess.Popen(
-            [str(self.command)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL,
-        )
+        process = self.start_command()
         self.addCleanup(self.settle_process, process)
         ready, _, _ = select.select([process.stdout], [], [], 5)
         self.assertTrue(ready)
@@ -484,13 +461,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         import signal
         import time
 
-        process = subprocess.Popen(
-            [str(self.command)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL,
-            env={**os.environ, "BRANE_TEST_PAUSE_ENTRY": "1"},
-        )
+        process = self.start_command(env={**os.environ, "BRANE_TEST_PAUSE_ENTRY": "1"})
         self.addCleanup(self.settle_process, process)
         deadline = time.monotonic() + 5
         stopped = False
@@ -544,13 +515,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
         )
         process = None
         try:
-            process = subprocess.Popen(
-                [str(self.command)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                stdin=subprocess.DEVNULL,
-                pass_fds=(control_read, receipt_write),
-            )
+            process = self.start_command(pass_fds=(control_read, receipt_write))
             os.close(control_read)
             control_read = -1
             os.close(receipt_write)
@@ -700,13 +665,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
             "'shell_port':session._shell_listener.getsockname()[1]}),flush=True)\n"
             " session.wait()\n"
         )
-        process = subprocess.Popen(
-            [str(self.command)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL,
-            pass_fds=(sentinel_write,),
-        )
+        process = self.start_command(pass_fds=(sentinel_write,))
         os.close(sentinel_write)
         self.addCleanup(self.settle_process, process)
         raw = await_fixture_startup_line(

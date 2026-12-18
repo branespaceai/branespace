@@ -34,7 +34,34 @@ from tools.web_shell.distribution.web_shell_candidate_preparation import (
 from tools.web_shell.legal.web_shell_legal_support import digest
 
 
+def _candidate(case, name, *, extend=True, profile=None):
+    fixture = WebShellArtifactFixture()
+    case.addCleanup(fixture.close)
+    if extend:
+        _extend_source_and_installed_closure(fixture)
+    node, npm = _fake_node_distribution(fixture)
+    return fixture, WebShellCandidatePreparationSpec(
+        runtime_pin=fixture.source_commit,
+        node_executable=node,
+        npm_cli=npm,
+        npm_cache=fixture.npm_cache,
+        output_directory=fixture.root / name,
+        support_profile=profile,
+    )
+
+
 class WebShellCandidatePreparationTests(unittest.TestCase):
+    def _prepare(self, fixture, spec, *, safari=None):
+        if safari is None:
+            safari = _coordinates(safari_version="27.0.1", safari_build="22625.1.29.11.28")
+        return prepare_web_shell_candidate(
+            spec,
+            _source_repository=fixture.source_repository,
+            _project_legal_policy=fixture.project_legal_policy,
+            _safari_coordinates=safari,
+            _validate_host=False,
+        )
+
     def test_public_spec_has_no_caller_authored_receipt_or_manifest_fields(self) -> None:
         self.assertEqual(
             tuple(item.name for item in fields(WebShellCandidatePreparationSpec)),
@@ -51,9 +78,7 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
     def test_unassigned_production_legal_identity_fails_before_offline_install(self) -> None:
         with (
             patch.object(candidate_preparation.web_shell_legal, "PROJECT_LICENSE_SHA256", None),
-            patch(
-                "tools.web_shell.distribution.web_shell_candidate_preparation.install_locked_dependencies"
-            ) as install,
+            patch.object(candidate_preparation, "install_locked_dependencies") as install,
             self.assertRaisesRegex(
                 WebShellCandidatePreparationError,
                 "legal identity is unassigned",
@@ -135,171 +160,91 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
             )
 
     def test_derives_and_atomically_publishes_receipt_and_strict_archive(self) -> None:
-        fixture = WebShellArtifactFixture()
-        try:
-            _extend_source_and_installed_closure(fixture)
-            node, npm = _fake_node_distribution(fixture)
-            output = fixture.root / "initial-candidate"
+        fixture, spec = _candidate(self, "initial-candidate")
+        output = spec.output_directory
+        identity = self._prepare(fixture, spec)
 
-            identity = prepare_web_shell_candidate(
-                WebShellCandidatePreparationSpec(
-                    runtime_pin=fixture.source_commit,
-                    node_executable=node,
-                    npm_cli=npm,
-                    npm_cache=fixture.npm_cache,
-                    output_directory=output,
-                ),
-                _source_repository=fixture.source_repository,
-                _project_legal_policy=fixture.project_legal_policy,
-                _safari_coordinates=_coordinates(
-                    safari_version="27.0.1",
-                    safari_build="22625.1.29.11.28",
-                ),
-                _validate_host=False,
-            )
-
-            self.assertEqual(identity.output_directory, output)
-            self.assertEqual(
-                {path.name for path in output.iterdir()},
-                {ARTIFACT_FILENAME, RECEIPT_FILENAME},
-            )
-            receipt_raw = (output / RECEIPT_FILENAME).read_bytes()
-            receipt = validate_qualified_build_receipt_bytes(receipt_raw)
-            archive = validate_artifact(output / ARTIFACT_FILENAME)
-            self.assertEqual(identity.source_commit, fixture.source_commit)
-            self.assertEqual(identity.qualified_build_receipt_sha256, digest(receipt_raw))
-            self.assertEqual(identity.archive_sha256, archive.artifact_sha256)
-            self.assertEqual(identity.artifact_manifest_sha256, archive.manifest_sha256)
-            self.assertEqual(receipt["source"]["commit"], fixture.source_commit)
-            self.assertEqual(
-                receipt["toolchain"]["node"]["executable_sha256"], digest(node.read_bytes())
-            )
-            self.assertEqual(stat.S_IMODE(output.lstat().st_mode), 0o700)
-            self.assertEqual(
-                stat.S_IMODE((output / RECEIPT_FILENAME).lstat().st_mode),
-                0o600,
-            )
-            self.assertEqual(
-                stat.S_IMODE((output / ARTIFACT_FILENAME).lstat().st_mode),
-                0o600,
-            )
-        finally:
-            fixture.close()
+        self.assertEqual(identity.output_directory, output)
+        self.assertEqual(
+            {path.name for path in output.iterdir()},
+            {ARTIFACT_FILENAME, RECEIPT_FILENAME},
+        )
+        receipt_raw = (output / RECEIPT_FILENAME).read_bytes()
+        receipt = validate_qualified_build_receipt_bytes(receipt_raw)
+        archive = validate_artifact(output / ARTIFACT_FILENAME)
+        self.assertEqual(identity.source_commit, fixture.source_commit)
+        self.assertEqual(identity.qualified_build_receipt_sha256, digest(receipt_raw))
+        self.assertEqual(identity.archive_sha256, archive.artifact_sha256)
+        self.assertEqual(identity.artifact_manifest_sha256, archive.manifest_sha256)
+        self.assertEqual(receipt["source"]["commit"], fixture.source_commit)
+        self.assertEqual(
+            receipt["toolchain"]["node"]["executable_sha256"],
+            digest(spec.node_executable.read_bytes()),
+        )
+        self.assertEqual(stat.S_IMODE(output.lstat().st_mode), 0o700)
+        self.assertEqual(
+            stat.S_IMODE((output / RECEIPT_FILENAME).lstat().st_mode),
+            0o600,
+        )
+        self.assertEqual(
+            stat.S_IMODE((output / ARTIFACT_FILENAME).lstat().st_mode),
+            0o600,
+        )
 
     def test_existing_output_fails_before_any_offline_install_and_is_unchanged(self) -> None:
-        fixture = WebShellArtifactFixture()
-        try:
-            node, npm = _fake_node_distribution(fixture)
-            output = fixture.root / "existing"
-            output.mkdir()
-            marker = output / "owner-material"
-            marker.write_bytes(b"keep")
-            spec = WebShellCandidatePreparationSpec(
-                runtime_pin=fixture.source_commit,
-                node_executable=node,
-                npm_cli=npm,
-                npm_cache=fixture.npm_cache,
-                output_directory=output,
-            )
-            with (
-                patch.object(candidate_preparation.web_shell_legal, "PROJECT_LICENSE_SHA256", None),
-                patch.object(candidate_preparation.web_shell_legal, "PROJECT_NOTICE_SHA256", None),
-                patch(
-                    "tools.web_shell.distribution.web_shell_candidate_preparation.install_locked_dependencies"
-                ) as install,
-                self.assertRaisesRegex(WebShellCandidatePreparationError, "output is unsafe"),
-            ):
-                prepare_web_shell_candidate(
-                    spec,
-                    _source_repository=fixture.source_repository,
-                    _project_legal_policy=fixture.project_legal_policy,
-                    _safari_coordinates=_coordinates(
-                        safari_version="27.0.1",
-                        safari_build="22625.1.29.11.28",
-                    ),
-                    _validate_host=False,
-                )
-            install.assert_not_called()
-            self.assertEqual(marker.read_bytes(), b"keep")
-        finally:
-            fixture.close()
+        fixture, spec = _candidate(self, "existing", extend=False)
+        output = spec.output_directory
+        output.mkdir()
+        marker = output / "owner-material"
+        marker.write_bytes(b"keep")
+        with (
+            patch.object(candidate_preparation.web_shell_legal, "PROJECT_LICENSE_SHA256", None),
+            patch.object(candidate_preparation.web_shell_legal, "PROJECT_NOTICE_SHA256", None),
+            patch.object(candidate_preparation, "install_locked_dependencies") as install,
+            self.assertRaisesRegex(WebShellCandidatePreparationError, "output is unsafe"),
+        ):
+            self._prepare(fixture, spec)
+        install.assert_not_called()
+        self.assertEqual(marker.read_bytes(), b"keep")
 
     def test_unqualified_safari_fails_without_publishing_a_partial_pair(self) -> None:
-        fixture = WebShellArtifactFixture()
-        try:
-            _extend_source_and_installed_closure(fixture)
-            node, npm = _fake_node_distribution(fixture)
-            output = fixture.root / "rejected-candidate"
-            with self.assertRaisesRegex(
-                WebShellCandidatePreparationError,
-                "Safari coordinate is not qualified",
-            ):
-                prepare_web_shell_candidate(
-                    WebShellCandidatePreparationSpec(
-                        runtime_pin=fixture.source_commit,
-                        node_executable=node,
-                        npm_cli=npm,
-                        npm_cache=fixture.npm_cache,
-                        output_directory=output,
-                    ),
-                    _source_repository=fixture.source_repository,
-                    _project_legal_policy=fixture.project_legal_policy,
-                    _safari_coordinates=_coordinates(safari_version="99.0"),
-                    _validate_host=False,
-                )
-            self.assertFalse(output.exists())
-        finally:
-            fixture.close()
+        fixture, spec = _candidate(self, "rejected-candidate")
+        with self.assertRaisesRegex(
+            WebShellCandidatePreparationError,
+            "Safari coordinate is not qualified",
+        ):
+            self._prepare(fixture, spec, safari=_coordinates(safari_version="99.0"))
+        self.assertFalse(spec.output_directory.exists())
 
     def test_same_user_extra_file_is_detected_before_final_return(self) -> None:
-        fixture = WebShellArtifactFixture()
-        try:
-            _extend_source_and_installed_closure(fixture)
-            node, npm = _fake_node_distribution(fixture)
-            output = fixture.root / "mutated-candidate"
-            original = candidate_preparation._require_authorities_current
-            call_count = 0
+        fixture, spec = _candidate(self, "mutated-candidate")
+        output = spec.output_directory
+        original = candidate_preparation._require_authorities_current
+        call_count = 0
 
-            def recheck_and_mutate(**kwargs: object) -> None:
-                nonlocal call_count
-                original(**kwargs)
-                call_count += 1
-                if call_count == 2:
-                    extra = output / "same-user-extra"
-                    extra.write_bytes(b"not release material")
-                    extra.chmod(0o600)
+        def recheck_and_mutate(**kwargs: object) -> None:
+            nonlocal call_count
+            original(**kwargs)
+            call_count += 1
+            if call_count == 2:
+                extra = output / "same-user-extra"
+                extra.write_bytes(b"not release material")
+                extra.chmod(0o600)
 
-            with (
-                patch.object(
-                    candidate_preparation,
-                    "_require_authorities_current",
-                    side_effect=recheck_and_mutate,
-                ),
-                self.assertRaisesRegex(
-                    WebShellCandidatePreparationError,
-                    "candidate inventory is unsafe",
-                ),
-            ):
-                prepare_web_shell_candidate(
-                    WebShellCandidatePreparationSpec(
-                        runtime_pin=fixture.source_commit,
-                        node_executable=node,
-                        npm_cli=npm,
-                        npm_cache=fixture.npm_cache,
-                        output_directory=output,
-                    ),
-                    _source_repository=fixture.source_repository,
-                    _project_legal_policy=fixture.project_legal_policy,
-                    _safari_coordinates=_coordinates(
-                        safari_version="27.0.1",
-                        safari_build="22625.1.29.11.28",
-                    ),
-                    _validate_host=False,
-                )
-            self.assertEqual(call_count, 2)
-            self.assertTrue((output / "same-user-extra").is_file())
-        finally:
-            fixture.close()
+        with (
+            patch.object(
+                candidate_preparation,
+                "_require_authorities_current",
+                side_effect=recheck_and_mutate,
+            ),
+            self.assertRaisesRegex(
+                WebShellCandidatePreparationError,
+                "candidate inventory is unsafe",
+            ),
+        ):
+            self._prepare(fixture, spec)
+        self.assertEqual(call_count, 2)
+        self.assertTrue((output / "same-user-extra").is_file())
 
 
 def _v2_profile():
@@ -335,18 +280,7 @@ class V2CandidatePreparationTests(unittest.TestCase):
         )
 
     def _fixture(self):
-        fixture = WebShellArtifactFixture()
-        self.addCleanup(fixture.close)
-        _extend_source_and_installed_closure(fixture)
-        node, npm = _fake_node_distribution(fixture)
-        return fixture, WebShellCandidatePreparationSpec(
-            runtime_pin=fixture.source_commit,
-            node_executable=node,
-            npm_cli=npm,
-            npm_cache=fixture.npm_cache,
-            output_directory=fixture.root / "v2-candidate",
-            support_profile=_v2_profile(),
-        )
+        return _candidate(self, "v2-candidate", profile=_v2_profile())
 
     def _prepare(self, fixture, spec):
         return prepare_web_shell_candidate(
