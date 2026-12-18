@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -58,6 +59,19 @@ def role_paths(fixture):
     return coordinates.RolePaths(core_runtime=fixture.root, **values)
 
 
+@contextmanager
+def _observe_checkouts():
+    with (
+        patch.object(
+            gates, "materialize_pinned_checkout", wraps=materialize_pinned_checkout
+        ) as clone,
+        patch.object(
+            source_custody, "require_repository_pin", wraps=coordinates.require_repository_pin
+        ) as verify,
+    ):
+        yield clone, verify
+
+
 class MonorepoGateTests(unittest.TestCase):
     def test_core_test_tiers_use_only_the_locked_sibling_checkout(self):
         for gate_id in ("test_tier_inventory", "core_non_live_test_suite"):
@@ -93,12 +107,7 @@ class MonorepoGateTests(unittest.TestCase):
         with (
             _patched_runner(fixture.snapshot, run_process=check_child),
             patch.object(coordinates, "REPOSITORY_ROOT", core),
-            patch.object(
-                gates, "materialize_pinned_checkout", wraps=materialize_pinned_checkout
-            ) as clone,
-            patch.object(
-                source_custody, "require_repository_pin", wraps=coordinates.require_repository_pin
-            ) as verify,
+            _observe_checkouts() as (clone, verify),
             patch("sys.stderr", new_callable=io.StringIO),
         ):
             output = gates.run_direct_acceptance_gate(**fixture.arguments)
@@ -145,14 +154,7 @@ class MonorepoGateTests(unittest.TestCase):
 
             with (
                 _patched_runner(fixture.snapshot, run_process=run),
-                patch.object(
-                    gates, "materialize_pinned_checkout", wraps=materialize_pinned_checkout
-                ) as clone,
-                patch.object(
-                    source_custody,
-                    "require_repository_pin",
-                    wraps=coordinates.require_repository_pin,
-                ) as verify,
+                _observe_checkouts() as (clone, verify),
                 patch.object(gates, "_apply_agentic_engine_contention_policy"),
                 patch("sys.stderr", new_callable=io.StringIO),
             ):
@@ -173,14 +175,7 @@ class MonorepoGateTests(unittest.TestCase):
 
             with (
                 _patched_runner(fixture.snapshot, run_process=mutate),
-                patch.object(
-                    gates, "materialize_pinned_checkout", wraps=materialize_pinned_checkout
-                ),
-                patch.object(
-                    source_custody,
-                    "require_repository_pin",
-                    wraps=coordinates.require_repository_pin,
-                ),
+                _observe_checkouts(),
                 patch.object(gates, "_apply_agentic_engine_contention_policy"),
                 self.assertRaises(ReleaseValidationError),
             ):
