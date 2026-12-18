@@ -41,7 +41,9 @@ transport-neutral host application behavior (`ADR-018`), never a lifecycle plugi
 Application composition traverses only explicitly supplied roots—never scanning parent or sibling
 directories implicitly—reading `root/*/plugin.json` and one non-symlink grouping level
 `root/*/*/plugin.json` within the resolved root. Duplicate canonical `plugin.id` values surface
-explicit `SourceManifestConflict` diagnostics rather than first-wins resolution. Discovery reads
+explicit `SourceManifestConflict` diagnostics. A verified desktop may supply only its remaining
+bundled manifests after an explicit provider replacement (§2). Their original catalog identities
+stay intact. Other sources never lose a conflict by discovery order. Discovery reads
 inert data only: it never imports Python, infers enablement or activation, prepares schemas,
 registers providers, mutates settings, or grants permissions (`entrypoints: {}` is valid at
 source discovery). Optional `catalog.json` sidecars (`<= 8,192` bytes, strict key validation)
@@ -102,9 +104,14 @@ architectures), and closed file inventory. `.bspkg` archives use canonical uncom
 `<= 16`, casefold-collision-free, verified by byte-exact canonical re-encoding without
 `extractall`, requiring `plugin.json`, non-empty `LICENSE`, and all declared runtime artifacts),
 run zero package code or hooks, materialize into private content-addressed host custody, record a
-canonical `receipt`, and enter the standard local install lifecycle (refusing to overwrite non-
-registry local source installs; `reconcile_install` retries local installation from committed
-receipts only). Registry submissions remain private quarantine content until verified immutable
+canonical `receipt`, and enter the standard local install lifecycle. Acquisition and receipt-only
+reconciliation protect local installs. Only an explicit replacement of the exact current desktop
+starter model provider by a newer setup-approved official release (ADR-018) can displace a local
+baseline. Check the reviewed installed identity before download and again at lifecycle commit.
+The receipt alone confers no replacement consent. Preserve the packaged files. Only the installed
+verified successor takes that provider’s place in the desktop catalog on restart. A broken
+successor cannot silently select the baseline. Uninstall restores availability of the bundled
+source without enabling it. Registry submissions remain private quarantine content until verified immutable
 upload readback and atomic CAS catalog publication (first-party `AGPL-3.0-only` ownership never
 relicenses community allowlist SPDX submissions; mandatory integrity failures cannot be approved
 away and updates never inherit prior approval; executable or sensitive submissions require an

@@ -64,6 +64,7 @@ from branespace.app.services.extensions.management.settings import (
     list_plugin_settings,
     replace_plugin_settings,
 )
+from branespace.app.services.extensions.registry_acquisition import sources as registry_sources
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -72,6 +73,7 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
+from branespace.kernel.domain.extensions.plugins import PluginLifecycleRecord
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
@@ -393,7 +395,8 @@ class AppPluginListReader:
                 activation_statuses=activations,
                 activation_error=activation_error,
                 runtime_loaded_plugin_ids=runtime_ids,
-            )
+            ),
+            records,
         )
         if self._mounted_runtime is None or activation_error or lifecycle_error:
             return projection
@@ -755,7 +758,13 @@ def plugin_activation_command_projection(
 
 def plugin_list_projection_from_result(
     result: PluginListResult,
+    records: Iterable[PluginLifecycleRecord],
 ) -> PluginListProjection:
+    starters = {
+        (record.plugin_id, record.version, record.manifest_path, baseline.manifest_contract_digest)
+        for record in records
+        if (baseline := registry_sources.is_starter_candidate(record)) is not None
+    }
     return PluginListProjection(
         app_home=str(result.app_home),
         source_roots=tuple(str(root) for root in result.source_roots),
@@ -798,6 +807,13 @@ def plugin_list_projection_from_result(
                 installed_release_activated=entry.installed_release_activated,
                 runtime_loaded=entry.runtime_loaded,
                 source_only=entry.source_only,
+                bundled_starter=(
+                    entry.plugin_id,
+                    entry.source_version,
+                    entry.manifest_path,
+                    entry.source_manifest_digest,
+                )
+                in starters,
                 preview=(
                     None
                     if entry.preview is None

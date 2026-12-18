@@ -196,17 +196,16 @@ class OnboardingHostPlatformTests(TestCase):
             with self.subTest(host=host), patch(PLATFORMS, SimpleNamespace(platform=host)):
                 required = compile_onboarding_plan(**SELECTIONS).required_plugin_ids
                 expected = resolve_local_computer_platform().plugin_id
-                inventory = SimpleNamespace(
-                    lifecycle_error=None,
-                    activation_error=None,
-                    entries=tuple(
-                        SimpleNamespace(plugin_id=plugin_id, source_discovered=True)
-                        for plugin_id in (*required, LOCAL_COMPUTER_PLUGIN_ID)
-                        if plugin_id != expected
-                    ),
+                records = tuple(
+                    SimpleNamespace(manifest=SimpleNamespace(id=item))
+                    for item in (*required, LOCAL_COMPUTER_PLUGIN_ID)
+                    if item != expected
                 )
+                discovery = SimpleNamespace(records=records)
+                facts = ((), None), ({}, None)
                 with (
-                    patch(f"{READINESS}.list_plugins", return_value=inventory),
+                    patch(f"{READINESS}.discover_source_plugins", return_value=discovery),
+                    patch(f"{READINESS}.configuration_facts_for_home", return_value=facts),
                     patch(f"{COMMANDS}.install_plugin") as install,
                     patch(f"{COMMANDS}.enable_plugin") as enable,
                     patch(f"{COMMANDS}.activate_plugin") as activate,

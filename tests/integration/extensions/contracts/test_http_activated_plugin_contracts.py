@@ -65,12 +65,10 @@ class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
                 activated_manifest = load_manifest(activated_path)
                 append_activation_success(events, activated_path, activated_manifest)
 
-            response = TestClient(
-                create_server_app(
-                    app_home=app_home,
-                    plugin_source_roots=(plugin_source_root,),
-                )
-            ).get("/api/v1/activated-plugin-contracts")
+            with TestClient(
+                create_server_app(app_home=app_home, plugin_source_roots=(plugin_source_root,))
+            ) as client:
+                response = client.get("/api/v1/activated-plugin-contracts")
 
         self.assertEqual(response.status_code, 200)
         body = response.json()

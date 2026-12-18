@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest, source_path_for_io
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.runtime.registry_acquisition.profile import (
     COMMUNITY_PROFILE,
     PROFILE,
@@ -25,6 +26,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
+    uninstall_plugin,
 )
 from branespace.app.services.extensions.registry_acquisition import sources
 from branespace.app.services.extensions.registry_acquisition.commands import (
@@ -35,6 +37,7 @@ from branespace.app.services.extensions.registry_acquisition.commands import (
 )
 from branespace.app.services.extensions.registry_sources import (
     create_plugin_registry_source,
+    delete_plugin_registry_source,
     probe_plugin_registry_source,
     replace_plugin_registry_source,
 )
@@ -127,7 +130,11 @@ class RegistryAcquisitionTests(unittest.TestCase):
         probe = probe_acquisition(**self.arguments(), fetcher_factory=test_fetcher)
         self.assertEqual(probe["root_sha256"], digest(self.repository.bootstrap))
         self.trust()
-        result = self.acquire()
+        with patch(
+            "branespace.app.services.onboarding.provider_catalog.onboarding_provider_policy",
+            side_effect=AssertionError("Ordinary acquisition must not depend on onboarding."),
+        ):
+            result = self.acquire()
         self.assertEqual(result["state"], "installed")
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             lifecycle = session.lifecycle.get(PLUGIN)
@@ -535,27 +542,223 @@ class RegistryAcquisitionTests(unittest.TestCase):
         self.repository.release["registryId"] = official["id"]
         return loopback
 
+    def publish_provider(self, revision, *, reviewed=True, secret="api_key", version=None):
+        from tests.unit.app.services.onboarding.test_host_platform import _provider
+
+        repo = self.repository
+        root = self.home / str(revision)
+        version = version or f"9.0.{revision}"
+        manifest, entry = _provider(root, "anthropic", version=version, secret=secret)
+        files = {f.name: f.read_bytes() for f in (root / "provider.anthropic").iterdir()}
+        source = dict(repo.release["source"])
+        if reviewed:
+            source["onboarding"] = entry["manifest_contract_digest"]
+        files.update({"LICENSE": b"test", "SOURCE.json": encode(source)})
+        repo.package, repo.release, repo.contents = fixture_package(files)
+        repo.release["registryId"] = self.source().document.registry_id
+        repo.publish(version=revision)
+        return manifest
+
+    def install_starter(self, *, reviewed=True):
+        from branespace.app.runtime.desktop import catalog
+        from branespace.app.services.onboarding import provider_catalog
+        from tests.unit.app.services.onboarding import test_host_platform as host
+
+        fetch = self.trust_official()
+        policy = json.loads(provider_catalog._read_onboarding_provider_policy_bytes())
+        baseline = next(p for p in policy["providers"] if p["provider_key"] == "anthropic")
+        self.bundle = self.home / "starter"
+        runtimes = self.bundle / "runtimes"
+        for key in ("anthropic", "sibling"):
+            manifest, entry = host._provider(runtimes, key, version=baseline["version"])
+            (runtimes / f"provider.{key}").rename(runtimes / manifest.id)
+            if key == "anthropic":
+                baseline.update(entry, tier="starter")
+        host.OnboardingHostPlatformTests._policy_source(self, return_value=encode(policy))
+        root = digest(self.repository.bootstrap)
+        self.enterContext(patch.object(sources, "OFFICIAL_ROOT_SHA256", root))
+        for name, value in (
+            ("packaged_catalog_path", self.bundle),
+            ("verified_starter_catalog", self.bundle),
+            ("verified_starter_directories", frozenset(runtimes.iterdir())),
+        ):
+            self.enterContext(patch.object(catalog, name, return_value=value))
+        self.local = dict(
+            home=self.home,
+            plugin_id=baseline["plugin_id"],
+            storage_provider=self.provider,
+            command_origin="local.cli",
+        )
+        installed = install_plugin(**self.local, plugin_source_roots=(self.bundle,))
+        self.consent = dict(
+            expected_source_version=baseline["version"],
+            expected_source_manifest_digest=baseline["manifest_contract_digest"],
+            expected_lifecycle_version=installed.version,
+            expected_lifecycle_state=installed.state,
+        )
+        update = self.publish_provider(2, reviewed=reviewed)
+        self.target = dict(plugin_id=update.id, version=update.version)
+        return fetch
+
+    def replace_starter(self, fetch):
+        return acquire_plugin(
+            **self.arguments(), **self.target, fetcher_factory=fetch, replace_starter=self.consent
+        )
+
+    def test_only_the_reviewed_starter_is_replaced_on_restart(self):
+        from branespace.app.server.features.extensions.plugin_management.composition import (
+            AppPluginListReader,
+        )
+        from branespace.surfaces.http.features.extensions.plugin_management.catalog_schemas import (
+            PluginListResponse,
+        )
+
+        def starters(roots):
+            inventory = AppPluginListReader(
+                app_home=self.home, plugin_source_roots=roots, storage_provider=self.provider
+            ).list_plugins()
+            rows = PluginListResponse.model_validate(inventory, from_attributes=True).model_dump()[
+                "entries"
+            ]
+            return [row["plugin_id"] for row in rows if row.get("bundled_starter")]
+
+        fetch = self.install_starter()
+        before = discover_source_plugins((self.bundle,))
+        plugin_id = self.target["plugin_id"]
+        self.assertEqual(starters((self.bundle,)), [plugin_id])
+        result = self.replace_starter(fetch)
+        self.assertEqual(result["state"], "installed")
+        self.assertFalse(result["activation_changed"])
+        with self.provider.session(readonly=True) as db:
+            installed = db.lifecycle.get(plugin_id)
+            state = read_state(db, db.registry_sources.get(self.source_id))
+            receipt = state.receipts[plugin_id, self.target["version"]]
+        self.assertEqual(installed.state.value, "installed")
+        self.assertEqual(installed.manifest_path, receipt["manifest_path"])
+
+        def roots(*extra):
+            return sources.acquired_source_roots(
+                self.home, (self.bundle, *extra), storage_provider=self.provider
+            )
+
+        selected = roots()
+        self.assertEqual(starters(selected), [])
+        after = discover_source_plugins(selected)
+        self.assertFalse(after.errors or after.conflicts)
+        (sibling,) = (r for r in before.records if r.manifest.id != plugin_id)
+        (replacement,) = (r for r in after.records if r.manifest.id == plugin_id)
+        self.assertCountEqual(after.records, (sibling, replacement))
+        self.assertEqual(replacement.manifest_path, installed.manifest_path)
+        self.assertEqual(replacement.manifest.version, self.target["version"])
+        other = self.home / "other"
+        shutil.copytree(self.bundle / "runtimes" / plugin_id, other / plugin_id)
+        (conflict,) = discover_source_plugins(roots(other)).conflicts
+        self.assertEqual(conflict.canonical_id, plugin_id)
+        duplicate = str(other / plugin_id / "plugin.json")
+        self.assertCountEqual(conflict.manifest_paths, (installed.manifest_path, duplicate))
+
+        # Registry ownership does not waive setup review for later updates.
+        followup = dict(self.target, version=self.publish_provider(3, reviewed=False).version)
+        with self.assertRaisesRegex(AcquisitionRejected, "setup approval"):
+            acquire_plugin(**self.arguments(), **followup, fetcher_factory=fetch)
+        # The same store can be opened by a standalone CLI outside the desktop runtime.
+        from branespace.app.runtime.desktop import catalog, selection
+        from branespace.bootstrap.home.installed_runtime import INSTALLED_RUNTIME_FILENAME
+
+        metadata = self.home / "config" / INSTALLED_RUNTIME_FILENAME
+        metadata.parent.mkdir(exist_ok=True)
+        metadata.touch()
+        with (
+            patch.object(catalog, "verified_starter_directories", return_value=frozenset()),
+            patch.object(selection, "paths_for") as paths,
+        ):
+            paths.return_value.selection = metadata
+            with self.assertRaisesRegex(AcquisitionRejected, "setup approval"):
+                reconcile_install(**self.arguments(), **followup)
+        self.assertEqual(discover_source_plugins(roots()), after)
+        followup["version"] = self.publish_provider(4).version
+        acquire_plugin(**self.arguments(), **followup, fetcher_factory=fetch)
+        updated = discover_source_plugins(roots())
+        (active,) = (r for r in updated.records if r.manifest.id == plugin_id)
+        self.assertEqual(active.manifest.version, followup["version"])
+
+        delete_plugin_registry_source(**self.arguments())
+        (conflict,) = discover_source_plugins(roots()).conflicts
+        self.assertEqual(conflict.canonical_id, plugin_id)
+        source_path_for_io(Path(active.manifest_path)).write_text("{}")
+        with self.assertRaises(AcquisitionRejected):
+            roots()
+        uninstall_plugin(**dict(self.local, command_origin="local.http"))
+        self.assertEqual(discover_source_plugins(roots()), before)
+
+    def test_starter_consent_is_checked_before_fetch_and_again_at_install(self):
+        fetch = self.install_starter()
+        args = self.arguments() | self.target
+        for change in (
+            None,
+            {"expected_source_version": "0.0.1"},
+            {"expected_source_manifest_digest": "sha256:" + "0" * 64},
+            {"expected_lifecycle_version": "0.0.1"},
+            {"expected_lifecycle_state": "enabled"},
+        ):
+            option = {} if change is None else {"replace_starter": self.consent | change}
+            with self.subTest(change=change), self.assertRaises(RegistryInstallSourceConflict):
+                acquire_plugin(**args, fetcher_factory=self.fail, **option)
+
+        def changed_state(origin):
+            enable_plugin(**self.local)
+            return fetch(origin)
+
+        with self.assertRaises(RegistryInstallSourceConflict):
+            self.replace_starter(changed_state)
+        requests = self.repository.requests.copy()
+        with self.provider.session(readonly=True) as db:
+            current = db.lifecycle.get(self.target["plugin_id"])
+        self.assertEqual((current.source_root, current.state.value), (str(self.bundle), "enabled"))
+        for option in ({}, {"replace_starter": self.consent}):
+            with self.assertRaises(RegistryInstallSourceConflict):
+                reconcile_install(**self.arguments(), **self.target, **option)
+        fresh = self.consent | {"expected_lifecycle_state": "enabled"}
+        result = reconcile_install(**self.arguments(), **self.target, replace_starter=fresh)
+        self.assertEqual(result["state"], "installed")
+        self.assertEqual(self.repository.requests, requests)
+
+    def test_starter_consent_requires_an_exact_bundle_and_approved_newer_release(self):
+        fetch = self.install_starter(reviewed=False)
+        plugin_id = self.target["plugin_id"]
+        with self.assertRaises(AcquisitionRejected):
+            self.replace_starter(fetch)
+        self.target["version"] = self.consent["expected_source_version"]
+        self.publish_provider(3, version=self.target["version"])
+        with self.assertRaises(AcquisitionRejected):
+            self.replace_starter(fetch)
+        with self.provider.session(readonly=True) as db:
+            self.assertEqual(db.lifecycle.get(plugin_id).source_root, str(self.bundle))
+        self.target["version"] = self.publish_provider(4).version
+        local = self.home / "local"
+        shutil.copytree(self.bundle, local)
+        runtime = self.bundle / "runtimes" / plugin_id / "runtime.py"
+        original = runtime.read_bytes()
+        runtime.write_bytes(original + b"\n")
+        with self.assertRaises(RegistryInstallSourceConflict):
+            self.replace_starter(self.fail)
+        runtime.write_bytes(original)
+        install_plugin(**self.local, plugin_source_roots=(local,))
+        with self.assertRaises(RegistryInstallSourceConflict):
+            self.replace_starter(self.fail)
+        with self.provider.session(readonly=True) as db:
+            self.assertEqual(db.lifecycle.get(plugin_id).source_root, str(local))
+
     def test_onboarding_requires_an_explicit_review_and_the_official_bootstrap(self):
         from branespace.app.services.onboarding.plugin_readiness import (
             OnboardingCommandError,
             require_plugin_sources,
         )
         from branespace.app.services.onboarding.queries import inspect_onboarding
-        from tests.unit.app.services.onboarding.test_host_platform import _provider
 
         fetch = self.trust_official()
-        repo = self.repository
-        source = repo.release["source"]
         for revision, secret in enumerate(("api_key", "different", "api_key"), 2):
-            root = self.home / str(revision)
-            manifest, entry = _provider(root, "anthropic", version=f"9.0.{revision}", secret=secret)
-            files = {f.name: f.read_bytes() for f in (root / "provider.anthropic").iterdir()}
-            if revision > 2:
-                source["onboarding"] = entry["manifest_contract_digest"]
-            files.update({"LICENSE": b"test", "SOURCE.json": encode(source)})
-            repo.package, repo.release, repo.contents = fixture_package(files)
-            repo.release["registryId"] = self.source().document.registry_id
-            repo.publish(version=revision)
+            manifest = self.publish_provider(revision, reviewed=revision > 2, secret=secret)
             acquire_plugin(
                 **self.arguments(),
                 plugin_id=manifest.id,
@@ -572,7 +775,7 @@ class RegistryAcquisitionTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(OnboardingCommandError, "not approved"):
                 ready()
-            with patch.object(sources, "OFFICIAL_ROOT_SHA256", digest(repo.bootstrap)):
+            with patch.object(sources, "OFFICIAL_ROOT_SHA256", digest(self.repository.bootstrap)):
                 status = inspect_onboarding(home=self.home, plugin_source_roots=roots)
                 item = next(p for p in status.providers if p.plugin_id == manifest.id)
                 self.assertEqual(bool(item.connection_secret_requirements), revision == 4)

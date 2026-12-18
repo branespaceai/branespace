@@ -13,6 +13,7 @@ from branespace.app.runtime.registry_acquisition.profile import (
     release_document,
 )
 from branespace.app.services.extensions.registry.contracts import is_official_plugin_registry
+from branespace.kernel.domain.extensions.registry_sources import PluginRegistrySourceStatus
 from branespace.kernel.services.extensions.registry_acquisition.facts import read_state
 from branespace.release_identity import (
     REGISTRY_CORE_BASELINE,
@@ -157,17 +158,115 @@ def _matching_receipts(record, states):
             yield source, receipt
 
 
+def is_starter_candidate(installed):
+    """Inventory hint only. Never authorize a switch based on display data."""
+    from branespace.app.runtime.desktop.catalog import packaged_catalog_path
+    from branespace.app.services.onboarding.provider_catalog import onboarding_provider_policy
+
+    if installed is None:
+        return None
+    root = Path(installed.source_root)
+    if root != packaged_catalog_path() or Path(installed.manifest_path) != (
+        root / "runtimes" / installed.plugin_id / "plugin.json"
+    ):
+        return None
+    try:
+        base = onboarding_provider_policy().by_plugin_id.get(installed.plugin_id)
+    except ValueError:
+        return None
+    return base if base and base.tier == "starter" and installed.version == base.version else None
+
+
+def bundled_starter(home, installed):
+    """Require the running verified desktop and fresh policy evidence for this exact release."""
+    from branespace.app.runtime.desktop.catalog import verified_starter_catalog
+    from branespace.app.runtime.plugins.artifacts import (
+        PluginRuntimeArtifactError,
+        plugin_runtime_source_revision,
+    )
+    from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
+    from branespace.app.services.onboarding.provider_catalog import (
+        verify_approved_onboarding_manifest,
+    )
+
+    base = is_starter_candidate(installed)
+    if base is None or verified_starter_catalog(home) != Path(installed.source_root):
+        return None
+    path = Path(installed.manifest_path)
+    try:
+        manifest = load_plugin_manifest(path)
+        verify_approved_onboarding_manifest(
+            manifest,
+            approved=base,
+            runtime_artifact_revision=plugin_runtime_source_revision(
+                plugin_id=installed.plugin_id,
+                source_root=path.parent,
+                artifact_paths=manifest.runtime_artifacts,
+            ),
+        )
+    except OSError, ValueError, PluginRuntimeArtifactError:
+        return None
+    return base if manifest.name == installed.name else None
+
+
+def official_history(source, state, history):
+    doc = source.document
+    return (
+        source.status is PluginRegistrySourceStatus.ACTIVE
+        and doc.enabled
+        and is_official_plugin_registry(doc.kind, doc.registry_id, doc.api_base_url)
+        and state.history_id == history
+        and state.bootstrap
+        and digest(state.bootstrap) == OFFICIAL_ROOT_SHA256
+    )
+
+
+def desktop_starter_update(home, plugin_id):
+    """A standalone CLI must also respect a paired desktop's provider list."""
+    from branespace.app.runtime.desktop import catalog, selection
+    from branespace.app.runtime.desktop.files import DesktopServiceError
+    from branespace.app.services.onboarding.provider_catalog import onboarding_provider_policy
+    from branespace.bootstrap.home.installed_runtime import INSTALLED_RUNTIME_FILENAME
+
+    directories = catalog.verified_starter_directories()
+    if directories:
+        if catalog.packaged_catalog_path() / "runtimes" / plugin_id not in directories:
+            return False
+    else:
+        # A saved pairing may restrict an update. It cannot authorize a switch.
+        if not (home / "config" / INSTALLED_RUNTIME_FILENAME).exists():
+            return False
+        try:
+            if not selection.paths_for(home).selection.exists():
+                return False
+        except DesktopServiceError:
+            raise AcquisitionRejected("The desktop selection could not be checked.") from None
+    base = onboarding_provider_policy().by_plugin_id.get(plugin_id)
+    return base is not None and base.tier == "starter"
+
+
+def is_starter_successor(discovery, release):
+    from branespace.app.services.onboarding.provider_catalog import onboarding_provider_policy
+
+    if discovery.errors or discovery.conflicts or len(discovery.records) != 1:
+        return False
+    manifest = discovery.records[0].manifest
+    policy = onboarding_provider_policy()
+    base = policy.by_plugin_id.get(manifest.id)
+    return (
+        base is not None
+        and base.tier == "starter"
+        and policy.verified_release(manifest, release).version != base.version
+    )
+
+
 def official_receipts(session, records):
     """Only current installed paths from the host-pinned, enabled official source."""
     if not records:
         return {}
     history = session.history.current().history_id
     for source, state in _source_states(session, official=True):
-        if (
-            state.history_id == history
-            and state.bootstrap
-            and digest(state.bootstrap) == OFFICIAL_ROOT_SHA256
-        ):
+        if official_history(source, state, history):
             return {
                 record.manifest_path: pair
                 for record in records
@@ -203,14 +302,32 @@ def acquired_source_roots(home: Path, roots, *, storage_provider):
         if not installed:
             return tuple(roots)
         states = list(_source_states(session))
+        history = session.history.current().history_id
+    from branespace.app.runtime.desktop import catalog
+    from branespace.app.runtime.plugins.sources import discover_source_plugins
+
+    roots = tuple(roots)
+    bundle = catalog.packaged_catalog_path()
+    directories = catalog.verified_starter_directories() if bundle in roots else frozenset()
+    displaced = set()
     acquired = []
     for record in installed:
-        matches = list(_matching_receipts(record, states))
-        if not matches:
+        match = next(_matching_receipts(record, states), None)
+        if not match:
             raise AcquisitionRejected(
                 "An installed registry source has no canonical acquisition receipt."
             )
-        source, receipt = matches[0]
-        receipt_release(home, source, receipt)
-        acquired.append(Path(record.source_root))
+        source, receipt = match
+        release = receipt_release(home, source, receipt)
+        package = Path(record.source_root)
+        acquired.append(package)
+        baseline = bundle / "runtimes" / record.plugin_id
+        if baseline in directories and any(
+            owner == source and official_history(owner, state, history) for owner, state in states
+        ):
+            require_compatible(release, source)
+            if is_starter_successor(discover_source_plugins((package,)), release):
+                displaced.add(baseline)
+    if displaced:
+        roots = (*(root for root in roots if root != bundle), *sorted(directories - displaced))
     return tuple(dict.fromkeys((*roots, *acquired)))

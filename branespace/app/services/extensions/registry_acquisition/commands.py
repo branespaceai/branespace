@@ -39,7 +39,15 @@ from branespace.kernel.services.extensions.registry_acquisition.facts import (
 )
 from branespace.kernel.services.extensions.registry_acquisition.service import commit_fact
 
-from .sources import has_installed_registry_receipt, receipt_release, require_compatible
+from .sources import (
+    bundled_starter,
+    desktop_starter_update,
+    has_installed_registry_receipt,
+    is_starter_successor,
+    official_history,
+    receipt_release,
+    require_compatible,
+)
 
 POLICY = CommandPolicy(
     descriptors=tuple(
@@ -62,18 +70,37 @@ def _admit(name, command_origin, actor_id):
     )
 
 
-def _read(provider, source_id, expected_revision):
+def _read(provider, source_id, expected_revision, *, home=None, plugin_id=None, review=None):
     with provider.session(readonly=True) as session, session.read_snapshot():
         source = require_source(session.registry_sources.get(source_id), expected_revision)
         state = read_state(session, source)
-        history = session.history.current()
-    return source, state, history.history_id
+        history = session.history.current().history_id
+        previous = None
+        if plugin_id is not None:
+            state.require_history(history)
+            previous = _install_source(session, home, plugin_id, source, state, history, review)
+    return source, state, history, previous
 
 
-def _require_registry_install_source(session, custody, plugin_id):
+def _install_source(session, home, plugin_id, source, state, history, review):
     installed = session.lifecycle.get(plugin_id)
-    if installed is not None and not has_installed_registry_receipt(session, custody, installed):
-        raise RegistryInstallSourceConflict()
+    if review is None:
+        if installed is not None and not has_installed_registry_receipt(
+            session, PackageCustody(home), installed
+        ):
+            raise RegistryInstallSourceConflict()
+    else:
+        if not official_history(source, state, history):
+            raise RegistryInstallSourceConflict()
+        base = bundled_starter(home, installed)
+        if base is None or review != {
+            "expected_source_version": base.version,
+            "expected_source_manifest_digest": base.manifest_contract_digest,
+            "expected_lifecycle_version": installed.version,
+            "expected_lifecycle_state": installed.state.value,
+        }:
+            raise RegistryInstallSourceConflict()
+    return installed
 
 
 def _bootstrap(fetcher):
@@ -141,7 +168,7 @@ def probe_acquisition(
 ):
     _admit("probe", command_origin, actor_id)
     with _acquisition_storage(home, storage_provider) as (provider, committed):
-        source, _, _ = _read(provider, source_id, expected_revision)
+        source, _, _, _ = _read(provider, source_id, expected_revision)
         fetcher = fetcher_factory(source.document.base_url)
         root = _bootstrap(fetcher)
         verify_bootstrap(root, digest(root))
@@ -169,7 +196,7 @@ def trust_acquisition(
     sha(expected_root_sha256)
     app_home = resolve_home(home)
     with _acquisition_storage(app_home, storage_provider) as (provider, committed):
-        source, state, history_id = _read(provider, source_id, expected_revision)
+        source, state, history_id, _ = _read(provider, source_id, expected_revision)
         if state.binding_id is not None:
             state.require_history(history_id)
             if digest(state.bootstrap) != expected_root_sha256:
@@ -226,17 +253,22 @@ def acquire_plugin(
     storage_provider=None,
     fetcher_factory=RegistryFetcher,
     lifecycle_admission=None,
+    replace_starter=None,
 ):
     _admit("install", command_origin, actor_id)
     token(plugin_id)
     token(version)
     app_home = resolve_home(home)
     with _acquisition_storage(app_home, storage_provider) as (provider, committed):
-        source, state, history_id = _read(provider, source_id, expected_revision)
-        state.require_history(history_id)
+        source, state, history_id, previous = _read(
+            provider,
+            source_id,
+            expected_revision,
+            home=app_home,
+            plugin_id=plugin_id,
+            review=replace_starter,
+        )
         custody = PackageCustody(app_home)
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            _require_registry_install_source(session, custody, plugin_id)
         retained = {
             role: custody.blob(item["sha256"], METADATA_LIMITS[role])
             for role, item in state.high_water.items()
@@ -303,8 +335,8 @@ def acquire_plugin(
                 source,
                 history_id,
                 receipt,
-                command_origin,
                 actor_id,
+                (previous, replace_starter),
                 lifecycle_admission,
             )
             committed[0] = True
@@ -322,12 +354,19 @@ def reconcile_install(
     actor_id=None,
     storage_provider=None,
     lifecycle_admission=None,
+    replace_starter=None,
 ):
     _admit("reconcile", command_origin, actor_id)
     app_home = resolve_home(home)
     with _acquisition_storage(app_home, storage_provider) as (provider, committed):
-        source, state, history_id = _read(provider, source_id, expected_revision)
-        state.require_history(history_id)
+        source, state, history_id, previous = _read(
+            provider,
+            source_id,
+            expected_revision,
+            home=app_home,
+            plugin_id=plugin_id,
+            review=replace_starter,
+        )
         receipt = state.receipts.get((plugin_id, version))
         if receipt is None:
             raise AcquisitionRejected("No canonical package receipt exists for this release.")
@@ -337,22 +376,22 @@ def reconcile_install(
             source,
             history_id,
             receipt,
-            command_origin,
             actor_id,
+            (previous, replace_starter),
             lifecycle_admission,
         )
         committed[0] = True
         return result
 
 
-def _install(
-    provider, home, source, history_id, receipt, command_origin, actor_id, lifecycle_admission=None
-):
-    if lifecycle_admission is not None:
-        return lifecycle_admission.change_plugin(
-            _install, provider, home, source, history_id, receipt, command_origin, actor_id
+def _install(provider, home, source, history_id, receipt, actor_id, reviewed, admission=None):
+    if admission is not None:
+        return admission.change_plugin(
+            _install, provider, home, source, history_id, receipt, actor_id, reviewed
         )
-    require_compatible(receipt_release(home, source, receipt), source)
+    previous, review = reviewed
+    release = receipt_release(home, source, receipt)
+    require_compatible(release, source)
     discovery = discover_source_plugins((Path(receipt["source_root"]),))
     with provider.session() as session:
 
@@ -369,7 +408,16 @@ def _install(
                 raise AcquisitionRejected(
                     "Acquisition receipt changed before lifecycle installation."
                 )
-            _require_registry_install_source(session, PackageCustody(home), receipt["plugin_id"])
+            observed = _install_source(
+                session, home, receipt["plugin_id"], current, state, history_id, review
+            )
+            if observed != previous:
+                raise RegistryInstallSourceConflict()
+            if (review is not None or desktop_starter_update(home, receipt["plugin_id"])) and (
+                not official_history(current, state, history_id)
+                or not is_starter_successor(discovery, release)
+            ):
+                raise AcquisitionRejected("The provider release lacks official setup approval.")
 
         service = PluginLifecycleService(
             lifecycle=session.lifecycle,

@@ -155,6 +155,114 @@ class SharedApplicationInputsTests(unittest.TestCase):
         with self.assertRaises(DesktopServiceError):
             bundles.fingerprint(self.root)
 
+    def desktop_catalog(self):
+        import hashlib
+
+        from branespace.app.runtime.desktop import selection
+        from branespace.app.runtime.web_shell import installed_core, release_custody
+        from branespace.bootstrap.home import installed_runtime
+
+        plugin_id = "ai.branespace.core.conversations"
+        relative = f"stewards/{plugin_id}"
+        plugin = self.starter().rename(self.root / "plugins" / relative)
+        digest = hashlib.sha256((plugin / "plugin.json").read_bytes()).hexdigest()
+        inventory = json.dumps(
+            {
+                "schema": "branespace.desktop_starter_inventory.v1",
+                "plugins": {plugin_id: {"catalog_path": relative}},
+                "files": {f"plugins/{relative}/plugin.json": {"sha256": "sha256:" + digest}},
+            }
+        ).encode()
+        (self.root / "starter-plugins.json").write_bytes(inventory)
+        runtime = self.root / "runtime"
+        runtime.mkdir()
+        executable = runtime / "bin/python3.14"
+        self.enterContext(patch.object(application.sys, "executable", str(executable)))
+        self.enterContext(patch.object(application.sys, "prefix", str(runtime)))
+        self.enterContext(patch.object(application.sys, "base_prefix", str(runtime)))
+        paths = selection.ServicePaths(self.root / "instance", self.root)
+        self.enterContext(patch.object(selection, "paths_for", return_value=paths))
+        metadata = installed_runtime.persist_installed_runtime_metadata(
+            paths.home, installed_runtime.InstalledRuntimeMetadata.create(shell_port=8765)
+        )
+        spec = application.app_spec(self.root, paths.home)
+        verify = self.enterContext(patch.object(release_custody, "verify_web_shell_release"))
+        verify.return_value.compatibility_lock.contents = json.dumps(
+            {
+                "schema_id": installed_core.DESKTOP_RELEASE_INPUTS_SCHEMA_ID,
+                "artifacts": {
+                    "starter_inventory": {
+                        "sha256": "sha256:" + hashlib.sha256(inventory).hexdigest()
+                    }
+                },
+            }
+        ).encode()
+        return paths, selection.DesktopSelection(spec, metadata.installation_id, executable), verify
+
+    def test_discovery_caches_only_packaged_directories_and_never_grants_replacement(self):
+        paths, _, verify = self.desktop_catalog()
+        directory = self.root / "plugins/stewards/ai.branespace.core.conversations"
+        self.assertEqual(catalog.verified_starter_directories(), frozenset({directory}))
+        self.assertEqual(catalog.verified_starter_directories(), frozenset({directory}))
+        verify.assert_called_once()
+        manifest = directory / "plugin.json"
+        manifest.write_bytes(manifest.read_bytes() + b"\n")
+        self.assertIsNone(catalog.verified_starter_catalog(paths.home))
+        self.assertEqual(verify.call_count, 2)
+
+    def test_discovery_rejects_inventory_substitution_and_ordinary_interpreter(self):
+        _, _, verify = self.desktop_catalog()
+        with patch.object(application.sys, "prefix", str(self.root / "venv")):
+            self.assertEqual(catalog.verified_starter_directories(), frozenset())
+        verify.assert_not_called()
+        (self.root / "starter-plugins.json").write_bytes(b"{}")
+        self.assertEqual(catalog.verified_starter_directories(), frozenset())
+
+    def test_starter_catalog_verified_before_registration_and_during_origin_rebind(self):
+        paths, selected, verify = self.desktop_catalog()
+        self.assertEqual(catalog.verified_starter_catalog(paths.home), self.root / "plugins")
+        verify.assert_called_once_with(
+            **{
+                key: self.root / "release" / name for key, name in application.RELEASE_FILES.items()
+            },
+            expected_compatibility_record_sha256=self.value["compatibility_sha256"],
+        )
+        self.assertFalse(paths.directory.exists())
+        paths.prepare(login=False)
+        files.write_bytes(paths.selection, files.json_bytes(selected.payload()))
+        self.assertEqual(catalog.verified_starter_catalog(paths.home), self.root / "plugins")
+
+    def test_starter_catalog_rejects_mismatched_selection_or_home(self):
+        paths, selected, verify = self.desktop_catalog()
+        paths.prepare(login=False)
+        for changed in (
+            replace(selected, spec=replace(selected.spec, plugin_source_roots=(self.root,))),
+            replace(selected, installation_id=str(uuid4())),
+            replace(selected, interpreter=self.root / "other"),
+        ):
+            with self.subTest(changed=changed):
+                files.write_bytes(
+                    paths.selection, files.json_bytes(changed.payload()), replace=True
+                )
+                self.assertIsNone(catalog.verified_starter_catalog(paths.home))
+        self.assertIsNone(catalog.verified_starter_catalog(self.root / "missing"))
+        verify.assert_not_called()
+
+    def test_starter_catalog_requires_running_desktop_and_bound_inventory(self):
+        from branespace.app.runtime.web_shell import installed_core
+
+        paths, _, verify = self.desktop_catalog()
+        with patch.object(application.sys, "prefix", str(self.root / "venv")):
+            self.assertIsNone(catalog.verified_starter_catalog(paths.home))
+        with patch.object(application.sys, "base_prefix", str(self.root / "other")):
+            self.assertIsNone(catalog.verified_starter_catalog(paths.home))
+        verify.assert_not_called()
+        verify.return_value.compatibility_lock.contents = b'{"schema_id":"server"}'
+        self.assertIsNone(catalog.verified_starter_catalog(paths.home))
+        verify.side_effect = installed_core.WebShellReleaseError("starter inventory differs")
+        self.assertIsNone(catalog.verified_starter_catalog(paths.home))
+        self.assertEqual(verify.call_count, 2)
+
     def test_foreign_metadata_owner_is_rejected(self):
         self.ownership(os.getuid() + 100)
         with self.assertRaises(DesktopServiceError):

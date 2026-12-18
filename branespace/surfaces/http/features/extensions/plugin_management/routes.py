@@ -81,8 +81,8 @@ def get_activated_plugin_contracts(
             status_code=503,
             detail="Activated plugin contract service was not configured.",
         )
-    return ActivatedPluginContractCatalogResponse.from_projection(
-        reader.list_activated_plugin_contracts()
+    return ActivatedPluginContractCatalogResponse.model_validate(
+        reader.list_activated_plugin_contracts(), from_attributes=True
     )
 
 
@@ -103,7 +103,7 @@ def get_plugin_contracts(
         projection = reader.list_plugin_contracts()
     except PluginContractCatalogProjectionLimitExceeded as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    return PluginContractCatalogResponse.from_projection(projection)
+    return PluginContractCatalogResponse.model_validate(projection, from_attributes=True)
 
 
 plugin_settings_router = APIRouter(prefix="/api/v1/plugin-settings", tags=["plugin-settings"])
@@ -340,7 +340,7 @@ def get_plugins(
             status_code=503,
             detail="Plugin list service was not configured.",
         )
-    return PluginListResponse.from_projection(reader.list_plugins())
+    return PluginListResponse.model_validate(reader.list_plugins(), from_attributes=True)
 
 
 PLUGIN_PREVIEW_UNAVAILABLE = "plugin.preview_unavailable"
@@ -386,7 +386,7 @@ def get_plugin_preflight(
             status_code=503,
             detail="Plugin preflight service was not configured.",
         )
-    return PluginPreflightResponse.from_projection(reader.preflight())
+    return PluginPreflightResponse.model_validate(reader.preflight(), from_attributes=True)
 
 
 @plugins_router.post(

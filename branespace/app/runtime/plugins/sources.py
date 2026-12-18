@@ -55,12 +55,25 @@ def discover_source_plugins(source_roots: Iterable[str | Path]) -> SourcePluginD
             continue
         roots.add(root)
 
-    for root in sorted(roots, key=lambda path: str(path)):
-        for manifest_path in source_manifest_paths(root):
+    for directory in sorted(roots, key=lambda path: str(path)):
+        paths = source_manifest_paths(directory)
+        root = directory
+        if source_path_for_io(directory / "plugin.json").is_file():
+            from branespace.app.runtime.desktop import catalog
+
+            # Only exact members of the running, release-verified desktop inventory
+            # retain their original catalog identity when selected individually.
+            if (
+                directory.parent.parent == catalog.packaged_catalog_path()
+                and directory in catalog.verified_starter_directories()
+            ):
+                root = directory.parent.parent
+                paths = (directory / "plugin.json",)
+        for manifest_path in paths:
             try:
                 manifest_path = resolve_source_path(manifest_path)
                 if (
-                    not manifest_path.is_relative_to(root)
+                    not manifest_path.is_relative_to(directory)
                     or not source_path_for_io(manifest_path).is_file()
                 ):
                     raise OSError("source manifest resolves outside source root")

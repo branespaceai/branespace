@@ -154,15 +154,8 @@ class OnboardingProviderPolicy:
     def reviewed_release(self, manifest, path, home, updates):
         """Check package custody after releasing the selected-store snapshot."""
         base = self.by_plugin_id[manifest.id]
-        if (
-            path not in updates
-            or not base.definition.supports(manifest)
-            or not _VERSION_PATTERN.fullmatch(manifest.version)
-            or tuple(map(int, manifest.version.split(".")))
-            <= tuple(map(int, base.version.split(".")))
-        ):
+        if path not in updates:
             return base
-        from branespace.app.runtime.registry_acquisition.profile import PROFILE, digest, encode
         from branespace.app.services.extensions.registry_acquisition.sources import (
             receipt_release,
             require_compatible,
@@ -174,6 +167,20 @@ class OnboardingProviderPolicy:
             require_compatible(release, source)
         except OSError, ValueError:
             return base
+        return self.verified_release(manifest, release)
+
+    def verified_release(self, manifest, release):
+        """Apply setup policy to an already custody-checked, compatible release."""
+        base = self.by_plugin_id[manifest.id]
+        if (
+            not base.definition.supports(manifest)
+            or not _VERSION_PATTERN.fullmatch(manifest.version)
+            or tuple(map(int, manifest.version.split(".")))
+            <= tuple(map(int, base.version.split(".")))
+        ):
+            return base
+        from branespace.app.runtime.registry_acquisition.profile import PROFILE, digest, encode
+
         contract = manifest_contract_digest(manifest)
         files = {f["path"]: f for f in release["files"]}
         if (

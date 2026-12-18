@@ -8,7 +8,6 @@ from branespace.app.runtime.plugins.artifacts import (
     plugin_runtime_source_revision,
 )
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.extensions.management.lifecycle import list_plugins
 from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_home,
 )
@@ -20,6 +19,7 @@ from branespace.app.services.extensions.runtime.mounted.onboarding_expansion imp
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 from .command_errors import OnboardingCommandError
 from .provider_catalog import (
@@ -36,42 +36,37 @@ def require_plugin_sources(
     """Setup never implicitly replaces an installed release from a changed catalog."""
     if storage_provider is None:
         raise OnboardingCommandError("Plugin readiness requires the selected storage provider.")
-    inventory = list_plugins(
-        home=home, plugin_source_roots=roots, storage_provider=storage_provider
+    app_home = resolve_home(home)
+    discovery = discover_source_plugins(roots)
+    (records, lifecycle_error), (activations, activation_error) = configuration_facts_for_home(
+        app_home, storage_provider=storage_provider
     )
-    if inventory.lifecycle_error is not None or inventory.activation_error is not None:
+    if lifecycle_error is not None or activation_error is not None:
         raise OnboardingCommandError("Plugin readiness could not be verified.")
-    entries = {entry.plugin_id: entry for entry in inventory.entries}
+    sources = {record.manifest.id: record for record in discovery.records}
     required = tuple(plugin_ids)
-    missing = tuple(
-        plugin_id
-        for plugin_id in required
-        if not (entries.get(plugin_id) and entries[plugin_id].source_discovered)
-    )
+    missing = tuple(plugin_id for plugin_id in required if plugin_id not in sources)
     if missing:
         raise OnboardingCommandError(
             "required plugin source is unavailable: " + ", ".join(missing) + ".",
             failure_code="plugin_source_unavailable",
             repair_plugin_ids=missing,
         )
-    _, (activations, error) = configuration_facts_for_home(
-        resolve_home(home), storage_provider=storage_provider
-    )
-    if error is not None:
-        raise OnboardingCommandError("Plugin readiness could not be verified.")
+    installed = {record.plugin_id: record.version for record in records}
     review = []
     for plugin_id in required:
-        entry = entries[plugin_id]
-        if not entry.installed or plugin_id in ONBOARDING_SOURCE_ONLY_PLUGIN_IDS:
+        version = installed.get(plugin_id)
+        if version is None or plugin_id in ONBOARDING_SOURCE_ONLY_PLUGIN_IDS:
             continue
+        source = sources[plugin_id]
         activation = activations.get(plugin_id)
-        if entry.source_version != entry.lifecycle_version or (
+        if source.manifest.version != version or (
             activation is not None
             and activation.activated
-            and activation.version == entry.lifecycle_version
+            and activation.version == version
             and (
-                activation.manifest_digest != entry.source_manifest_digest
-                or activation.manifest_path != entry.manifest_path
+                activation.manifest_digest != manifest_contract_digest(source.manifest)
+                or activation.manifest_path != source.manifest_path
             )
         ):
             review.append(plugin_id)
@@ -92,23 +87,19 @@ def require_plugin_sources(
         dict.fromkeys(plugin_id for plugin_id in required if plugin_id in policy.by_plugin_id)
     )
     if policy_ids:
-        discovery = discover_source_plugins(roots)
         if discovery.errors or discovery.conflicts:
             raise OnboardingCommandError(
                 "The plugin release could not be verified for onboarding setup.",
                 failure_code="runtime_expansion_unavailable",
                 repair_plugin_ids=policy_ids[:32],
             )
-        source_records = {record.manifest.id: record for record in discovery.records}
         unapproved: list[str] = []
         for plugin_id in policy_ids:
-            record = source_records.get(plugin_id)
+            record = sources[plugin_id]
             activation = activations.get(plugin_id)
             try:
-                if record is None:
-                    raise OnboardingProviderPolicyError("missing provider source record.")
                 approved = policy.release_for(
-                    record.manifest, record.manifest_path, resolve_home(home), storage_provider
+                    record.manifest, record.manifest_path, app_home, storage_provider
                 )
                 revision = plugin_runtime_source_revision(
                     plugin_id=plugin_id,

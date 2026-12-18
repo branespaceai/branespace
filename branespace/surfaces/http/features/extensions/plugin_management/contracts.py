@@ -354,6 +354,7 @@ class PluginListEntryProjection:
     runtime_reconciliation_required: bool | None = None
     source_only: bool = False
     preview: PluginPreviewProjection | None = None
+    bundled_starter: bool = False
 
 
 @dataclass(frozen=True)

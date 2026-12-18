@@ -124,7 +124,7 @@ async def get_plugin_registry_sources(
         projection = await run_in_threadpool(require_endpoint(services).list_sources)
     except PluginRegistrySourceEndpointUnavailable:
         raise_http_error(503, "Plugin registry sources are temporarily unavailable.")
-    return no_store_model(PluginRegistrySourceListResponse.from_projection(projection))
+    return no_store_model(PluginRegistrySourceListResponse, projection)
 
 
 @router.post("/probe", response_model=PluginRegistryProbeResponse)
@@ -146,7 +146,7 @@ async def post_plugin_registry_probe(
         raise_http_error(422, "Plugin registry probe was rejected.")
     except PluginRegistrySourceEndpointUnavailable:
         raise_http_error(503, "Plugin registry is temporarily unavailable.")
-    return no_store_model(PluginRegistryProbeResponse.from_projection(projection))
+    return no_store_model(PluginRegistryProbeResponse, {"probe": projection})
 
 
 @router.post("", response_model=PluginRegistrySourceMutationResponse)
@@ -172,7 +172,7 @@ async def post_plugin_registry_source(
         raise_unknown_outcome()
     except PluginRegistrySourceEndpointUnavailable:
         raise_http_error(503, "Plugin registry source service is temporarily unavailable.")
-    return no_store_model(PluginRegistrySourceMutationResponse.from_projection(projection))
+    return no_store_model(PluginRegistrySourceMutationResponse, projection)
 
 
 @router.get("/{source_id}", response_model=PluginRegistrySourceGetResponse)
@@ -195,7 +195,7 @@ async def get_plugin_registry_source(
         raise_http_error(404, "Plugin registry source was not found.")
     except PluginRegistrySourceEndpointUnavailable:
         raise_http_error(503, "Plugin registry source service is temporarily unavailable.")
-    return no_store_model(PluginRegistrySourceGetResponse.from_projection(projection))
+    return no_store_model(PluginRegistrySourceGetResponse, {"source": projection})
 
 
 @router.get("/{source_id}/catalog", response_model=PluginRegistryCatalogResponse)
@@ -223,7 +223,7 @@ async def get_plugin_registry_catalog(
         raise_http_error(422, "Plugin registry catalog request was rejected.")
     except PluginRegistrySourceEndpointUnavailable:
         raise_http_error(503, "Plugin registry catalog is temporarily unavailable.")
-    return no_store_model(PluginRegistryCatalogResponse.from_projection(projection))
+    return no_store_model(PluginRegistryCatalogResponse, projection)
 
 
 @router.put("/{source_id}", response_model=PluginRegistrySourceMutationResponse)
@@ -254,7 +254,7 @@ async def put_plugin_registry_source(
         raise_unknown_outcome()
     except PluginRegistrySourceEndpointUnavailable:
         raise_http_error(503, "Plugin registry source service is temporarily unavailable.")
-    return no_store_model(PluginRegistrySourceMutationResponse.from_projection(projection))
+    return no_store_model(PluginRegistrySourceMutationResponse, projection)
 
 
 @router.delete("/{source_id}", response_model=PluginRegistrySourceMutationResponse)
@@ -285,7 +285,7 @@ async def delete_plugin_registry_source(
         raise_unknown_outcome()
     except PluginRegistrySourceEndpointUnavailable:
         raise_http_error(503, "Plugin registry source service is temporarily unavailable.")
-    return no_store_model(PluginRegistrySourceMutationResponse.from_projection(projection))
+    return no_store_model(PluginRegistrySourceMutationResponse, projection)
 
 
 async def parse_request[RequestModel: BaseModel](
@@ -422,7 +422,8 @@ def raise_unknown_outcome() -> NoReturn:
     )
 
 
-def no_store_model(response: BaseModel) -> JSONResponse:
+def no_store_model(model: type[BaseModel], projection: object) -> JSONResponse:
+    response = model.model_validate(projection, from_attributes=True)
     return JSONResponse(
         content=response.model_dump(mode="json"),
         headers=NO_STORE_HEADERS,

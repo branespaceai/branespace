@@ -92,7 +92,10 @@ arbitrary Python, or running background user workspaces as root or privileged Wi
   offline through the existing official Registry signer alone, only with explicit setup approval
   for that manifest and verified runtime bytes in the signed package. Require the host-pinned
   bootstrap root, enabled official source, current-history receipt and exact installed source in
-  verified custody (ADR-006). Recheck before import and reuse. No registry can change membership,
+  verified custody (ADR-006). Only the running verified desktop and its exact packaged catalog
+  identify a replaceable starter. Changing its installed source through the existing release
+  review resets activation and carries no grants. Keep the offline baseline unchanged.
+  Recheck before import and reuse. No registry can change membership,
   roles, tiers or preferences. The official signer can approve both distribution and setup,
   so losing control of it affects both. An ordinary publication grants no setup eligibility.
 - **Closed expansion set (additive, non-widening):** One verified host policy bounds the eligible

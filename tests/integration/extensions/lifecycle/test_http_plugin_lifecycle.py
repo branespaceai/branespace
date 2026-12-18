@@ -49,6 +49,9 @@ from branespace.surfaces.http.features.extensions.plugin_management.routes impor
     PLUGIN_AGENT_ACTIVITY_CODE,
     post_plugin_enable,
 )
+from branespace.surfaces.http.features.extensions.plugin_registry_sources.schemas import (
+    PluginAcquisitionInstallRequest,
+)
 from tests.support.extensions.lifecycle_commands import (
     BlockingRejectedEnableCommand,
     PostcommitBlockingEnableCommand,
@@ -96,6 +99,18 @@ class HttpPluginLifecycleSchemaTests(unittest.TestCase):
         ):
             with self.subTest(rejected=rejected), self.assertRaises(ValidationError):
                 PluginLifecycleIdentityRequest.model_validate(rejected)
+
+    def test_registry_starter_replacement_uses_the_same_closed_identity(self) -> None:
+        request = dict(plugin_id=PLUGIN_ID, version="0.2.0", expected_revision="rev_" + "b" * 32)
+        self.assertIsNone(PluginAcquisitionInstallRequest(**request).replace_starter)
+        identity = dict(
+            identity_body(), expected_lifecycle_version="0.1.0", expected_lifecycle_state="enabled"
+        )
+        body = PluginAcquisitionInstallRequest(**request, replace_starter=identity)
+        self.assertEqual(body.model_dump()["replace_starter"], identity)
+        for invalid in (True, {}, identity | {"bundled_starter": True}):
+            with self.assertRaises(ValidationError):
+                PluginAcquisitionInstallRequest(**request, replace_starter=invalid)
 
 
 class HttpPluginLifecycleRouteTests(unittest.TestCase):
@@ -347,6 +362,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             self.assertTrue(entry["activated"])
             self.assertTrue(entry["installed_release_activated"])
             self.assertFalse(entry["runtime_loaded"])
+            self.assertNotIn("bundled_starter", entry)
 
             write_manifest(manifest_path, version="0.2.0")
             for current in (
