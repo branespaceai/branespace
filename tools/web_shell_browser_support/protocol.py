@@ -273,16 +273,11 @@ class WebDriverClient:
             )
         self._poisoned = False
         milliseconds = max(1, int(self._timeout_seconds * 1000))
-        result = self._request(
+        self._post_effect(
             "timeout configuration",
-            method="POST",
-            path=f"/session/{session_id}/timeouts",
-            payload={"implicit": 0, "pageLoad": milliseconds, "script": milliseconds},
-            poison_on_failure=True,
+            f"/session/{session_id}/timeouts",
+            {"implicit": 0, "pageLoad": milliseconds, "script": milliseconds},
         )
-        if result is not None:
-            self._poisoned = True
-            raise WebShellBrowserError("WebDriver timeout configuration response is malformed")
         return WebDriverSession(
             browser_name=browser_name,
             browser_version=browser_version,
@@ -293,16 +288,7 @@ class WebDriverClient:
     def navigate(self, url: str) -> None:
         session_id = self._require_session()
         _validate_navigation_url(url)
-        result = self._request(
-            "navigation",
-            method="POST",
-            path=f"/session/{session_id}/url",
-            payload={"url": url},
-            poison_on_failure=True,
-        )
-        if result is not None:
-            self._poisoned = True
-            raise WebShellBrowserError("WebDriver navigation response is malformed")
+        self._post_effect("navigation", f"/session/{session_id}/url", {"url": url})
 
     def current_url(self) -> str:
         session_id = self._require_session()
@@ -337,14 +323,7 @@ class WebDriverClient:
 
     def refresh(self) -> None:
         session_id = self._require_session()
-        result = self._request(
-            "refresh",
-            method="POST",
-            path=f"/session/{session_id}/refresh",
-            payload={},
-            poison_on_failure=True,
-        )
-        self._require_effect_null(result, operation="refresh")
+        self._post_effect("refresh", f"/session/{session_id}/refresh", {})
 
     def find_css(self, selector: str) -> WebDriverElement:
         session_id = self._require_session()
@@ -375,16 +354,7 @@ class WebDriverClient:
     def click(self, element: WebDriverElement) -> None:
         session_id = self._require_session()
         element_id = self._element_identifier(element)
-        result = self._request(
-            "element click",
-            method="POST",
-            path=f"/session/{session_id}/element/{element_id}/click",
-            payload={},
-            poison_on_failure=True,
-        )
-        if result is not None:
-            self._poisoned = True
-            raise WebShellBrowserError("WebDriver element click response is malformed")
+        self._post_effect("element click", f"/session/{session_id}/element/{element_id}/click", {})
 
     def element_text(self, element: WebDriverElement) -> str:
         value = self._element_read(element, suffix="text", operation="element text query")
@@ -425,14 +395,11 @@ class WebDriverClient:
         session_id = self._require_session()
         element_id = self._element_identifier(element)
         safe_text = _validate_bounded_text(text, label="key input")
-        result = self._request(
+        self._post_effect(
             "element key input",
-            method="POST",
-            path=f"/session/{session_id}/element/{element_id}/value",
-            payload={"text": safe_text},
-            poison_on_failure=True,
+            f"/session/{session_id}/element/{element_id}/value",
+            {"text": safe_text},
         )
-        self._require_effect_null(result, operation="element key input")
 
     def press_key(
         self,
@@ -448,29 +415,14 @@ class WebDriverClient:
             {"type": "keyUp", "value": safe_key},
             *({"type": "keyUp", "value": value} for value in reversed(safe_modifiers)),
         ]
-        result = self._request(
+        self._post_effect(
             "keyboard action",
-            method="POST",
-            path=f"/session/{session_id}/actions",
-            payload={"actions": [{"type": "key", "id": "keyboard", "actions": actions}]},
-            poison_on_failure=True,
+            f"/session/{session_id}/actions",
+            {"actions": [{"type": "key", "id": "keyboard", "actions": actions}]},
         )
-        self._require_effect_null(result, operation="keyboard action")
 
     def execute_script(self, script: str, *, arguments: Sequence[object] = ()) -> object:
-        session_id = self._require_session()
-        _validate_bounded_text(script, label="script", allowed_controls="\t\r\n")
-        return self._decode_remote_value(
-            self._request(
-                "script execution",
-                method="POST",
-                path=f"/session/{session_id}/execute/sync",
-                payload={"script": script, "args": self._script_arguments(arguments)},
-                poison_on_failure=True,
-            ),
-            operation="script execution",
-            poison_on_failure=True,
-        )
+        return self._execute_script(script, arguments, asynchronous=False)
 
     def execute_async_script(
         self,
@@ -479,20 +431,31 @@ class WebDriverClient:
         arguments: Sequence[object] = (),
         timeout_seconds: float | None = None,
     ) -> object:
+        return self._execute_script(
+            script, arguments, asynchronous=True, timeout_seconds=timeout_seconds
+        )
+
+    def _execute_script(
+        self,
+        script: str,
+        arguments: Sequence[object],
+        *,
+        asynchronous: bool,
+        timeout_seconds: float | None = None,
+    ) -> object:
         session_id = self._require_session()
         _validate_bounded_text(script, label="script", allowed_controls="\t\r\n")
-        return self._decode_remote_value(
-            self._request(
-                "asynchronous script execution",
-                method="POST",
-                path=f"/session/{session_id}/execute/async",
-                payload={"script": script, "args": self._script_arguments(arguments)},
-                timeout_seconds=timeout_seconds,
-                poison_on_failure=True,
-            ),
-            operation="asynchronous script execution",
+        operation = "asynchronous script execution" if asynchronous else "script execution"
+        command = "async" if asynchronous else "sync"
+        value = self._request(
+            operation,
+            method="POST",
+            path=f"/session/{session_id}/execute/{command}",
+            payload={"script": script, "args": self._script_arguments(arguments)},
+            timeout_seconds=timeout_seconds,
             poison_on_failure=True,
         )
+        return self._decode_remote_value(value, operation=operation, poison_on_failure=True)
 
     def alert_text(self) -> str:
         session_id = self._require_session()
@@ -504,22 +467,19 @@ class WebDriverClient:
         return _validate_response_text(value, label="alert text")
 
     def accept_alert(self) -> None:
-        self._alert_effect("alert acceptance", suffix="accept")
+        session_id = self._require_session()
+        self._post_effect("alert acceptance", f"/session/{session_id}/alert/accept", {})
 
     def dismiss_alert(self) -> None:
-        self._alert_effect("alert dismissal", suffix="dismiss")
+        session_id = self._require_session()
+        self._post_effect("alert dismissal", f"/session/{session_id}/alert/dismiss", {})
 
     def set_alert_text(self, text: str) -> None:
         session_id = self._require_session()
         safe_text = _validate_bounded_text(text, label="alert input", allow_empty=True)
-        result = self._request(
-            "alert text input",
-            method="POST",
-            path=f"/session/{session_id}/alert/text",
-            payload={"text": safe_text},
-            poison_on_failure=True,
+        self._post_effect(
+            "alert text input", f"/session/{session_id}/alert/text", {"text": safe_text}
         )
-        self._require_effect_null(result, operation="alert text input")
 
     def close_session(self) -> None:
         session_id = self._session_id
@@ -614,18 +574,11 @@ class WebDriverClient:
                 self._poisoned = True
             raise WebShellBrowserError(f"WebDriver {operation} response is malformed") from None
 
-    def _alert_effect(self, operation: str, *, suffix: str) -> None:
-        session_id = self._require_session()
-        result = self._request(
-            operation,
-            method="POST",
-            path=f"/session/{session_id}/alert/{suffix}",
-            payload={},
-            poison_on_failure=True,
+    def _post_effect(self, operation: str, path: str, payload: Mapping[str, object]) -> None:
+        """A successful mutating command on these routes must return JSON null."""
+        value = self._request(
+            operation, method="POST", path=path, payload=payload, poison_on_failure=True
         )
-        self._require_effect_null(result, operation=operation)
-
-    def _require_effect_null(self, value: object, *, operation: str) -> None:
         if value is not None:
             self._poisoned = True
             raise WebShellBrowserError(f"WebDriver {operation} response is malformed")
