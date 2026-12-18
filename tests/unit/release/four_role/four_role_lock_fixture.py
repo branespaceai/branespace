@@ -2,91 +2,31 @@
 
 from __future__ import annotations
 
-import hashlib
+from tests.support.release import compatibility_lock_fixtures as fixtures
+from tools.four_role_acceptance_support.base import OLLAMA_INFERENCE_PROVIDER_ID
 
-from tools.compatibility import compatibility_lock
-from tools.four_role_acceptance_support.base import (
-    COMPUTER_PROVIDER_ID,
-    MEMORY_OBSERVE_PROVIDER_ID,
-    MEMORY_RECALL_PROVIDER_ID,
-    OLLAMA_INFERENCE_PROVIDER_ID,
-    PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
-    PUBLIC_TEXT_LINK_FILTER_PROVIDER_ID,
-)
+digest = fixtures._digest
+commit = fixtures._commit
 
 
 def lock_fixture() -> dict[str, object]:
-    plugin_ids = {
-        "ollama": "ai.branespace.provider.ollama",
-        "openai": "ai.branespace.provider.openai",
-        "public_text_link_filter": PUBLIC_TEXT_LINK_FILTER_PLUGIN_ID,
-        "agentic_engine": "ai.branespace.core.agentic_engine",
-        "context_compaction": "ai.branespace.context.compaction",
-        "memory": "ai.branespace.memory.local_vector",
-        "macos_computer_resource": "ai.branespace.provider.computer.local_macos",
-        "spatial_local_lexical": "ai.branespace.spatial.local_lexical",
+    coordinates = fixtures._lock_coordinates()
+    for role, directory in {
+        "ollama_provider": "ollama-provider",
+        "openai_provider": "openai-provider",
+        "public_text_link_filter": "public-text-link-filter",
+        "agentic_engine": "agentic-engine",
+        "macos_computer_resource": "macos-computer",
+        "spatial_local_lexical": "spatial-local-lexical",
+    }.items():
+        coordinates["catalogs"][role]["bundle_path"] = f"catalogs/{directory}"
+    coordinates["plugins"]["context_compaction"] = {
+        "plugin_id": "ai.branespace.context.compaction",
+        "plugin_version": "1.0.0",
+        "source_manifest_sha256": digest(b"context_compaction-manifest"),
+        "activated_manifest_digest": digest(b"context_compaction-activated"),
+        "runtime_artifact_revision": digest(b"context_compaction-runtime"),
     }
-    plugins = {
-        role: {
-            "plugin_id": plugin_id,
-            "plugin_version": "1.0.0",
-            "source_manifest_sha256": digest(f"{role}-manifest".encode()),
-            "activated_manifest_digest": digest(f"{role}-activated".encode()),
-            "runtime_artifact_revision": digest(f"{role}-runtime".encode()),
-        }
-        for role, plugin_id in plugin_ids.items()
-    }
-    sidecar_specs = {
-        "agent_run": (
-            "agentic_engine",
-            "agent.run",
-            "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host",
-        ),
-        "leaf_model_infer": ("ollama", "model.infer", OLLAMA_INFERENCE_PROVIDER_ID),
-        "model_embed": (
-            "ollama",
-            "model.embed",
-            "ai.branespace.provider.ollama.embedding",
-        ),
-        "sequential_response_transform": (
-            "public_text_link_filter",
-            "agent.run.sequential.response.transform",
-            PUBLIC_TEXT_LINK_FILTER_PROVIDER_ID,
-        ),
-        "memory_recall": ("memory", "memory.recall", MEMORY_RECALL_PROVIDER_ID),
-        "memory_observe": ("memory", "memory.observe", MEMORY_OBSERVE_PROVIDER_ID),
-        "memory_revectorize": (
-            "memory",
-            "memory.revectorize",
-            "ai.branespace.memory.local_vector.revectorize",
-        ),
-        "computer_execute": (
-            "macos_computer_resource",
-            "computer.execute",
-            COMPUTER_PROVIDER_ID,
-        ),
-        "spatial_semantic_neighborhood_rank": (
-            "spatial_local_lexical",
-            "spatial.semantic_neighborhood.rank",
-            "ai.branespace.spatial.local_lexical.default",
-        ),
-    }
-    sidecars: dict[str, object] = {}
-    for role, (plugin_role, capability, provider_id) in sidecar_specs.items():
-        plugin = plugins[plugin_role]
-        contract_digest = digest(f"{capability}-contract".encode())
-        fallback = f"steward.{capability}", f"{capability}.v1", contract_digest
-        contract = compatibility_lock.EXPECTED_FIXED_SIDECAR_CONTRACTS.get(role, fallback)
-        sidecars[role] = {
-            "provider_id": provider_id,
-            "provider_plugin_id": plugin["plugin_id"],
-            "capability_name": capability,
-            "activated_manifest_digest": plugin["activated_manifest_digest"],
-            "runtime_artifact_revision": plugin["runtime_artifact_revision"],
-            "steward_plugin_id": contract[0],
-            "contract_id": contract[1],
-            "contract_digest": contract[2],
-        }
     return {
         "schema_id": "branespace.release_compatibility_lock.v1",
         "schema_version": 1,
@@ -97,71 +37,7 @@ def lock_fixture() -> dict[str, object]:
             "execution_profile": "agent.run.sequential.trusted_host.v1",
             "support_envelope": "macos_arm64_single_node_loopback.v1",
         },
-        "source_pins": {
-            "core": {"repository_id": "branespace", "commit": commit("core")},
-            "ollama_provider": {
-                "repository_id": "provider.ollama",
-                "commit": commit("ollama-provider"),
-            },
-            "openai_provider": {
-                "repository_id": "provider.openai",
-                "commit": commit("openai-provider"),
-            },
-            "public_text_link_filter": {
-                "repository_id": "provider.public_text_link_filter",
-                "commit": commit("public-text-link-filter"),
-            },
-            "agentic_engine": {
-                "repository_id": "agentic_engine",
-                "commit": commit("agentic-engine"),
-            },
-            "memory": {"repository_id": "memory", "commit": commit("memory")},
-            "macos_computer_resource": {
-                "repository_id": "agentic_computer_resource_local",
-                "commit": commit("computer"),
-            },
-            "spatial_local_lexical": {
-                "repository_id": "spatial.local_lexical",
-                "commit": commit("spatial-local-lexical"),
-            },
-        },
-        "catalogs": {
-            "digest_protocol": "branespace.release_catalog_tree.v1",
-            "core": {"bundle_path": "catalogs/core", "tree_sha256": digest(b"core")},
-            "ollama_provider": {
-                "bundle_path": "catalogs/ollama-provider",
-                "tree_sha256": digest(b"ollama-provider"),
-            },
-            "openai_provider": {
-                "bundle_path": "catalogs/openai-provider",
-                "tree_sha256": digest(b"openai-provider"),
-            },
-            "public_text_link_filter": {
-                "bundle_path": "catalogs/public-text-link-filter",
-                "tree_sha256": digest(b"public-text-link-filter"),
-            },
-            "agentic_engine": {
-                "bundle_path": "catalogs/agentic-engine",
-                "tree_sha256": digest(b"agentic-engine"),
-            },
-            "memory": {"bundle_path": "catalogs/memory", "tree_sha256": digest(b"memory")},
-            "macos_computer_resource": {
-                "bundle_path": "catalogs/macos-computer",
-                "tree_sha256": digest(b"computer"),
-            },
-            "spatial_local_lexical": {
-                "bundle_path": "catalogs/spatial-local-lexical",
-                "tree_sha256": digest(b"spatial-local-lexical"),
-            },
-        },
-        "plugins": plugins,
-        "provider_sidecars": sidecars,
-        "memory_candidate_probe": {
-            "memory_plugin_id": plugin_ids["memory"],
-            "memory_recall_provider_id": MEMORY_RECALL_PROVIDER_ID,
-            "memory_observe_provider_id": MEMORY_OBSERVE_PROVIDER_ID,
-            "memory_scope_id": "memory.scope.default",
-        },
+        **coordinates,
         "dependency_locks": {
             "server_macos_arm64_py314": {
                 "bundle_path": "locks/pylock.server-macos-arm64-py314.toml",
@@ -254,11 +130,3 @@ def lock_fixture() -> dict[str, object]:
             },
         },
     }
-
-
-def digest(value: bytes) -> str:
-    return "sha256:" + hashlib.sha256(value).hexdigest()
-
-
-def commit(label: str) -> str:
-    return hashlib.sha1(label.encode(), usedforsecurity=False).hexdigest()

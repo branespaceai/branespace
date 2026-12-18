@@ -174,7 +174,8 @@ def _privatize_tree(root: Path) -> None:
         os.chmod(path, 0o700 if path.is_dir() else 0o600)
 
 
-def _lock_fixture() -> dict[str, object]:
+def _lock_coordinates() -> dict[str, dict]:
+    """Fresh source and provider records shared by the two disposable release locks."""
     sources = {
         "core": ("branespace", "core"),
         "ollama_provider": ("provider.ollama", "ollama-provider"),
@@ -271,16 +272,7 @@ def _lock_fixture() -> dict[str, object]:
             "contract_id": contract_id,
             "contract_digest": contract_digest,
         }
-    lock = {
-        "schema_id": SCHEMA_ID,
-        "schema_version": 1,
-        "release": {
-            "product": "branespace",
-            "version": "0.1.0rc1",
-            "channel": "internal_private_engineering_rc",
-            "execution_profile": "agent.run.sequential.trusted_host.v1",
-            "support_envelope": "macos_arm64_single_node_loopback.v1",
-        },
+    return {
         "source_pins": {
             role: {"repository_id": repo, "commit": _commit(label)}
             for role, (repo, label) in sources.items()
@@ -300,6 +292,23 @@ def _lock_fixture() -> dict[str, object]:
             "memory_observe_provider_id": sidecars["memory_observe"]["provider_id"],
             "memory_scope_id": "memory.scope.default",
         },
+    }
+
+
+def _lock_fixture() -> dict[str, object]:
+    coordinates = _lock_coordinates()
+    sidecars = coordinates["provider_sidecars"]
+    lock = {
+        "schema_id": SCHEMA_ID,
+        "schema_version": 1,
+        "release": {
+            "product": "branespace",
+            "version": "0.1.0rc1",
+            "channel": "internal_private_engineering_rc",
+            "execution_profile": "agent.run.sequential.trusted_host.v1",
+            "support_envelope": "macos_arm64_single_node_loopback.v1",
+        },
+        **coordinates,
         "dependency_locks": {
             "server_macos_arm64_py314": {
                 "bundle_path": "locks/pylock.server-macos-arm64-py314.toml",

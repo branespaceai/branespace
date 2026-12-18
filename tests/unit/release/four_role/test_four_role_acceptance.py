@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zipfile
 from dataclasses import replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
@@ -416,16 +417,16 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             f"memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}&"
             f"memory_scope_id={scope}",
         )
-        body = _composition_options(scope=scope)
-
-        resource = assert_http_composition_options(
-            body,
+        check_options = partial(
+            assert_http_composition_options,
             status=200,
             expected_memory_plugin_id=MEMORY_PLUGIN_ID,
             expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
             expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
             expected_memory_scope_id=scope,
         )
+        body = _composition_options(scope=scope)
+        resource = check_options(body)
 
         self.assertEqual(resource, body["computer_options"][0]["resource_reference"])
         descriptor = body["computer_options"][0]["descriptor"]
@@ -441,52 +442,24 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         drifted = _composition_options(scope=scope)
         drifted["computer_options"][0]["descriptor"]["contract_digest"] = _digest(b"drift")
         with self.assertRaisesRegex(FourRoleAcceptanceError, "descriptor"):
-            assert_http_composition_options(
-                drifted,
-                status=200,
-                expected_memory_plugin_id=MEMORY_PLUGIN_ID,
-                expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
-                expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
-                expected_memory_scope_id=scope,
-            )
+            check_options(drifted)
 
         for private_field in ("provider_id", "provider_plugin_id"):
             with self.subTest(private_field=private_field):
                 leaked = _composition_options(scope=scope)
                 leaked["computer_options"][0]["descriptor"][private_field] = "private.provider"
                 with self.assertRaisesRegex(FourRoleAcceptanceError, "descriptor"):
-                    assert_http_composition_options(
-                        leaked,
-                        status=200,
-                        expected_memory_plugin_id=MEMORY_PLUGIN_ID,
-                        expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
-                        expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
-                        expected_memory_scope_id=scope,
-                    )
+                    check_options(leaked)
 
         multiple = _composition_options(scope=scope)
         multiple["computer_options"].append(multiple["computer_options"][0].copy())
         with self.assertRaisesRegex(FourRoleAcceptanceError, "one exact macOS resource"):
-            assert_http_composition_options(
-                multiple,
-                status=200,
-                expected_memory_plugin_id=MEMORY_PLUGIN_ID,
-                expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
-                expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
-                expected_memory_scope_id=scope,
-            )
+            check_options(multiple)
 
         malformed_selection = _composition_options(scope=scope)
         malformed_selection["computer_options"][0]["computer_selection_id"] = "sha256:" + ("A" * 64)
         with self.assertRaisesRegex(FourRoleAcceptanceError, "computer selection"):
-            assert_http_composition_options(
-                malformed_selection,
-                status=200,
-                expected_memory_plugin_id=MEMORY_PLUGIN_ID,
-                expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
-                expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
-                expected_memory_scope_id=scope,
-            )
+            check_options(malformed_selection)
 
         with self.assertRaisesRegex(FourRoleAcceptanceError, "not selectable"):
             safe_resource_reference_from_cli_transcript(
@@ -555,14 +528,7 @@ class FourRoleAcceptanceTests(unittest.TestCase):
 
         body["memory_bound_options"][0]["memory_scope_id"] = "memory.scope.fallback"
         with self.assertRaisesRegex(FourRoleAcceptanceError, "explicit Memory selection"):
-            assert_http_composition_options(
-                body,
-                status=200,
-                expected_memory_plugin_id=MEMORY_PLUGIN_ID,
-                expected_recall_provider_id=MEMORY_RECALL_PROVIDER_ID,
-                expected_observe_provider_id=MEMORY_OBSERVE_PROVIDER_ID,
-                expected_memory_scope_id=scope,
-            )
+            check_options(body)
 
     def test_public_runtime_projection_must_equal_every_locked_sidecar_and_revision(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
