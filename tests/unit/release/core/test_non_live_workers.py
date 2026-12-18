@@ -49,6 +49,14 @@ class NonLiveWorkerTests(unittest.TestCase):
             workers.partition(cases, eligible={"c", "a", "b"}, workers=2),
             ([["a"], ["b", "c"]], ["new"]),
         )
+        # Adding parallel work must not reshuffle serial fixtures between hosts.
+        for extra in ({}, {"x": range(100)}):
+            shards = workers.partition_shards(
+                cases | extra, eligible={"c", "a", "x"}, shard_count=2
+            )
+            self.assertEqual([set(mods) & {"new", "b"} for mods, _ in shards], [{"new"}, {"b"}])
+        with self.assertRaisesRegex(ValueError, "non-empty shards"):
+            workers.partition_shards({"a": [], "b": ["b"]}, eligible={"b"}, shard_count=2)
         for limit in (0, workers.MAX_WORKERS + 1):
             with self.subTest(limit=limit), self.assertRaises(ValueError):
                 workers.partition(cases, eligible=set(), workers=limit)
@@ -271,89 +279,30 @@ class NonLiveWorkerTests(unittest.TestCase):
                 (result["count"], result["ran"], result["skips"], result["passed"]), (3, 3, 1, True)
             )
 
-            def fixture_skip():
-                raise unittest.SkipTest("optional fixture")
+            def check_fixture(owner, name, register, setup, cleanup):
+                def fail():
+                    raise cleanup("registered cleanup outcome")
 
-            for owner, name in ((module.Fixture, "setUpClass"), (module, "setUpModule")):
+                def hook():
+                    if cleanup:
+                        register(fail)
+                    raise setup("setup outcome")
+
                 with (
-                    self.subTest(name=name),
-                    patch.object(owner, name, staticmethod(fixture_skip), create=True),
+                    self.subTest(fixture=name, setup=setup, cleanup=cleanup),
+                    patch.object(owner, name, staticmethod(hook), create=True),
                 ):
-                    skipped = workers.run_checked(_suite(module), ids, 1)
-                    self.assertEqual(
-                        (skipped["count"], skipped["ran"], skipped["skips"], skipped["passed"]),
-                        (3, 0, 1, True),
+                    result = workers.run_checked(_suite(module), ids, 1)
+                    self.assertEqual((result["count"], result["ran"]), (3, 0))
+                    self.assertEqual(result["skips"], (setup, cleanup).count(unittest.SkipTest))
+                    self.assertEqual(result["passed"], RuntimeError not in (setup, cleanup))
+
+            for setup in (RuntimeError, unittest.SkipTest):
+                for cleanup in (None, RuntimeError, unittest.SkipTest):
+                    check_fixture(module, "setUpModule", unittest.addModuleCleanup, setup, cleanup)
+                    check_fixture(
+                        module.Fixture, "setUpClass", module.Fixture.addClassCleanup, setup, cleanup
                     )
-
-            def fixture_error():
-                raise RuntimeError("fixture setup boom")
-
-            for owner, name in ((module.Fixture, "setUpClass"), (module, "setUpModule")):
-                with (
-                    self.subTest(error_fixture=name),
-                    patch.object(owner, name, staticmethod(fixture_error), create=True),
-                ):
-                    errored = workers.run_checked(_suite(module), ids, 1)
-                    self.assertEqual(
-                        (errored["count"], errored["ran"], errored["skips"], errored["passed"]),
-                        (3, 0, 0, False),
-                    )
-
-            for scope_owner, scope_name in (
-                (module.Fixture, "setUpClass"),
-                (module, "setUpModule"),
-            ):
-                for setup_exc in (RuntimeError, unittest.SkipTest):
-                    for cleanup_exc in (RuntimeError, unittest.SkipTest):
-
-                        def make_hook(
-                            is_class: bool,
-                            first_exc: type[Exception] = setup_exc,
-                            second_exc: type[Exception] = cleanup_exc,
-                        ):
-                            def cleanup_cb():
-                                raise second_exc("registered cleanup outcome")
-
-                            if is_class:
-
-                                @classmethod
-                                def cls_hook(cls):
-                                    cls.addClassCleanup(cleanup_cb)
-                                    raise first_exc("setup outcome")
-
-                                return cls_hook
-
-                            def mod_hook():
-                                unittest.addModuleCleanup(cleanup_cb)
-                                raise first_exc("setup outcome")
-
-                            return staticmethod(mod_hook)
-
-                        hook = make_hook(scope_name == "setUpClass")
-                        expected_skips = int(setup_exc is unittest.SkipTest) + int(
-                            cleanup_exc is unittest.SkipTest
-                        )
-                        expected_passed = (
-                            setup_exc is unittest.SkipTest and cleanup_exc is unittest.SkipTest
-                        )
-                        with (
-                            self.subTest(
-                                fixture=scope_name,
-                                setup=setup_exc.__name__,
-                                cleanup=cleanup_exc.__name__,
-                            ),
-                            patch.object(scope_owner, scope_name, hook, create=True),
-                        ):
-                            observed = workers.run_checked(_suite(module), ids, 1)
-                            self.assertEqual(
-                                (
-                                    observed["count"],
-                                    observed["ran"],
-                                    observed["skips"],
-                                    observed["passed"],
-                                ),
-                                (3, 0, expected_skips, expected_passed),
-                            )
 
             def fails(_test):
                 raise AssertionError("normal test failure")
@@ -497,40 +446,14 @@ class NonLiveWorkerTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(tiers.main(["run", "live", "--shard", "1/2"]), 2)
 
-        # Verify small mixed parallel/serial lane never produces an empty shard when modules == N,
-        # and refuses when modules < N.
-        small_modules = (
-            "tests.unit.a.test_one",
-            "tests.unit.a.test_two",
-            "tests.unit.a.test_three",
-            "tests.unit.a.test_serial",
-        )
-        small_ids = (
-            "tests.unit.a.test_one.Case.test_1",
-            "tests.unit.a.test_one.Case.test_2",
-            "tests.unit.a.test_two.Case.test_1",
-            "tests.unit.a.test_three.Case.test_1",
-            "tests.unit.a.test_serial.Case.test_1",
-        )
-        small_shards = tiers.partition_lane_shards(
-            small_ids,
-            small_modules,
-            eligible=small_modules[:3],
-            shard_count=4,
-        )
-        self.assertEqual(len(small_shards), 4)
-        self.assertTrue(all(mods and ids for mods, ids in small_shards))
-        self.assertEqual(
-            sorted(tid for _mods, ids in small_shards for tid in ids),
-            sorted(small_ids),
-        )
+        modules = tuple(f"tests.unit.a.test_{k}" for k in ("one", "two", "three", "serial"))
+        ids = tuple(f"{module}.Case.test_1" for module in modules) + (f"{modules[0]}.Case.test_2",)
+        mixed = tiers.partition_lane_shards(ids, modules, eligible=modules[:3], shard_count=4)
+        self.assertEqual(len(mixed), 4)
+        self.assertTrue(all(mods and cases for mods, cases in mixed))
+        self.assertCountEqual([case for _, cases in mixed for case in cases], ids)
         with self.assertRaisesRegex(tiers.TestTierManifestError, "non-empty shards"):
-            tiers.partition_lane_shards(
-                small_ids[:3],
-                small_modules[:2],
-                eligible=small_modules[:2],
-                shard_count=3,
-            )
+            tiers.partition_lane_shards(ids[:2], modules[:2], eligible=modules[:2], shard_count=3)
 
         # Verify actual fast inventory 4-way sharding covers 100% of modules and test IDs
         # disjointly with matching SHA-256 digest and balanced parallel + serial buckets.

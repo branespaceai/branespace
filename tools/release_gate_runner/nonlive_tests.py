@@ -42,33 +42,31 @@ def parse_shard(raw: object) -> tuple[int, int]:
     return validate_shard((int(match.group(1)), int(match.group(2))))
 
 
+def _distribute(by_module, count, *groups):
+    """Keep fixtures together and assign the largest modules in each group first."""
+    buckets: list[list[str]] = [[] for _ in range(count)]
+    weights = [0] * count
+    for group in groups:
+        for module in sorted(group, key=lambda m: (-len(by_module[m]), m)):
+            index = min(range(count), key=weights.__getitem__)
+            buckets[index].append(module)
+            weights[index] += len(by_module[module])
+    return [sorted(bucket) for bucket in buckets if bucket]
+
+
 def partition_shards(
     by_module: dict[str, list[str]], *, eligible: set[str] | frozenset[str], shard_count: int
 ) -> tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]:
     validate_shard((1, shard_count))
-    if len(by_module) < shard_count:
-        raise ValueError(
-            f"cannot split {len(by_module)} module(s) across {shard_count} non-empty shards"
-        )
-    buckets: list[list[str]] = [[] for _ in range(shard_count)]
-    total_ids = [0] * shard_count
-    serial_ids = [0] * shard_count
-    for module in sorted(by_module.keys() & eligible, key=lambda m: (-len(by_module[m]), m)):
-        idx = min(range(shard_count), key=lambda i: (total_ids[i], len(buckets[i]), i))
-        buckets[idx].append(module)
-        total_ids[idx] += len(by_module[module])
-    for module in sorted(by_module.keys() - eligible, key=lambda m: (-len(by_module[m]), m)):
-        idx = min(
-            range(shard_count),
-            key=lambda i: (0 if buckets[i] else -1, serial_ids[i], total_ids[i], i),
-        )
-        buckets[idx].append(module)
-        count = len(by_module[module])
-        serial_ids[idx] += count
-        total_ids[idx] += count
+    if len(by_module) < shard_count or not all(by_module.values()):
+        raise ValueError(f"need at least {shard_count} populated modules for non-empty shards")
+    # Balance serial work first so parallel-only edits cannot move it between hosts.
+    buckets = _distribute(
+        by_module, shard_count, by_module.keys() - eligible, by_module.keys() & eligible
+    )
     return tuple(
         (
-            tuple(sorted(bucket)),
+            tuple(bucket),
             tuple(sorted(tid for module in bucket for tid in by_module[module])),
         )
         for bucket in buckets
@@ -78,14 +76,9 @@ def partition_shards(
 def partition(by_module, *, eligible, workers):
     if not 1 <= workers <= MAX_WORKERS:
         raise ValueError("invalid non-live worker count")
-    # Keep module and class fixtures on one interpreter. Large modules go first.
-    shards: list[list[str]] = [[] for _ in range(workers)]
-    weights = [0] * workers
-    for module in sorted(eligible & by_module.keys(), key=lambda key: (-len(by_module[key]), key)):
-        index = min(range(workers), key=weights.__getitem__)
-        shards[index].append(module)
-        weights[index] += len(by_module[module])
-    return [sorted(modules) for modules in shards if modules], sorted(by_module.keys() - eligible)
+    return _distribute(by_module, workers, by_module.keys() & eligible), sorted(
+        by_module.keys() - eligible
+    )
 
 
 class WorkerOutput:
