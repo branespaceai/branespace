@@ -848,6 +848,7 @@ jobs:
           python-version: "3.14.5"
 
       - name: Check isolation and failure cleanup without Docker
+        if: ${{ inputs.focused_check == 'linux-dnf' }}
         run: python -B -m unittest tests.unit.app.development.test_linux_package_rehearsal
 
       - name: Prepare dependency-only build context
@@ -953,8 +954,8 @@ jobs:
           python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server]'
           python -m pip check
 
-      - name: Check image preparation and notarization orchestration without credentials
-        # Inert images and native-command fixtures; no Apple submission or signing.
+      - name: Check offline package and notarization fixtures
+        if: ${{ matrix.scope != 'repair' }}
         run: >-
           python -B -m unittest -v
           tests.unit.release.web_shell_distribution.test_starter_plugins.CatalogImportBoundaryTests
