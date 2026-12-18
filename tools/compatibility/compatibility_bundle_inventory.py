@@ -8,6 +8,7 @@ import re
 import stat
 import unicodedata
 from dataclasses import dataclass
+from operator import itemgetter
 from pathlib import Path, PurePosixPath
 
 from tools.compatibility.compatibility_primitives import (
@@ -47,16 +48,15 @@ class ExactTreeSnapshot:
     entries: tuple[TreeEntry, ...]
 
     def file_bytes(self) -> dict[str, bytes]:
-        return dict(
-            sorted(
-                (
-                    (entry.relative, entry.contents)
-                    for entry in self.entries
-                    if entry.kind == "file"
-                ),
-                key=lambda item: item[0],
-            )
+        return self._files_under("")
+
+    def _files_under(self, prefix: str) -> dict[str, bytes]:
+        entries = (
+            (entry.relative.removeprefix(prefix), entry.contents)
+            for entry in self.entries
+            if entry.kind == "file" and entry.relative.startswith(prefix)
         )
+        return dict(sorted(entries, key=itemgetter(0)))
 
     def directory_paths(self) -> frozenset[str]:
         return frozenset(
@@ -65,22 +65,11 @@ class ExactTreeSnapshot:
 
     def subtree_files(self, relative: str) -> dict[str, bytes]:
         prefix = _safe_relative(relative)
-        directory = next(
-            (
-                entry
-                for entry in self.entries
-                if entry.kind == "directory" and entry.relative == prefix
-            ),
-            None,
-        )
-        if directory is None:
+        if not any(
+            entry.kind == "directory" and entry.relative == prefix for entry in self.entries
+        ):
             raise CompatibilityLockError("release bundle catalog directory is unavailable")
-        marker = f"{prefix}/"
-        return {
-            path.removeprefix(marker): contents
-            for path, contents in self.file_bytes().items()
-            if path.startswith(marker)
-        }
+        return self._files_under(f"{prefix}/")
 
 
 @dataclass(slots=True)
@@ -92,6 +81,7 @@ class _ScanState:
     max_files: int
     file_count: int = 0
     aggregate_bytes: int = 0
+    has_empty_directory: bool = False
 
 
 class BoundPrivateTree:
@@ -203,9 +193,9 @@ class BoundPrivateTree:
             is_root=True,
         )
         self._validate_named_binding()
-        snapshot = ExactTreeSnapshot(tuple(state.entries))
-        _reject_empty_directories(snapshot)
-        return snapshot
+        if state.has_empty_directory:
+            raise CompatibilityLockError("release material contains an unaccounted directory")
+        return ExactTreeSnapshot(tuple(state.entries))
 
     def assert_current(self, expected: ExactTreeSnapshot) -> None:
         """Require a complete second snapshot to retain exact identity and bytes."""
@@ -262,6 +252,8 @@ def _scan_directory(
     if len(state.entries) > state.max_files * 2 + 1:
         raise CompatibilityLockError("release material exceeds its bounded inventory")
     names = _directory_names(descriptor)
+    if not names and not is_root:
+        state.has_empty_directory = True
     for name in names:
         child = PurePosixPath(name) if is_root else relative / name
         child_text = _safe_relative(child.as_posix())
@@ -364,18 +356,6 @@ def _descriptor_bytes(descriptor: int, initial: os.stat_result) -> bytes:
     if total != initial.st_size:
         raise CompatibilityLockError("release material file changed during verification")
     return b"".join(chunks)
-
-
-def _reject_empty_directories(snapshot: ExactTreeSnapshot) -> None:
-    files = snapshot.file_bytes()
-    implied = {
-        parent.as_posix()
-        for relative in files
-        for parent in PurePosixPath(relative).parents
-        if parent != PurePosixPath(".")
-    }
-    if snapshot.directory_paths() != implied:
-        raise CompatibilityLockError("release material contains an unaccounted directory")
 
 
 def _validate_directory(status: os.stat_result, *, root_device: int) -> None:

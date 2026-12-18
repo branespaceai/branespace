@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -554,7 +554,7 @@ class CompatibilityLockTests(unittest.TestCase):
             calls = 0
 
             def mutate_before_second_snapshot(
-                path: Path,
+                files: Mapping[str, bytes],
             ) -> tuple[tuple[str, ...], dict[str, str]]:
                 nonlocal calls
                 calls += 1
@@ -562,7 +562,7 @@ class CompatibilityLockTests(unittest.TestCase):
                     (root / "docs/release/0.1.0rc1-support-envelope.md").write_bytes(
                         b"raced support envelope\n"
                     )
-                return original(path)
+                return original(files)
 
             with (
                 patch.object(

@@ -31,7 +31,6 @@ from tools.compatibility._compatibility_lock_procedures import (  # noqa: E402
 )
 from tools.compatibility.compatibility_bundle_inventory import (  # noqa: E402
     BoundPrivateTree,
-    ExactTreeSnapshot,
 )
 from tools.compatibility.compatibility_primitives import (  # noqa: E402
     CompatibilityLockError,
@@ -556,8 +555,8 @@ def verify_bundle(root: Path) -> dict[str, object]:
 
     with BoundPrivateTree.open(root, max_files=MAX_RELEASE_FILES) as bound:
         initial = bound.snapshot()
-        expected_paths, checksums = _verified_checksum_snapshot(initial)
         bundle_files = initial.file_bytes()
+        expected_paths, checksums = _verified_checksum_snapshot(bundle_files)
         lock_raw = _required_bundle_bytes(bundle_files, LOCK_FILENAME)
         lock = validate_compatibility_lock_bytes(lock_raw)
         if checksums[LOCK_FILENAME] != sha256_bytes(canonical_json_bytes(lock)):
@@ -639,7 +638,7 @@ def verify_bundle(root: Path) -> dict[str, object]:
         catalogs = mapping(lock["catalogs"], path="catalogs")
         if catalogs["digest_protocol"] != CATALOG_DIGEST_PROTOCOL:
             raise CompatibilityLockError("catalog digest protocol is unavailable")
-        catalog_files: dict[str, dict[str, bytes]] = {}
+        catalog_manifests: dict[str, dict[str, bytes]] = {}
         for role in EXPECTED_REPOSITORIES:
             record = mapping(catalogs[role], path=f"catalogs.{role}")
             catalog_relative = safe_relative_path(record["bundle_path"])
@@ -650,22 +649,20 @@ def verify_bundle(root: Path) -> dict[str, object]:
                     directories = CORE_STEWARD_DIRECTORIES
                 if role == "agentic_engine":
                     directories = (*directories, COMPACTION_PROJECT)
-            _validate_manifest_whitelist_catalog(files, expected_directories=directories)
+            catalog_manifests[role] = _validate_manifest_whitelist_catalog(
+                files, expected_directories=directories
+            )
             if _catalog_tree_sha256(files) != record["tree_sha256"]:
                 raise CompatibilityLockError("a release catalog digest does not match")
-            catalog_files[role] = files
-            catalog_prefix = PurePosixPath(catalog_relative)
-            allowed_paths.update(
-                (catalog_prefix / PurePosixPath(relative)).as_posix() for relative in files
-            )
+            allowed_paths.update(f"{catalog_relative}/{relative}" for relative in files)
 
-        _verify_plugin_manifests(catalog_files=catalog_files, lock=lock)
+        _verify_plugin_manifests(catalog_manifests=catalog_manifests, lock=lock)
         if set(expected_paths) != allowed_paths:
             raise CompatibilityLockError(
                 "release bundle contains material not declared by the lock"
             )
         final = bound.snapshot()
-        final_paths, final_checksums = _verified_checksum_snapshot(final)
+        final_paths, final_checksums = _verified_checksum_snapshot(final.file_bytes())
         if final != initial or final_paths != expected_paths or final_checksums != checksums:
             raise CompatibilityLockError("release bundle changed during verification")
         bound.assert_current(final)
@@ -673,11 +670,10 @@ def verify_bundle(root: Path) -> dict[str, object]:
 
 
 def _verified_checksum_snapshot(
-    snapshot: ExactTreeSnapshot,
+    inventory: Mapping[str, bytes],
 ) -> tuple[tuple[str, ...], dict[str, str]]:
-    """Read and authenticate one complete, bounded snapshot of bundle bytes."""
+    """Authenticate the complete file inventory of one bounded snapshot."""
 
-    inventory = snapshot.file_bytes()
     if LOCK_FILENAME not in inventory or CHECKSUM_FILENAME not in inventory:
         raise CompatibilityLockError("release bundle metadata is incomplete")
     expected_paths = tuple(path for path in inventory if path != CHECKSUM_FILENAME)
@@ -828,7 +824,7 @@ def _validate_release_correlations(lock: Mapping[str, object]) -> None:
 
 def _verify_plugin_manifests(
     *,
-    catalog_files: Mapping[str, Mapping[str, bytes]],
+    catalog_manifests: Mapping[str, Mapping[str, bytes]],
     lock: Mapping[str, object],
 ) -> None:
     plugins = mapping(lock["plugins"], path="plugins")
@@ -845,19 +841,10 @@ def _verify_plugin_manifests(
         catalog_role["context_compaction"] = "agentic_engine"
     for plugin_role, role in catalog_role.items():
         plugin = mapping(plugins[plugin_role], path=f"plugins.{plugin_role}")
-        matches: list[bytes] = []
-        for relative, raw in catalog_files[role].items():
-            if PurePosixPath(relative).name != "plugin.json":
-                continue
-            manifest = parse_json_object(
-                raw,
-                label="plugin manifest",
-            )
-            if manifest.get("id") == plugin["plugin_id"]:
-                matches.append(raw)
-        if len(matches) != 1:
+        raw = catalog_manifests[role].get(plugin["plugin_id"])
+        if raw is None:
             raise CompatibilityLockError("a pinned plugin manifest is not unique")
-        digest = f"sha256:{sha256_bytes(matches[0])}"
+        digest = f"sha256:{sha256_bytes(raw)}"
         if digest != plugin["source_manifest_sha256"]:
             raise CompatibilityLockError("a source plugin manifest digest does not match")
 
@@ -866,7 +853,7 @@ def _validate_manifest_whitelist_catalog(
     files: Mapping[str, bytes],
     *,
     expected_directories: tuple[str, ...],
-) -> None:
+) -> dict[str, bytes]:
     manifest_paths = tuple(
         relative for relative in files if PurePosixPath(relative).name == "plugin.json"
     )
@@ -878,16 +865,14 @@ def _validate_manifest_whitelist_catalog(
     if set(manifest_paths) != expected_manifest_paths:
         raise CompatibilityLockError("release catalog plugin topology is invalid")
     expected: set[str] = set(manifest_paths)
-    plugin_ids: set[str] = set()
+    manifests = {}
     for manifest_relative in manifest_paths:
-        manifest = parse_json_object(
-            files[manifest_relative],
-            label="plugin manifest",
-        )
+        raw = files[manifest_relative]
+        manifest = parse_json_object(raw, label="plugin manifest")
         plugin_id = manifest.get("id")
-        if type(plugin_id) is not str or not plugin_id or plugin_id in plugin_ids:
+        if type(plugin_id) is not str or not plugin_id or plugin_id in manifests:
             raise CompatibilityLockError("release catalog plugin identity is invalid")
-        plugin_ids.add(plugin_id)
+        manifests[plugin_id] = raw
         parent = PurePosixPath(manifest_relative).parent
         for field_name in ("runtime_artifacts", "migrations"):
             declared = manifest.get(field_name, [])
@@ -901,6 +886,7 @@ def _validate_manifest_whitelist_catalog(
                 expected.add(joined)
     if set(files) != expected:
         raise CompatibilityLockError("release catalog is not a manifest whitelist")
+    return manifests
 
 
 def _load_checksums_bytes(raw: bytes) -> dict[str, str]:
