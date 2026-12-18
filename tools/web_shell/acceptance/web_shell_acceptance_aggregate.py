@@ -13,6 +13,7 @@ from tools.web_shell.acceptance.phase_contracts import (
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     ROW_IDS,
     WebShellAcceptanceError,
+    require_digest,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import browser_session_summary
 
@@ -154,7 +155,7 @@ def validated_browser_session_summary(
         raise WebShellAcceptanceError("Web Shell browser-session counts are invalid")
     return {
         **derived,
-        "webdriver_session_set_sha256": _require_digest(
+        "webdriver_session_set_sha256": require_digest(
             derived.get("webdriver_session_set_sha256"),
             label="WebDriver session set",
         ),
@@ -188,20 +189,9 @@ def _required_observation(
     if type(value) is not expected_type:
         raise WebShellAcceptanceError(f"Web Shell {name} observation is unavailable")
     if expected_type is str:
-        return _require_digest(value, label=name)
+        return require_digest(value, label=name)
     if value < 0:
         raise WebShellAcceptanceError(f"Web Shell {name} observation is invalid")
-    return value
-
-
-def _require_digest(value: object, *, label: str) -> str:
-    if (
-        type(value) is not str
-        or not value.startswith("sha256:")
-        or len(value) != 71
-        or any(character not in "0123456789abcdef" for character in value[7:])
-    ):
-        raise WebShellAcceptanceError(f"Web Shell {label} digest is invalid")
     return value
 
 

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from tools.compatibility.compatibility_primitives import (
+    SHA256_PATTERN,
     CompatibilityLockError,
     canonical_json_bytes,
     parse_json_object,
@@ -75,6 +76,12 @@ INPUT_DIGEST_IDS = (
 
 class WebShellAcceptanceError(ReleaseValidationError):
     """One Web Shell acceptance input, phase, or result failed closed."""
+
+
+def require_digest(value: object, *, label: str) -> str:
+    if type(value) is not str or SHA256_PATTERN.fullmatch(value) is None:
+        raise WebShellAcceptanceError(f"Web Shell {label} digest is invalid")
+    return value
 
 
 def validate_web_shell_acceptance_result_bytes(raw: bytes) -> dict[str, object]:
@@ -346,6 +353,7 @@ __all__ = (
     "chrome_matches_release",
     "load_web_shell_acceptance_result",
     "publish_web_shell_acceptance_result",
+    "require_digest",
     "result_sha256",
     "source_pins_from_lock",
     "validate_web_shell_acceptance_result_bytes",

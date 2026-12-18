@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 import tempfile
 from collections.abc import Iterator, Mapping
@@ -25,30 +24,31 @@ from branespace.app.runtime.web_shell.installed_core import (  # noqa: E402
     capture_release_file,
     require_distinct_roles,
 )
-from tools.compatibility.compatibility_lock import load_compatibility_lock  # noqa: E402
 from tools.release_dependency_install.artifacts import (  # noqa: E402
     inspect_core_artifacts,
     validate_core_artifacts_current,
 )
 from tools.release_foundation.repository import verify_exact_pinned_worktree  # noqa: E402
-from tools.release_support.identity import (  # noqa: E402
-    QUALIFIED_MACHINE,
-    QUALIFIED_MACOS_BUILD,
-    QUALIFIED_MACOS_VERSION,
-)
 from tools.release_support.inputs import validate_qualified_host  # noqa: E402
 from tools.web_shell.acceptance.phase_contracts import (  # noqa: E402
     AcceptanceContext,
     WebShellAcceptanceSpec,
 )
 from tools.web_shell.acceptance.repository_inputs import (  # noqa: E402
-    canonical_directory as _canonical_directory,
+    canonical_directory,
+    canonical_file,
+    load_lock,
+    require_runtime_pin,
+)
+from tools.web_shell.acceptance.repository_inputs import (  # noqa: E402
+    require_locked_host as _require_locked_host,
 )
 from tools.web_shell.acceptance.repository_inputs import (  # noqa: E402
     require_locked_repositories as _require_repositories,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (  # noqa: E402
     WebShellAcceptanceError,
+    require_digest,
     source_pins_from_lock,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import (  # noqa: E402
@@ -125,9 +125,9 @@ def prepare_accessibility_review(
     if _validate_host:
         validate_qualified_host()
     _require_empty_private_output_directory(spec.review_directory)
-    lock = _load_lock(spec.compatibility_lock)
+    lock = load_lock(spec.compatibility_lock)
     source_pins = source_pins_from_lock(lock)
-    _require_runtime_pin(source_pins, spec.runtime_pin)
+    require_runtime_pin(source_pins, spec.runtime_pin)
     _require_repositories(spec.repositories, source_pins)
     verify_exact_pinned_worktree(
         _source_repository,
@@ -139,12 +139,12 @@ def prepare_accessibility_review(
         runtime_pin=spec.runtime_pin,
         compatibility_lock=lock,
     )
-    _canonical_directory(spec.dependency_wheelhouse, label="dependency wheelhouse")
-    _canonical_directory(spec.npm_cache, label="npm cache")
+    canonical_directory(spec.dependency_wheelhouse, label="dependency wheelhouse")
+    canonical_directory(spec.npm_cache, label="npm cache")
     captures = _capture_release_inputs(spec)
     if captures["core_wheel"].contents != artifact_snapshot.wheel_bytes:
         raise WebShellAcceptanceError("Web Shell accessibility Core wheel changed")
-    expected_compatibility = _require_digest(
+    expected_compatibility = require_digest(
         spec.expected_shell_compatibility_sha256,
         label="expected Shell compatibility digest",
     )
@@ -229,7 +229,7 @@ def _capture_release_inputs(
     }
     try:
         captures = {
-            role: capture_release_file(_canonical_file(path, label=role), role=role)
+            role: capture_release_file(canonical_file(path, label=role), role=role)
             for role, path in inputs.items()
         }
         require_distinct_roles(captures)
@@ -293,33 +293,6 @@ def _validate_compatibility(
         raise WebShellAcceptanceError("Web Shell accessibility compatibility record changed")
 
 
-def _load_lock(path: Path) -> Mapping[str, object]:
-    try:
-        return load_compatibility_lock(_canonical_file(path, label="compatibility lock"))
-    except Exception as exc:
-        if isinstance(exc, WebShellAcceptanceError):
-            raise
-        raise WebShellAcceptanceError("Web Shell compatibility lock is invalid") from exc
-
-
-def _require_runtime_pin(source_pins: Mapping[str, object], runtime_pin: str) -> None:
-    core = source_pins.get("core")
-    if type(core) is not dict or core.get("commit") != runtime_pin:
-        raise WebShellAcceptanceError("Web Shell runtime pin differs from the lock")
-
-
-def _require_locked_host(lock: Mapping[str, object]) -> None:
-    expected = {
-        "operating_system": "macos",
-        "operating_system_version": QUALIFIED_MACOS_VERSION,
-        "operating_system_build": QUALIFIED_MACOS_BUILD,
-        "architecture": QUALIFIED_MACHINE,
-    }
-    host = lock.get("qualified_host")
-    if type(host) is not dict or any(host.get(key) != value for key, value in expected.items()):
-        raise WebShellAcceptanceError("Web Shell host differs from the compatibility lock")
-
-
 def _capture_qualified_safari(
     supplied: SafariRuntimeCoordinates | None,
 ) -> SafariRuntimeCoordinates:
@@ -339,24 +312,6 @@ def _capture_qualified_safari(
     ):
         raise WebShellAcceptanceError("stable Safari runtime is outside the fixed RC target")
     return coordinates
-
-
-def _canonical_file(path: Path, *, label: str) -> Path:
-    if not isinstance(path, Path) or not path.is_absolute():
-        raise WebShellAcceptanceError(f"{label} path must be absolute")
-    try:
-        resolved = path.resolve(strict=True)
-    except OSError as exc:
-        raise WebShellAcceptanceError(f"{label} is unavailable") from exc
-    if resolved != path or path.is_symlink() or not path.is_file():
-        raise WebShellAcceptanceError(f"{label} must be a canonical regular file")
-    return resolved
-
-
-def _require_digest(value: object, *, label: str) -> str:
-    if type(value) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", value) is None:
-        raise WebShellAcceptanceError(f"Web Shell {label} digest is invalid")
-    return value
 
 
 __all__ = (

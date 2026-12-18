@@ -31,7 +31,6 @@ from branespace.app.runtime.web_shell.installed_core import (  # noqa: E402
     require_distinct_roles,
     strict_canonical_object,
 )
-from tools.compatibility.compatibility_lock import load_compatibility_lock  # noqa: E402
 from tools.release_dependency_install import (  # noqa: E402
     qualified_server_smoke_environment,
 )
@@ -49,7 +48,13 @@ from tools.release_support.identity import (  # noqa: E402
 )
 from tools.release_support.smoke import _create_without_pip_environment  # noqa: E402
 from tools.web_shell.acceptance.repository_inputs import (  # noqa: E402
-    canonical_directory as _canonical_directory,
+    canonical_directory,
+    canonical_file,
+    load_lock,
+    require_runtime_pin,
+)
+from tools.web_shell.acceptance.repository_inputs import (  # noqa: E402
+    require_locked_host as _require_locked_host,
 )
 from tools.web_shell.acceptance.repository_inputs import (  # noqa: E402
     require_locked_repositories as _require_repositories,
@@ -65,6 +70,7 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import (  # noqa: 
     WebShellAcceptanceError,
     chrome_matches_release,
     publish_web_shell_acceptance_result,
+    require_digest,
     source_pins_from_lock,
     validate_web_shell_acceptance_result_bytes,
 )
@@ -143,24 +149,24 @@ def _run_web_shell_acceptance(
         raise WebShellAcceptanceError("Web Shell acceptance configuration is invalid")
     if spec.result.exists() or spec.result.is_symlink():
         raise WebShellAcceptanceError("Web Shell result publication reuse is forbidden")
-    lock = _load_lock(spec.compatibility_lock)
+    lock = load_lock(spec.compatibility_lock)
     source_pins = source_pins_from_lock(lock)
-    _require_runtime_pin(source_pins, spec.runtime_pin)
+    require_runtime_pin(source_pins, spec.runtime_pin)
     _require_repositories(spec.repositories, source_pins)
     artifact_snapshot = inspect_core_artifacts(
         spec.core_artifact_directory,
         runtime_pin=spec.runtime_pin,
         compatibility_lock=lock,
     )
-    core_wheel = _canonical_file(spec.core_wheel, label="Core wheel")
+    core_wheel = canonical_file(spec.core_wheel, label="Core wheel")
     if core_wheel != artifact_snapshot.wheel:
         raise WebShellAcceptanceError("Web Shell acceptance Core wheel is not exact")
-    _canonical_directory(spec.dependency_wheelhouse, label="dependency wheelhouse")
-    _canonical_directory(spec.npm_cache, label="npm cache")
+    canonical_directory(spec.dependency_wheelhouse, label="dependency wheelhouse")
+    canonical_directory(spec.npm_cache, label="npm cache")
     captures = _capture_inputs(spec)
     if captures["core_wheel"].contents != artifact_snapshot.wheel_bytes:
         raise WebShellAcceptanceError("Web Shell acceptance Core wheel changed")
-    expected = _require_digest(
+    expected = require_digest(
         spec.expected_shell_compatibility_sha256,
         label="expected Shell compatibility digest",
     )
@@ -339,7 +345,7 @@ def _result_value(
     rows = {
         row_id: {
             "status": "passed",
-            "evidence_sha256": _require_digest(
+            "evidence_sha256": require_digest(
                 outcome.row_evidence_sha256[row_id],
                 label=f"{row_id} evidence",
             ),
@@ -356,9 +362,9 @@ def _result_value(
         rows["history_and_attachments"]["browser_control_method"] = CHROME_HISTORY_CONTROL
     captures = context.captures
     accessibility_coordinates = accessibility_review_coordinates(context)
-    if accessibility_coordinates["artifact_manifest_sha256"] != _require_digest(
+    if accessibility_coordinates["artifact_manifest_sha256"] != require_digest(
         outcome.artifact_manifest_sha256, label="artifact manifest"
-    ) or accessibility_coordinates["qualified_build_receipt_sha256"] != _require_digest(
+    ) or accessibility_coordinates["qualified_build_receipt_sha256"] != require_digest(
         outcome.qualified_build_receipt_sha256,
         label="qualified build receipt",
     ):
@@ -391,11 +397,11 @@ def _result_value(
         "inputs": {
             "compatibility_record_sha256": captures["compatibility_record"].sha256,
             "shell_archive_sha256": captures["shell_archive"].sha256,
-            "artifact_manifest_sha256": _require_digest(
+            "artifact_manifest_sha256": require_digest(
                 outcome.artifact_manifest_sha256,
                 label="artifact manifest",
             ),
-            "qualified_build_receipt_sha256": _require_digest(
+            "qualified_build_receipt_sha256": require_digest(
                 outcome.qualified_build_receipt_sha256,
                 label="qualified build receipt",
             ),
@@ -434,11 +440,11 @@ def _result_value(
             },
         },
         "rows": rows,
-        "diagnostic_tree_sha256": _require_digest(
+        "diagnostic_tree_sha256": require_digest(
             diagnostic_tree_sha256,
             label="diagnostic tree",
         ),
-        "privacy_scan_sha256": _require_digest(
+        "privacy_scan_sha256": require_digest(
             outcome.privacy_scan_sha256,
             label="privacy scan",
         ),
@@ -446,7 +452,7 @@ def _result_value(
             "outcome": "clean",
             "orphan_child_count": outcome.orphan_child_count,
             "orphan_listener_count": outcome.orphan_listener_count,
-            "evidence_sha256": _require_digest(
+            "evidence_sha256": require_digest(
                 outcome.lifecycle_evidence_sha256,
                 label="lifecycle evidence",
             ),
@@ -517,7 +523,7 @@ def _capture_inputs(spec: WebShellAcceptanceSpec) -> dict[str, CapturedReleaseFi
     }
     try:
         captures = {
-            role: capture_release_file(_canonical_file(path, label=role), role=role)
+            role: capture_release_file(canonical_file(path, label=role), role=role)
             for role, path in inputs.items()
         }
         require_distinct_roles(captures)
@@ -547,56 +553,6 @@ def _capture_exact_safari() -> SafariRuntimeCoordinates:
     ):
         raise WebShellAcceptanceError("stable Safari runtime is outside the fixed RC target")
     return coordinates
-
-
-def _load_lock(path: Path) -> Mapping[str, object]:
-    try:
-        return load_compatibility_lock(_canonical_file(path, label="compatibility lock"))
-    except Exception as exc:
-        if isinstance(exc, WebShellAcceptanceError):
-            raise
-        raise WebShellAcceptanceError("Web Shell compatibility lock is invalid") from exc
-
-
-def _require_runtime_pin(source_pins: Mapping[str, object], runtime_pin: str) -> None:
-    core = source_pins.get("core")
-    if type(core) is not dict or core.get("commit") != runtime_pin:
-        raise WebShellAcceptanceError("Web Shell runtime pin differs from the lock")
-
-
-def _require_locked_host(lock: Mapping[str, object]) -> None:
-    expected = {
-        "operating_system": "macos",
-        "operating_system_version": QUALIFIED_MACOS_VERSION,
-        "operating_system_build": QUALIFIED_MACOS_BUILD,
-        "architecture": QUALIFIED_MACHINE,
-    }
-    host = lock.get("qualified_host")
-    if type(host) is not dict or any(host.get(key) != value for key, value in expected.items()):
-        raise WebShellAcceptanceError("Web Shell host differs from the compatibility lock")
-
-
-def _canonical_file(path: Path, *, label: str) -> Path:
-    if not isinstance(path, Path) or not path.is_absolute():
-        raise WebShellAcceptanceError(f"{label} path must be absolute")
-    try:
-        resolved = path.resolve(strict=True)
-    except OSError as exc:
-        raise WebShellAcceptanceError(f"{label} is unavailable") from exc
-    if resolved != path or path.is_symlink() or not path.is_file():
-        raise WebShellAcceptanceError(f"{label} must be a canonical regular file")
-    return resolved
-
-
-def _require_digest(value: object, *, label: str) -> str:
-    if (
-        type(value) is not str
-        or not value.startswith("sha256:")
-        or len(value) != 71
-        or any(character not in "0123456789abcdef" for character in value[7:])
-    ):
-        raise WebShellAcceptanceError(f"Web Shell {label} digest is invalid")
-    return value
 
 
 def _canonical_result(value: Mapping[str, object]) -> bytes:
