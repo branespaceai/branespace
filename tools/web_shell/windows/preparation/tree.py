@@ -15,7 +15,7 @@ from pathlib import Path, PurePosixPath
 from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 from branespace.bootstrap.windows.custody import create_private_directory, private_directory
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.windows.preparation.python_input import _path
+from tools.web_shell.windows.preparation.python_input import _path, _register_path
 
 MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_TREE_BYTES = 512 * 1024 * 1024
@@ -56,7 +56,7 @@ def _facts(api, handle, *, private: bool):
 
 def write_file(api, parent, name: str, raw: bytes) -> None:
     """Create one new protected file, including an empty module or RECORD marker."""
-    if _path(name) != PurePosixPath(name).name or len(raw) > MAX_FILE_BYTES:
+    if "/" in _path(name) or len(raw) > MAX_FILE_BYTES:
         raise ReleaseValidationError("Windows build file exceeds its bound")
     with api.security.descriptor("mutable") as security:
         handle = api.open(parent, name, directory=False, create=True, descriptor=security)
@@ -74,17 +74,13 @@ def tree_paths(contents: dict[str, bytes | None]) -> set[str]:
     """Validate aliases and file/directory collisions before creating output."""
     directories, aliases, size = set(), {}, 0
     for name, raw in contents.items():
-        parts = PurePosixPath(_path(name)).parts
+        _path(name)
         if raw is not None and (type(raw) is not bytes or len(raw) > MAX_FILE_BYTES):
             raise ReleaseValidationError("Windows build tree has an invalid file")
         size += len(raw) if raw is not None else 0
-        for index in range(1, len(parts) + 1):
-            prefix = "/".join(parts[:index])
-            previous = aliases.setdefault(prefix.casefold(), prefix)
-            if previous != prefix:
-                raise ReleaseValidationError("Windows build tree aliases a path")
-            if index < len(parts) or raw is None:
-                directories.add(prefix)
+        _register_path(name, aliases, directories, "Windows build tree")
+        if raw is None:
+            directories.add(name)
     if (
         len(aliases) > MAX_ENTRIES
         or size > MAX_TREE_BYTES
@@ -98,24 +94,20 @@ def write_tree(root: Path, contents: dict[str, bytes | None]) -> None:
     directories = tree_paths(contents)
     create_private_directory(root)
     with private_directory(root) as retained, ExitStack() as stack:
-        api, handles = retained.api, {".": retained.handle}
+        api, handles = retained.api, {"": retained.handle}
         with api.security.descriptor("mutable") as security:
             for name in sorted(directories, key=lambda p: (p.count("/"), p)):
-                path = PurePosixPath(name)
+                parent, _, leaf = name.rpartition("/")
                 handle = api.open(
-                    handles[path.parent.as_posix()],
-                    path.name,
-                    directory=True,
-                    create=True,
-                    descriptor=security,
+                    handles[parent], leaf, directory=True, create=True, descriptor=security
                 )
                 stack.callback(api.close, handle)
                 _facts(api, handle, private=True)
                 handles[name] = handle
         for name, raw in contents.items():
             if raw is not None:
-                path = PurePosixPath(name)
-                write_file(api, handles[path.parent.as_posix()], path.name, raw)
+                parent, _, leaf = name.rpartition("/")
+                write_file(api, handles[parent], leaf, raw)
         for handle in reversed(tuple(handles.values())):
             api.flush(handle)
 

@@ -29,7 +29,8 @@ _ARM64_CRT_SHA256 = "60c70e34e2e156f8bd214b92c2125c252e17d86ac8a25799ea1a4ecabde
 MAX_MEMBERS = 8192
 MAX_EXPANDED_BYTES = 256 * 1024 * 1024
 MAX_MEMBER_BYTES = 32 * 1024 * 1024
-_RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])\Z", re.I)
+_INVALID = re.compile(r'[\x00-\x1f\x7f<>:"\\|?*]')
+_RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])(?:\.|\Z)", re.I)
 _REQUIRED = {
     "python.exe",
     "pythonw.exe",
@@ -87,17 +88,28 @@ def _path(name: str) -> str:
         or value.is_absolute()
         or not 1 <= len(value.parts) <= 32
         or len(name) > 2048
+        or _INVALID.search(name)
         or any(
             part in {".", ".."}
             or part.endswith((".", " "))
             or len(part) > 255
-            or any(ord(c) < 32 or ord(c) == 127 or c in '<>:"\\|?*' for c in part)
-            or _RESERVED.fullmatch(part.split(".", 1)[0])
+            or _RESERVED.match(part)
             for part in value.parts
         )
     ):
         raise ReleaseValidationError("Windows Python archive has a noncanonical path")
     return name
+
+
+def _register_path(name: str, aliases: dict[str, str], directories: set[str], label: str) -> None:
+    """Check a canonical entry and its parents, including implicit directories."""
+    while True:
+        if aliases.setdefault(name.casefold(), name) != name:
+            raise ReleaseValidationError(f"{label} aliases a path")
+        name = name.rpartition("/")[0]
+        if not name or name in directories:
+            return  # Known directories already have every parent checked.
+        directories.add(name)
 
 
 def require_pe_image(
@@ -165,19 +177,11 @@ def inspect_python_input(path: Path, *, architecture: str = "x86_64") -> PythonI
                 ):
                     raise ReleaseValidationError("Windows Python archive entry is unsupported")
                 names.add(name)
-                parts = PurePosixPath(name).parts
-                for end in range(1, len(parts) + 1):
-                    prefix = "/".join(parts[:end])
-                    key = prefix.casefold()
-                    if key in aliases and aliases[key] != prefix:
-                        raise ReleaseValidationError("Windows Python archive aliases a path")
-                    aliases[key] = prefix
-                    if end < len(parts):
-                        directories.add(prefix)
+                _register_path(name, aliases, directories, "Windows Python archive")
                 if entry.is_dir():
                     directories.add(name)
                     continue
-                if name.lower().endswith((".pth", "._pth")) or parts[-1].lower() in {
+                if name.lower().endswith((".pth", "._pth")) or name.rpartition("/")[2].lower() in {
                     "sitecustomize.py",
                     "usercustomize.py",
                     "pyvenv.cfg",
