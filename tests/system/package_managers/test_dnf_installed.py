@@ -4,15 +4,13 @@ Only the application release and systemd readback remain fixture substitutions.
 No fixture plugin, transaction-arguments file or alternate plugin path drives DNF.
 """
 
-import hashlib
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 
 from tools.web_shell.delivery.linux_coordinates import RND_COORDINATES
 
+from . import reviewed_update
 from . import test_dnf_candidate as candidates
 
 
@@ -57,14 +55,14 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
             self.application.parent / ".branespace-rd.branespace-package-updates" / stage.name,
         )
 
-    def test_native_desktop_update_waits_then_installs_the_exact_reviewed_package(self):
-        record = self.candidate / "release/shell-compatibility.json"
-        record.parent.mkdir(exist_ok=True)
-        record.write_bytes(b'{"disposable_compatibility":"native-update"}\n')
-        configuration = self.application / "distribution.json"
-        configuration.write_bytes(b'{"disposable_distribution":"native-update"}\n')
-        configuration.chmod(0o644)
+    def _reviewed_offer(self, metadata):
+        package = next((self.workspace / "repository").glob("*.rpm"))
+        return reviewed_update.offer(
+            "dnf", self.package_name, self.package_versions["2"] + "-1", package, metadata
+        )
 
+    def test_native_desktop_update_waits_then_installs_the_exact_reviewed_package(self):
+        metadata = reviewed_update.write_metadata(self, "native-update")
         hooked, _ = self.prepare_transaction()
         repository_url = next(
             value.split(",", 1)[1] for value in hooked if value.startswith("--repofrompath=")
@@ -82,146 +80,18 @@ class DnfInstalledTransactionTests(candidates.DnfSignedTransactionTests):
             f"[main]\nreposdir={repository}\ncachedir={self.workspace}/native-cache\n"
         )
         self.addCleanup(configuration_path.write_bytes, original)
-        package = next((self.workspace / "repository").glob("*.rpm"))
-        owner, version = "dnf", self.package_versions["2"] + "-1"
-        arguments = [
-            str(self.application / "bin/branespace"),
-            "--branespace-reviewed-update",
-            owner,
-            version,
-            hashlib.sha256(package.read_bytes()).hexdigest(),
-            hashlib.sha256(record.read_bytes()).hexdigest(),
-            hashlib.sha256(configuration.read_bytes()).hexdigest(),
-            "1",
-            "1",
-            "v1",
-        ]
-        for position, value in ((2, "shell"), (3, "2;id"), (4, "bad"), (6, "0" * 64), (9, "v2")):
-            invalid = arguments.copy()
-            invalid[position] = value
-            self.run_command(*invalid, success=False)
-            self.assertFalse(self.pending.exists())
-            self.assertEqual((self.application / "version").read_text(), "1")
-        authentication = self.workspace / "repository/repodata/repomd.xml.asc"
-        retained_authentication = authentication.with_name(authentication.name + ".retained")
-        authentication.rename(retained_authentication)
-        try:
-            self.run_command(*arguments, success=False)
-            self.assertFalse(self.pending.exists())
-            self.assertEqual((self.application / "version").read_text(), "1")
-        finally:
-            retained_authentication.rename(authentication)
-        desktop = subprocess.Popen(
-            [sys.executable, "-I", "-B", "-c", "import time;time.sleep(30)"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+        reviewed_update.check_desktop_update(
+            self,
+            self._reviewed_offer(metadata),
+            self.workspace / "repository/repodata/repomd.xml.asc",
         )
-        self.addCleanup(self.close, desktop)
-        observed = Path(f"/proc/{desktop.pid}/stat").read_text()
-        birth = observed[observed.rindex(")") + 2 :].split()[19]
-        arguments[7:9] = [str(desktop.pid), birth]
-        self.request()
-        process = subprocess.Popen(
-            arguments,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env={"PATH": "/usr/bin:/bin", "LD_LIBRARY_PATH": "/unused"},
-        )
-        self.addCleanup(self.close, process)
-        self.assertEqual(
-            self.line(process), "Branespace update: waiting for the desktop window to close."
-        )
-        self.assertIsNone(process.poll())
-        self.assertFalse(self.pending.exists())
-        self.assertEqual((self.application / "version").read_text(), "1")
-        desktop.terminate()
-        desktop.communicate(timeout=5)
-        stdout, stderr = process.communicate(timeout=30)
-        with self.log.open("ab") as stream:
-            stream.write(stdout + stderr)
-        self.assertEqual(process.returncode, 0, (stdout + stderr).decode())
-        self.assertIn(b"The selected Branespace release is installed.", stdout)
-        update_id, journal = self.new_attempt()
-        self.assertEqual((journal / "state").read_text(), "completed\n")
-        self.assertEqual((self.application / "version").read_text(), "2")
-        for uid in (10001, 65534):
-            self.probe("verify:" + update_id + ":completed", uid=uid)
 
     def test_reviewed_update_rejects_changed_offer_before_owner_preparation(self):
-        record = self.candidate / "release/shell-compatibility.json"
-        record.parent.mkdir(exist_ok=True)
-        record.write_bytes(b'{"disposable_compatibility":"reviewed"}\n')
-        configuration = self.application / "distribution.json"
-        configuration.write_bytes(b'{"disposable_distribution":"reviewed"}\n')
-        configuration.chmod(0o644)
+        metadata = reviewed_update.write_metadata(self, "reviewed")
         hooked, after = self.prepare_transaction()
-        package = next((self.workspace / "repository").glob("*.rpm"))
-        selection = [
-            "v1",
-            "dnf",
-            self.package_name,
-            self.package_versions["2"] + "-1",
-            hashlib.sha256(package.read_bytes()).hexdigest(),
-            hashlib.sha256(record.read_bytes()).hexdigest(),
-            hashlib.sha256(configuration.read_bytes()).hexdigest(),
-        ]
-        before = {p.name: p.read_bytes() for p in self.registry.iterdir()}
-        self.run_command(
-            *hooked,
-            "remove",
-            self.package_name,
-            success=False,
-            environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(selection)},
+        reviewed_update.check_changed_offer(
+            self, self._reviewed_offer(metadata), hooked, str(after)
         )
-        self.assertFalse(self.pending.exists())
-        self.assertEqual((self.application / "version").read_text(), "1")
-        self.assertEqual(before, {p.name: p.read_bytes() for p in self.registry.iterdir()})
-        self.assertIn("cannot remove the package", self.log.read_text())
-        for index, replacement in (
-            (0, "v2"),
-            (1, "apt"),
-            (2, "other"),
-            (3, "3-1"),
-            (4, "0" * 64),
-            (5, "0" * 64),
-            (6, "0" * 64),
-        ):
-            changed = selection.copy()
-            changed[index] = replacement
-            with self.subTest(field=index):
-                self.request()
-                self.run_command(
-                    *hooked,
-                    "install",
-                    str(after),
-                    success=False,
-                    environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(changed)},
-                )
-                update_id, journal = self.new_attempt(prepared=False)
-                staged = self.candidates / update_id / "application"
-                self.assertTrue(
-                    (staged / "release/shell-compatibility.json").is_file(),
-                    sorted(str(p.relative_to(staged)) for p in staged.rglob("*")),
-                )
-                self.assertFalse(journal.exists())
-                self.assertFalse(self.pending.exists())
-                self.assertFalse((self.workspace / "pre-under-hold").exists())
-                self.assertEqual((self.application / "version").read_text(), "1")
-        self.assertIn("package selection changed", self.log.read_text())
-        self.request()
-        self.run_command(
-            *hooked,
-            "install",
-            str(after),
-            environment={"BRANESPACE_REVIEWED_UPDATE": "\n".join(selection)},
-        )
-        update_id, journal = self.new_attempt()
-        self.assertEqual((journal / "state").read_text(), "completed\n")
-        self.assertEqual((self.application / "version").read_text(), "2")
-        for uid in (10001, 65534):
-            self.probe("verify:" + update_id + ":completed", uid=uid)
 
     def test_dnf_postpones_busy_owner_then_completes_both_accounts(self):
         hooked, after = self.prepare_transaction()
