@@ -77,11 +77,7 @@ class RetainedLeaderOrderingTests(unittest.TestCase):
             coordinate_recycled = True
             return pid, 0
 
-        terminal = SimpleNamespace(
-            si_pid=process.pid,
-            si_code=os.CLD_EXITED,
-            si_status=0,
-        )
+        terminal = _exited(process.pid)
         with (
             patch.object(process_custody.os, "waitid", return_value=terminal),
             patch.object(process_custody.os, "killpg", side_effect=signal_group) as killpg,
@@ -116,11 +112,7 @@ class RetainedLeaderOrderingTests(unittest.TestCase):
 
     def test_terminal_esrch_requires_exact_zombie_only_inventory_before_reap(self) -> None:
         process = SimpleNamespace(pid=911_003, returncode=None)
-        terminal = SimpleNamespace(
-            si_pid=process.pid,
-            si_code=os.CLD_EXITED,
-            si_status=0,
-        )
+        terminal = _exited(process.pid)
         with (
             patch.object(process_custody.os, "waitid", return_value=terminal),
             patch.object(
@@ -141,11 +133,7 @@ class RetainedLeaderOrderingTests(unittest.TestCase):
 
     def test_terminal_inventory_failure_still_reaps_before_failing_closed(self) -> None:
         process = SimpleNamespace(pid=911_004, returncode=None)
-        terminal = SimpleNamespace(
-            si_pid=process.pid,
-            si_code=os.CLD_EXITED,
-            si_status=0,
-        )
+        terminal = _exited(process.pid)
         coordinate_recycled = False
 
         def signal_group(_process_group: int, _signal_number: int) -> None:
@@ -248,11 +236,7 @@ class RetainedLeaderOrderingTests(unittest.TestCase):
 
     def test_waitid_interruption_retries_and_wrong_child_identity_fails_closed(self) -> None:
         process = SimpleNamespace(pid=911_005, returncode=None)
-        terminal = SimpleNamespace(
-            si_pid=process.pid,
-            si_code=os.CLD_EXITED,
-            si_status=23,
-        )
+        terminal = _exited(process.pid, status=23)
         with patch.object(
             process_custody.os,
             "waitid",
@@ -262,11 +246,7 @@ class RetainedLeaderOrderingTests(unittest.TestCase):
         self.assertEqual(leader, process_custody.RetainedLeader(23))
         self.assertEqual(waitid.call_count, 2)
 
-        wrong = SimpleNamespace(
-            si_pid=process.pid + 1,
-            si_code=os.CLD_EXITED,
-            si_status=0,
-        )
+        wrong = _exited(process.pid + 1)
         with (
             patch.object(process_custody.os, "waitid", return_value=wrong),
             self.assertRaisesRegex(ReleaseValidationError, "custody was lost"),
@@ -366,66 +346,40 @@ class RetainedLeaderPublicApiTests(unittest.TestCase):
                 process_custody.abort_process(process, label="real retained launcher")
 
     def test_public_capture_no_output_and_logged_apis_preserve_normal_results(self) -> None:
-        environment = {"PATH": "/usr/bin:/bin"}
+        options = dict(cwd=PROJECT_ROOT, environment={"PATH": "/usr/bin:/bin"}, timeout_seconds=5)
         result = foundation_process.run_captured_process_result(
-            (
-                sys.executable,
-                "-I",
-                "-B",
-                "-c",
-                "import sys;sys.stdout.write('out');sys.stderr.write('err');raise SystemExit(17)",
+            _python(
+                "import sys;sys.stdout.write('out');sys.stderr.write('err');raise SystemExit(17)"
             ),
-            cwd=PROJECT_ROOT,
-            environment=environment,
-            timeout_seconds=5,
+            **options,
             label="captured result control",
         )
         self.assertEqual((result.returncode, result.stdout, result.stderr), (17, b"out", b"err"))
 
         signalled = foundation_process.run_captured_process_result(
-            (
-                sys.executable,
-                "-I",
-                "-B",
-                "-c",
-                "import os,signal;os.kill(os.getpid(),signal.SIGTERM)",
-            ),
-            cwd=PROJECT_ROOT,
-            environment=environment,
-            timeout_seconds=5,
+            _python("import os,signal;os.kill(os.getpid(),signal.SIGTERM)"),
+            **options,
             label="signal return code control",
         )
         self.assertEqual(signalled.returncode, -signal.SIGTERM)
 
         captured = foundation_process.run_captured_process_bytes(
-            (sys.executable, "-I", "-B", "-c", "print('bytes')"),
-            cwd=PROJECT_ROOT,
-            environment=environment,
-            timeout_seconds=5,
+            _python("print('bytes')"),
+            **options,
             label="captured bytes control",
         )
         self.assertEqual(captured, b"bytes\n")
         foundation_process.run_process_no_output(
-            (sys.executable, "-I", "-B", "-c", "pass"),
-            cwd=PROJECT_ROOT,
-            environment=environment,
-            timeout_seconds=5,
+            _python("pass"),
+            **options,
             label="no output control",
         )
 
         heartbeats: list[tuple[float, int, int, float]] = []
         with tempfile.TemporaryFile() as log:
             logged = foundation_process.run_process_with_logged_output(
-                (
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    "-c",
-                    "import sys;sys.stdout.write('abc');sys.stderr.write('de')",
-                ),
-                cwd=PROJECT_ROOT,
-                environment=environment,
-                timeout_seconds=5,
+                _python("import sys;sys.stdout.write('abc');sys.stderr.write('de')"),
+                **options,
                 label="logged output control",
                 log_descriptor=log.fileno(),
                 maximum_stdout_bytes=32,
@@ -444,37 +398,10 @@ class RetainedLeaderPublicApiTests(unittest.TestCase):
             root = Path(raw).resolve()
             environment = {"PATH": "/usr/bin:/bin"}
             runners = (
-                (
-                    "captured result",
-                    lambda marker: foundation_process.run_captured_process_result(
-                        _descendant_command(marker),
-                        cwd=PROJECT_ROOT,
-                        environment=environment,
-                        timeout_seconds=5,
-                        label="captured result descendant",
-                    ),
-                ),
-                (
-                    "captured bytes",
-                    lambda marker: foundation_process.run_captured_process_bytes(
-                        _descendant_command(marker),
-                        cwd=PROJECT_ROOT,
-                        environment=environment,
-                        timeout_seconds=5,
-                        label="captured bytes descendant",
-                    ),
-                ),
-                (
-                    "no output",
-                    lambda marker: foundation_process.run_process_no_output(
-                        _descendant_command(marker),
-                        cwd=PROJECT_ROOT,
-                        environment=environment,
-                        timeout_seconds=5,
-                        label="no output descendant",
-                    ),
-                ),
-                ("logged output", lambda marker: _run_logged_descendant(marker, environment)),
+                ("captured result", foundation_process.run_captured_process_result),
+                ("captured bytes", foundation_process.run_captured_process_bytes),
+                ("no output", foundation_process.run_process_no_output),
+                ("logged output", _run_logged_descendant),
             )
             for index, (name, run) in enumerate(runners):
                 with self.subTest(api=name):
@@ -485,13 +412,27 @@ class RetainedLeaderPublicApiTests(unittest.TestCase):
                             ReleaseValidationError,
                             "left a descendant process",
                         ):
-                            run(marker)
+                            run(
+                                _descendant_command(marker),
+                                cwd=PROJECT_ROOT,
+                                environment=environment,
+                                timeout_seconds=5,
+                                label=f"{name} descendant",
+                            )
                         self.assertLess(time.monotonic() - started, 5)
                         process_group = int(marker.read_text(encoding="ascii"))
                         with self.assertRaises(ProcessLookupError):
                             os.killpg(process_group, 0)
                     finally:
                         _force_marker_group_cleanup(marker)
+
+
+def _exited(pid: int, *, status: int = 0) -> SimpleNamespace:
+    return SimpleNamespace(si_pid=pid, si_code=os.CLD_EXITED, si_status=status)
+
+
+def _python(code: str) -> tuple[str, ...]:
+    return (sys.executable, "-I", "-B", "-c", code)
 
 
 def _member(pid: int, *, state: str = "Z") -> process_custody.ProcessGroupMember:
@@ -508,17 +449,14 @@ def _descendant_command(marker: Path) -> tuple[str, ...]:
             "(time.sleep(60) if child == 0 else os._exit(0))",
         )
     )
-    return (sys.executable, "-I", "-B", "-c", code)
+    return _python(code)
 
 
-def _run_logged_descendant(marker: Path, environment: dict[str, str]) -> object:
+def _run_logged_descendant(command: tuple[str, ...], **options) -> object:
     with tempfile.TemporaryFile() as log:
         return foundation_process.run_process_with_logged_output(
-            _descendant_command(marker),
-            cwd=PROJECT_ROOT,
-            environment=environment,
-            timeout_seconds=5,
-            label="logged output descendant",
+            command,
+            **options,
             log_descriptor=log.fileno(),
             maximum_stdout_bytes=32,
             maximum_stderr_bytes=32,

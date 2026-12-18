@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 import urllib.error
+from contextlib import contextmanager
 from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -89,6 +90,17 @@ class _ProcessGroup:
         self.signals: list[int] = []
         self.terminal_returncode: int | None = None
         self.complete_calls = 0
+
+    @contextmanager
+    def patched(self, *, killpg=None):
+        with (
+            patch.object(runtime, "_observe_retained_process", side_effect=self.observe),
+            patch.object(runtime._custody, "complete_process", side_effect=self.complete),
+            patch.object(
+                runtime.os, "killpg", side_effect=self.killpg if killpg is None else killpg
+            ),
+        ):
+            yield
 
     def killpg(self, process_group_id: int, signal_number: int) -> None:
         if process_group_id != self.process.pid:
@@ -600,6 +612,14 @@ class WebDriverProtocolTests(unittest.TestCase):
 
 
 class SafariWebDriverLifecycleTests(unittest.TestCase):
+    def _launch(self):
+        return browser.SafariWebDriver.launch(
+            port=4444,
+            startup_timeout_seconds=1,
+            command_timeout_seconds=1,
+            cleanup_grace_seconds=0.1,
+        )
+
     def test_launch_uses_closed_detached_supervisor_and_revalidates_on_close(self) -> None:
         process = _FakeProcess()
         group = _ProcessGroup(process)
@@ -641,17 +661,10 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
                 protocol, "_run_http_exchange", side_effect=lambda **_kwargs: next(responses)
             ),
             patch.object(browser, "process_has_exited", return_value=False),
-            patch.object(runtime, "_observe_retained_process", side_effect=group.observe),
-            patch.object(runtime._custody, "complete_process", side_effect=group.complete),
-            patch.object(runtime.os, "killpg", side_effect=group.killpg),
+            group.patched(),
             patch.dict(os.environ, {"OPENAI_API_KEY": "private-ambient-secret"}),
         ):
-            driver = browser.SafariWebDriver.launch(
-                port=4444,
-                startup_timeout_seconds=1,
-                command_timeout_seconds=1,
-                cleanup_grace_seconds=0.1,
-            )
+            driver = self._launch()
             workspace = observed["workspace"]
             with self.assertRaises(KeyboardInterrupt), driver:
                 driver.create_session()
@@ -683,16 +696,9 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
             patch.object(browser, "start_detached_process", return_value=process),
             patch.object(protocol, "_run_http_exchange", return_value=_exchange({"ready": True})),
             patch.object(browser, "process_has_exited", return_value=False),
-            patch.object(runtime, "_observe_retained_process", side_effect=group.observe),
-            patch.object(runtime._custody, "complete_process", side_effect=group.complete),
-            patch.object(runtime.os, "killpg", side_effect=group.killpg),
+            group.patched(),
         ):
-            driver = browser.SafariWebDriver.launch(
-                port=4444,
-                startup_timeout_seconds=1,
-                command_timeout_seconds=1,
-                cleanup_grace_seconds=0.1,
-            )
+            driver = self._launch()
             workspace = driver._workspace
             with self.assertRaisesRegex(browser.WebShellBrowserError, "changed"):
                 driver.close()
@@ -701,11 +707,7 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
     def test_cleanup_escalates_term_to_kill_and_reaps(self) -> None:
         process = _FakeProcess(exits_on_term=False)
         group = _ProcessGroup(process)
-        with (
-            patch.object(runtime, "_observe_retained_process", side_effect=group.observe),
-            patch.object(runtime._custody, "complete_process", side_effect=group.complete),
-            patch.object(runtime.os, "killpg", side_effect=group.killpg),
-        ):
+        with group.patched():
             runtime.terminate_process_group(process, grace_seconds=0.02)
         self.assertEqual(
             [value for value in group.signals if value != 0],
@@ -748,7 +750,7 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
         killpg.assert_called_once_with(5678, signal.SIGKILL)
         exit_process.assert_called_once_with(2)
 
-    def test_process_acquisition_timeout_cleans_a_late_child(self) -> None:
+    def _assert_late_child_cleanup(self, expected_failure, *, timeout_seconds: float) -> None:
         process = _FakeProcess()
         group = _ProcessGroup(process)
         cleaned = threading.Event()
@@ -764,11 +766,9 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
 
         with (
             patch.object(runtime.subprocess, "Popen", side_effect=popen),
-            patch.object(runtime, "_observe_retained_process", side_effect=group.observe),
-            patch.object(runtime._custody, "complete_process", side_effect=group.complete),
-            patch.object(runtime.os, "killpg", side_effect=killpg),
+            group.patched(killpg=killpg),
         ):
-            with self.assertRaisesRegex(browser.WebShellBrowserError, "outcome is unknown"):
+            with expected_failure:
                 runtime.start_detached_process(
                     ("/usr/bin/true",),
                     cwd=Path("/tmp"),
@@ -776,19 +776,22 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
-                    timeout_seconds=0.01,
+                    timeout_seconds=timeout_seconds,
                 )
             self.assertTrue(cleaned.wait(timeout=0.5))
         self.assertEqual(group.signals, [signal.SIGTERM])
         self.assertEqual(group.complete_calls, 1)
 
+    def test_process_acquisition_timeout_cleans_a_late_child(self) -> None:
+        self._assert_late_child_cleanup(
+            self.assertRaisesRegex(browser.WebShellBrowserError, "outcome is unknown"),
+            timeout_seconds=0.01,
+        )
+
     def test_process_acquisition_start_interruption_cleans_a_late_child(self) -> None:
         class SyntheticCancellation(BaseException):
             pass
 
-        process = _FakeProcess()
-        group = _ProcessGroup(process)
-        cleaned = threading.Event()
         real_thread = threading.Thread
 
         class InterruptingThread:
@@ -799,35 +802,10 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
                 self._thread.start()
                 raise SyntheticCancellation
 
-        def popen(*_args: object, **_kwargs: object) -> _FakeProcess:
-            time.sleep(0.03)
-            return process
-
-        def killpg(process_group_id: int, signal_number: int) -> None:
-            group.killpg(process_group_id, signal_number)
-            if signal_number == signal.SIGTERM:
-                cleaned.set()
-
-        with (
-            patch.object(runtime.threading, "Thread", InterruptingThread),
-            patch.object(runtime.subprocess, "Popen", side_effect=popen),
-            patch.object(runtime, "_observe_retained_process", side_effect=group.observe),
-            patch.object(runtime._custody, "complete_process", side_effect=group.complete),
-            patch.object(runtime.os, "killpg", side_effect=killpg),
-        ):
-            with self.assertRaises(SyntheticCancellation):
-                runtime.start_detached_process(
-                    ("/usr/bin/true",),
-                    cwd=Path("/tmp"),
-                    environment={},
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout_seconds=1,
-                )
-            self.assertTrue(cleaned.wait(timeout=0.5))
-        self.assertEqual(group.signals, [signal.SIGTERM])
-        self.assertEqual(group.complete_calls, 1)
+        with patch.object(runtime.threading, "Thread", InterruptingThread):
+            self._assert_late_child_cleanup(
+                self.assertRaises(SyntheticCancellation), timeout_seconds=1
+            )
 
 
 if __name__ == "__main__":

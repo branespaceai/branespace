@@ -6,6 +6,7 @@ import signal
 import stat
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -27,11 +28,7 @@ class _FakeProduct:
     ) -> None:
         self._workspace = workspace
         presenter = presenter_marker or command_marker.lower()
-        self.launch = runtime.TrustedLaunch.parse(
-            "http://127.0.0.1:8766/#"
-            f"branespace_handoff={_token(command_marker)}&"
-            f"branespace_presenter_handoff={_token(presenter)}"
-        )
+        self.launch = _launch(command_marker, presenter)
         self.closed = False
 
     def close(self) -> None:
@@ -174,20 +171,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             self.assertIn("staged catalog differs from Git", str(failure.exception.__cause__))
 
     def test_relaunch_revalidates_catalog_and_requires_fresh_handoffs(self) -> None:
-        snapshot = _snapshot()
-        markers = iter(("A", "C"))
-
-        def start(
-            workspace: runtime.InstalledWebShellWorkspace,
-            **_kwargs: object,
-        ) -> _FakeProduct:
-            return _FakeProduct(workspace, next(markers))
-
-        with (
-            patch.object(runtime, "_capture_runtime_catalog", return_value=snapshot) as capture,
-            patch.object(runtime, "_start_installed_web_shell", side_effect=start),
-            runtime.installed_web_shell_workspace(SimpleNamespace()) as workspace,
-        ):
+        with _launch_sequence(("A",), ("C",)) as (workspace, capture):
             first_home = workspace.home
             with workspace.launch() as first:
                 self.assertFalse(first.closed)
@@ -198,19 +182,8 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             self.assertGreaterEqual(capture.call_count, 5)
 
     def test_relaunch_rejects_partial_and_nonadjacent_handoff_reuse(self) -> None:
-        products = iter((("A", "B"), ("C", "B"), ("D", "E"), ("A", "F")))
-
-        def start(
-            workspace: runtime.InstalledWebShellWorkspace,
-            **_kwargs: object,
-        ) -> _FakeProduct:
-            return _FakeProduct(workspace, *next(products))
-
-        with (
-            patch.object(runtime, "_capture_runtime_catalog", return_value=_snapshot()),
-            patch.object(runtime, "_start_installed_web_shell", side_effect=start),
-            runtime.installed_web_shell_workspace(SimpleNamespace()) as workspace,
-        ):
+        pairs = (("A", "B"), ("C", "B"), ("D", "E"), ("A", "F"))
+        with _launch_sequence(*pairs) as (workspace, _):
             with workspace.launch():
                 pass
             with self.assertRaisesRegex(WebShellAcceptanceError, "reused authority"):
@@ -303,21 +276,10 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             )
 
     def test_ordinary_close_revalidates_and_settles_every_supervised_child(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
-        children = runtime.SupervisedProcessSet(99, 101, 102)
-        product = runtime.InstalledWebShell(
-            process=process,
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=children,
-        )
+        product, process, workspace, children = _product()
         with (
             patch.object(runtime, "require_supervised_processes_current") as current,
-            patch.object(runtime, "_stop_process", return_value=_leader()) as stop,
-            patch.object(runtime, "settle_supervised_processes") as settle,
-            patch.object(runtime, "_require_listener_closed") as listener,
-            patch.object(runtime, "_finish_process", side_effect=_finish) as finish,
+            _stopped_processes() as (stop, settle, listener, finish),
         ):
             product.close()
         current.assert_called_once_with(children)
@@ -329,15 +291,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         workspace._release.assert_called_once_with(product)
 
     def test_launcher_is_not_reaped_until_child_and_listener_checks_finish(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
-        children = runtime.SupervisedProcessSet(99, 101, 102)
-        product = runtime.InstalledWebShell(
-            process=process,
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=children,
-        )
+        product, process, _, _ = _product()
         leader = _leader()
         events: list[str] = []
 
@@ -352,72 +306,36 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
 
         with (
             patch.object(runtime, "require_supervised_processes_current"),
-            patch.object(
-                runtime,
-                "_stop_process",
-                side_effect=lambda *_args: (events.append("stop"), leader)[1],
-            ),
-            patch.object(
-                runtime,
-                "settle_supervised_processes",
-                side_effect=lambda *_args: retained_check("children"),
-            ),
-            patch.object(
-                runtime,
-                "_require_listener_closed",
-                side_effect=lambda *_args: retained_check("listener"),
-            ),
-            patch.object(runtime, "_finish_process", side_effect=finish),
+            _stopped_processes() as (stop, settle, listener, reap),
         ):
+            stop.side_effect = lambda *_args: (events.append("stop"), leader)[1]
+            settle.side_effect = lambda *_args: retained_check("children")
+            listener.side_effect = lambda *_args: retained_check("listener")
+            reap.side_effect = finish
             product.close()
         self.assertEqual(events, ["stop", "children", "listener", "finish"])
         self.assertEqual(process.returncode, 0)
 
     def test_surviving_child_makes_ordinary_close_fail_without_clean_evidence(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
-        children = runtime.SupervisedProcessSet(99, 101, 102)
-        product = runtime.InstalledWebShell(
-            process=process,
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=children,
-        )
+        product, _, workspace, children = _product()
         with (
             patch.object(runtime, "require_supervised_processes_current"),
-            patch.object(runtime, "_stop_process", return_value=_leader()),
-            patch.object(
-                runtime,
-                "settle_supervised_processes",
-                side_effect=WebShellAcceptanceError("child survived"),
-            ),
-            patch.object(runtime, "_require_listener_closed"),
-            patch.object(runtime, "_finish_process", side_effect=_finish),
-            self.assertRaisesRegex(WebShellAcceptanceError, "cleanup failed"),
+            _stopped_processes() as (_, settle, _, _),
         ):
-            product.close()
+            settle.side_effect = WebShellAcceptanceError("child survived")
+            with self.assertRaisesRegex(WebShellAcceptanceError, "cleanup failed"):
+                product.close()
         workspace._record_settlement.assert_called_once_with(children)
         workspace._release.assert_called_once_with(product)
 
     def test_record_failure_releases_and_workspace_rechecks_exact_custody(self) -> None:
-        snapshot = _snapshot()
-        with patch.object(runtime, "_capture_runtime_catalog", return_value=snapshot):
-            workspace = runtime.InstalledWebShellWorkspace.create(SimpleNamespace())
+        workspace = _workspace()
         root = workspace.root
-        children = runtime.SupervisedProcessSet(99, 101, 102)
-        product = runtime.InstalledWebShell(
-            process=SimpleNamespace(pid=99, returncode=None),
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=children,
-        )
+        product, _, _, children = _product(workspace=workspace)
         workspace._active = product
         with (
             patch.object(runtime, "require_supervised_processes_current"),
-            patch.object(runtime, "_stop_process", return_value=_leader()),
-            patch.object(runtime, "settle_supervised_processes") as settle,
-            patch.object(runtime, "_require_listener_closed"),
-            patch.object(runtime, "_finish_process", side_effect=_finish),
+            _stopped_processes() as (_, settle, _, _),
             patch.object(
                 runtime,
                 "require_supervised_processes_closed",
@@ -434,8 +352,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         self.assertFalse(root.exists())
 
     def test_persistent_survivor_retains_workspace_custody_for_retry(self) -> None:
-        with patch.object(runtime, "_capture_runtime_catalog", return_value=_snapshot()):
-            workspace = runtime.InstalledWebShellWorkspace.create(SimpleNamespace())
+        workspace = _workspace()
         root = workspace.root
         children = runtime.SupervisedProcessSet(99, 101, 102)
         workspace._settled_processes.append(children)
@@ -465,8 +382,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         self.assertFalse(root.exists())
 
     def test_failed_start_launcher_handle_is_retained_until_retry_reaps_it(self) -> None:
-        with patch.object(runtime, "_capture_runtime_catalog", return_value=_snapshot()):
-            workspace = runtime.InstalledWebShellWorkspace.create(SimpleNamespace())
+        workspace = _workspace()
         root = workspace.root
         process = SimpleNamespace(pid=99, returncode=None, stdout=Mock())
         workspace._retained_launchers.append(process)
@@ -491,11 +407,8 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         self.assertFalse(root.exists())
 
     def test_managed_rollover_requires_observed_action_and_retained_replacement(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
-        old = runtime.SupervisedProcessSet(99, 101, 102)
+        product, process, workspace, old = _product()
         new = runtime.SupervisedProcessSet(99, 201, 202)
-        product = runtime.InstalledWebShell(process, _launch(), workspace, old)
         with (
             patch.object(runtime._launcher, "observe_process", return_value=None),
             patch.object(runtime, "require_supervised_processes_current") as current,
@@ -539,23 +452,13 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         self.assertEqual(product._supervised, next_pair)
 
     def test_force_core_loss_settles_and_releases_exact_product_custody(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
-        product = runtime.InstalledWebShell(
-            process=process,
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=runtime.SupervisedProcessSet(99, 101, 102),
-        )
+        product, process, workspace, _ = _product()
         children = runtime.SupervisedProcessSet(99, 101, 102)
         replacement = runtime.SupervisedProcessSet(99, 201, 202)
         with (
             patch.object(runtime, "force_core_process_loss") as force,
             patch.object(runtime, "wait_for_restarted_children", return_value=replacement) as wait,
-            patch.object(runtime, "_stop_process", return_value=_leader(0)) as stop,
-            patch.object(runtime, "settle_supervised_processes") as settle,
-            patch.object(runtime, "_require_listener_closed") as listener_closed,
-            patch.object(runtime, "_finish_process", side_effect=_finish) as finish,
+            _stopped_processes() as (stop, settle, listener_closed, finish),
         ):
             outcome = product.force_core_loss()
         force.assert_called_once_with(process, children)
@@ -576,14 +479,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         workspace._release.assert_called_once_with(product)
 
     def test_force_core_loss_failure_cleans_up_without_retry_or_identity_disclosure(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
-        product = runtime.InstalledWebShell(
-            process=process,
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=runtime.SupervisedProcessSet(99, 101, 102),
-        )
+        product, process, workspace, _ = _product()
         children = runtime.SupervisedProcessSet(99, 101, 102)
         with (
             patch.object(
@@ -605,24 +501,13 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         self.assertNotIn("101", str(raised.exception))
 
     def test_force_core_loss_record_failure_still_releases_custody(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
+        product, _, workspace, children = _product()
         workspace._record_settlement.side_effect = WebShellAcceptanceError("record failed")
-        children = runtime.SupervisedProcessSet(99, 101, 102)
-        product = runtime.InstalledWebShell(
-            process=process,
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=children,
-        )
         replacement = runtime.SupervisedProcessSet(99, 201, 202)
         with (
             patch.object(runtime, "force_core_process_loss"),
             patch.object(runtime, "wait_for_restarted_children", return_value=replacement),
-            patch.object(runtime, "_stop_process", return_value=_leader(0)),
-            patch.object(runtime, "settle_supervised_processes"),
-            patch.object(runtime, "_require_listener_closed"),
-            patch.object(runtime, "_finish_process", side_effect=_finish),
+            _stopped_processes(),
             self.assertRaisesRegex(WebShellAcceptanceError, "Core-loss probe failed"),
         ):
             product.force_core_loss()
@@ -632,20 +517,12 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         workspace._release.assert_called_once_with(product)
 
     def test_shell_and_parent_loss_share_retained_settlement(self) -> None:
-        children = runtime.SupervisedProcessSet(99, 101, 102)
         for method, effect_name, returncode in (
             ("force_shell_loss", "force_shell_process_loss", 0),
             ("force_parent_loss", "force_parent_process_loss", -signal.SIGKILL),
         ):
             with self.subTest(method=method):
-                process = SimpleNamespace(pid=99, returncode=None)
-                workspace = Mock()
-                product = runtime.InstalledWebShell(
-                    process=process,
-                    launch=_launch(),
-                    _workspace=workspace,
-                    _supervised=children,
-                )
+                product, process, workspace, children = _product()
                 with (
                     patch.object(runtime, effect_name) as effect,
                     patch.object(runtime, "_wait_for_process", return_value=_leader(returncode)),
@@ -654,10 +531,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                         "wait_for_restarted_children",
                         return_value=runtime.SupervisedProcessSet(99, 201, 202),
                     ),
-                    patch.object(runtime, "_stop_process", return_value=_leader(0)),
-                    patch.object(runtime, "settle_supervised_processes"),
-                    patch.object(runtime, "_require_listener_closed"),
-                    patch.object(runtime, "_finish_process", side_effect=_finish),
+                    _stopped_processes(),
                 ):
                     observed = getattr(product, method)()
                 effect.assert_called_once_with(process, children)
@@ -665,14 +539,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                 workspace._release.assert_called_once_with(product)
 
     def test_parent_signal_unknown_never_resends_and_can_settle_by_observation(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
-        product = runtime.InstalledWebShell(
-            process=process,
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=runtime.SupervisedProcessSet(99, 101, 102),
-        )
+        product, _, workspace, _ = _product()
         with (
             patch.object(
                 runtime,
@@ -711,15 +578,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         workspace._release.assert_called_once_with(product)
 
     def test_parent_unknown_with_other_terminal_status_reaps_but_stays_unknown(self) -> None:
-        process = SimpleNamespace(pid=99, returncode=None)
-        workspace = Mock()
-        product = runtime.InstalledWebShell(
-            process=process,
-            launch=_launch(),
-            _workspace=workspace,
-            _supervised=runtime.SupervisedProcessSet(99, 101, 102),
-            _parent_loss_outcome_unknown=True,
-        )
+        product, process, workspace, _ = _product(parent_unknown=True)
         with (
             patch.object(
                 runtime,
@@ -742,26 +601,8 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
 
     def test_failed_start_without_child_inventory_retains_launcher_without_signal(self) -> None:
         process = SimpleNamespace(pid=99, returncode=None, stdout=Mock())
-        context = SimpleNamespace(
-            installed_python=Path("/installed/python"),
-            spec=SimpleNamespace(
-                shell_archive=Path("/input/shell.tar.gz"),
-                shell_compatibility=Path("/input/compatibility.json"),
-                expected_shell_compatibility_sha256="sha256:" + "1" * 64,
-                compatibility_lock=Path("/input/core-lock.json"),
-                core_wheel=Path("/input/core.whl"),
-                integration_contract=Path("/input/integration.md"),
-            ),
-        )
-        workspace = SimpleNamespace(
-            _context=context,
-            root=Path("/private/root"),
-            catalog_root=Path("/private/catalog"),
-            _last_origin=None,
-            _prepared_profile=None,
-            home=Path("/private/home"),
-            _retain_unresolved_launcher=Mock(),
-        )
+        workspace = _startup_workspace(profile=None)
+        workspace._retain_unresolved_launcher = Mock()
         with (
             patch.object(runtime, "initialize_installed_home") as initialize,
             patch.object(runtime.subprocess, "Popen", return_value=process),
@@ -780,15 +621,17 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                 development_registry_url=None,
             )
         initialize.assert_called_once_with(
-            context.installed_python, workspace.home, private_root=workspace.root, environment={}
+            workspace._context.installed_python,
+            workspace.home,
+            private_root=workspace.root,
+            environment={},
         )
         self.assertEqual(capture.call_count, 2)
         stop.assert_not_called()
         workspace._retain_unresolved_launcher.assert_called_once_with(process)
 
     def test_workspace_retries_unresolved_inventory_before_stop_or_root_disposal(self) -> None:
-        with patch.object(runtime, "_capture_runtime_catalog", return_value=_snapshot()):
-            workspace = runtime.InstalledWebShellWorkspace.create(SimpleNamespace())
+        workspace = _workspace()
         root = workspace.root
         process = SimpleNamespace(pid=99, returncode=None, stdout=Mock())
         children = runtime.SupervisedProcessSet(99, 101, 102)
@@ -821,27 +664,9 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
     def test_start_failure_after_child_capture_settles_and_retains_exact_set(self) -> None:
         process = SimpleNamespace(pid=99, returncode=None, stdout=Mock())
         children = runtime.SupervisedProcessSet(99, 101, 102)
-        context = SimpleNamespace(
-            installed_python=Path("/installed/python"),
-            spec=SimpleNamespace(
-                shell_archive=Path("/input/shell.tar.gz"),
-                shell_compatibility=Path("/input/compatibility.json"),
-                expected_shell_compatibility_sha256="sha256:" + "1" * 64,
-                compatibility_lock=Path("/input/core-lock.json"),
-                core_wheel=Path("/input/core.whl"),
-                integration_contract=Path("/input/integration.md"),
-            ),
-        )
-        workspace = SimpleNamespace(
-            _context=context,
-            root=Path("/private/root"),
-            catalog_root=Path("/private/catalog"),
-            _last_origin=None,
-            _prepared_profile=Mock(),
-            home=Path("/private/home"),
-            _record_settlement=Mock(),
-            _retain_launcher=Mock(),
-        )
+        workspace = _startup_workspace(profile=Mock())
+        workspace._record_settlement = Mock()
+        workspace._retain_launcher = Mock()
         with (
             patch.object(runtime, "initialize_installed_home") as initialize,
             patch.object(runtime.subprocess, "Popen", return_value=process),
@@ -867,6 +692,70 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         finish.assert_called_once_with(process, leader=_leader())
         workspace._record_settlement.assert_called_once_with(children)
         workspace._retain_launcher.assert_not_called()
+
+
+@contextmanager
+def _launch_sequence(*pairs):
+    markers = iter(pairs)
+
+    def start(workspace, **_kwargs):
+        return _FakeProduct(workspace, *next(markers))
+
+    with (
+        patch.object(runtime, "_capture_runtime_catalog", return_value=_snapshot()) as capture,
+        patch.object(runtime, "_start_installed_web_shell", side_effect=start),
+        runtime.installed_web_shell_workspace(SimpleNamespace()) as workspace,
+    ):
+        yield workspace, capture
+
+
+def _workspace() -> runtime.InstalledWebShellWorkspace:
+    with patch.object(runtime, "_capture_runtime_catalog", return_value=_snapshot()):
+        return runtime.InstalledWebShellWorkspace.create(SimpleNamespace())
+
+
+def _product(*, workspace=None, parent_unknown: bool = False):
+    process = SimpleNamespace(pid=99, returncode=None)
+    if workspace is None:
+        workspace = Mock()
+    children = runtime.SupervisedProcessSet(99, 101, 102)
+    product = runtime.InstalledWebShell(
+        process, _launch(), workspace, children, _parent_loss_outcome_unknown=parent_unknown
+    )
+    return product, process, workspace, children
+
+
+@contextmanager
+def _stopped_processes():
+    with (
+        patch.object(runtime, "_stop_process", return_value=_leader()) as stop,
+        patch.object(runtime, "settle_supervised_processes") as settle,
+        patch.object(runtime, "_require_listener_closed") as listener,
+        patch.object(runtime, "_finish_process", side_effect=_finish) as finish,
+    ):
+        yield stop, settle, listener, finish
+
+
+def _startup_workspace(*, profile) -> SimpleNamespace:
+    context = SimpleNamespace(
+        installed_python=Path("/installed/python"),
+        spec=SimpleNamespace(
+            shell_archive=Path("/input/shell.tar.gz"),
+            shell_compatibility=Path("/input/compatibility.json"),
+            expected_shell_compatibility_sha256="sha256:" + "1" * 64,
+            compatibility_lock=Path("/input/core-lock.json"),
+            core_wheel=Path("/input/core.whl"),
+            integration_contract=Path("/input/integration.md"),
+        ),
+    )
+    return SimpleNamespace(
+        _context=context,
+        root=Path("/private/root"),
+        catalog_root=Path("/private/catalog"),
+        _last_origin=None,
+        _prepared_profile=profile,
+        home=Path("/private/home"),
+    )
 
 
 def _context(root: Path) -> SimpleNamespace:
@@ -912,11 +801,11 @@ def _token(marker: str) -> str:
     return base64.urlsafe_b64encode(marker.encode("ascii") * 32).decode().rstrip("=")
 
 
-def _launch() -> runtime.TrustedLaunch:
+def _launch(command: str = "A", presenter: str = "B") -> runtime.TrustedLaunch:
     return runtime.TrustedLaunch.parse(
         "http://127.0.0.1:8766/#"
-        f"branespace_handoff={_token('A')}&"
-        f"branespace_presenter_handoff={_token('B')}"
+        f"branespace_handoff={_token(command)}&"
+        f"branespace_presenter_handoff={_token(presenter)}"
     )
 
 

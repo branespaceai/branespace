@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import signal
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
@@ -61,33 +62,42 @@ class InstalledWebShellProcessCustodyTests(unittest.TestCase):
         ):
             runtime_processes.capture_supervised_processes(99)
 
+    @contextmanager
+    def _signal_fence(self, observed):
+        with (
+            patch.object(runtime_processes._custody, "suspend_process_leader") as suspend,
+            patch.object(
+                runtime_processes, "capture_supervised_processes", return_value=observed
+            ) as capture,
+            patch.object(runtime_processes.os, "killpg") as kill,
+            patch.object(runtime_processes._custody, "resume_process_leader") as resume,
+        ):
+            yield suspend, capture, kill, resume
+
+    def _record_signal(self, force, launcher, expected):
+        events: list[str] = []
+        with self._signal_fence(expected) as (suspend, capture, kill, resume):
+            suspend.side_effect = lambda *args, **kwargs: events.append("suspend")
+            capture.side_effect = lambda *_args: (events.append("capture"), expected)[1]
+            kill.side_effect = lambda *_args: events.append("kill")
+            resume.side_effect = lambda *args, **kwargs: events.append("resume")
+            force(launcher, expected)
+        return events, suspend, kill, resume
+
+    def _wait_for_restart(self, launcher, expected):
+        return runtime_processes.wait_for_restarted_children(
+            launcher,
+            expected,
+            origin="http://127.0.0.1:8766",
+            deadline=runtime_processes.time.monotonic() + 1,
+        )
+
     def test_core_loss_revalidates_then_sends_sigkill_once(self) -> None:
         expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
         launcher = SimpleNamespace(pid=99, returncode=None)
-        events: list[str] = []
-        with (
-            patch.object(
-                runtime_processes._custody,
-                "suspend_process_leader",
-                side_effect=lambda *args, **kwargs: events.append("suspend"),
-            ) as suspend,
-            patch.object(
-                runtime_processes,
-                "capture_supervised_processes",
-                side_effect=lambda *_args: (events.append("capture"), expected)[1],
-            ),
-            patch.object(
-                runtime_processes.os,
-                "killpg",
-                side_effect=lambda *_args: events.append("kill"),
-            ) as kill,
-            patch.object(
-                runtime_processes._custody,
-                "resume_process_leader",
-                side_effect=lambda *args, **kwargs: events.append("resume"),
-            ) as resume,
-        ):
-            runtime_processes.force_core_process_loss(launcher, expected)
+        events, suspend, kill, resume = self._record_signal(
+            runtime_processes.force_core_process_loss, launcher, expected
+        )
         self.assertEqual(events, ["suspend", "capture", "kill", "resume"])
         suspend.assert_called_once()
         self.assertEqual(kill.call_args_list, [call(101, signal.SIGKILL)])
@@ -118,12 +128,7 @@ class InstalledWebShellProcessCustodyTests(unittest.TestCase):
             ) as read,
             patch.object(runtime_processes.time, "sleep"),
         ):
-            actual = runtime_processes.wait_for_restarted_children(
-                launcher,
-                expected,
-                origin="http://127.0.0.1:8766",
-                deadline=runtime_processes.time.monotonic() + 1,
-            )
+            actual = self._wait_for_restart(launcher, expected)
         self.assertEqual(actual, replacement)
         self.assertEqual(closed.call_args_list, [call(expected), call(expected)])
         current.assert_called_once_with(replacement)
@@ -132,26 +137,14 @@ class InstalledWebShellProcessCustodyTests(unittest.TestCase):
             patch.object(runtime_processes._custody, "observe_leader", return_value=object()),
             self.assertRaisesRegex(WebShellAcceptanceError, "did not survive"),
         ):
-            runtime_processes.wait_for_restarted_children(
-                launcher,
-                expected,
-                origin="http://127.0.0.1:8766",
-                deadline=runtime_processes.time.monotonic() + 1,
-            )
+            self._wait_for_restart(launcher, expected)
 
     def test_core_loss_does_not_signal_after_identity_drift(self) -> None:
         expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
         changed = runtime_processes.SupervisedProcessSet(99, 103, 102)
         launcher = SimpleNamespace(pid=99, returncode=None)
         with (
-            patch.object(runtime_processes._custody, "suspend_process_leader"),
-            patch.object(
-                runtime_processes,
-                "capture_supervised_processes",
-                return_value=changed,
-            ),
-            patch.object(runtime_processes.os, "killpg") as kill,
-            patch.object(runtime_processes._custody, "resume_process_leader") as resume,
+            self._signal_fence(changed) as (_, _, kill, resume),
             self.assertRaisesRegex(WebShellAcceptanceError, "inventory changed"),
         ):
             runtime_processes.force_core_process_loss(launcher, expected)
@@ -161,149 +154,62 @@ class InstalledWebShellProcessCustodyTests(unittest.TestCase):
     def test_shell_loss_uses_the_same_fence_before_its_exact_child_signal(self) -> None:
         expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
         launcher = SimpleNamespace(pid=99, returncode=None)
-        events: list[str] = []
-        with (
-            patch.object(
-                runtime_processes._custody,
-                "suspend_process_leader",
-                side_effect=lambda *args, **kwargs: events.append("suspend"),
-            ),
-            patch.object(
-                runtime_processes,
-                "capture_supervised_processes",
-                side_effect=lambda *_args: (events.append("capture"), expected)[1],
-            ),
-            patch.object(
-                runtime_processes.os,
-                "killpg",
-                side_effect=lambda *_args: events.append("kill"),
-            ) as kill,
-            patch.object(
-                runtime_processes._custody,
-                "resume_process_leader",
-                side_effect=lambda *args, **kwargs: events.append("resume"),
-            ),
-        ):
-            runtime_processes.force_shell_process_loss(launcher, expected)
+        events, _, kill, _ = self._record_signal(
+            runtime_processes.force_shell_process_loss, launcher, expected
+        )
         self.assertEqual(events, ["suspend", "capture", "kill", "resume"])
         kill.assert_called_once_with(102, signal.SIGKILL)
 
     def test_parent_loss_fences_and_revalidates_children_before_one_signal(self) -> None:
         expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
         launcher = SimpleNamespace(pid=99, returncode=None)
-        events: list[str] = []
-        with (
-            patch.object(
-                runtime_processes._custody,
-                "suspend_process_leader",
-                side_effect=lambda *args, **kwargs: events.append("suspend"),
-            ),
-            patch.object(
-                runtime_processes,
-                "capture_supervised_processes",
-                side_effect=lambda *_args: (events.append("capture"), expected)[1],
-            ),
-            patch.object(
-                runtime_processes.os,
-                "killpg",
-                side_effect=lambda *_args: events.append("kill"),
-            ) as kill,
-            patch.object(runtime_processes._custody, "resume_process_leader") as resume,
-        ):
-            runtime_processes.force_parent_process_loss(launcher, expected)
+        events, _, kill, resume = self._record_signal(
+            runtime_processes.force_parent_process_loss, launcher, expected
+        )
         self.assertEqual(events, ["suspend", "capture", "kill"])
         kill.assert_called_once_with(99, signal.SIGKILL)
         resume.assert_not_called()
 
-    def test_parent_signal_unknown_is_resumed_but_never_retried(self) -> None:
+    def _assert_signal_unknown(self, force, error, group: int) -> None:
         expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
         launcher = SimpleNamespace(pid=99, returncode=None)
-        with (
-            patch.object(runtime_processes._custody, "suspend_process_leader"),
-            patch.object(
-                runtime_processes,
-                "capture_supervised_processes",
-                return_value=expected,
-            ),
-            patch.object(
-                runtime_processes.os,
-                "killpg",
-                side_effect=ProcessLookupError("synthetic uncertain signal"),
-            ) as kill,
-            patch.object(runtime_processes._custody, "resume_process_leader") as resume,
-            self.assertRaisesRegex(
-                runtime_processes.ParentLossOutcomeUnknown,
-                "outcome is unknown",
-            ),
-        ):
-            runtime_processes.force_parent_process_loss(launcher, expected)
-        kill.assert_called_once_with(99, signal.SIGKILL)
+        with self._signal_fence(expected) as (_, _, kill, resume):
+            kill.side_effect = ProcessLookupError("synthetic uncertain signal")
+            with self.assertRaisesRegex(error, "outcome is unknown"):
+                force(launcher, expected)
+        kill.assert_called_once_with(group, signal.SIGKILL)
         resume.assert_called_once_with(launcher, label="installed Web Shell launcher")
+
+    def test_parent_signal_unknown_is_resumed_but_never_retried(self) -> None:
+        self._assert_signal_unknown(
+            runtime_processes.force_parent_process_loss,
+            runtime_processes.ParentLossOutcomeUnknown,
+            99,
+        )
 
     def test_fence_or_resume_failure_settles_launcher_without_retrying_core_loss(self) -> None:
         expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
         for failure_at in ("suspend", "resume"):
             with self.subTest(failure_at=failure_at):
                 launcher = SimpleNamespace(pid=99, returncode=None)
-                suspend_failure = (
-                    ReleaseValidationError("synthetic fence failure")
-                    if failure_at == "suspend"
-                    else None
-                )
-                resume_failure = (
-                    ReleaseValidationError("synthetic resume failure")
-                    if failure_at == "resume"
-                    else None
-                )
                 with (
-                    patch.object(
-                        runtime_processes._custody,
-                        "suspend_process_leader",
-                        side_effect=suspend_failure,
-                    ),
-                    patch.object(
-                        runtime_processes,
-                        "capture_supervised_processes",
-                        return_value=expected,
-                    ),
-                    patch.object(runtime_processes.os, "killpg") as kill,
-                    patch.object(
-                        runtime_processes._custody,
-                        "resume_process_leader",
-                        side_effect=resume_failure,
-                    ),
+                    self._signal_fence(expected) as (suspend, _, kill, resume),
                     patch.object(runtime_processes._custody, "abort_process") as abort,
-                    self.assertRaisesRegex(WebShellAcceptanceError, "launcher fence failed"),
                 ):
-                    runtime_processes.force_core_process_loss(launcher, expected)
+                    if failure_at == "suspend":
+                        suspend.side_effect = ReleaseValidationError("synthetic fence failure")
+                    else:
+                        resume.side_effect = ReleaseValidationError("synthetic resume failure")
+                    with self.assertRaisesRegex(WebShellAcceptanceError, "launcher fence failed"):
+                        runtime_processes.force_core_process_loss(launcher, expected)
                 expected_kills = [] if failure_at == "suspend" else [call(101, signal.SIGKILL)]
                 self.assertEqual(kill.call_args_list, expected_kills)
                 abort.assert_called_once_with(launcher, label="installed Web Shell launcher")
 
     def test_core_signal_error_is_explicitly_unknown_and_is_never_retried(self) -> None:
-        expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
-        launcher = SimpleNamespace(pid=99, returncode=None)
-        with (
-            patch.object(runtime_processes._custody, "suspend_process_leader"),
-            patch.object(
-                runtime_processes,
-                "capture_supervised_processes",
-                return_value=expected,
-            ),
-            patch.object(
-                runtime_processes.os,
-                "killpg",
-                side_effect=ProcessLookupError("synthetic uncertain signal"),
-            ) as kill,
-            patch.object(runtime_processes._custody, "resume_process_leader") as resume,
-            self.assertRaisesRegex(
-                runtime_processes.CoreLossOutcomeUnknown,
-                "outcome is unknown",
-            ),
-        ):
-            runtime_processes.force_core_process_loss(launcher, expected)
-        kill.assert_called_once_with(101, signal.SIGKILL)
-        resume.assert_called_once_with(launcher, label="installed Web Shell launcher")
+        self._assert_signal_unknown(
+            runtime_processes.force_core_process_loss, runtime_processes.CoreLossOutcomeUnknown, 101
+        )
 
     def test_settlement_never_destructively_signals_a_recycled_group_coordinate(self) -> None:
         expected = runtime_processes.SupervisedProcessSet(99, 101, 102)
