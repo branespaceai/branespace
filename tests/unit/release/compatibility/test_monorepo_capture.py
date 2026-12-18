@@ -99,27 +99,22 @@ class MonorepoCaptureTests(unittest.TestCase):
     def test_provider_provenance_rechecks_sibling_changes_after_reading_blobs(self):
         with tempfile.TemporaryDirectory() as raw:
             scenario, mono = monorepo_snapshot(Path(raw).resolve(), "provider.openai")
-            real_read = git_capture.read_pinned_file
-            changed = False
+            target = mono / "README.md"
+            with self.assertRaises(ReleaseValidationError):
+                scenario.verify_with_late_change(target)
+            self.assertEqual(target.read_text(), "late drift")
 
-            def read(source, relative):
-                nonlocal changed
-                result = real_read(source, relative)
-                if not changed and source.role == "provider_snapshot_origin":
-                    (mono / "README.md").write_text("changed during verification\n")
-                    changed = True
-                return result
-
-            with (
-                patch.object(git_capture, "read_pinned_file", side_effect=read),
-                self.assertRaises(ReleaseValidationError),
-            ):
+    def test_rejects_whitespace_at_project_relative_boundary(self):
+        with tempfile.TemporaryDirectory() as raw:
+            scenario, _ = monorepo_snapshot(
+                Path(raw).resolve(), "provider.openai", support_file=" support.py"
+            )
+            with self.assertRaisesRegex(ReleaseValidationError, "path is unsafe"):
                 scenario.verify()
-            self.assertTrue(changed)
 
 
-def monorepo_snapshot(root, snapshot):
-    scenario = _scenario(root, snapshot=snapshot)
+def monorepo_snapshot(root, snapshot, **options):
+    scenario = _scenario(root, snapshot=snapshot, **options)
     mono = _repository(root / "plugins")
     project = mono / snapshot
     shutil.copytree(scenario.provider_repository, project, ignore=shutil.ignore_patterns(".git"))

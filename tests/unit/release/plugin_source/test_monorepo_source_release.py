@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import unittest
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -22,9 +22,9 @@ from tools.plugin_source_release import (
     build_plugin_source_artifact,
     validate_plugin_source_artifact,
 )
-from tools.plugin_source_release.capture import capture_repositories
+from tools.plugin_source_release.capture import _capture_full_tree, capture_repositories
 from tools.plugin_source_release.model import ROLE_CONTRACTS
-from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_foundation import repository as git_repository
 from tools.web_shell.runtime_harness import runtime
 
 
@@ -130,13 +130,38 @@ class MonorepoSourceReleaseTests(unittest.TestCase):
     def test_common_checkout_is_verified_before_and_after_capture(self):
         with tempfile.TemporaryDirectory() as raw:
             fixture, mono, lock = monorepo_fixture(Path(raw))
-            with patch(
-                "tools.plugin_source_release.capture.verify_exact_pinned_worktree",
-                wraps=verify_exact_pinned_worktree,
-            ) as verify:
+            with (
+                patch(
+                    "tools.plugin_source_release.capture.verify_and_capture_worktree",
+                    wraps=git_repository.verify_and_capture_worktree,
+                ) as capture,
+                patch(
+                    "tools.plugin_source_release.capture.verify_exact_pinned_worktree",
+                    wraps=git_repository.verify_exact_pinned_worktree,
+                ) as verify,
+            ):
                 capture_repositories(fixture.spec.repositories, compatibility_lock=lock)
-            self.assertEqual(verify.call_count, 2)
-            self.assertTrue(all(call.args[0] == mono for call in verify.call_args_list))
+            capture.assert_called_once()
+            verify.assert_called_once_with(
+                mono, fixture.spec.repositories[0].commit, "plugin source"
+            )
+            self.assertEqual(capture.call_args.args, verify.call_args.args)
+            self.assertEqual(
+                capture.call_args.kwargs["listing_limit"], git_repository.MAX_GIT_METADATA_BYTES
+            )
+            included = capture.call_args.kwargs["include"]
+            self.assertTrue(included("memory/plugin.json"))
+            self.assertFalse(included("memory.extra/plugin.json"))
+
+    def test_listing_limit_is_project_relative_and_inclusive(self):
+        project = PurePosixPath("memory")
+        files = {project / "a": (b"", False), PurePosixPath("other/b"): (b"", False)}
+        size = len(b"100644 blob " + b"0" * 40 + b"\ta\0")
+        with patch("tools.plugin_source_release.capture.MAX_PINNED_FILE_BYTES", size):
+            self.assertEqual(_capture_full_tree(files, project)[0].relative, "a")
+            files[project / "ab"] = files.pop(project / "a")
+            with self.assertRaisesRegex(PluginSourceReleaseError, "size limit"):
+                _capture_full_tree(files, project)
 
     def test_dirty_sibling_or_ignored_file_is_rejected(self):
         for relative in ("README.md", "memory/.cache/private.txt"):

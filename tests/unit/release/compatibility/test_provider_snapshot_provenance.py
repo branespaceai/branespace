@@ -215,34 +215,10 @@ class ProviderSnapshotProvenanceTests(unittest.TestCase):
     def test_revalidates_worktree_currentness_after_git_object_comparison(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             scenario = _scenario(Path(temporary).resolve())
-            real_read = provenance.git_capture.read_pinned_file
-            mutated = False
-
-            def mutate_after_manifest(repository, relative):
-                nonlocal mutated
-                result = real_read(repository, relative)
-                if (
-                    not mutated
-                    and repository.role == "provider_snapshot_origin"
-                    and relative.as_posix() == "plugin.json"
-                ):
-                    mutated = True
-                    (scenario.provider_repository / "support.py").write_text(
-                        "VALUE = 'late drift'\n",
-                        encoding="utf-8",
-                    )
-                return result
-
-            with (
-                patch.object(
-                    provenance.git_capture,
-                    "read_pinned_file",
-                    side_effect=mutate_after_manifest,
-                ),
-                self.assertRaises(ReleaseValidationError),
-            ):
-                scenario.verify()
-            self.assertTrue(mutated)
+            target = scenario.provider_repository / "support.py"
+            with self.assertRaises(ReleaseValidationError):
+                scenario.verify_with_late_change(target)
+            self.assertEqual(target.read_text(), "late drift")
 
     def test_rejects_runtime_artifact_revision_drift(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -345,6 +321,18 @@ class _Scenario:
     def commit_runtime(self) -> None:
         self.runtime_pin = _commit(self.runtime_repository)
 
+    def verify_with_late_change(self, target: Path) -> None:
+        capture = provenance.verify_and_capture_worktree
+
+        def mutate_after_capture(root, *args, **kwargs):
+            result = capture(root, *args, **kwargs)
+            if root == target.parent:
+                target.write_text("late drift", encoding="utf-8")
+            return result
+
+        with patch.object(provenance, "verify_and_capture_worktree", mutate_after_capture):
+            self.verify()
+
     def verify(self) -> provenance.ProviderSnapshotCoordinates:
         return provenance.verify_provider_snapshot_provenance(
             runtime_repository=self.runtime_repository,
@@ -355,7 +343,9 @@ class _Scenario:
         )
 
 
-def _scenario(base: Path, *, snapshot: str = "provider.openai") -> _Scenario:
+def _scenario(
+    base: Path, *, snapshot: str = "provider.openai", support_file: str = "support.py"
+) -> _Scenario:
     plugin_id = f"ai.branespace.{snapshot}"
     provider = _repository(base / "provider")
     manifest = {
@@ -375,7 +365,7 @@ def _scenario(base: Path, *, snapshot: str = "provider.openai") -> _Scenario:
         "streams": [],
         "migrations": ["migrations/001_fixture.sql"],
         "settings_schema": {"type": "object", "additionalProperties": False},
-        "runtime_artifacts": ["provider_runtime.py", "support.py"],
+        "runtime_artifacts": ["provider_runtime.py", support_file],
     }
     manifest_bytes = (
         json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
@@ -385,7 +375,7 @@ def _scenario(base: Path, *, snapshot: str = "provider.openai") -> _Scenario:
         b"from support import VALUE\n\ndef register(_context):\n    return VALUE\n"
     )
     provider.joinpath("provider_runtime.py").chmod(0o755)
-    provider.joinpath("support.py").write_bytes(b"VALUE = 'exact'\n")
+    provider.joinpath(support_file).write_bytes(b"VALUE = 'exact'\n")
     provider.joinpath("migrations").mkdir()
     provider.joinpath("migrations/001_fixture.sql").write_bytes(
         b"CREATE TABLE fixture (id TEXT PRIMARY KEY);\n"
@@ -399,7 +389,7 @@ def _scenario(base: Path, *, snapshot: str = "provider.openai") -> _Scenario:
     files: list[dict[str, object]] = []
     runtime_files: list[tuple[str, bool, bytes]] = []
     for relative in sorted(
-        ("plugin.json", "provider_runtime.py", "support.py", "migrations/001_fixture.sql")
+        ("plugin.json", "provider_runtime.py", support_file, "migrations/001_fixture.sql")
     ):
         source = provider / relative
         target = fixture_root / relative

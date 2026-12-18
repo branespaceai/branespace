@@ -41,13 +41,16 @@ from branespace.kernel.services.extensions.plugins.activation import (  # noqa: 
 from tools.compatibility.compatibility_primitives import canonical_json_bytes  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.repository import (  # noqa: E402
+    MAX_GIT_METADATA_BYTES,
+    MAX_PINNED_FILE_BYTES,
+    GitFiles,
+    verify_and_capture_worktree,
     verify_exact_pinned_worktree,
 )
 from tools.release_foundation.source_coordinates import (  # noqa: E402
     SourcePin,
     locate_project_source,
 )
-from tools.release_lock_creation import git_capture  # noqa: E402
 
 SCHEMA_ID = "branespace.test_plugin_interoperability_snapshot_provenance.v1"
 SCHEMA_VERSION = 1
@@ -58,7 +61,6 @@ SNAPSHOT_NAMES = ("provider.ollama", "provider.openai")
 
 _COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 _SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
-_GIT_OBJECT_PATTERN = re.compile(r"[0-9a-f]{40}")
 _MAX_PROVENANCE_BYTES = 1024 * 1024
 _MAX_MANIFEST_BYTES = 262_144
 _MAX_JSON_NUMERIC_TOKEN_BYTES = 128
@@ -136,44 +138,26 @@ def verify_provider_snapshot_provenance(
     _require_absolute_repository(runtime_repository, label="Core runtime")
     _require_absolute_repository(provider_repository, label="provider origin")
 
-    runtime_root = verify_exact_pinned_worktree(
+    receipt_path = PROVENANCE_RELATIVE_ROOT / f"{snapshot}.json"
+    prefix = spec.fixture_root.as_posix() + "/"
+    runtime_root, fixtures = verify_and_capture_worktree(
         runtime_repository,
         runtime_pin,
         "Core runtime",
+        listing_limit=MAX_GIT_METADATA_BYTES,
+        include=lambda name: name == receipt_path.as_posix() or name.startswith(prefix),
     )
     source_pin, provider_root = locate_project_source(
         spec.source_role,
         provider_repository,
         provider_pin,
     )
-    provider_root = verify_exact_pinned_worktree(
-        provider_root,
-        provider_pin,
-        "provider snapshot origin",
-    )
-    runtime = git_capture.ExactRepository(
-        role="core_runtime",
-        repository_id="branespace",
-        root=runtime_root,
-        commit=runtime_pin,
-    )
-    provider = git_capture.ExactRepository(
-        role="provider_snapshot_origin",
-        repository_id=source_pin.repository_id,
-        root=provider_root,
-        commit=provider_pin,
-        source_subpath=source_pin.source_subpath,
-    )
-
-    receipt_source = git_capture.read_pinned_file(
-        runtime,
-        PROVENANCE_RELATIVE_ROOT / f"{snapshot}.json",
-    )
-    if receipt_source.executable or len(receipt_source.contents) > _MAX_PROVENANCE_BYTES:
+    receipt_bytes, executable = _pinned_file(fixtures, receipt_path)
+    if executable or len(receipt_bytes) > _MAX_PROVENANCE_BYTES:
         raise ProviderSnapshotProvenanceError(
             "provider snapshot provenance sidecar has an invalid mode or size"
         )
-    receipt = _parse_strict_json_object(receipt_source.contents, label="provenance sidecar")
+    receipt = _parse_strict_json_object(receipt_bytes, label="provenance sidecar")
     files, recorded_revision = _validate_receipt(
         receipt,
         spec=spec,
@@ -181,13 +165,23 @@ def verify_provider_snapshot_provenance(
         source_pin=source_pin,
     )
 
-    manifest_source = git_capture.read_pinned_file(provider, PurePosixPath("plugin.json"))
-    if manifest_source.executable or len(manifest_source.contents) > _MAX_MANIFEST_BYTES:
+    project = PurePosixPath(source_pin.source_subpath)
+    selected = {(project / item.path).as_posix() for item in files}
+    selected.add((project / "plugin.json").as_posix())
+    provider_root, provider = verify_and_capture_worktree(
+        provider_root,
+        provider_pin,
+        "provider snapshot origin",
+        include=selected.__contains__,
+        listing_limit=MAX_GIT_METADATA_BYTES,
+    )
+    manifest_bytes, executable = _pinned_file(provider, project / "plugin.json")
+    if executable or len(manifest_bytes) > _MAX_MANIFEST_BYTES:
         raise ProviderSnapshotProvenanceError(
             "provider snapshot manifest has an invalid mode or size"
         )
     manifest_mapping = _parse_strict_json_object(
-        manifest_source.contents,
+        manifest_bytes,
         label="provider manifest",
     )
     try:
@@ -204,28 +198,21 @@ def verify_provider_snapshot_provenance(
         raise ProviderSnapshotProvenanceError(
             "provider snapshot receipt differs from the raw manifest whitelist"
         )
-    fixture_inventory = _pinned_fixture_inventory(runtime, spec.fixture_root)
-    if fixture_inventory != whitelist:
+    if fixtures.keys() != {receipt_path, *(spec.fixture_root / name for name in whitelist)}:
         raise ProviderSnapshotProvenanceError(
             "Core provider snapshot is not the exact manifest whitelist"
         )
 
-    receipt_by_path = {item.path: item for item in files}
     runtime_artifacts: list[RuntimeArtifactFile] = []
-    for relative in whitelist:
-        provider_source = git_capture.read_pinned_file(provider, PurePosixPath(relative))
-        fixture_source = git_capture.read_pinned_file(
-            runtime,
-            spec.fixture_root / relative,
-        )
-        receipt_file = receipt_by_path[relative]
-        expected_digest = _digest(provider_source.contents)
+    for item in files:
+        relative = item.path
+        contents, executable = _pinned_file(provider, project / relative)
+        expected_digest = _digest(contents)
         if (
-            receipt_file.executable != provider_source.executable
-            or receipt_file.size_bytes != len(provider_source.contents)
-            or receipt_file.sha256 != expected_digest
-            or fixture_source.executable != provider_source.executable
-            or fixture_source.contents != provider_source.contents
+            item.executable != executable
+            or item.size_bytes != len(contents)
+            or item.sha256 != expected_digest
+            or fixtures[spec.fixture_root / relative] != (contents, executable)
         ):
             raise ProviderSnapshotProvenanceError(
                 "Core provider snapshot bytes, mode, or receipt digest drifted"
@@ -234,8 +221,8 @@ def verify_provider_snapshot_provenance(
             runtime_artifacts.append(
                 RuntimeArtifactFile(
                     path=relative,
-                    executable=provider_source.executable,
-                    size_bytes=len(provider_source.contents),
+                    executable=executable,
+                    size_bytes=len(contents),
                     content_digest=expected_digest,
                 )
             )
@@ -261,7 +248,7 @@ def verify_provider_snapshot_provenance(
         "provider snapshot origin",
     )
     return ProviderSnapshotCoordinates(
-        source_manifest_sha256=_digest(manifest_source.contents),
+        source_manifest_sha256=_digest(manifest_bytes),
         activated_manifest_digest=manifest_contract_digest(manifest),
         runtime_artifact_revision=runtime_revision,
     )
@@ -354,6 +341,8 @@ def _validate_receipt_file(value: object) -> _ReceiptFile:
         path = validate_runtime_artifact_path(item["path"])
     except RuntimeArtifactValidationError as exc:
         raise ProviderSnapshotProvenanceError("provider snapshot fixture path is unsafe") from exc
+    if path != path.strip():
+        raise ProviderSnapshotProvenanceError("provider snapshot fixture path is unsafe")
     executable = item["executable"]
     size_bytes = item["size_bytes"]
     sha256 = item["sha256"]
@@ -383,52 +372,10 @@ def _manifest_snapshot_whitelist(manifest: PluginManifest) -> tuple[str, ...]:
     return tuple(sorted(validated))
 
 
-def _pinned_fixture_inventory(
-    repository: git_capture.ExactRepository,
-    fixture_root: PurePosixPath,
-) -> tuple[str, ...]:
-    raw = git_capture.git_bytes(
-        repository.root,
-        "ls-tree",
-        "-r",
-        "-z",
-        "--full-tree",
-        repository.commit,
-        "--",
-        fixture_root.as_posix(),
-    )
-    prefix = fixture_root.as_posix() + "/"
-    paths: list[str] = []
-    for record in (item for item in raw.split(b"\0") if item):
-        try:
-            metadata, encoded_path = record.split(b"\t", 1)
-            mode, kind, object_id = metadata.split(b" ", 2)
-            full_path = encoded_path.decode("utf-8")
-            object_text = object_id.decode("ascii")
-        except (UnicodeError, ValueError) as exc:
-            raise ProviderSnapshotProvenanceError(
-                "Core provider snapshot Git inventory is malformed"
-            ) from exc
-        if (
-            mode not in {b"100644", b"100755"}
-            or kind != b"blob"
-            or _GIT_OBJECT_PATTERN.fullmatch(object_text) is None
-            or not full_path.startswith(prefix)
-        ):
-            raise ProviderSnapshotProvenanceError("Core provider snapshot Git inventory is unsafe")
-        relative = full_path.removeprefix(prefix)
-        try:
-            validated = validate_runtime_artifact_path(relative)
-        except RuntimeArtifactValidationError as exc:
-            raise ProviderSnapshotProvenanceError(
-                "Core provider snapshot Git path is unsafe"
-            ) from exc
-        paths.append(validated)
-    if not paths or len(paths) != len(set(paths)):
-        raise ProviderSnapshotProvenanceError(
-            "Core provider snapshot Git inventory is missing or duplicated"
-        )
-    return tuple(sorted(paths))
+def _pinned_file(files: GitFiles, path: PurePosixPath) -> tuple[bytes, bool]:
+    if path not in files or len(files[path][0]) > MAX_PINNED_FILE_BYTES:
+        raise ProviderSnapshotProvenanceError("a pinned snapshot file is missing or oversized")
+    return files[path]
 
 
 def _parse_strict_json_object(raw: bytes, *, label: str) -> dict[str, object]:

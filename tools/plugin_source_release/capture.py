@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import unicodedata
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
@@ -22,6 +21,7 @@ from branespace.kernel.services.extensions.plugins.activation import manifest_co
 from tools.compatibility.compatibility_lock import EXPECTED_CATALOG_PLUGIN_DIRECTORIES
 from tools.plugin_source_release.model import (
     CATALOG_TREE_DIGEST_PROTOCOL,
+    ROLE_BY_NAME,
     ROLE_CONTRACTS,
     SOURCE_TREE_DIGEST_PROTOCOL,
     CapturedFile,
@@ -33,9 +33,15 @@ from tools.plugin_source_release.model import (
 from tools.plugin_source_release.runtime_dependencies import (
     corroborate_runtime_dependency_declaration,
 )
-from tools.release_foundation.bundle_io import git_bytes, git_text, read_pinned_file
+from tools.release_foundation.bundle_io import git_text
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.repository import verify_exact_pinned_worktree
+from tools.release_foundation.repository import (
+    MAX_GIT_METADATA_BYTES,
+    MAX_PINNED_FILE_BYTES,
+    GitFiles,
+    verify_and_capture_worktree,
+    verify_exact_pinned_worktree,
+)
 
 _TREE_PATTERN = re.compile(r"[0-9a-f]{40}")
 _SAFE_PATH_PATTERN = re.compile(r"[A-Za-z0-9._+@/-]+")
@@ -50,34 +56,37 @@ def capture_repositories(
 ) -> tuple[RepositoryCapture, ...]:
     """Capture seven project trees and recheck their full checkouts in role order."""
 
-    supplied = {repository.role: repository for repository in repositories}
-    if len(supplied) != len(repositories) or set(supplied) != {
-        contract.role for contract in ROLE_CONTRACTS
-    }:
+    if (
+        len(repositories) != len(ROLE_BY_NAME)
+        or {r.role for r in repositories} != ROLE_BY_NAME.keys()
+    ):
         raise PluginSourceReleaseError("plugin source repository inventory is incomplete")
-    _verify_repositories(repositories)
-    captures: list[RepositoryCapture] = []
-    for contract in ROLE_CONTRACTS:
-        repository = supplied[contract.role]
-        captures.append(
-            _capture_repository(
-                contract,
-                repository,
-                compatibility_lock=compatibility_lock,
+    projects: dict[tuple[Path, str], list[PluginSourceRepository]] = {}
+    for repo in repositories:
+        projects.setdefault((repo.root, repo.commit), []).append(repo)
+    captures = {}
+    try:
+        for key, group in projects.items():
+            prefixes = tuple(
+                "" if r.source_subpath == "." else r.source_subpath + "/" for r in group
             )
-        )
-    if len({capture.plugin_record["plugin_id"] for capture in captures}) != len(captures):
-        raise PluginSourceReleaseError("plugin source repositories repeat a plugin identity")
-    _verify_repositories(repositories)
-    return tuple(captures)
-
-
-def _verify_repositories(repositories: tuple[PluginSourceRepository, ...]) -> None:
-    for root, commit in dict.fromkeys((r.root, r.commit) for r in repositories):
-        try:
+            _, tree = verify_and_capture_worktree(
+                *key,
+                "plugin source",
+                include=lambda name, roots=prefixes: name.startswith(roots),
+                listing_limit=MAX_GIT_METADATA_BYTES,
+            )
+            for repo in group:
+                captures[repo.role] = _capture_repository(
+                    ROLE_BY_NAME[repo.role], repo, tree, compatibility_lock
+                )
+        if len({c.plugin_record["plugin_id"] for c in captures.values()}) != len(captures):
+            raise PluginSourceReleaseError("plugin source repositories repeat a plugin identity")
+        for root, commit in projects:
             verify_exact_pinned_worktree(root, commit, "plugin source")
-        except ReleaseValidationError as exc:
-            raise PluginSourceReleaseError("repository failed exact source verification") from exc
+    except ReleaseValidationError as exc:
+        raise PluginSourceReleaseError("repository failed exact source verification") from exc
+    return tuple(captures[c.role] for c in ROLE_CONTRACTS)
 
 
 def source_tree_sha256(files: tuple[CapturedFile, ...]) -> str:
@@ -254,7 +263,7 @@ def derive_catalog_from_source(
 def _capture_repository(
     contract: RoleContract,
     repository: PluginSourceRepository,
-    *,
+    tree_files: GitFiles,
     compatibility_lock: Mapping[str, object],
 ) -> RepositoryCapture:
     source_pin = _mapping(
@@ -262,22 +271,16 @@ def _capture_repository(
     )
     if source_pin != repository.source_pin.as_dict():
         raise PluginSourceReleaseError("repository coordinate differs from the compatibility lock")
-    try:
-        root = repository.root
-        tree = git_text(root, "rev-parse", repository.source_pin.tree_expression)
-        if _TREE_PATTERN.fullmatch(tree) is None:
-            raise PluginSourceReleaseError("Git returned an invalid repository tree identity")
-        source_files = _capture_full_tree(repository, root=root)
-        if git_tree_sha1(source_files) != tree:
-            raise PluginSourceReleaseError("captured source bytes do not reproduce the Git tree")
-        catalog_files, plugin_record, corroboration = derive_catalog_from_source(
-            contract,
-            source_files,
-        )
-    except ReleaseValidationError as exc:
-        raise PluginSourceReleaseError(
-            f"{contract.role} repository failed exact source verification"
-        ) from exc
+    tree = git_text(repository.root, "rev-parse", repository.source_pin.tree_expression)
+    if _TREE_PATTERN.fullmatch(tree) is None:
+        raise PluginSourceReleaseError("Git returned an invalid repository tree identity")
+    source_files = _capture_full_tree(tree_files, PurePosixPath(repository.source_subpath))
+    if git_tree_sha1(source_files) != tree:
+        raise PluginSourceReleaseError("captured source bytes do not reproduce the Git tree")
+    catalog_files, plugin_record, corroboration = derive_catalog_from_source(
+        contract,
+        source_files,
+    )
 
     locked_plugin = _mapping(
         _mapping(compatibility_lock["plugins"], "plugins")[contract.plugin_key],
@@ -314,66 +317,24 @@ def _capture_repository(
     )
 
 
-def _capture_full_tree(
-    repository: PluginSourceRepository,
-    *,
-    root: Path,
-) -> tuple[CapturedFile, ...]:
-    records = tuple(
-        record
-        for record in git_bytes(
-            root,
-            "ls-tree",
-            "-r",
-            "-z",
-            "--full-tree",
-            repository.source_pin.tree_expression,
-        ).split(b"\0")
-        if record
-    )
-    if not records or len(records) > _MAX_SOURCE_FILES:
-        raise PluginSourceReleaseError("pinned plugin source tree inventory is invalid")
-    files: list[CapturedFile] = []
-    collision_keys: set[str] = set()
-    aggregate = 0
-    for record in records:
-        try:
-            metadata, encoded_path = record.split(b"\t", 1)
-            mode, kind, encoded_object_id = metadata.split(b" ", 2)
-            object_id = encoded_object_id.decode("ascii")
-            relative = encoded_path.decode("ascii")
-        except (UnicodeError, ValueError) as exc:
-            raise PluginSourceReleaseError("Git returned malformed source tree metadata") from exc
-        safe = _safe_relative(relative)
-        collision = unicodedata.normalize("NFC", safe).casefold()
-        if (
-            kind != b"blob"
-            or mode not in {b"100644", b"100755"}
-            or _TREE_PATTERN.fullmatch(object_id) is None
-            or collision in collision_keys
-        ):
-            raise PluginSourceReleaseError("pinned plugin source tree entry is unsupported")
-        collision_keys.add(collision)
-        contents = read_pinned_file(repository, PurePosixPath(repository.source_subpath) / safe)
-        blob_identity = hashlib.sha1(usedforsecurity=False)
-        blob_identity.update(f"blob {len(contents)}\0".encode("ascii"))
-        blob_identity.update(contents)
-        if blob_identity.hexdigest() != object_id:
-            raise PluginSourceReleaseError("Git returned source bytes with a mismatched object ID")
-        aggregate += len(contents)
-        if aggregate > _MAX_SOURCE_BYTES:
-            raise PluginSourceReleaseError("pinned plugin source tree exceeds the size limit")
-        files.append(
-            CapturedFile(
-                relative=safe,
-                mode=0o755 if mode == b"100755" else 0o644,
-                contents=contents,
-            )
+def _capture_full_tree(tree: GitFiles, project: PurePosixPath) -> tuple[CapturedFile, ...]:
+    files = [
+        CapturedFile(
+            relative=_safe_relative(path.relative_to(project).as_posix()),
+            mode=0o755 if executable else 0o644,
+            contents=contents,
         )
-    ordered = tuple(sorted(files, key=lambda file: file.relative))
-    if len({file.relative for file in ordered}) != len(ordered):
-        raise PluginSourceReleaseError("pinned plugin source tree repeats a path")
-    return ordered
+        for path, (contents, executable) in tree.items()
+        if project in path.parents
+    ]
+    if not 1 <= len(files) <= _MAX_SOURCE_FILES:
+        raise PluginSourceReleaseError("pinned plugin source tree inventory is invalid")
+    # The original per-project ls-tree -rz limit includes mode, type, SHA-1, tab and NUL.
+    listing_bytes = sum(len(file.relative) + len(b"100644 blob \t\0") + 40 for file in files)
+    sizes = [len(file.contents) for file in files]
+    if max(listing_bytes, max(sizes)) > MAX_PINNED_FILE_BYTES or sum(sizes) > _MAX_SOURCE_BYTES:
+        raise PluginSourceReleaseError("pinned plugin source tree exceeds the size limit")
+    return tuple(sorted(files, key=lambda file: file.relative))
 
 
 def _strict_json_object(contents: bytes, *, label: str) -> dict[str, object]:

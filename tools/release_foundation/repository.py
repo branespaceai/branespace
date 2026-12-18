@@ -25,7 +25,7 @@ _MAX_FILE_BYTES = 32 * 1024 * 1024
 # The current source tree is about 86 MiB. Keep a finite aggregate bound while
 # accommodating its tests and documentation, without relaxing per-file custody.
 _MAX_AGGREGATE_BYTES = 128 * 1024 * 1024
-_MAX_GIT_METADATA_BYTES = 64 * 1024 * 1024
+MAX_GIT_METADATA_BYTES = 64 * 1024 * 1024
 _MAX_DEPTH = 64
 
 
@@ -77,6 +77,7 @@ def verify_and_capture_worktree(
     label: str,
     *,
     include: Callable[[str], bool] | None = None,
+    listing_limit: int = MAX_PINNED_FILE_BYTES,
 ) -> tuple[Path, GitFiles]:
     """Verify every file. Retain bytes and modes only for explicitly selected paths."""
     if type(expected_commit) is not str or _COMMIT_PATTERN.fullmatch(expected_commit) is None:
@@ -87,7 +88,11 @@ def verify_and_capture_worktree(
     if _git_text(root, "rev-parse", "--show-object-format") != "sha1":
         raise ReleaseValidationError(f"{label} Git object format is unsupported")
     expected, files = _commit_tree(
-        root, expected_commit=expected_commit, label=label, include=include
+        root,
+        expected_commit=expected_commit,
+        label=label,
+        include=include,
+        listing_limit=listing_limit if include is not None else MAX_GIT_METADATA_BYTES,
     )
     index_before = _validate_index(root, expected=expected, label=label)
     root_descriptor = _open_directory(root, label=label)
@@ -168,7 +173,12 @@ def _canonical_repository_root(
 
 
 def _commit_tree(
-    root: Path, *, expected_commit: str, label: str, include: Callable[[str], bool] | None
+    root: Path,
+    *,
+    expected_commit: str,
+    label: str,
+    include: Callable[[str], bool] | None,
+    listing_limit: int,
 ) -> tuple[dict[str, _TreeFile], GitFiles]:
     records = tuple(
         record
@@ -179,7 +189,7 @@ def _commit_tree(
             "-z",
             "--full-tree",
             expected_commit,
-            max_stdout=MAX_PINNED_FILE_BYTES if include is not None else _MAX_GIT_METADATA_BYTES,
+            max_stdout=listing_limit,
         ).split(b"\0")
         if record
     )
@@ -536,7 +546,7 @@ def _git_bytes(
     repository: Path,
     *arguments: str,
     input_bytes: bytes | None = None,
-    max_stdout: int = _MAX_GIT_METADATA_BYTES,
+    max_stdout: int = MAX_GIT_METADATA_BYTES,
 ) -> bytes:
     authority = git_object_authority_snapshot(repository)
     output = run_captured_process_bytes(
